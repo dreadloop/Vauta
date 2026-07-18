@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vauta</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <div class="brand"><img src="./app-icon.png" alt="" />Vauta</div>
+      <div class="toolbar-actions">
+        <button id="open-directory">Open…</button>
+        <button id="save-all" class="primary" disabled>Save all</button>
+        <button id="clear-tag" disabled>Clear tag</button>
+        <button id="remove-rows" disabled>Remove from list</button>
+        <label class="switch-label">Strip metadata <input id="strip-metadata" type="checkbox" /><span class="switch"></span></label>
+        <label class="switch-label">Dark mode <input id="dark-mode" type="checkbox" checked /><span class="switch"></span></label>
+      </div>
+    </header>
+    <main>
+      <section id="drop-zone" class="empty-state">
+        <div class="drop-icon">♫</div>
+        <h1>Your local music, made tidy.</h1>
+        <p>Drop MP3 files or folders here, or open a directory.</p>
+        <div class="empty-actions"><button id="open-directory-empty" class="primary">Open…</button></div>
+      </section>
+      <section id="grid-wrap" class="grid-wrap hidden" tabindex="0">
+        <table id="track-grid">
+          <colgroup>
+            <col data-column="row" /><col data-column="title" /><col data-column="artist" /><col data-column="album" /><col data-column="cover_path" /><col data-column="filename" />
+          </colgroup>
+          <thead><tr><th class="row-number">#</th><th data-column="title">Title</th><th data-column="artist">Artist</th><th data-column="album">Album</th><th data-column="cover_path">Cover art</th><th data-column="filename">Filename</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </main>
+    <footer><span id="status" aria-live="polite">Drop a folder or MP3 files to get started.</span><span id="track-count">0 tracks</span></footer>
+    <div id="progress-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card"><h2>Saving tags</h2><p id="progress-text">Preparing changes…</p><div class="progress"><i id="progress-bar"></i></div></div></div>
+    <div id="open-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card open-card"><h2>Open music</h2><p>Choose what you want to add. Folder imports scan all subfolders for MP3s.</p><button id="pick-files" class="primary">MP3 file(s)</button><button id="pick-folders">Folder(s)</button><button id="close-open-modal" class="quiet">Cancel</button></div></div>
+    <div id="save-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-error-title"><div class="modal-card open-card"><h2 id="save-error-title">Some tracks could not be saved</h2><p>Successfully saved tracks were kept. The following files were left unchanged.</p><ul id="save-error-list" class="save-error-list"></ul><button id="close-save-errors" class="primary">OK</button></div></div>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

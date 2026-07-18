@@ -1,0 +1,19 @@
+# Dependencies and build outputs
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+
+# Operating-system and editor metadata
+.DS_Store
+**/.DS_Store
+.idea/
+.vscode/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Packaged application artifacts
+src-tauri/binaries/
+src-tauri/bundle/
