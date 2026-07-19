@@ -254,12 +254,19 @@ fn transaction_path(parent: &Path, suffix: &str) -> Result<PathBuf, String> {
 }
 
 fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
+    let path = temp_jpeg_path()?;
+    // Keep JPEG artwork byte-for-byte intact. In particular, re-encoding a JPEG
+    // adds another lossy compression generation without any user-visible benefit.
+    if is_jpeg(bytes) {
+        fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        return Ok(path.to_string_lossy().to_string());
+    }
+
     let image = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .decode()
         .map_err(|e| format!("Could not read image: {e}"))?;
-    let path = temp_jpeg_path()?;
     image
         .save_with_format(&path, ImageFormat::Jpeg)
         .map_err(|e| e.to_string())?;
@@ -282,7 +289,7 @@ fn image_from_tag(tag: &Tag) -> Option<String> {
 }
 
 fn image_extension(data: &[u8]) -> Option<&'static str> {
-    if data.starts_with(&[0xff, 0xd8, 0xff]) {
+    if is_jpeg(data) {
         Some("jpg")
     } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -295,6 +302,10 @@ fn image_extension(data: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn is_jpeg(data: &[u8]) -> bool {
+    data.starts_with(&[0xff, 0xd8, 0xff])
 }
 
 fn cover_mime_type(path: &str) -> &'static str {
@@ -822,7 +833,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{preserves_original_extension, valid_filename};
+    use super::{is_jpeg, preserves_original_extension, valid_filename};
     use std::path::Path;
 
     #[test]
@@ -849,5 +860,12 @@ mod tests {
     fn requires_the_original_extension_to_be_preserved() {
         assert!(preserves_original_extension(Path::new("/music/Track.MP3"), "Renamed.MP3"));
         assert!(!preserves_original_extension(Path::new("/music/Track.MP3"), "Renamed.mp3"));
+    }
+
+    #[test]
+    fn identifies_jpeg_bytes_from_their_signature() {
+        assert!(is_jpeg(&[0xff, 0xd8, 0xff, 0xe0]));
+        assert!(!is_jpeg(b"\x89PNG\r\n\x1a\n"));
+        assert!(!is_jpeg(&[0xff, 0xd8]));
     }
 }

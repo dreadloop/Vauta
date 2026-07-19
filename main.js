@@ -4,7 +4,7 @@ const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
-const state = { tracks: [], selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, loadingJobs: new Set() };
+const state = { tracks: [], selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Set() };
 let selectionAnchor = null;
 let selectionRect = null;
 let selectionDrag = false;
@@ -83,17 +83,26 @@ function setupResizableColumns() {
 }
 setupResizableColumns();
 
+function applyCurrentSort() {
+  const { column, direction } = state.sort;
+  if (!column || direction === 0) {
+    state.tracks.sort((a, b) => a.originalIndex - b.originalIndex);
+    return;
+  }
+  const field = column === "cover_path" ? "coverPath" : column;
+  state.tracks.sort((a, b) => {
+    const left = field === "coverPath" ? (a.coverPath ? "artwork" : "") : (a[field] || "");
+    const right = field === "coverPath" ? (b.coverPath ? "artwork" : "") : (b[field] || "");
+    const compared = left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
+    // Keep imports and equal values predictably ordered in both directions.
+    return compared ? compared * direction : a.originalIndex - b.originalIndex;
+  });
+}
 function sortTracks(column) {
   state.sort = state.sort.column === column
     ? { column, direction: state.sort.direction === 1 ? -1 : state.sort.direction === -1 ? 0 : 1 }
     : { column, direction: 1 };
-  const field = column === "cover_path" ? "coverPath" : column;
-  if (state.sort.direction === 0) state.tracks.sort((a, b) => a.originalIndex - b.originalIndex);
-  else state.tracks.sort((a, b) => {
-    const left = field === "coverPath" ? (a.coverPath ? "artwork" : "") : (a[field] || "");
-    const right = field === "coverPath" ? (b.coverPath ? "artwork" : "") : (b[field] || "");
-    return left.localeCompare(right, undefined, { sensitivity: "base", numeric: true }) * state.sort.direction;
-  });
+  applyCurrentSort();
   clearSelection();
   document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
     const active = header.dataset.column === state.sort.column;
@@ -201,23 +210,11 @@ function selectRange(anchor, target, additive = false) {
     selectionRect = next;
     return;
   }
-  if (!previous) {
-    state.selected.clear();
-    clearSelectionClasses();
-    setRangeRows(next.firstRow, next.lastRow, next.firstColumn, next.lastColumn, true);
-  } else {
-    const commonFirstRow = Math.max(previous.firstRow, next.firstRow), commonLastRow = Math.min(previous.lastRow, next.lastRow);
-    setRangeRows(previous.firstRow, commonFirstRow - 1, previous.firstColumn, previous.lastColumn, false);
-    setRangeRows(commonLastRow + 1, previous.lastRow, previous.firstColumn, previous.lastColumn, false);
-    setRangeRows(next.firstRow, commonFirstRow - 1, next.firstColumn, next.lastColumn, true);
-    setRangeRows(commonLastRow + 1, next.lastRow, next.firstColumn, next.lastColumn, true);
-    if (commonFirstRow <= commonLastRow) {
-      for (let row = commonFirstRow; row <= commonLastRow; row++) {
-        for (let column = previous.firstColumn; column <= previous.lastColumn; column++) if (column < next.firstColumn || column > next.lastColumn) setRangeCell(row, column, false);
-        for (let column = next.firstColumn; column <= next.lastColumn; column++) if (column < previous.firstColumn || column > previous.lastColumn) setRangeCell(row, column, true);
-      }
-    }
-  }
+  // Rebuild the rectangle instead of trying to patch the overlap. The old
+  // incremental approach selected rows between two non-overlapping rectangles.
+  state.selected.clear();
+  clearSelectionClasses();
+  setRangeRows(next.firstRow, next.lastRow, next.firstColumn, next.lastColumn, true);
   selectionRect = next;
 }
 function selectCell(row, key, additive = false) {
@@ -235,7 +232,7 @@ function closeContextMenu() {
 }
 function clearCells(ids) {
   const targets = ids.filter(id => !id.endsWith(":filename"));
-  if (!targets.length) return status("Filename cannot be cleared; its .mp3 extension is kept automatically.");
+  if (!targets.length) return status("Filename cannot be cleared; its original extension is kept automatically.");
   if (updateTracks(targets.map(id => {
     const [row, key] = id.split(":");
     return { track: state.tracks[+row], values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } };
@@ -299,7 +296,27 @@ async function pickCover(row) {
     if (path) { updateTracks([{ track: state.tracks[row], values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
   } catch (error) { status(`Could not select cover art: ${error}`); }
 }
-function appendTracks(incoming) { const known = new Set(state.tracks.map(track => track.path)); const startIndex = state.tracks.length; const newTracks = incoming.filter(track => !known.has(track.path)).map((track, offset) => { const saved = savedValues(track); return { ...track, id: state.nextTrackId++, originalFilename: track.filename, originalIndex: startIndex + offset, savedValues: saved, dirtyFields: {}, dirty: false, coverChanged: false }; }); state.tracks.push(...newTracks); return newTracks.length; }
+function appendTracks(incoming) {
+  const known = new Set(state.tracks.map(track => track.path));
+  const newTracks = [];
+  for (const track of incoming) {
+    if (known.has(track.path)) continue;
+    known.add(track.path);
+    newTracks.push({
+      ...track,
+      id: state.nextTrackId++,
+      originalFilename: track.filename,
+      originalIndex: state.nextOriginalIndex++,
+      savedValues: savedValues(track),
+      dirtyFields: {},
+      dirty: false,
+      coverChanged: false,
+    });
+  }
+  state.tracks.push(...newTracks);
+  if (newTracks.length) applyCurrentSort();
+  return newTracks.length;
+}
 async function addPaths(paths) { if (!paths.length) return; const jobId = `${Date.now()}-${crypto.randomUUID()}`; state.loadingJobs.add(jobId); status("Scanning folders and reading MP3 tags…"); try { await invoke("load_tracks_incrementally", { paths, jobId }); } catch (error) { state.loadingJobs.delete(jobId); status(`Could not start import: ${error}`); } }
 tauri.event.listen("track-load-progress", event => { const { jobId, tracks, scanned, loaded, finished } = event.payload; if (!state.loadingJobs.has(jobId)) return; const added = appendTracks(tracks); if (added) { clearSelection(); cancelSelectionDrag(); render(); } if (finished) { state.loadingJobs.delete(jobId); const unreadable = state.tracks.filter(track => track.tagError).length; status(`Loaded ${loaded} track${loaded === 1 ? "" : "s"} after scanning ${scanned} file${scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`); } else status(`Loaded ${loaded} track${loaded === 1 ? "" : "s"}; scanned ${scanned} file${scanned === 1 ? "" : "s"}…`); });
 
