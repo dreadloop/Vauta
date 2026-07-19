@@ -10,8 +10,8 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
-        OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex, OnceLock,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -34,8 +34,65 @@ fn keep_traffic_lights_visible_when_zooming(window: &tauri::WebviewWindow) {
     });
 }
 
+#[cfg(target_os = "macos")]
+fn copy_cover_to_system_clipboard(path: &str) -> Result<(), String> {
+    use objc2::{runtime::ProtocolObject, AnyThread};
+    use objc2_app_kit::{NSImage, NSPasteboard, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSData};
+
+    let bytes = fs::read(path).map_err(|error| format!("Could not read cover art: {error}"))?;
+    let data = NSData::with_bytes(&bytes);
+    let image = NSImage::initWithData(NSImage::alloc(), &data)
+        .ok_or("Could not read cover art as an image")?;
+    let image = ProtocolObject::<dyn NSPasteboardWriting>::from_retained(image);
+    let images = NSArray::from_retained_slice(&[image]);
+    let pasteboard = NSPasteboard::generalPasteboard();
+
+    pasteboard.clearContents();
+    if pasteboard.writeObjects(&images) {
+        Ok(())
+    } else {
+        Err("macOS could not write the cover art to the clipboard".to_string())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_cover_to_system_clipboard(_path: &str) -> Result<(), String> {
+    Err("Copying cover art is only supported on macOS".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn copy_text_to_system_clipboard(text: &str) -> Result<(), String> {
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSString};
+
+    let text = NSString::from_str(text);
+    let text = ProtocolObject::<dyn NSPasteboardWriting>::from_retained(text);
+    let strings = NSArray::from_retained_slice(&[text]);
+    let pasteboard = NSPasteboard::generalPasteboard();
+
+    pasteboard.clearContents();
+    if pasteboard.writeObjects(&strings) {
+        Ok(())
+    } else {
+        Err("macOS could not write the text to the clipboard".to_string())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_text_to_system_clipboard(_text: &str) -> Result<(), String> {
+    Err("Copying text is only supported on macOS".to_string())
+}
+
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default)]
+struct OpenPathState {
+    frontend_ready: AtomicBool,
+    pending: Mutex<Vec<String>>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -386,6 +443,22 @@ fn save_temp_image_from_path(path: String) -> Result<String, String> {
     convert_to_jpeg(&fs::read(path).map_err(|e| e.to_string())?)
 }
 
+#[tauri::command]
+fn copy_cover_art_to_clipboard(path: String) -> Result<(), String> {
+    copy_cover_to_system_clipboard(&path)
+}
+
+#[tauri::command]
+fn copy_text_to_clipboard(text: String) -> Result<(), String> {
+    copy_text_to_system_clipboard(&text)
+}
+
+#[tauri::command]
+fn take_pending_open_paths(state: tauri::State<'_, OpenPathState>) -> Vec<String> {
+    state.frontend_ready.store(true, Ordering::Release);
+    std::mem::take(&mut *state.pending.lock().expect("open path state is poisoned"))
+}
+
 fn valid_filename(filename: &str) -> bool {
     let stem = Path::new(filename)
         .file_stem()
@@ -486,8 +559,8 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
     let total = tracks.len();
     let mut prepared = Vec::new();
 
-    // Stage every new file before moving any original. This makes renames, including
-    // filename swaps, an all-or-nothing operation.
+    // Stage each file before moving its original. A failure here affects only that
+    // track; the remaining safely staged tracks can still be saved.
     for (index, track) in tracks.iter().enumerate() {
         match prepare_save(index, track) {
             Ok(save) => prepared.push(save),
@@ -498,67 +571,70 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
             }),
         }
     }
-    if !failed.is_empty() {
-        for save in prepared {
-            let _ = fs::remove_file(save.staged);
+    // Remove only the tracks with filename conflicts. Repeat because removing a
+    // failed rename can turn another rename into a collision with its unchanged
+    // source file (for example, A -> B after B has failed to stage).
+    loop {
+        let mut target_counts = std::collections::HashMap::new();
+        let source_paths: std::collections::HashSet<_> = prepared
+            .iter()
+            .map(|save| portable_path_key(&save.original))
+            .collect();
+        for save in &prepared {
+            *target_counts
+                .entry(portable_path_key(&save.target))
+                .or_insert(0usize) += 1;
         }
-        let failed_indexes: std::collections::HashSet<_> =
-            failed.iter().map(|failure| failure.index).collect();
-        for (index, track) in tracks.iter().enumerate() {
-            if !failed_indexes.contains(&index) {
-                failed.push(SaveFailure {
-                    index,
-                    filename: track.filename.clone(),
-                    error: "Save was not attempted because another selected track could not be staged safely".to_string(),
-                });
+
+        let conflicts: Vec<_> = prepared
+            .iter()
+            .filter_map(|save| {
+                let target_key = portable_path_key(&save.target);
+                if target_counts[&target_key] > 1 {
+                    Some((
+                        save.index,
+                        "Another pending change uses this filename".to_string(),
+                    ))
+                } else if target_key != portable_path_key(&save.original)
+                    && save.target.exists()
+                    && !source_paths.contains(&target_key)
+                {
+                    Some((
+                        save.index,
+                        format!(
+                            "A file named '{}' already exists",
+                            tracks[save.index].filename
+                        ),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if conflicts.is_empty() {
+            break;
+        }
+
+        let conflict_indexes: std::collections::HashSet<_> =
+            conflicts.iter().map(|(index, _)| *index).collect();
+        for (index, error) in conflicts {
+            failed.push(SaveFailure {
+                index,
+                filename: tracks[index].filename.clone(),
+                error,
+            });
+        }
+        prepared.retain(|save| {
+            if conflict_indexes.contains(&save.index) {
+                let _ = fs::remove_file(&save.staged);
+                false
+            } else {
+                true
             }
-        }
-        return SaveResult { successful, failed };
+        });
     }
 
-    let mut target_paths = std::collections::HashSet::new();
-    let source_paths: std::collections::HashSet<_> = prepared
-        .iter()
-        .map(|save| portable_path_key(&save.original))
-        .collect();
-    for save in &prepared {
-        let target_key = portable_path_key(&save.target);
-        if !target_paths.insert(target_key.clone()) {
-            failed.push(SaveFailure {
-                index: save.index,
-                filename: tracks[save.index].filename.clone(),
-                error: "Another pending change uses this filename".to_string(),
-            });
-        } else if target_key != portable_path_key(&save.original)
-            && save.target.exists()
-            && !source_paths.contains(&target_key)
-        {
-            failed.push(SaveFailure {
-                index: save.index,
-                filename: tracks[save.index].filename.clone(),
-                error: format!(
-                    "A file named '{}' already exists",
-                    tracks[save.index].filename
-                ),
-            });
-        }
-    }
-    if !failed.is_empty() {
-        for save in prepared {
-            let _ = fs::remove_file(save.staged);
-        }
-        let failed_indexes: std::collections::HashSet<_> =
-            failed.iter().map(|failure| failure.index).collect();
-        for (index, track) in tracks.iter().enumerate() {
-            if !failed_indexes.contains(&index) {
-                failed.push(SaveFailure {
-                    index,
-                    filename: track.filename.clone(),
-                    error: "Save was not attempted because the batch contains a filename conflict"
-                        .to_string(),
-                });
-            }
-        }
+    if prepared.is_empty() {
         return SaveResult { successful, failed };
     }
 
@@ -570,14 +646,12 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
             for cleanup in &prepared {
                 let _ = fs::remove_file(&cleanup.staged);
             }
-            return SaveResult {
-                successful,
-                failed: vec![SaveFailure {
-                    index: save.index,
-                    filename: tracks[save.index].filename.clone(),
-                    error: format!("Could not prepare original for replacement: {error}"),
-                }],
-            };
+            failed.push(SaveFailure {
+                index: save.index,
+                filename: tracks[save.index].filename.clone(),
+                error: format!("Could not prepare original for replacement: {error}"),
+            });
+            return SaveResult { successful, failed };
         }
     }
 
@@ -592,14 +666,12 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
             for cleanup in &prepared {
                 let _ = fs::remove_file(&cleanup.staged);
             }
-            return SaveResult {
-                successful,
-                failed: vec![SaveFailure {
-                    index: save.index,
-                    filename: tracks[save.index].filename.clone(),
-                    error: format!("Could not replace original after staging: {error}"),
-                }],
-            };
+            failed.push(SaveFailure {
+                index: save.index,
+                filename: tracks[save.index].filename.clone(),
+                error: format!("Could not replace original after staging: {error}"),
+            });
+            return SaveResult { successful, failed };
         }
         let _ = app.emit(
             "track-save-progress",
@@ -628,6 +700,7 @@ fn quit_application(app: tauri::AppHandle) {
 pub fn run() {
     cleanup_stale_cover_dirs();
     let result = tauri::Builder::default()
+        .manage(OpenPathState::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
@@ -641,12 +714,39 @@ pub fn run() {
             select_directories,
             select_mp3_files,
             select_cover_art,
+            copy_cover_art_to_clipboard,
+            copy_text_to_clipboard,
+            take_pending_open_paths,
             save_temp_image_from_bytes,
             save_temp_image_from_path,
             save_tracks,
             quit_application
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| app.run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let paths: Vec<String> = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .map(|path| path.to_string_lossy().to_string())
+                    .collect();
+                if paths.is_empty() {
+                    return;
+                }
+
+                let state = app.state::<OpenPathState>();
+                if state.frontend_ready.load(Ordering::Acquire) {
+                    let _ = app.emit("open-paths", paths);
+                } else {
+                    state
+                        .pending
+                        .lock()
+                        .expect("open path state is poisoned")
+                        .extend(paths);
+                }
+            }
+        }));
     if let Some(path) = COVER_RUN_DIR.get() {
         let _ = fs::remove_dir_all(path);
     }
