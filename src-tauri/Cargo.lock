@@ -4163,6 +4163,8 @@ version = "0.1.0"
 dependencies = [
  "id3",
  "image",
+ "objc2",
+ "objc2-app-kit",
  "rfd",
  "serde",
  "tauri",
