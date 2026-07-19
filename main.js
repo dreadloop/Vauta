@@ -15,8 +15,12 @@ let selectionPointer = null;
 let selectionPointerId = null;
 let selectionScrollFrame = null;
 let activeCell = null;
+let lastCellPointerDown = null;
+let pendingCellSelection = null;
+let contextCell = null;
 const $ = (selector) => document.querySelector(selector);
 const body = $("#track-grid tbody");
+const contextMenu = $("#cell-context-menu");
 const editable = ["title", "artist", "album", "coverPath", "filename"];
 const status = (text) => $("#status").textContent = text;
 const assetUrl = (path) => path ? convertFileSrc(path) : "";
@@ -225,6 +229,18 @@ function selectCell(row, key, additive = false) {
   refreshSelection();
   $("#grid-wrap").focus();
 }
+function closeContextMenu() {
+  contextCell = null;
+  contextMenu.classList.add("hidden");
+}
+function clearCells(ids) {
+  const targets = ids.filter(id => !id.endsWith(":filename"));
+  if (!targets.length) return status("Filename cannot be cleared; its .mp3 extension is kept automatically.");
+  if (updateTracks(targets.map(id => {
+    const [row, key] = id.split(":");
+    return { track: state.tracks[+row], values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } };
+  }))) render();
+}
 function toggleCell(row, key) {
   selectionRect = null;
   const id = trackId(row, key);
@@ -234,7 +250,7 @@ function toggleCell(row, key) {
   refreshSelection();
   $("#grid-wrap").focus();
 }
-function commitEdit(value) {
+function commitEdit(value, focusGrid = true) {
   if (!state.editing || savingChanges) return; const { row, key } = state.editing;
   const targets = [...state.selected].filter(id => !id.endsWith(":coverPath"));
   updateTracks((targets.length ? targets : [trackId(row, key)]).map(id => {
@@ -243,13 +259,38 @@ function commitEdit(value) {
     return { track, values: { [targetKey]: targetKey === "filename" ? filenameForTrack(track, value) : value, dirty: true } };
   }));
   state.editing = null; render();
+  // Re-establish grid focus after replacing the input so the cell selection,
+  // rather than the input's text selection, is what remains visible.
+  if (focusGrid) {
+    window.getSelection()?.removeAllRanges();
+    $("#grid-wrap").focus();
+  }
+}
+function nextCellInRowOrder(row, column) {
+  if (column < editable.length - 1) return { row, key: editable[column + 1] };
+  if (row < state.tracks.length - 1) return { row: row + 1, key: editable[0] };
+  return null;
+}
+function commitInputBlur(value) {
+  const target = pendingCellSelection;
+  pendingCellSelection = null;
+  commitEdit(value, !target);
+  if (target) selectCell(target.row, target.key, target.additive);
 }
 function editCell(row, key, preserveSelection = false) {
   if (savingChanges) return;
   if (key === "coverPath") { pickCover(row); return; }
   if (!preserveSelection) { state.selected.clear(); state.selected.add(trackId(row, key)); selectionAnchor = { row, key }; activeCell = { row, key }; }
   state.editing = { row, key }; render();
-  const td = body.querySelector(`td[data-row="${row}"][data-key="${key}"]`); const input = document.createElement("input"); input.value = displayValue(state.tracks[row], key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => { if (e.key === "Enter") commitEdit(input.value); if (e.key === "Escape") { state.editing = null; render(); } }); input.addEventListener("blur", () => commitEdit(input.value), { once: true });
+  const td = body.querySelector(`td[data-row="${row}"][data-key="${key}"]`); const input = document.createElement("input"); input.value = displayValue(state.tracks[row], key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
+    else if (e.key === "Tab") {
+      e.preventDefault(); e.stopPropagation();
+      const next = nextCellInRowOrder(row, editable.indexOf(key));
+      commitEdit(input.value, false);
+      if (next) selectCell(next.row, next.key); else $("#grid-wrap").focus();
+    } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); state.editing = null; render(); $("#grid-wrap").focus(); }
+  }); input.addEventListener("blur", () => commitInputBlur(input.value), { once: true });
 }
 async function pickCover(row) {
   if (savingChanges) return;
@@ -301,12 +342,26 @@ function autoScrollSelection() {
   } else selectionScrollFrame = null;
 }
 body.addEventListener("pointerdown", e => {
-  const td = e.target.closest("td.cell"); if (!td || state.editing || savingChanges) return;
+  const td = e.target.closest("td.cell"); if (!td || savingChanges) return;
   if (e.button !== 0) return;
+  const target = { row: +td.dataset.row, key: td.dataset.key };
+  if (state.editing) {
+    if (target.row !== state.editing.row || target.key !== state.editing.key) pendingCellSelection = { ...target, additive: e.metaKey || e.ctrlKey };
+    return;
+  }
+  const now = performance.now();
+  if (lastCellPointerDown && lastCellPointerDown.row === target.row && lastCellPointerDown.key === target.key && now - lastCellPointerDown.time < 500) {
+    lastCellPointerDown = null;
+    e.preventDefault();
+    cancelSelectionDrag();
+    editCell(target.row, target.key);
+    return;
+  }
+  lastCellPointerDown = { ...target, time: now };
   e.preventDefault();
   cancelSelectionDrag();
   try { body.setPointerCapture(e.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
-  const target = { row: +td.dataset.row, key: td.dataset.key }; activeCell = target;
+  activeCell = target;
   selectionAdditiveDrag = false; selectionDragMoved = false;
   if (e.shiftKey && selectionAnchor) { selectionRect = null; selectRange(selectionAnchor, target); selectionDrag = true; }
   else if (e.metaKey || e.ctrlKey) { selectionAnchor = target; selectionRect = null; selectionAdditiveDrag = true; selectionDrag = true; }
@@ -330,8 +385,39 @@ window.addEventListener("pointerup", finishSelectionDrag);
 window.addEventListener("pointercancel", finishSelectionDrag);
 window.addEventListener("blur", () => { ignoreGridClick = false; cancelSelectionDrag(); });
 body.addEventListener("click", e => { const td = e.target.closest("td.cell"); if (!td) return; if (ignoreGridClick) { ignoreGridClick = false; return; } if (state.editing && +td.dataset.row === state.editing.row && td.dataset.key === state.editing.key) return; selectCell(+td.dataset.row, td.dataset.key, e.metaKey || e.ctrlKey); });
-body.addEventListener("dblclick", e => { const td = e.target.closest("td.cell"); if (td) { e.preventDefault(); editCell(+td.dataset.row, td.dataset.key); } });
-$("#clear-tag").onclick = () => { if (savingChanges || !state.selected.size) return; const targets = [...state.selected].filter(id => !id.endsWith(":filename")); if (!targets.length) return status("Filename cannot be cleared; its .mp3 extension is kept automatically."); updateTracks(targets.map(id => { const [row, key] = id.split(":"); return { track: state.tracks[+row], values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } }; })); render(); };
+body.addEventListener("dblclick", e => { const td = e.target.closest("td.cell"); if (td && !state.editing) { e.preventDefault(); editCell(+td.dataset.row, td.dataset.key); } });
+body.addEventListener("contextmenu", e => {
+  const td = e.target.closest("td.cell");
+  if (!td || savingChanges) return;
+  e.preventDefault();
+  const target = { row: +td.dataset.row, key: td.dataset.key };
+  if (state.editing) {
+    const input = body.querySelector("td.cell input");
+    commitEdit(input?.value ?? displayValue(state.tracks[state.editing.row], state.editing.key), false);
+  }
+  selectCell(target.row, target.key);
+  contextCell = target;
+  contextMenu.style.left = `${Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
+  contextMenu.style.top = `${Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
+  contextMenu.classList.remove("hidden");
+  // Measure after it becomes visible so a menu near an edge stays on-screen.
+  contextMenu.style.left = `${Math.max(6, Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6))}px`;
+  contextMenu.style.top = `${Math.max(6, Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6))}px`;
+});
+// Tauri's WebView otherwise exposes its built-in Reload menu outside a cell.
+document.addEventListener("contextmenu", e => e.preventDefault());
+contextMenu.addEventListener("click", e => {
+  const action = e.target.closest("button")?.dataset.action;
+  const target = contextCell;
+  closeContextMenu();
+  if (!action || !target || savingChanges) return;
+  if (action === "edit") editCell(target.row, target.key);
+  else if (action === "clear") clearCells([trackId(target.row, target.key)]);
+  else if (action === "remove") removeRows(new Set([target.row]));
+});
+document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
+window.addEventListener("blur", closeContextMenu);
+$("#clear-tag").onclick = () => { if (savingChanges || !state.selected.size) return; clearCells([...state.selected]); };
 let pendingRemovalTracks = null;
 function removeRows(rows) {
   if (savingChanges) return;
@@ -423,7 +509,7 @@ async function saveAll(tracksToSave = state.tracks) {
   }
 }
 $("#save-all").onclick = () => { void saveAll(); };
-$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : (() => { const [row, key] = [...state.selected][0].split(":"); return { row: +row, key }; })(); const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
+$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : (() => { const [row, key] = [...state.selected][0].split(":"); return { row: +row, key }; })(); const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
 async function copyCoverToSystemClipboard(coverPath) {
   try { await invoke("copy_cover_art_to_clipboard", { path: coverPath }); status("Copied cover art."); }
   catch (error) { console.error("Could not copy cover art to the system clipboard", error); status(`Could not copy cover art: ${error}`); }

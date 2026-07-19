@@ -38,6 +38,11 @@
       </section>
     </main>
     <footer><span id="status" aria-live="polite">Drop a folder or MP3 files to get started.</span><span id="track-count">0 tracks</span></footer>
+    <menu id="cell-context-menu" class="cell-context-menu hidden" aria-label="Cell actions">
+      <button type="button" data-action="edit">Edit</button>
+      <button type="button" data-action="clear">Clear</button>
+      <button type="button" data-action="remove" class="danger">Remove</button>
+    </menu>
     <div id="progress-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card"><h2>Saving tags</h2><p id="progress-text">Preparing changes…</p><div class="progress"><i id="progress-bar"></i></div></div></div>
     <div id="open-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card open-card"><h2>Open music</h2><p>Choose what you want to add. Folder imports scan all subfolders for MP3s.</p><button id="pick-files" class="primary">MP3 file(s)</button><button id="pick-folders">Folder(s)</button><button id="close-open-modal" class="quiet">Cancel</button></div></div>
     <div id="save-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-error-title"><div class="modal-card open-card"><h2 id="save-error-title">Some tracks could not be saved</h2><p>Successfully saved tracks were kept. The following files were left unchanged.</p><ul id="save-error-list" class="save-error-list"></ul><button id="close-save-errors" class="primary">OK</button></div></div>
