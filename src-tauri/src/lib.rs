@@ -35,6 +35,29 @@ fn keep_traffic_lights_visible_when_zooming(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(target_os = "macos")]
+fn replace_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::MenuItem;
+
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let menu_items = menu.items()?;
+    let Some(app_menu) = menu_items.first().and_then(|item| item.as_submenu()) else {
+        return Ok(());
+    };
+    let item_count = app_menu.items()?.len();
+    if item_count == 0 {
+        return Ok(());
+    }
+
+    // Tauri's standard macOS Quit item bypasses ExitRequested for Cmd+Q.
+    // Replace it with a normal menu item so the frontend can show its save prompt.
+    app_menu.remove_at(item_count - 1)?;
+    let quit = MenuItem::with_id(app, "request-quit", "Quit Vauta", true, Some("Command+Q"))?;
+    app_menu.append(&quit)
+}
+
+#[cfg(target_os = "macos")]
 fn copy_cover_to_system_clipboard(path: &str) -> Result<(), String> {
     use objc2::{runtime::ProtocolObject, AnyThread};
     use objc2_app_kit::{NSImage, NSPasteboard, NSPasteboardWriting};
@@ -92,6 +115,11 @@ static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 struct OpenPathState {
     frontend_ready: AtomicBool,
     pending: Mutex<Vec<String>>,
+}
+
+#[derive(Default)]
+struct ExitApproval {
+    approved: AtomicBool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -197,7 +225,8 @@ fn temp_jpeg_path() -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    Ok(covers_dir()?.join(format!("cover-{stamp}.jpg")))
+    let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    Ok(covers_dir()?.join(format!("cover-{stamp}-{count}.jpg")))
 }
 
 fn temp_image_path(extension: &str) -> Result<PathBuf, String> {
@@ -205,7 +234,8 @@ fn temp_image_path(extension: &str) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    Ok(covers_dir()?.join(format!("cover-{stamp}.{extension}")))
+    let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    Ok(covers_dir()?.join(format!("cover-{stamp}-{count}.{extension}")))
 }
 
 fn transaction_path(parent: &Path, suffix: &str) -> Result<PathBuf, String> {
@@ -480,6 +510,18 @@ fn valid_filename(filename: &str) -> bool {
         })
 }
 
+fn preserves_original_extension(original: &Path, filename: &str) -> bool {
+    original
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .zip(
+            Path::new(filename)
+                .extension()
+                .and_then(|extension| extension.to_str()),
+        )
+        .is_some_and(|(original_extension, new_extension)| original_extension == new_extension)
+}
+
 fn portable_path_key(path: &Path) -> String {
     path.to_string_lossy().to_ascii_lowercase()
 }
@@ -497,6 +539,9 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
     if !valid_filename(&track.filename) {
         return Err(format!("Invalid filename: {}", track.filename));
+    }
+    if !preserves_original_extension(&original, &track.filename) {
+        return Err("Changing a file extension is not supported".to_string());
     }
     let target = parent.join(&track.filename);
 
@@ -693,7 +738,8 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
 }
 
 #[tauri::command]
-fn quit_application(app: tauri::AppHandle) {
+fn quit_application(app: tauri::AppHandle, exit_approval: tauri::State<'_, ExitApproval>) {
+    exit_approval.approved.store(true, Ordering::Release);
     app.exit(0);
 }
 
@@ -701,10 +747,20 @@ pub fn run() {
     cleanup_stale_cover_dirs();
     let result = tauri::Builder::default()
         .manage(OpenPathState::default())
+        .manage(ExitApproval::default())
+        .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            if event.id() == "request-quit" {
+                let _ = app.emit("exit-requested", ());
+            }
+        })
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            if let Some(window) = app.get_webview_window("main") {
-                keep_traffic_lights_visible_when_zooming(&window);
+            {
+                replace_quit_menu(app.handle())?;
+                if let Some(window) = app.get_webview_window("main") {
+                    keep_traffic_lights_visible_when_zooming(&window);
+                }
             }
             Ok(())
         })
@@ -724,6 +780,17 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .map(|app| app.run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                let exit_approval = app.state::<ExitApproval>();
+                if exit_approval.approved.swap(false, Ordering::AcqRel) {
+                    return;
+                }
+                // Cmd+Q can bypass the webview's close-request event. Intercept all
+                // unapproved exits and let the frontend show its normal save prompt.
+                api.prevent_exit();
+                let _ = app.emit("exit-requested", ());
+                return;
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = event {
                 let paths: Vec<String> = urls
@@ -755,7 +822,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_filename;
+    use super::{preserves_original_extension, valid_filename};
+    use std::path::Path;
 
     #[test]
     fn accepts_mp3_extensions_without_regard_to_case() {
@@ -775,5 +843,11 @@ mod tests {
         ] {
             assert!(!valid_filename(filename), "{filename} should be rejected");
         }
+    }
+
+    #[test]
+    fn requires_the_original_extension_to_be_preserved() {
+        assert!(preserves_original_extension(Path::new("/music/Track.MP3"), "Renamed.MP3"));
+        assert!(!preserves_original_extension(Path::new("/music/Track.MP3"), "Renamed.mp3"));
     }
 }
