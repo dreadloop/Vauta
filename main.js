@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, editableTrackFields, savedValues, trackTarget } from "./track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, savedValues, shouldReplaceCellContent, trackTarget } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -213,7 +213,9 @@ function render() {
       if (state.selected.has(trackId(row, key))) td.classList.add("selected");
       if (track.dirtyFields?.[key]) td.classList.add("dirty");
       const value = key === "coverPath" ? track.coverPath || "" : displayValue(track, key);
-      if (td.dataset.value === value) return;
+      const hasEditor = td.firstElementChild?.matches("input") === true;
+      const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
+      if (!shouldReplaceCellContent(td.dataset.value, value, hasEditor, isActiveEditor)) return;
       td.dataset.value = value;
       if (key === "coverPath") {
         const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: "No artwork" });

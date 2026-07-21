@@ -5,6 +5,11 @@ export function trackTarget(tracks, id, key) {
   return row < 0 ? null : { row, key };
 }
 
+export function shouldReplaceCellContent(cachedValue, value, hasEditor, isActiveEditor) {
+  if (hasEditor && isActiveEditor) return false;
+  return hasEditor || cachedValue !== value;
+}
+
 export function savedValues(track) {
   return Object.fromEntries(editableTrackFields.map(key => [key, track[key] || ""]));
 }

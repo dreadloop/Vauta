@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, savedValues, trackPatch, trackTarget } from "../track-state.js";
+import { applyTrackChange, createTrackChange, savedValues, shouldReplaceCellContent, trackPatch, trackTarget } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -36,6 +36,13 @@ test("persistent track targets follow a track when rows reorder", () => {
   tracks.reverse();
 
   assert.deepEqual(trackTarget(tracks, editing.trackId, editing.key), { row: 0, key: "title" });
+});
+
+test("rendering removes a finished editor even when its value is unchanged", () => {
+  assert.equal(shouldReplaceCellContent("Title", "Title", true, false), true);
+  assert.equal(shouldReplaceCellContent("Title", "Title", true, true), false);
+  assert.equal(shouldReplaceCellContent("Title", "Title", false, false), false);
+  assert.equal(shouldReplaceCellContent("Old", "New", false, false), true);
 });
 
 test("undo after save is dirty relative to the new disk state", () => {
