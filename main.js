@@ -631,17 +631,36 @@ async function clipboardImage(event) {
   }
   return null;
 }
+function fileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read the clipboard artwork."));
+    reader.onload = () => {
+      if (typeof reader.result !== "string") return reject(new Error("Could not encode the clipboard artwork."));
+      const separator = reader.result.indexOf(",");
+      if (separator < 0) return reject(new Error("Could not encode the clipboard artwork."));
+      resolve(reader.result.slice(separator + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
 window.addEventListener("paste", async e => {
   if (!state.selected.size || state.editing || !canHandleGridClipboard(e)) return;
   const bounds = selectedCellBounds();
   if (!bounds) return;
   const activeKey = editable[bounds.firstColumn];
   if (activeKey === "coverPath" && bounds.firstColumn === bounds.lastColumn) {
+    const coverTargetIds = new Set(selectedTargets()
+      .filter(({ key }) => key === "coverPath")
+      .map(({ row }) => state.tracks[row]?.id)
+      .filter(id => id !== undefined));
     e.preventDefault();
     try {
       const file = await clipboardImage(e); if (!file) throw new Error("No image was found on the clipboard.");
-      const path = await invoke("save_temp_image_from_bytes", { bytes: Array.from(new Uint8Array(await file.arrayBuffer())) });
-      updateTracks(selectedTargets().filter(({ key }) => key === "coverPath").map(({ row }) => ({ track: state.tracks[row], values: { coverPath: path, coverChanged: true, dirty: true } })));
+      if (file.size > 32 * 1024 * 1024) throw new Error("Clipboard artwork is larger than 32 MB.");
+      status("Processing pasted artwork…");
+      const path = await invoke("save_temp_image_from_bytes", { data: await fileAsBase64(file) });
+      updateTracks(state.tracks.filter(track => coverTargetIds.has(track.id)).map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
       render(); status("Pasted cover art.");
     } catch (error) { status(`Could not paste cover art: ${error}`); }
     return;

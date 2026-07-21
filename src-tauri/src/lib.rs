@@ -1,13 +1,14 @@
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use id3::{
     frame::{Picture, PictureType},
     no_tag_ok, Tag, TagLike, Version,
 };
-use image::{ImageFormat, ImageReader};
+use image::{codecs::jpeg::JpegEncoder, ImageFormat, ImageReader};
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
-    io::{Cursor, ErrorKind, Write},
+    io::{BufWriter, Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -289,24 +290,77 @@ fn remove_file_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
+const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ARTWORK_BASE64_BYTES: usize = ((MAX_ARTWORK_BYTES + 2) / 3) * 4;
+const MAX_ARTWORK_DIMENSION: u32 = 3000;
+const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
+const JPEG_QUALITY: u8 = 88;
+
 fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_ARTWORK_BYTES {
+        return Err("Artwork is larger than 32 MB".to_string());
+    }
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Could not identify image: {e}"))?;
+    let format = reader
+        .format()
+        .ok_or("Could not identify the artwork format")?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|e| format!("Could not read image dimensions: {e}"))?;
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .ok_or("Artwork dimensions are too large")?;
+    if pixels > MAX_ARTWORK_PIXELS {
+        return Err("Artwork exceeds the 40-megapixel decoding limit".to_string());
+    }
+    let needs_resize = width > MAX_ARTWORK_DIMENSION || height > MAX_ARTWORK_DIMENSION;
     let path = temp_jpeg_path()?;
-    // Keep JPEG artwork byte-for-byte intact. In particular, re-encoding a JPEG
-    // adds another lossy compression generation without any user-visible benefit.
-    if is_jpeg(bytes) {
+
+    // Preserve compliant JPEGs byte-for-byte. Oversized JPEGs and every other
+    // supported format must be decoded so they can be bounded and normalized.
+    if format == ImageFormat::Jpeg && !needs_resize {
         fs::write(&path, bytes).map_err(|e| e.to_string())?;
         return Ok(path.to_string_lossy().to_string());
     }
 
-    let image = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .decode()
-        .map_err(|e| format!("Could not read image: {e}"))?;
-    image
-        .save_with_format(&path, ImageFormat::Jpeg)
-        .map_err(|e| e.to_string())?;
+    let converted = (|| {
+        let image = ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| e.to_string())?
+            .decode()
+            .map_err(|e| format!("Could not read image: {e}"))?;
+        let image = if needs_resize {
+            image.thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION)
+        } else {
+            image
+        };
+        let file = fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut output = BufWriter::new(file);
+        JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY)
+            .encode_image(&image)
+            .map_err(|e| format!("Could not encode artwork: {e}"))?;
+        output.flush().map_err(|e| e.to_string())
+    })();
+    if let Err(error) = converted {
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
     Ok(path.to_string_lossy().to_string())
+}
+
+fn decode_artwork_base64(data: &str) -> Result<Vec<u8>, String> {
+    if data.len() > MAX_ARTWORK_BASE64_BYTES {
+        return Err("Artwork is larger than 32 MB".to_string());
+    }
+    let bytes = BASE64_STANDARD
+        .decode(data)
+        .map_err(|_| "Could not decode the clipboard artwork".to_string())?;
+    if bytes.len() > MAX_ARTWORK_BYTES {
+        return Err("Artwork is larger than 32 MB".to_string());
+    }
+    Ok(bytes)
 }
 
 fn image_from_tag(tag: &Tag) -> Option<String> {
@@ -511,8 +565,13 @@ fn select_cover_art() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn save_temp_image_from_bytes(bytes: Vec<u8>) -> Result<String, String> {
-    convert_to_jpeg(&bytes)
+async fn save_temp_image_from_bytes(data: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = decode_artwork_base64(&data)?;
+        convert_to_jpeg(&bytes)
+    })
+    .await
+    .map_err(|error| format!("Artwork processing task failed: {error}"))?
 }
 
 fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
@@ -1222,12 +1281,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        create_save_journal, create_transaction_marker, is_jpeg, preserves_original_extension,
-        recover_save_transactions, valid_filename, SaveJournal, SaveJournalEntry,
-        TEMP_FILE_COUNTER,
+        convert_to_jpeg, create_save_journal, create_transaction_marker, decode_artwork_base64,
+        is_jpeg, preserves_original_extension, recover_save_transactions, valid_filename,
+        SaveJournal, SaveJournalEntry, MAX_ARTWORK_DIMENSION, TEMP_FILE_COUNTER,
     };
+    use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use std::{
         fs,
+        io::Cursor,
         path::{Path, PathBuf},
         sync::atomic::Ordering,
     };
@@ -1254,6 +1315,15 @@ mod tests {
 
     fn write(path: &Path, contents: &str) {
         fs::write(path, contents).expect("test file should be written");
+    }
+
+    fn jpeg_bytes(width: u32, height: u32) -> Vec<u8> {
+        let image = DynamicImage::new_rgb8(width, height);
+        let mut bytes = Vec::new();
+        JpegEncoder::new_with_quality(&mut bytes, 90)
+            .encode_image(&image)
+            .expect("test JPEG should encode");
+        bytes
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {
@@ -1306,6 +1376,38 @@ mod tests {
         assert!(is_jpeg(&[0xff, 0xd8, 0xff, 0xe0]));
         assert!(!is_jpeg(b"\x89PNG\r\n\x1a\n"));
         assert!(!is_jpeg(&[0xff, 0xd8]));
+    }
+
+    #[test]
+    fn preserves_compliant_jpeg_artwork_byte_for_byte() {
+        let input = jpeg_bytes(64, 64);
+        let output_path = PathBuf::from(convert_to_jpeg(&input).unwrap());
+
+        assert_eq!(fs::read(&output_path).unwrap(), input);
+        fs::remove_file(output_path).unwrap();
+    }
+
+    #[test]
+    fn decodes_base64_artwork_payload() {
+        assert_eq!(decode_artwork_base64("AQID").unwrap(), vec![1, 2, 3]);
+        assert!(decode_artwork_base64("not valid base64").is_err());
+    }
+
+    #[test]
+    fn resizes_and_reencodes_oversized_jpeg_artwork() {
+        let input = jpeg_bytes(MAX_ARTWORK_DIMENSION + 1, 2);
+        let output_path = PathBuf::from(convert_to_jpeg(&input).unwrap());
+        let output = fs::read(&output_path).unwrap();
+        let (width, height) = ImageReader::new(Cursor::new(&output))
+            .with_guessed_format()
+            .unwrap()
+            .into_dimensions()
+            .unwrap();
+
+        assert_ne!(output, input);
+        assert!(width <= MAX_ARTWORK_DIMENSION);
+        assert!(height <= MAX_ARTWORK_DIMENSION);
+        fs::remove_file(output_path).unwrap();
     }
 
     #[test]
