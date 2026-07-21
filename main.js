@@ -23,6 +23,28 @@ const body = $("#track-grid tbody");
 const contextMenu = $("#cell-context-menu");
 const editable = ["title", "artist", "album", "coverPath", "filename"];
 const status = (text) => $("#status").textContent = text;
+let modalReturnFocus = null;
+function showModal(modal) {
+  modalReturnFocus = document.activeElement;
+  modal.classList.remove("hidden");
+  const focusTarget = modal.querySelector("button:not([disabled]), [href], input:not([disabled])");
+  requestAnimationFrame(() => focusTarget?.focus());
+}
+function hideModal(modal) {
+  modal.classList.add("hidden");
+  const returnFocus = modalReturnFocus;
+  modalReturnFocus = null;
+  returnFocus?.focus?.();
+}
+document.addEventListener("keydown", event => {
+  const modal = [...document.querySelectorAll(".modal:not(.hidden)")].at(-1);
+  if (!modal || event.key !== "Tab") return;
+  const focusable = [...modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+  if (!focusable.length) { event.preventDefault(); return; }
+  const index = focusable.indexOf(document.activeElement);
+  const next = event.shiftKey ? (index <= 0 ? focusable.length - 1 : index - 1) : (index === focusable.length - 1 ? 0 : index + 1);
+  event.preventDefault(); focusable[next].focus();
+}, true);
 const assetUrl = (path) => path ? convertFileSrc(path) : "";
 const columnDefaults = { row: 48, title: 240, artist: 200, album: 200, cover_path: 100, filename: 255 };
 function savedColumnWidths() {
@@ -112,7 +134,17 @@ function sortTracks(column) {
 }
 document.querySelectorAll("#track-grid th[data-column]").forEach(header => header.addEventListener("click", () => sortTracks(header.dataset.column)));
 
-function trackId(row, key) { return `${row}:${key}`; }
+// Selection must survive reordering.  Rows are only a view concern; a track's
+// id is assigned once when it enters the list.
+function trackId(row, key) { return `${state.tracks[row]?.id}:${key}`; }
+function selectionTarget(id) {
+  const separator = id.indexOf(":");
+  if (separator < 0) return null;
+  const idValue = Number(id.slice(0, separator));
+  const row = state.tracks.findIndex(track => track.id === idValue);
+  return row < 0 ? null : { row, key: id.slice(separator + 1) };
+}
+function selectedTargets() { return [...state.selected].map(selectionTarget).filter(Boolean); }
 function savedValues(track) { return Object.fromEntries(editable.map(key => [key, track[key] || ""])); }
 function trackPatch(track, values) {
   const next = { ...values };
@@ -129,7 +161,14 @@ function trackPatch(track, values) {
   }
   return next;
 }
-function record(action) { state.undo.push(action); if (state.undo.length > 50) state.undo.shift(); state.redo = []; }
+function record(action) {
+  state.undo.push(action);
+  if (state.undo.length > 50) {
+    const expired = state.undo.shift();
+    if (expired?.type === "remove") releaseUnusedCoverPaths(expired.removed.map(({ track }) => track.coverPath));
+  }
+  state.redo = [];
+}
 function applyAction(action, forward) {
   if (action.type === "patch") {
     const tracksById = new Map(state.tracks.map(track => [track.id, track]));
@@ -148,6 +187,11 @@ function updateTracks(updates) {
   if (!changes.length) return false;
   const action = { type: "patch", changes }; applyAction(action, true); record(action); return true;
 }
+function releaseUnusedCoverPaths(paths) {
+  const inUse = new Set(state.tracks.map(track => track.coverPath).filter(Boolean));
+  const unused = [...new Set(paths.filter(path => path && !inUse.has(path)))];
+  if (unused.length) void invoke("remove_temp_cover_images", { paths: unused }).catch(error => console.error("Could not remove temporary cover art", error));
+}
 function clearSelection() { state.selected.clear(); selectionAnchor = null; selectionRect = null; activeCell = null; }
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
@@ -157,31 +201,48 @@ function cancelSelectionDrag() {
 }
 function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); state.editing = null; render(); status("Undid last change."); }
 function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); state.editing = null; render(); status("Redid last change."); }
-function selectedRows() { return [...new Set([...state.selected].map(key => Number(key.split(":")[0])))]; }
+function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateControls() { const hasTracks = state.tracks.length > 0; ["#save-all", "#clear-tag", "#remove-rows", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges); $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`; }
 function render() {
   selectionRect = null;
-  body.replaceChildren();
+  const rowsByTrackId = new Map([...body.rows].map(row => [row.dataset.trackId, row]));
+  const rendered = new Set();
   state.tracks.forEach((track, row) => {
-    const tr = document.createElement("tr");
+    const trackKey = String(track.id);
+    let tr = rowsByTrackId.get(trackKey);
+    if (!tr) {
+      tr = document.createElement("tr");
+      tr.dataset.trackId = trackKey;
+      tr.append(document.createElement("td"));
+      editable.forEach(() => tr.append(document.createElement("td")));
+    }
+    rendered.add(tr);
     if (track.tagError) { tr.classList.add("load-error"); tr.title = `Unreadable ID3 tag: ${track.tagError}`; }
-    tr.innerHTML = `<td class="row-number">${track.tagError ? "!" : row + 1}</td>`;
-    editable.forEach(key => {
-      const td = document.createElement("td"); td.className = "cell"; td.dataset.row = row; td.dataset.key = key; td.tabIndex = 0;
+    else { tr.classList.remove("load-error"); tr.removeAttribute("title"); }
+    const rowNumber = tr.cells[0];
+    rowNumber.className = "row-number";
+    rowNumber.textContent = track.tagError ? "!" : String(row + 1);
+    editable.forEach((key, column) => {
+      const td = tr.cells[column + 1]; td.className = "cell"; td.dataset.row = row; td.dataset.key = key; td.tabIndex = 0;
       if (state.selected.has(trackId(row, key))) td.classList.add("selected");
       if (track.dirtyFields?.[key]) td.classList.add("dirty");
-      if (key === "coverPath") td.innerHTML = track.coverPath ? `<img class="cover" alt="Cover art" src="${assetUrl(track.coverPath)}" loading="lazy" decoding="async">` : '<span class="cover-placeholder">No artwork</span>';
-      else td.textContent = displayValue(track, key);
-      tr.append(td);
-    }); body.append(tr);
+      const value = key === "coverPath" ? track.coverPath || "" : displayValue(track, key);
+      if (td.dataset.value === value) return;
+      td.dataset.value = value;
+      if (key === "coverPath") {
+        const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: "No artwork" });
+        td.replaceChildren(content);
+      } else td.textContent = value;
+    });
+    body.append(tr);
   }); updateControls(); $("#drop-zone").classList.toggle("hidden", state.tracks.length > 0); $("#grid-wrap").classList.toggle("hidden", state.tracks.length === 0);
+  [...body.rows].forEach(row => { if (!rendered.has(row)) row.remove(); });
 }
 function refreshSelection() {
   selectionRect = null;
   body.querySelectorAll("td.cell.selected").forEach(cell => cell.classList.remove("selected"));
-  state.selected.forEach(id => {
-    const [row, key] = id.split(":");
-    cellAt(+row, editable.indexOf(key))?.classList.add("selected");
+  selectedTargets().forEach(({ row, key }) => {
+    cellAt(row, editable.indexOf(key))?.classList.add("selected");
   });
 }
 function cellAt(row, column) { return body.rows[row]?.cells[column + 1]; }
@@ -234,9 +295,11 @@ function clearCells(ids) {
   const targets = ids.filter(id => !id.endsWith(":filename"));
   if (!targets.length) return status("Filename cannot be cleared; its original extension is kept automatically.");
   if (updateTracks(targets.map(id => {
-    const [row, key] = id.split(":");
-    return { track: state.tracks[+row], values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } };
-  }))) render();
+    const target = selectionTarget(id);
+    if (!target) return null;
+    const { row, key } = target;
+    return { track: state.tracks[row], values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } };
+  }).filter(Boolean))) render();
 }
 function toggleCell(row, key) {
   selectionRect = null;
@@ -251,10 +314,12 @@ function commitEdit(value, focusGrid = true) {
   if (!state.editing || savingChanges) return; const { row, key } = state.editing;
   const targets = [...state.selected].filter(id => !id.endsWith(":coverPath"));
   updateTracks((targets.length ? targets : [trackId(row, key)]).map(id => {
-    const [targetRow, targetKey] = id.split(":");
-    const track = state.tracks[+targetRow];
+    const target = selectionTarget(id);
+    if (!target) return null;
+    const { row: targetRow, key: targetKey } = target;
+    const track = state.tracks[targetRow];
     return { track, values: { [targetKey]: targetKey === "filename" ? filenameForTrack(track, value) : value, dirty: true } };
-  }));
+  }).filter(Boolean));
   state.editing = null; render();
   // Re-establish grid focus after replacing the input so the cell selection,
   // rather than the input's text selection, is what remains visible.
@@ -321,12 +386,14 @@ async function addPaths(paths) { if (!paths.length) return; const jobId = `${Dat
 tauri.event.listen("track-load-progress", event => { const { jobId, tracks, scanned, loaded, finished } = event.payload; if (!state.loadingJobs.has(jobId)) return; const added = appendTracks(tracks); if (added) { clearSelection(); cancelSelectionDrag(); render(); } if (finished) { state.loadingJobs.delete(jobId); const unreadable = state.tracks.filter(track => track.tagError).length; status(`Loaded ${loaded} track${loaded === 1 ? "" : "s"} after scanning ${scanned} file${scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`); } else status(`Loaded ${loaded} track${loaded === 1 ? "" : "s"}; scanned ${scanned} file${scanned === 1 ? "" : "s"}…`); });
 
 const openModal = $("#open-modal");
-$("#open-directory").onclick = $("#open-directory-empty").onclick = () => openModal.classList.remove("hidden");
-$("#close-open-modal").onclick = () => openModal.classList.add("hidden");
-$("#pick-files").onclick = async () => { openModal.classList.add("hidden"); try { const paths = await invoke("select_mp3_files"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open MP3 picker: ${error}`); } };
-$("#pick-folders").onclick = async () => { openModal.classList.add("hidden"); try { const paths = await invoke("select_directories"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open folder picker: ${error}`); } };
-document.documentElement.classList.toggle("dark", $("#dark-mode").checked);
-$("#dark-mode").onchange = e => document.documentElement.classList.toggle("dark", e.target.checked);
+$("#open-directory").onclick = $("#open-directory-empty").onclick = () => showModal(openModal);
+$("#close-open-modal").onclick = () => hideModal(openModal);
+$("#pick-files").onclick = async () => { hideModal(openModal); try { const paths = await invoke("select_mp3_files"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open MP3 picker: ${error}`); } };
+$("#pick-folders").onclick = async () => { hideModal(openModal); try { const paths = await invoke("select_directories"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open folder picker: ${error}`); } };
+const darkMode = $("#dark-mode");
+darkMode.checked = localStorage.getItem("vauta-dark-mode") !== "false";
+document.documentElement.classList.toggle("dark", darkMode.checked);
+darkMode.onchange = e => { document.documentElement.classList.toggle("dark", e.target.checked); localStorage.setItem("vauta-dark-mode", String(e.target.checked)); };
 $("#app-toolbar").addEventListener("mousedown", event => {
   if (event.buttons !== 1 || event.target.closest("button, label, input")) return;
   event.preventDefault();
@@ -457,7 +524,7 @@ $("#remove-rows").onclick = () => {
   $("#remove-warning").textContent = changed === 1
     ? "This track has unsaved changes. Removing it will discard them."
     : `${changed} tracks have unsaved changes. Removing them will discard those changes.`;
-  $("#remove-modal").classList.remove("hidden");
+  showModal($("#remove-modal"));
 };
 $("#clean-list").onclick = () => {
   if (savingChanges) return;
@@ -466,23 +533,23 @@ $("#clean-list").onclick = () => {
   removeTracks(cleanTracks);
   status(`Removed ${cleanTracks.length} unchanged track${cleanTracks.length === 1 ? "" : "s"} from the list.`);
 };
-$("#cancel-remove").onclick = () => { pendingRemovalTracks = null; $("#remove-modal").classList.add("hidden"); };
+$("#cancel-remove").onclick = () => { pendingRemovalTracks = null; hideModal($("#remove-modal")); };
 $("#confirm-remove").onclick = () => {
   if (pendingRemovalTracks) removeTracks(pendingRemovalTracks);
   pendingRemovalTracks = null;
-  $("#remove-modal").classList.add("hidden");
+  hideModal($("#remove-modal"));
 };
 $("#save-and-remove").onclick = async () => {
   const tracks = pendingRemovalTracks;
   if (!tracks) return;
   pendingRemovalTracks = null;
-  $("#remove-modal").classList.add("hidden");
+  hideModal($("#remove-modal"));
   await saveAll(tracks);
   const retained = removeTracks(tracks, true);
   if (retained) status(`Removed ${tracks.length - retained} track${tracks.length - retained === 1 ? "" : "s"}; ${retained} could not be saved and remain in the list.`);
 };
-function showSaveErrors(failed) { const list = $("#save-error-list"); list.replaceChildren(...failed.map(({ filename, error }) => { const item = document.createElement("li"); item.textContent = `${filename}: ${error}`; return item; })); $("#save-error-modal").classList.remove("hidden"); }
-$("#close-save-errors").onclick = () => $("#save-error-modal").classList.add("hidden");
+function showSaveErrors(failed) { const list = $("#save-error-list"); list.replaceChildren(...failed.map(({ filename, error }) => { const item = document.createElement("li"); item.textContent = `${filename}: ${error}`; return item; })); showModal($("#save-error-modal")); }
+$("#close-save-errors").onclick = () => hideModal($("#save-error-modal"));
 let savingChanges = false;
 let activeSaveJob = null;
 tauri.event.listen("track-save-progress", event => { const { jobId, completed, total } = event.payload; if (jobId !== activeSaveJob || !total) return; const percent = Math.round((completed / total) * 100); $("#progress-bar").style.width = `${percent}%`; $("#progress-text").textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`; });
@@ -493,7 +560,7 @@ async function saveAll(tracksToSave = state.tracks) {
   savingChanges = true;
   updateControls();
   activeSaveJob = `${Date.now()}-${crypto.randomUUID()}`;
-  $("#progress-modal").classList.remove("hidden");
+  showModal($("#progress-modal"));
   $("#progress-text").textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
   $("#progress-bar").style.width = "0%";
   try {
@@ -521,21 +588,18 @@ async function saveAll(tracksToSave = state.tracks) {
   } finally {
     activeSaveJob = null;
     savingChanges = false;
-    $("#progress-modal").classList.add("hidden");
+    hideModal($("#progress-modal"));
     updateControls();
   }
 }
 $("#save-all").onclick = () => { void saveAll(); };
-$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : (() => { const [row, key] = [...state.selected][0].split(":"); return { row: +row, key }; })(); const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
+$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
 async function copyCoverToSystemClipboard(coverPath) {
   try { await invoke("copy_cover_art_to_clipboard", { path: coverPath }); status("Copied cover art."); }
   catch (error) { console.error("Could not copy cover art to the system clipboard", error); status(`Could not copy cover art: ${error}`); }
 }
 function selectedCellBounds() {
-  const cells = [...state.selected].map(id => {
-    const [row, key] = id.split(":");
-    return { row: +row, column: editable.indexOf(key), key };
-  }).filter(cell => cell.column >= 0);
+  const cells = selectedTargets().map(({ row, key }) => ({ row, column: editable.indexOf(key), key })).filter(cell => cell.column >= 0);
   if (!cells.length) return null;
   return {
     firstRow: Math.min(...cells.map(cell => cell.row)), lastRow: Math.max(...cells.map(cell => cell.row)),
@@ -590,7 +654,7 @@ window.addEventListener("paste", async e => {
     try {
       const file = await clipboardImage(e); if (!file) throw new Error("No image was found on the clipboard.");
       const path = await invoke("save_temp_image_from_bytes", { bytes: Array.from(new Uint8Array(await file.arrayBuffer())) });
-      updateTracks([...state.selected].filter(id => id.endsWith(":coverPath")).map(id => ({ track: state.tracks[+id.split(":")[0]], values: { coverPath: path, coverChanged: true, dirty: true } })));
+      updateTracks(selectedTargets().filter(({ key }) => key === "coverPath").map(({ row }) => ({ track: state.tracks[row], values: { coverPath: path, coverChanged: true, dirty: true } })));
       render(); status("Pasted cover art.");
     } catch (error) { status(`Could not paste cover art: ${error}`); }
     return;
@@ -601,10 +665,9 @@ window.addEventListener("paste", async e => {
   const scalar = matrix.length === 1 && matrix[0].length === 1;
   const updates = [];
   if (scalar) {
-    for (const id of state.selected) {
-      const [row, key] = id.split(":");
+    for (const { row, key } of selectedTargets()) {
       if (key === "coverPath") continue;
-      const track = state.tracks[+row];
+      const track = state.tracks[row];
       updates.push({ track, values: { [key]: key === "filename" ? filenameForTrack(track, matrix[0][0]) : matrix[0][0], dirty: true } });
     }
   } else {
@@ -642,21 +705,23 @@ function requestAppClose() {
   }
   if (savingChanges || closePromptOpen) return;
   closePromptOpen = true;
-  closeModal.classList.remove("hidden");
+  showModal(closeModal);
 }
-$("#close-cancel").onclick = () => { closePromptOpen = false; closeModal.classList.add("hidden"); };
-$("#close-discard").onclick = () => { closePromptOpen = false; closeModal.classList.add("hidden"); void invoke("quit_application"); };
+$("#close-cancel").onclick = () => { closePromptOpen = false; hideModal(closeModal); };
+$("#close-discard").onclick = () => { closePromptOpen = false; hideModal(closeModal); void invoke("quit_application"); };
 $("#close-save").onclick = async () => {
   if (savingChanges) return;
   closePromptOpen = false;
-  closeModal.classList.add("hidden");
+  hideModal(closeModal);
   const saved = await saveAll();
   if (!saved) return;
   void invoke("quit_application");
 };
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey)) return;
+  if (document.querySelector(".modal:not(.hidden)")) return;
   if (savingChanges && ["s", "z", "a"].includes(event.key.toLowerCase())) { event.preventDefault(); return; }
+  if (event.key.toLowerCase() === "o") { event.preventDefault(); showModal(openModal); }
   if (event.key.toLowerCase() === "s") { event.preventDefault(); $("#save-all").click(); }
   if (event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
   if (event.key.toLowerCase() === "a" && !state.editing) {

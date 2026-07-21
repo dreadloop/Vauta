@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, OnceLock,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
 use walkdir::WalkDir;
@@ -208,16 +208,29 @@ fn cleanup_stale_cover_dirs() {
         return;
     };
     for entry in entries.flatten() {
-        let stale = entry
-            .metadata()
-            .ok()
-            .and_then(|metadata| metadata.modified().ok())
-            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-            .is_some_and(|age| age > Duration::from_secs(24 * 60 * 60));
-        if stale {
+        // Each run gets a unique child directory. No directory present before
+        // this process starts belongs to us, so remove it immediately instead
+        // of retaining crash leftovers for an arbitrary 24-hour period.
+        if entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+}
+
+#[tauri::command]
+fn remove_temp_cover_images(paths: Vec<String>) -> Result<(), String> {
+    let run_dir = covers_dir()?.canonicalize().map_err(|e| e.to_string())?;
+    for path in paths {
+        let candidate = PathBuf::from(path);
+        let canonical = match candidate.canonicalize() {
+            Ok(path) => path,
+            Err(_) => continue,
+        };
+        if canonical.starts_with(&run_dir) && canonical.is_file() {
+            fs::remove_file(canonical).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn temp_jpeg_path() -> Result<PathBuf, String> {
@@ -479,8 +492,30 @@ fn save_temp_image_from_bytes(bytes: Vec<u8>) -> Result<String, String> {
     convert_to_jpeg(&bytes)
 }
 
+fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
+    let path = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|_| "The dropped image could not be found".to_string())?;
+    let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("Dropped cover art must be a file".to_string());
+    }
+    if metadata.len() > 32 * 1024 * 1024 {
+        return Err("Dropped cover art is larger than 32 MB".to_string());
+    }
+    let supported = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"));
+    if !supported {
+        return Err("Dropped cover art must be a PNG, JPEG, or WebP image".to_string());
+    }
+    Ok(path)
+}
+
 #[tauri::command]
 fn save_temp_image_from_path(path: String) -> Result<String, String> {
+    let path = validated_dropped_image_path(path)?;
     convert_to_jpeg(&fs::read(path).map_err(|e| e.to_string())?)
 }
 
@@ -786,6 +821,7 @@ pub fn run() {
             take_pending_open_paths,
             save_temp_image_from_bytes,
             save_temp_image_from_path,
+            remove_temp_cover_images,
             save_tracks,
             quit_application
         ])
