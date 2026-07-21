@@ -1213,8 +1213,18 @@ fn quit_application(app: tauri::AppHandle, exit_approval: tauri::State<'_, ExitA
 }
 
 pub fn run() {
-    cleanup_stale_cover_dirs();
     let result = tauri::Builder::default()
+        // This must be the first plugin. A duplicate process exits during plugin
+        // setup, before primary-instance setup is allowed to clean temporary covers.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            #[cfg(target_os = "macos")]
+            let _ = app.show();
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(OpenPathState::default())
         .manage(ExitApproval::default())
         .on_menu_event(|app, event| {
@@ -1224,6 +1234,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            cleanup_stale_cover_dirs();
             let app_data_dir = app.path().app_data_dir()?;
             recover_save_transactions(&app_data_dir).map_err(std::io::Error::other)?;
             #[cfg(target_os = "macos")]
