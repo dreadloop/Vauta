@@ -1,5 +1,10 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
 
+export function trackTarget(tracks, id, key) {
+  const row = tracks.findIndex(track => track.id === id);
+  return row < 0 ? null : { row, key };
+}
+
 export function savedValues(track) {
   return Object.fromEntries(editableTrackFields.map(key => [key, track[key] || ""]));
 }

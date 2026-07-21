@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, editableTrackFields, savedValues } from "./track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, savedValues, trackTarget } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -139,14 +139,15 @@ document.querySelectorAll("#track-grid th[data-column]").forEach(header => heade
 // Selection must survive reordering.  Rows are only a view concern; a track's
 // id is assigned once when it enters the list.
 function trackId(row, key) { return `${state.tracks[row]?.id}:${key}`; }
+function targetForTrackId(id, key) { return trackTarget(state.tracks, id, key); }
 function selectionTarget(id) {
   const separator = id.indexOf(":");
   if (separator < 0) return null;
   const idValue = Number(id.slice(0, separator));
-  const row = state.tracks.findIndex(track => track.id === idValue);
-  return row < 0 ? null : { row, key: id.slice(separator + 1) };
+  return targetForTrackId(idValue, id.slice(separator + 1));
 }
 function selectedTargets() { return [...state.selected].map(selectionTarget).filter(Boolean); }
+function editingTarget() { return state.editing ? targetForTrackId(state.editing.trackId, state.editing.key) : null; }
 function record(action) {
   state.undo.push(action);
   if (state.undo.length > 50) {
@@ -296,7 +297,10 @@ function toggleCell(row, key) {
   $("#grid-wrap").focus();
 }
 function commitEdit(value, focusGrid = true) {
-  if (!state.editing || savingChanges) return; const { row, key } = state.editing;
+  if (!state.editing || savingChanges) return;
+  const editing = editingTarget();
+  if (!editing) { state.editing = null; render(); return; }
+  const { row, key } = editing;
   const targets = [...state.selected].filter(id => !id.endsWith(":coverPath"));
   updateTracks((targets.length ? targets : [trackId(row, key)]).map(id => {
     const target = selectionTarget(id);
@@ -319,21 +323,25 @@ function nextCellInRowOrder(row, column) {
   return null;
 }
 function commitInputBlur(value) {
-  const target = pendingCellSelection;
+  const pending = pendingCellSelection;
   pendingCellSelection = null;
+  const target = pending ? targetForTrackId(pending.trackId, pending.key) : null;
   commitEdit(value, !target);
-  if (target) selectCell(target.row, target.key, target.additive);
+  if (target) selectCell(target.row, target.key, pending.additive);
 }
 function editCell(row, key, preserveSelection = false) {
   if (savingChanges) return;
   if (key === "coverPath") { pickCover(row); return; }
+  const track = state.tracks[row];
+  if (!track) return;
   if (!preserveSelection) { state.selected.clear(); state.selected.add(trackId(row, key)); selectionAnchor = { row, key }; activeCell = { row, key }; }
-  state.editing = { row, key }; render();
-  const td = body.querySelector(`td[data-row="${row}"][data-key="${key}"]`); const input = document.createElement("input"); input.value = displayValue(state.tracks[row], key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
+  state.editing = { trackId: track.id, key }; render();
+  const td = body.querySelector(`td[data-row="${row}"][data-key="${key}"]`); const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
       e.preventDefault(); e.stopPropagation();
-      const next = nextCellInRowOrder(row, editable.indexOf(key));
+      const current = editingTarget();
+      const next = current ? nextCellInRowOrder(current.row, editable.indexOf(key)) : null;
       commitEdit(input.value, false);
       if (next) selectCell(next.row, next.key); else $("#grid-wrap").focus();
     } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); state.editing = null; render(); $("#grid-wrap").focus(); }
@@ -341,9 +349,12 @@ function editCell(row, key, preserveSelection = false) {
 }
 async function pickCover(row) {
   if (savingChanges) return;
+  const targetId = state.tracks[row]?.id;
+  if (targetId === undefined) return;
   try {
     const path = await invoke("select_cover_art");
-    if (path) { updateTracks([{ track: state.tracks[row], values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
+    const track = state.tracks.find(candidate => candidate.id === targetId);
+    if (path && track) { updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
   } catch (error) { status(`Could not select cover art: ${error}`); }
 }
 function appendTracks(incoming) {
@@ -415,7 +426,11 @@ body.addEventListener("pointerdown", e => {
   if (e.button !== 0) return;
   const target = { row: +td.dataset.row, key: td.dataset.key };
   if (state.editing) {
-    if (target.row !== state.editing.row || target.key !== state.editing.key) pendingCellSelection = { ...target, additive: e.metaKey || e.ctrlKey };
+    const editing = editingTarget();
+    if (!editing || target.row !== editing.row || target.key !== editing.key) {
+      const targetId = state.tracks[target.row]?.id;
+      if (targetId !== undefined) pendingCellSelection = { trackId: targetId, key: target.key, additive: e.metaKey || e.ctrlKey };
+    }
     return;
   }
   const now = performance.now();
@@ -453,7 +468,7 @@ function finishSelectionDrag(event) {
 window.addEventListener("pointerup", finishSelectionDrag);
 window.addEventListener("pointercancel", finishSelectionDrag);
 window.addEventListener("blur", () => { ignoreGridClick = false; cancelSelectionDrag(); });
-body.addEventListener("click", e => { const td = e.target.closest("td.cell"); if (!td) return; if (ignoreGridClick) { ignoreGridClick = false; return; } if (state.editing && +td.dataset.row === state.editing.row && td.dataset.key === state.editing.key) return; selectCell(+td.dataset.row, td.dataset.key, e.metaKey || e.ctrlKey); });
+body.addEventListener("click", e => { const td = e.target.closest("td.cell"); if (!td) return; if (ignoreGridClick) { ignoreGridClick = false; return; } const editing = editingTarget(); if (editing && +td.dataset.row === editing.row && td.dataset.key === editing.key) return; selectCell(+td.dataset.row, td.dataset.key, e.metaKey || e.ctrlKey); });
 body.addEventListener("dblclick", e => { const td = e.target.closest("td.cell"); if (td && !state.editing) { e.preventDefault(); editCell(+td.dataset.row, td.dataset.key); } });
 body.addEventListener("contextmenu", e => {
   const td = e.target.closest("td.cell");
@@ -462,7 +477,8 @@ body.addEventListener("contextmenu", e => {
   const target = { row: +td.dataset.row, key: td.dataset.key };
   if (state.editing) {
     const input = body.querySelector("td.cell input");
-    commitEdit(input?.value ?? displayValue(state.tracks[state.editing.row], state.editing.key), false);
+    const editing = editingTarget();
+    commitEdit(input?.value ?? (editing ? displayValue(state.tracks[editing.row], editing.key) : ""), false);
   }
   selectCell(target.row, target.key);
   contextCell = target;
@@ -695,9 +711,11 @@ getCurrentWindow().onDragDropEvent(async event => {
     const target = document.elementFromPoint(event.payload.position.x, event.payload.position.y)?.closest("td.cell");
     const image = event.payload.paths.find(path => /\.(png|jpe?g|webp)$/i.test(path));
     if (target?.dataset.key === "coverPath" && image) {
-      const row = +target.dataset.row;
+      const targetId = state.tracks[+target.dataset.row]?.id;
+      if (targetId === undefined) return;
       const path = await invoke("save_temp_image_from_path", { path: image });
-      updateTracks([{ track: state.tracks[row], values: { coverPath: path, coverChanged: true, dirty: true } }]); render();
+      const track = state.tracks.find(candidate => candidate.id === targetId);
+      if (track) { updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
     } else addPaths(event.payload.paths);
   } catch (error) { status(`Could not import dropped files: ${error}`); }
 });

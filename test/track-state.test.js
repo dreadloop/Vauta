@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, savedValues, trackPatch } from "../track-state.js";
+import { applyTrackChange, createTrackChange, savedValues, trackPatch, trackTarget } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -26,6 +26,17 @@ function markSaved(value) {
   value.dirty = false;
   value.coverChanged = false;
 }
+
+test("persistent track targets follow a track when rows reorder", () => {
+  const first = track({ id: 1 });
+  const edited = track({ id: 2 });
+  const tracks = [first, edited];
+
+  const editing = { trackId: edited.id, key: "title" };
+  tracks.reverse();
+
+  assert.deepEqual(trackTarget(tracks, editing.trackId, editing.key), { row: 0, key: "title" });
+});
 
 test("undo after save is dirty relative to the new disk state", () => {
   const value = track();
