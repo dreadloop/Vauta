@@ -482,13 +482,13 @@ contextMenu.addEventListener("click", e => {
   if (!action || !target || savingChanges) return;
   if (action === "edit") editCell(target.row, target.key);
   else if (action === "clear") clearCells([trackId(target.row, target.key)]);
-  else if (action === "remove") removeRows(new Set([target.row]));
+  else if (action === "remove") requestTrackRemoval([state.tracks[target.row]].filter(Boolean));
 });
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
 window.addEventListener("blur", closeContextMenu);
 $("#clear-tag").onclick = () => { if (savingChanges || !state.selected.size) return; clearCells([...state.selected]); };
 let pendingRemovalTracks = null;
-function removeRows(rows) {
+function removeRowsUnchecked(rows) {
   if (savingChanges) return;
   const action = { type: "remove", removed: state.tracks.flatMap((track, index) => rows.has(index) ? [{ index, track: structuredClone(track) }] : []) };
   applyAction(action, true); record(action); clearSelection(); cancelSelectionDrag(); render();
@@ -496,12 +496,11 @@ function removeRows(rows) {
 function removeTracks(tracks, onlyClean = false) {
   const ids = new Set(tracks.filter(track => !onlyClean || !track.dirty).map(track => track.id));
   if (!ids.size) return tracks.length;
-  removeRows(new Set(state.tracks.flatMap((track, index) => ids.has(track.id) ? [index] : [])));
+  removeRowsUnchecked(new Set(state.tracks.flatMap((track, index) => ids.has(track.id) ? [index] : [])));
   return tracks.length - ids.size;
 }
-$("#remove-rows").onclick = () => {
+function requestTrackRemoval(tracks) {
   if (savingChanges) return;
-  const tracks = selectedRows().map(row => state.tracks[row]).filter(Boolean);
   if (!tracks.length) return status("Select one or more cells to remove tracks.");
   const changed = tracks.filter(track => track.dirty).length;
   if (!changed) return removeTracks(tracks);
@@ -510,6 +509,9 @@ $("#remove-rows").onclick = () => {
     ? "This track has unsaved changes. Removing it will discard them."
     : `${changed} tracks have unsaved changes. Removing them will discard those changes.`;
   showModal($("#remove-modal"));
+}
+$("#remove-rows").onclick = () => {
+  requestTrackRemoval(selectedRows().map(row => state.tracks[row]).filter(Boolean));
 };
 $("#clean-list").onclick = () => {
   if (savingChanges) return;
