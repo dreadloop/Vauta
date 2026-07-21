@@ -980,8 +980,11 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     })
 }
 
-#[tauri::command]
-fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle) -> SaveResult {
+fn save_tracks_blocking(
+    tracks: Vec<TrackSaveInfo>,
+    job_id: String,
+    app: tauri::AppHandle,
+) -> SaveResult {
     let mut successful = Vec::new();
     let mut failed = Vec::new();
     let total = tracks.len();
@@ -1190,6 +1193,17 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
         });
     }
     SaveResult { successful, failed }
+}
+
+#[tauri::command]
+async fn save_tracks(
+    tracks: Vec<TrackSaveInfo>,
+    job_id: String,
+    app: tauri::AppHandle,
+) -> Result<SaveResult, String> {
+    tauri::async_runtime::spawn_blocking(move || save_tracks_blocking(tracks, job_id, app))
+        .await
+        .map_err(|error| format!("Save worker failed: {error}"))
 }
 
 #[tauri::command]
