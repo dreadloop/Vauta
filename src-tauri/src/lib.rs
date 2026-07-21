@@ -6,8 +6,8 @@ use image::{ImageFormat, ImageReader};
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
-    io::Cursor,
+    fs::{self, OpenOptions},
+    io::{Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -264,6 +264,29 @@ fn transaction_path(parent: &Path, suffix: &str) -> Result<PathBuf, String> {
         }
     }
     Err("Could not reserve a temporary save path".to_string())
+}
+
+fn sync_directory(path: &Path) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        fs::File::open(path)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| format!("Could not sync directory '{}': {error}", path.display()))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Windows does not support opening directories through std::fs::File.
+        let _ = path;
+        Ok(())
+    }
+}
+
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not remove '{}': {error}", path.display())),
+    }
 }
 
 fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
@@ -580,6 +603,257 @@ struct PreparedSave {
     backup: PathBuf,
 }
 
+const SAVE_TRANSACTION_DIR: &str = "save-transactions";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SaveJournalEntry {
+    original: PathBuf,
+    target: PathBuf,
+    staged: PathBuf,
+    backup: PathBuf,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SaveJournal {
+    entries: Vec<SaveJournalEntry>,
+}
+
+impl SaveJournal {
+    fn from_prepared(prepared: &[PreparedSave]) -> Self {
+        Self {
+            entries: prepared
+                .iter()
+                .map(|save| SaveJournalEntry {
+                    original: save.original.clone(),
+                    target: save.target.clone(),
+                    staged: save.staged.clone(),
+                    backup: save.backup.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn transaction_marker_path(journal_path: &Path, extension: &str) -> PathBuf {
+    journal_path.with_extension(extension)
+}
+
+fn transaction_directories(journal: &SaveJournal) -> Vec<PathBuf> {
+    let mut directories = journal
+        .entries
+        .iter()
+        .filter_map(|entry| entry.original.parent().map(Path::to_path_buf))
+        .collect::<Vec<_>>();
+    directories.sort();
+    directories.dedup();
+    directories
+}
+
+fn sync_transaction_directories(journal: &SaveJournal) -> Result<(), String> {
+    let errors = transaction_directories(journal)
+        .into_iter()
+        .filter_map(|directory| sync_directory(&directory).err())
+        .collect::<Vec<_>>();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or("Transaction file has no parent directory")?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("Could not create transaction file '{}': {error}", path.display()))?;
+    if let Err(error) = file.write_all(contents).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(path);
+        return Err(format!("Could not persist transaction file '{}': {error}", path.display()));
+    }
+    sync_directory(parent)
+}
+
+fn create_save_journal(app_data_dir: &Path, journal: &SaveJournal) -> Result<PathBuf, String> {
+    let directory = app_data_dir.join(SAVE_TRANSACTION_DIR);
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create save transaction directory: {error}"))?;
+    sync_directory(app_data_dir)?;
+    let path = transaction_path(&directory, ".journal")?;
+    let contents = serde_json::to_vec(journal)
+        .map_err(|error| format!("Could not serialize save transaction: {error}"))?;
+    create_durable_file(&path, &contents)?;
+    Ok(path)
+}
+
+fn create_transaction_marker(journal_path: &Path, extension: &str) -> Result<(), String> {
+    create_durable_file(&transaction_marker_path(journal_path, extension), b"")
+}
+
+fn finish_save_journal(journal_path: &Path) -> Result<(), String> {
+    // The journal is the recovery authority. Delete it and sync that deletion
+    // before removing phase markers, so a crash can only leave harmless orphans.
+    remove_file_if_exists(journal_path)?;
+    if let Some(parent) = journal_path.parent() {
+        sync_directory(parent)?;
+    }
+    remove_file_if_exists(&transaction_marker_path(journal_path, "installing"))?;
+    remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
+    if let Some(parent) = journal_path.parent() {
+        sync_directory(parent)?;
+    }
+    Ok(())
+}
+
+fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Result<(), String> {
+    let installing = transaction_marker_path(journal_path, "installing").exists();
+    let mut errors = Vec::new();
+
+    // Installation starts only after every original has reached its backup.
+    // A missing staged file then identifies a replacement that was installed.
+    // Remove all such replacements before restoring any originals so filename
+    // swaps cannot overwrite one another.
+    if installing {
+        for entry in &journal.entries {
+            if !entry.staged.exists() {
+                if let Err(error) = remove_file_if_exists(&entry.target) {
+                    errors.push(error);
+                }
+            }
+        }
+    }
+
+    for entry in journal.entries.iter().rev() {
+        if !entry.backup.exists() {
+            continue;
+        }
+        if entry.original.exists() {
+            errors.push(format!(
+                "Could not restore '{}' because that path already exists",
+                entry.original.display()
+            ));
+            continue;
+        }
+        if let Err(error) = fs::rename(&entry.backup, &entry.original) {
+            errors.push(format!(
+                "Could not restore '{}' from '{}': {error}",
+                entry.original.display(),
+                entry.backup.display()
+            ));
+        }
+    }
+
+    if let Err(error) = sync_transaction_directories(journal) {
+        errors.push(error);
+    }
+    if errors.is_empty() {
+        for entry in &journal.entries {
+            if let Err(error) = remove_file_if_exists(&entry.staged) {
+                errors.push(error);
+            }
+        }
+    }
+    if errors.is_empty() {
+        finish_save_journal(journal_path)?;
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn cleanup_committed_transaction(journal_path: &Path, journal: &SaveJournal) -> Result<(), String> {
+    let missing_targets = journal
+        .entries
+        .iter()
+        .filter(|entry| !entry.target.exists())
+        .map(|entry| entry.target.display().to_string())
+        .collect::<Vec<_>>();
+    if !missing_targets.is_empty() {
+        return Err(format!(
+            "Committed replacement files are missing: {}",
+            missing_targets.join(", ")
+        ));
+    }
+
+    let mut errors = Vec::new();
+    for entry in &journal.entries {
+        if let Err(error) = remove_file_if_exists(&entry.backup) {
+            errors.push(error);
+        }
+        if let Err(error) = remove_file_if_exists(&entry.staged) {
+            errors.push(error);
+        }
+    }
+    if let Err(error) = sync_transaction_directories(journal) {
+        errors.push(error);
+    }
+    if errors.is_empty() {
+        finish_save_journal(journal_path)
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
+    let directory = app_data_dir.join(SAVE_TRANSACTION_DIR);
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Could not inspect save transactions: {error}")),
+    };
+    let mut journal_paths = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                if path.extension().is_some_and(|extension| extension == "journal") {
+                    journal_paths.push(path);
+                }
+            }
+            Err(error) => errors.push(format!("Could not inspect a save transaction: {error}")),
+        }
+    }
+    journal_paths.sort();
+
+    for journal_path in journal_paths {
+        let recovered = fs::read(&journal_path)
+            .map_err(|error| {
+                format!("Could not read save transaction '{}': {error}", journal_path.display())
+            })
+            .and_then(|contents| {
+                serde_json::from_slice::<SaveJournal>(&contents).map_err(|error| {
+                    format!("Could not decode save transaction '{}': {error}", journal_path.display())
+                })
+            })
+            .and_then(|journal| {
+                if transaction_marker_path(&journal_path, "commit").exists() {
+                    cleanup_committed_transaction(&journal_path, &journal)
+                } else {
+                    rollback_save_transaction(&journal_path, &journal)
+                }
+            });
+        if let Err(error) = recovered {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn abort_save_transaction(journal_path: &Path, journal: &SaveJournal, error: String) -> String {
+    match rollback_save_transaction(journal_path, journal) {
+        Ok(()) => error,
+        Err(rollback_error) => format!(
+            "{error}; rollback was incomplete: {rollback_error}. Vauta will retry recovery the next time it starts"
+        ),
+    }
+}
+
 fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
@@ -633,6 +907,10 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     if let Err(error) = tag.write_to_path(&staged, Version::Id3v24) {
         let _ = fs::remove_file(&staged);
         return Err(format!("Could not write ID3 tags: {error}"));
+    }
+    if let Err(error) = fs::File::open(&staged).and_then(|file| file.sync_all()) {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("Could not persist staged ID3 tags: {error}"));
     }
     Ok(PreparedSave {
         index,
@@ -729,38 +1007,79 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
         return SaveResult { successful, failed };
     }
 
-    for (moved, save) in prepared.iter().enumerate() {
-        if let Err(error) = fs::rename(&save.original, &save.backup) {
-            for restore in prepared[..moved].iter().rev() {
-                let _ = fs::rename(&restore.backup, &restore.original);
+    let journal = SaveJournal::from_prepared(&prepared);
+    let journal_path = match app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate application data: {error}"))
+        .and_then(|directory| create_save_journal(&directory, &journal))
+    {
+        Ok(path) => path,
+        Err(error) => {
+            for save in &prepared {
+                let _ = remove_file_if_exists(&save.staged);
             }
-            for cleanup in &prepared {
-                let _ = fs::remove_file(&cleanup.staged);
-            }
+            let save = &prepared[0];
             failed.push(SaveFailure {
                 index: save.index,
                 filename: tracks[save.index].filename.clone(),
-                error: format!("Could not prepare original for replacement: {error}"),
+                error: format!("Could not begin a recoverable save: {error}"),
+            });
+            return SaveResult { successful, failed };
+        }
+    };
+
+    for save in &prepared {
+        if let Err(error) = fs::rename(&save.original, &save.backup) {
+            failed.push(SaveFailure {
+                index: save.index,
+                filename: tracks[save.index].filename.clone(),
+                error: abort_save_transaction(
+                    &journal_path,
+                    &journal,
+                    format!("Could not prepare original for replacement: {error}"),
+                ),
             });
             return SaveResult { successful, failed };
         }
     }
+    if let Err(error) = sync_transaction_directories(&journal) {
+        let save = &prepared[0];
+        failed.push(SaveFailure {
+            index: save.index,
+            filename: tracks[save.index].filename.clone(),
+            error: abort_save_transaction(
+                &journal_path,
+                &journal,
+                format!("Could not persist original backups: {error}"),
+            ),
+        });
+        return SaveResult { successful, failed };
+    }
+    if let Err(error) = create_transaction_marker(&journal_path, "installing") {
+        let save = &prepared[0];
+        failed.push(SaveFailure {
+            index: save.index,
+            filename: tracks[save.index].filename.clone(),
+            error: abort_save_transaction(
+                &journal_path,
+                &journal,
+                format!("Could not persist the save installation phase: {error}"),
+            ),
+        });
+        return SaveResult { successful, failed };
+    }
 
     for (installed, save) in prepared.iter().enumerate() {
         if let Err(error) = fs::rename(&save.staged, &save.target) {
-            for cleanup in prepared[..installed].iter().rev() {
-                let _ = fs::remove_file(&cleanup.target);
-            }
-            for restore in prepared.iter().rev() {
-                let _ = fs::rename(&restore.backup, &restore.original);
-            }
-            for cleanup in &prepared {
-                let _ = fs::remove_file(&cleanup.staged);
-            }
             failed.push(SaveFailure {
                 index: save.index,
                 filename: tracks[save.index].filename.clone(),
-                error: format!("Could not replace original after staging: {error}"),
+                error: abort_save_transaction(
+                    &journal_path,
+                    &journal,
+                    format!("Could not replace original after staging: {error}"),
+                ),
             });
             return SaveResult { successful, failed };
         }
@@ -773,8 +1092,39 @@ fn save_tracks(tracks: Vec<TrackSaveInfo>, job_id: String, app: tauri::AppHandle
             },
         );
     }
+    if let Err(error) = sync_transaction_directories(&journal) {
+        let save = &prepared[0];
+        failed.push(SaveFailure {
+            index: save.index,
+            filename: tracks[save.index].filename.clone(),
+            error: abort_save_transaction(
+                &journal_path,
+                &journal,
+                format!("Could not persist replacement files: {error}"),
+            ),
+        });
+        return SaveResult { successful, failed };
+    }
+    if let Err(error) = create_transaction_marker(&journal_path, "commit") {
+        let save = &prepared[0];
+        failed.push(SaveFailure {
+            index: save.index,
+            filename: tracks[save.index].filename.clone(),
+            error: abort_save_transaction(
+                &journal_path,
+                &journal,
+                format!("Could not commit the save transaction: {error}"),
+            ),
+        });
+        return SaveResult { successful, failed };
+    }
+
+    if let Err(error) = cleanup_committed_transaction(&journal_path, &journal) {
+        // The commit marker makes this safe to retry on startup. The replacements
+        // are already durable, so cleanup trouble must not report a false save failure.
+        eprintln!("Could not finish save transaction cleanup: {error}");
+    }
     for save in &prepared {
-        let _ = fs::remove_file(&save.backup);
         successful.push(SaveSuccess {
             index: save.index,
             path: save.target.to_string_lossy().to_string(),
@@ -801,6 +1151,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let app_data_dir = app.path().app_data_dir()?;
+            recover_save_transactions(&app_data_dir).map_err(std::io::Error::other)?;
             #[cfg(target_os = "macos")]
             {
                 replace_quit_menu(app.handle())?;
@@ -869,8 +1221,59 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_jpeg, preserves_original_extension, valid_filename};
-    use std::path::Path;
+    use super::{
+        create_save_journal, create_transaction_marker, is_jpeg, preserves_original_extension,
+        recover_save_transactions, valid_filename, SaveJournal, SaveJournalEntry,
+        TEMP_FILE_COUNTER,
+    };
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        sync::atomic::Ordering,
+    };
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "vauta-save-transaction-test-{}-{count}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).expect("test directory should be created");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write(path: &Path, contents: &str) {
+        fs::write(path, contents).expect("test file should be written");
+    }
+
+    fn swap_journal(music: &Path) -> SaveJournal {
+        SaveJournal {
+            entries: vec![
+                SaveJournalEntry {
+                    original: music.join("A.mp3"),
+                    target: music.join("B.mp3"),
+                    staged: music.join(".a.staged"),
+                    backup: music.join(".a.backup"),
+                },
+                SaveJournalEntry {
+                    original: music.join("B.mp3"),
+                    target: music.join("A.mp3"),
+                    staged: music.join(".b.staged"),
+                    backup: music.join(".b.backup"),
+                },
+            ],
+        }
+    }
 
     #[test]
     fn accepts_mp3_extensions_without_regard_to_case() {
@@ -903,5 +1306,109 @@ mod tests {
         assert!(is_jpeg(&[0xff, 0xd8, 0xff, 0xe0]));
         assert!(!is_jpeg(b"\x89PNG\r\n\x1a\n"));
         assert!(!is_jpeg(&[0xff, 0xd8]));
+    }
+
+    #[test]
+    fn recovers_a_crash_during_backup_without_deleting_a_swap_source() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let journal = swap_journal(&music);
+        write(&journal.entries[0].original, "original A");
+        write(&journal.entries[1].original, "original B");
+        write(&journal.entries[0].staged, "replacement A");
+        write(&journal.entries[1].staged, "replacement B");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+
+        fs::rename(&journal.entries[0].original, &journal.entries[0].backup).unwrap();
+        recover_save_transactions(&app_data).unwrap();
+
+        assert_eq!(fs::read_to_string(&journal.entries[0].original).unwrap(), "original A");
+        assert_eq!(fs::read_to_string(&journal.entries[1].original).unwrap(), "original B");
+        assert!(!journal.entries[0].backup.exists());
+        assert!(!journal.entries[0].staged.exists());
+        assert!(!journal.entries[1].staged.exists());
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn rolls_back_a_crash_during_swap_installation() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let journal = swap_journal(&music);
+        write(&journal.entries[0].original, "original A");
+        write(&journal.entries[1].original, "original B");
+        write(&journal.entries[0].staged, "replacement A");
+        write(&journal.entries[1].staged, "replacement B");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        for entry in &journal.entries {
+            fs::rename(&entry.original, &entry.backup).unwrap();
+        }
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        fs::rename(&journal.entries[0].staged, &journal.entries[0].target).unwrap();
+
+        recover_save_transactions(&app_data).unwrap();
+
+        assert_eq!(fs::read_to_string(&journal.entries[0].original).unwrap(), "original A");
+        assert_eq!(fs::read_to_string(&journal.entries[1].original).unwrap(), "original B");
+        assert!(!journal.entries[0].backup.exists());
+        assert!(!journal.entries[1].backup.exists());
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn finishes_cleanup_after_a_committed_save_crash() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let entry = SaveJournalEntry {
+            original: music.join("A.mp3"),
+            target: music.join("A.mp3"),
+            staged: music.join(".a.staged"),
+            backup: music.join(".a.backup"),
+        };
+        let journal = SaveJournal { entries: vec![entry] };
+        write(&journal.entries[0].original, "original");
+        write(&journal.entries[0].staged, "replacement");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        fs::rename(&journal.entries[0].original, &journal.entries[0].backup).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        fs::rename(&journal.entries[0].staged, &journal.entries[0].target).unwrap();
+        create_transaction_marker(&journal_path, "commit").unwrap();
+
+        recover_save_transactions(&app_data).unwrap();
+
+        assert_eq!(fs::read_to_string(&journal.entries[0].target).unwrap(), "replacement");
+        assert!(!journal.entries[0].backup.exists());
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn retains_the_journal_when_rollback_cannot_restore_an_original() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let entry = SaveJournalEntry {
+            original: music.join("A.mp3"),
+            target: music.join("A.mp3"),
+            staged: music.join(".a.staged"),
+            backup: music.join(".a.backup"),
+        };
+        let journal = SaveJournal { entries: vec![entry] };
+        write(&journal.entries[0].original, "unexpected occupant");
+        write(&journal.entries[0].backup, "original");
+        write(&journal.entries[0].staged, "replacement");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+
+        let error = recover_save_transactions(&app_data).unwrap_err();
+
+        assert!(error.contains("already exists"));
+        assert_eq!(fs::read_to_string(&journal.entries[0].backup).unwrap(), "original");
+        assert!(journal_path.exists());
     }
 }

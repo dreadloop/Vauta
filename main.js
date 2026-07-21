@@ -1,3 +1,5 @@
+import { applyTrackChange, createTrackChange, editableTrackFields, savedValues } from "./track-state.js";
+
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
 const { invoke, convertFileSrc } = tauri.core;
@@ -21,7 +23,7 @@ let contextCell = null;
 const $ = (selector) => document.querySelector(selector);
 const body = $("#track-grid tbody");
 const contextMenu = $("#cell-context-menu");
-const editable = ["title", "artist", "album", "coverPath", "filename"];
+const editable = editableTrackFields;
 const status = (text) => $("#status").textContent = text;
 let modalReturnFocus = null;
 function showModal(modal) {
@@ -145,22 +147,6 @@ function selectionTarget(id) {
   return row < 0 ? null : { row, key: id.slice(separator + 1) };
 }
 function selectedTargets() { return [...state.selected].map(selectionTarget).filter(Boolean); }
-function savedValues(track) { return Object.fromEntries(editable.map(key => [key, track[key] || ""])); }
-function trackPatch(track, values) {
-  const next = { ...values };
-  const changedFields = Object.keys(values).filter(key => editable.includes(key));
-  if (changedFields.length) {
-    const dirtyFields = { ...(track.dirtyFields || {}) };
-    changedFields.forEach(key => {
-      if ((values[key] || "") === (track.savedValues?.[key] || "")) delete dirtyFields[key];
-      else dirtyFields[key] = true;
-    });
-    next.dirtyFields = dirtyFields;
-    next.dirty = Object.keys(dirtyFields).length > 0;
-    if (changedFields.includes("coverPath")) next.coverChanged = (values.coverPath || "") !== (track.savedValues?.coverPath || "");
-  }
-  return next;
-}
 function record(action) {
   state.undo.push(action);
   if (state.undo.length > 50) {
@@ -172,7 +158,7 @@ function record(action) {
 function applyAction(action, forward) {
   if (action.type === "patch") {
     const tracksById = new Map(state.tracks.map(track => [track.id, track]));
-    action.changes.forEach(change => { const track = tracksById.get(change.id); if (track) Object.assign(track, forward ? change.after : change.before); });
+    action.changes.forEach(change => { const track = tracksById.get(change.id); if (track) applyTrackChange(track, change, forward); });
   }
   if (action.type === "remove") {
     if (forward) state.tracks = state.tracks.filter(track => !action.removed.some(item => item.track.id === track.id));
@@ -180,10 +166,9 @@ function applyAction(action, forward) {
   }
 }
 function updateTracks(updates) {
-  const changes = updates.map(({ track, values }) => {
-    const after = trackPatch(track, values);
-    return { id: track.id, before: Object.fromEntries(Object.keys(after).map(key => [key, track[key]])), after };
-  }).filter(change => Object.keys(change.after).some(key => change.before[key] !== change.after[key]));
+  // History stores only user-editable values. Derived save state must be
+  // recalculated against the latest savedValues when an action is replayed.
+  const changes = updates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
   if (!changes.length) return false;
   const action = { type: "patch", changes }; applyAction(action, true); record(action); return true;
 }
