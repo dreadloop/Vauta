@@ -231,7 +231,8 @@ test("an unloaded embedded cover can be cleared and restored without losing its 
     coverPath: "",
     coverKey: embeddedArtworkKey,
     hasArtwork: true,
-    coverLoadState: "idle",
+    coverPreviewPath: "",
+    coverPreviewState: "idle",
   });
   const action = createTrackChange(value, { coverPath: "" });
 
@@ -244,21 +245,22 @@ test("an unloaded embedded cover can be cleared and restored without losing its 
 
   applyTrackChange(value, action, false);
   assert.equal(value.hasArtwork, true);
-  assert.equal(value.coverLoadState, "idle");
+  assert.equal(value.coverPreviewState, "idle");
   assert.equal(value.coverChanged, false);
   assert.equal(value.dirty, false);
 });
 
-test("loading the cached path for embedded artwork does not change saved identity", () => {
+test("loading a cached preview for embedded artwork does not change saved identity", () => {
   const value = track({
     coverPath: "",
     coverKey: embeddedArtworkKey,
     hasArtwork: true,
-    coverLoadState: "idle",
+    coverPreviewPath: "",
+    coverPreviewState: "idle",
   });
 
-  value.coverPath = "/tmp/lazy-cover";
-  value.coverLoadState = "loaded";
+  value.coverPreviewPath = "/tmp/lazy-preview";
+  value.coverPreviewState = "loaded";
 
   assert.equal(savedValues(value).coverPath, embeddedArtworkKey);
   assert.equal(value.dirty, false);

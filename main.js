@@ -7,7 +7,8 @@ const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
 const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
-const coverLoadPromises = new Map();
+const originalCoverLoadPromises = new Map();
+const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
 let activeCoverLoads = 0;
 const MAX_CONCURRENT_COVER_LOADS = 4;
@@ -221,51 +222,75 @@ function runCoverLoadQueue() {
   while (activeCoverLoads < MAX_CONCURRENT_COVER_LOADS && coverLoadQueue.length) {
     const task = coverLoadQueue.shift();
     activeCoverLoads += 1;
-    invoke("load_track_cover", { path: task.path })
+    invoke(task.command, { path: task.path })
       .then(task.resolve, task.reject)
       .finally(() => { activeCoverLoads -= 1; runCoverLoadQueue(); });
   }
 }
-function queueTrackCoverLoad(path) {
+function queueCoverLoad(command, path, priority = false) {
   return new Promise((resolve, reject) => {
-    coverLoadQueue.push({ path, resolve, reject });
+    const task = { command, path, resolve, reject };
+    if (priority) coverLoadQueue.unshift(task);
+    else coverLoadQueue.push(task);
     runCoverLoadQueue();
   });
 }
 function ensureTrackCover(track) {
   if (track.coverPath) return Promise.resolve(track.coverPath);
-  if (!track.hasArtwork || currentCoverKey(track) !== embeddedArtworkKey || track.coverLoadState === "error") return Promise.resolve(null);
-  const existing = coverLoadPromises.get(track.id);
+  if (!track.hasArtwork || currentCoverKey(track) !== embeddedArtworkKey) return Promise.resolve(null);
+  const existing = originalCoverLoadPromises.get(track.id);
   if (existing) return existing;
-  track.coverLoadState = "loading";
-  invalidateCells(track.id, ["coverPath"]);
-  const promise = queueTrackCoverLoad(track.path).then(path => {
+  const promise = queueCoverLoad("load_track_cover", track.path, true).then(path => {
     const current = state.tracksById.get(track.id);
     if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) {
       if (path) releaseUnusedCoverPaths([path]);
       return null;
     }
+    if (!path) return null;
+    track.coverPath = path;
+    if (track.coverPreviewState === "error") {
+      invalidateCells(track.id, ["coverPath"]);
+      scheduleVirtualRender();
+    }
+    return path;
+  }).catch(error => {
+    console.error(`Could not load artwork for ${track.filename}`, error);
+    return null;
+  }).finally(() => originalCoverLoadPromises.delete(track.id));
+  originalCoverLoadPromises.set(track.id, promise);
+  return promise;
+}
+function ensureTrackCoverPreview(track) {
+  if (track.coverPreviewPath) return Promise.resolve(track.coverPreviewPath);
+  if (!track.hasArtwork || currentCoverKey(track) !== embeddedArtworkKey || track.coverPreviewState === "error") return Promise.resolve(null);
+  const existing = coverPreviewLoadPromises.get(track.id);
+  if (existing) return existing;
+  track.coverPreviewState = "loading";
+  invalidateCells(track.id, ["coverPath"]);
+  const promise = queueCoverLoad("load_track_cover_preview", track.path).then(path => {
+    const current = state.tracksById.get(track.id);
+    if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) return null;
     if (!path) {
-      track.coverLoadState = "error";
+      track.coverPreviewState = "error";
       invalidateCells(track.id, ["coverPath"]);
       scheduleVirtualRender();
       return null;
     }
-    track.coverPath = path;
-    track.coverLoadState = "loaded";
+    track.coverPreviewPath = path;
+    track.coverPreviewState = "loaded";
     invalidateCells(track.id, ["coverPath"]);
     scheduleVirtualRender();
     return path;
   }).catch(error => {
     if (state.tracksById.get(track.id) === track && currentCoverKey(track) === embeddedArtworkKey) {
-      track.coverLoadState = "error";
+      track.coverPreviewState = "error";
       invalidateCells(track.id, ["coverPath"]);
       scheduleVirtualRender();
     }
-    console.error(`Could not load artwork for ${track.filename}`, error);
+    console.error(`Could not load artwork preview for ${track.filename}`, error);
     return null;
-  }).finally(() => coverLoadPromises.delete(track.id));
-  coverLoadPromises.set(track.id, promise);
+  }).finally(() => coverPreviewLoadPromises.delete(track.id));
+  coverPreviewLoadPromises.set(track.id, promise);
   return promise;
 }
 async function preserveOriginalCovers(tracks) {
@@ -315,18 +340,31 @@ function updateTrackCell(cell, track, row, key) {
   cell.tabIndex = 0;
   if (state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
-  const value = key === "coverPath" ? `${currentCoverKey(track)}|${track.coverPath || ""}|${track.coverLoadState || "none"}` : displayValue(track, key);
+  const embeddedCover = currentCoverKey(track) === embeddedArtworkKey;
+  const displayCoverPath = embeddedCover ? (track.coverPreviewPath || track.coverPath) : track.coverPath;
+  const value = key === "coverPath" ? `${currentCoverKey(track)}|${displayCoverPath || ""}|${track.coverPreviewState || "none"}` : displayValue(track, key);
   const hasEditor = cell.firstElementChild?.matches("input") === true;
   const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
   if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) return;
   cell.dataset.value = value;
   if (key === "coverPath") {
     const placeholder = track.hasArtwork
-      ? (track.coverLoadState === "error" ? "Artwork unavailable" : "Loading artwork…")
+      ? (track.coverPreviewState === "error" && !track.coverPath ? "Artwork unavailable" : "Loading artwork…")
       : "No artwork";
-    const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: placeholder });
+    const content = displayCoverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(displayCoverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: placeholder });
+    if (embeddedCover && track.coverPreviewPath && content instanceof HTMLImageElement) {
+      content.addEventListener("load", () => { track.coverPreviewAssetFailures = 0; }, { once: true });
+      content.addEventListener("error", () => {
+        if (state.tracksById.get(track.id) !== track || track.coverPreviewPath !== displayCoverPath) return;
+        track.coverPreviewPath = "";
+        track.coverPreviewAssetFailures = (track.coverPreviewAssetFailures || 0) + 1;
+        track.coverPreviewState = track.coverPreviewAssetFailures >= 2 ? "error" : "idle";
+        invalidateCells(track.id, ["coverPath"]);
+        scheduleVirtualRender();
+      }, { once: true });
+    }
     cell.replaceChildren(content);
-    if (!track.coverPath && track.hasArtwork && track.coverLoadState !== "error") void ensureTrackCover(track);
+    if (embeddedCover && !track.coverPreviewPath && track.hasArtwork && track.coverPreviewState !== "error") void ensureTrackCoverPreview(track);
   } else cell.textContent = value;
 }
 function updateTrackRow(rowElement, track, row, fields = null) {
@@ -625,7 +663,9 @@ function appendTracks(incoming) {
       originalIndex: state.nextOriginalIndex++,
       coverPath: track.coverPath || "",
       coverKey: track.hasArtwork ? embeddedArtworkKey : "",
-      coverLoadState: track.hasArtwork ? "idle" : "none",
+      coverPreviewPath: "",
+      coverPreviewState: track.hasArtwork ? "idle" : "none",
+      coverPreviewAssetFailures: 0,
       dirtyFields: {},
       dirty: false,
       coverChanged: false,

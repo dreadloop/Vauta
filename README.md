@@ -38,9 +38,9 @@ npm run build
 
 ## Scaling large libraries
 
-Vauta scans folders and reads tags on a bounded background worker pool, while preserving deterministic file order. Progress updates are coalesced before rendering, the table mounts only visible rows plus a small buffer, and embedded artwork is extracted and cached only when a row becomes visible. This keeps imports responsive without changing the editing workflow or writing a temporary image for every track.
+Vauta scans folders and reads tags on a bounded background worker pool, while preserving deterministic file order. Progress updates are coalesced before rendering, the table mounts only visible rows plus a small buffer, and embedded artwork previews are generated only when a row becomes visible. Matching artwork shares one content-addressed 96-pixel thumbnail in a bounded cache, while cache misses are coalesced so the same image is not decoded concurrently. This keeps imports and scrolling responsive without changing the editing workflow or writing a full-size temporary image for every visible track.
 
-Artwork supplied by the user is still normalized into a session-temporary JPEG. Clipboard images are transferred to the backend as raw bytes, avoiding Base64 expansion and encode/decode work. The temporary file is needed to preview, copy, undo, and safely apply the replacement during save; untouched embedded artwork does not take this path.
+Artwork supplied by the user is still normalized into a session-temporary JPEG. Clipboard images are transferred to the backend as raw bytes, avoiding Base64 expansion and encode/decode work. The temporary file is needed to preview, copy, undo, and safely apply the replacement during save. Untouched embedded artwork keeps its original bytes inside the MP3; Vauta extracts the full-quality image only when an operation such as copy or edit actually needs it.
 
 The remaining large-library safeguard is an explicit total-track import limit. Artwork byte, dimension, and decoded-pixel limits are already enforced for pasted, selected, and dropped replacement images.
 

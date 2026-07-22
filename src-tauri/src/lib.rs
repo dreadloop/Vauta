@@ -5,8 +5,9 @@ use id3::{
 use image::{codecs::jpeg::JpegEncoder, ImageFormat, ImageReader};
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, OpenOptions},
     io::{BufWriter, Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
@@ -83,6 +84,70 @@ fn copy_text_to_system_clipboard(app: &tauri::AppHandle, text: &str) -> Result<(
 
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
+
+type ThumbnailResult = Result<PathBuf, String>;
+
+struct ThumbnailCacheEntry {
+    result: Arc<OnceLock<ThumbnailResult>>,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct ThumbnailCache {
+    entries: HashMap<String, ThumbnailCacheEntry>,
+    clock: u64,
+}
+
+impl ThumbnailCache {
+    fn acquire(&mut self, key: &str) -> (Arc<OnceLock<ThumbnailResult>>, Vec<PathBuf>) {
+        let stale = self
+            .entries
+            .get(key)
+            .and_then(|entry| entry.result.get())
+            .is_some_and(|result| match result {
+                Ok(path) => !path.exists(),
+                Err(_) => true,
+            });
+        if stale {
+            self.entries.remove(key);
+        }
+
+        self.clock = self.clock.wrapping_add(1);
+        let last_used = self.clock;
+        let result = self
+            .entries
+            .entry(key.to_owned())
+            .and_modify(|entry| entry.last_used = last_used)
+            .or_insert_with(|| ThumbnailCacheEntry {
+                result: Arc::new(OnceLock::new()),
+                last_used,
+            })
+            .result
+            .clone();
+
+        let mut evicted = Vec::new();
+        while self.entries.len() > MAX_THUMBNAIL_CACHE_ENTRIES {
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|(candidate, entry)| {
+                    candidate.as_str() != key
+                        && Arc::strong_count(&entry.result) == 1
+                        && entry.result.get().is_some()
+                })
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(candidate, _)| candidate.clone());
+            let Some(candidate) = candidate else { break };
+            if let Some(entry) = self.entries.remove(&candidate) {
+                if let Some(Ok(path)) = entry.result.get() {
+                    evicted.push(path.clone());
+                }
+            }
+        }
+        (result, evicted)
+    }
+}
 
 #[derive(Default)]
 struct OpenPathState {
@@ -306,6 +371,9 @@ const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARTWORK_DIMENSION: u32 = 3000;
 const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
 const JPEG_QUALITY: u8 = 88;
+const THUMBNAIL_DIMENSION: u32 = 96;
+const THUMBNAIL_JPEG_QUALITY: u8 = 82;
+const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
 
 fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {
     if byte_length > MAX_ARTWORK_BYTES {
@@ -405,9 +473,86 @@ fn supported_artwork(tag: &Tag) -> Option<&Picture> {
         .find(|picture| image_extension(&picture.data).is_some())
 }
 
-fn image_from_tag(tag: &Tag) -> Option<String> {
-    // Loading never transforms embedded artwork. Conversion to JPEG is only
-    // performed when the user explicitly replaces cover art.
+fn artwork_cache_key(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+fn content_addressed_preview_path(key: &str, extension: &str) -> Result<PathBuf, String> {
+    Ok(covers_dir()?.join(format!("thumbnail-{key}.{extension}")))
+}
+
+fn write_original_preview(data: &[u8], key: &str, extension: &str) -> ThumbnailResult {
+    let path = content_addressed_preview_path(key, extension)?;
+    if !path.exists() {
+        fs::write(&path, data)
+            .map_err(|error| format!("Could not cache artwork preview: {error}"))?;
+    }
+    Ok(path)
+}
+
+fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
+    let extension = image_extension(data).ok_or("Could not identify the artwork format")?;
+    let reader = match ImageReader::new(Cursor::new(data)).with_guessed_format() {
+        Ok(reader) => reader,
+        Err(_) => return write_original_preview(data, key, extension),
+    };
+    let dimensions = reader.into_dimensions();
+    let safe_to_decode = dimensions.is_ok_and(|(width, height)| {
+        u64::from(width)
+            .checked_mul(u64::from(height))
+            .is_some_and(|pixels| pixels <= MAX_ARTWORK_PIXELS)
+    });
+    if !safe_to_decode {
+        return write_original_preview(data, key, extension);
+    }
+
+    let image = match ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .and_then(|reader| reader.decode().map_err(std::io::Error::other))
+    {
+        Ok(image) => image.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION),
+        Err(_) => return write_original_preview(data, key, extension),
+    };
+    let path = content_addressed_preview_path(key, "jpg")?;
+    if path.exists() {
+        return Ok(path);
+    }
+    let file = fs::File::create(&path)
+        .map_err(|error| format!("Could not create artwork thumbnail: {error}"))?;
+    let mut output = BufWriter::new(file);
+    if let Err(error) = JpegEncoder::new_with_quality(&mut output, THUMBNAIL_JPEG_QUALITY)
+        .encode_image(&image)
+        .map_err(|error| format!("Could not encode artwork thumbnail: {error}"))
+        .and_then(|()| output.flush().map_err(|error| error.to_string()))
+    {
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
+    Ok(path)
+}
+
+fn cached_artwork_preview(tag: &Tag) -> Result<Option<String>, String> {
+    let Some(picture) = supported_artwork(tag) else {
+        return Ok(None);
+    };
+    let key = artwork_cache_key(&picture.data);
+    let cache = THUMBNAIL_CACHE.get_or_init(|| Mutex::new(ThumbnailCache::default()));
+    let (result, evicted) = cache
+        .lock()
+        .map_err(|_| "Artwork thumbnail cache is unavailable".to_string())?
+        .acquire(&key);
+    for path in evicted {
+        let _ = remove_file_if_exists(&path);
+    }
+    let path = result
+        .get_or_init(|| create_thumbnail(&picture.data, &key))
+        .clone()?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+fn original_image_from_tag(tag: &Tag) -> Option<String> {
+    // Full-quality extraction never transforms embedded artwork. Only the
+    // separate grid preview is resized; copy, undo, and save use these bytes.
     supported_artwork(tag).and_then(|picture| {
         let extension = image_extension(&picture.data)?;
         let path = temp_image_path(extension).ok()?;
@@ -486,10 +631,21 @@ async fn load_track_cover(path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let tag = no_tag_ok(Tag::read_from_path(path))
             .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-        Ok(tag.as_ref().and_then(image_from_tag))
+        Ok(tag.as_ref().and_then(original_image_from_tag))
     })
     .await
     .map_err(|error| format!("Artwork loading task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn load_track_cover_preview(path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let tag = no_tag_ok(Tag::read_from_path(path))
+            .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+        tag.as_ref().map(cached_artwork_preview).unwrap_or(Ok(None))
+    })
+    .await
+    .map_err(|error| format!("Artwork preview task failed: {error}"))?
 }
 
 fn emit_load_progress(
@@ -1422,6 +1578,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_tracks_incrementally,
             load_track_cover,
+            load_track_cover_preview,
             select_directory,
             select_directories,
             select_mp3_files,
@@ -1467,10 +1624,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        convert_to_jpeg, create_save_journal, create_transaction_marker, is_jpeg,
-        artwork_bytes_from_ipc, launch_open_paths, preserves_original_extension,
-        recover_save_transactions, track_info, valid_filename, validate_artwork_byte_length,
-        SaveJournal, SaveJournalEntry, MAX_ARTWORK_BYTES, MAX_ARTWORK_DIMENSION, TEMP_FILE_COUNTER,
+        artwork_bytes_from_ipc, artwork_cache_key, cached_artwork_preview, convert_to_jpeg,
+        create_save_journal, create_transaction_marker, is_jpeg, launch_open_paths,
+        original_image_from_tag, preserves_original_extension, recover_save_transactions,
+        track_info, valid_filename, validate_artwork_byte_length, SaveJournal, SaveJournalEntry,
+        ThumbnailCache, MAX_ARTWORK_BYTES, MAX_ARTWORK_DIMENSION, MAX_THUMBNAIL_CACHE_ENTRIES,
+        TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
@@ -1629,6 +1788,62 @@ mod tests {
 
         assert!(track.has_artwork);
         assert!(track.cover_path.is_none());
+    }
+
+    #[test]
+    fn matching_artwork_reuses_one_grid_sized_thumbnail() {
+        let data = jpeg_bytes(640, 400);
+        let original_data = data.clone();
+        let key = artwork_cache_key(&data);
+        let mut tag = Tag::new();
+        tag.add_frame(Picture {
+            mime_type: "image/jpeg".to_string(),
+            picture_type: PictureType::CoverFront,
+            description: String::new(),
+            data,
+        });
+
+        let first = PathBuf::from(cached_artwork_preview(&tag).unwrap().unwrap());
+        let second = PathBuf::from(cached_artwork_preview(&tag).unwrap().unwrap());
+        let original = PathBuf::from(original_image_from_tag(&tag).unwrap());
+        let (width, height) = ImageReader::open(&first)
+            .unwrap()
+            .into_dimensions()
+            .unwrap();
+
+        assert_eq!(first, second);
+        assert!(first.file_name().unwrap().to_string_lossy().contains(&key));
+        assert!(width <= THUMBNAIL_DIMENSION);
+        assert!(height <= THUMBNAIL_DIMENSION);
+        assert_ne!(first, original);
+        assert_eq!(fs::read(&original).unwrap(), original_data);
+        fs::remove_file(first).unwrap();
+        fs::remove_file(original).unwrap();
+    }
+
+    #[test]
+    fn thumbnail_cache_evicts_the_least_recently_used_completed_entry() {
+        let mut cache = ThumbnailCache::default();
+        let (first, _) = cache.acquire("coalesced");
+        let (second, _) = cache.acquire("coalesced");
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        first.set(Ok(PathBuf::from("/tmp/coalesced.jpg"))).unwrap();
+        drop(first);
+        drop(second);
+
+        let mut evicted = Vec::new();
+        for index in 0..MAX_THUMBNAIL_CACHE_ENTRIES {
+            let key = format!("test-thumbnail-{index}");
+            let (result, removed) = cache.acquire(&key);
+            result
+                .set(Ok(PathBuf::from(format!("/tmp/{key}.jpg"))))
+                .unwrap();
+            evicted.extend(removed);
+        }
+
+        assert_eq!(cache.entries.len(), MAX_THUMBNAIL_CACHE_ENTRIES);
+        assert_eq!(evicted.len(), 1);
+        assert!(evicted[0].ends_with("coalesced.jpg"));
     }
 
     #[test]

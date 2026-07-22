@@ -138,9 +138,9 @@ export function trackPatch(track, values) {
   if (changedFields.includes("coverPath")) {
     next.coverKey = values.coverKey ?? values.coverPath ?? "";
     next.hasArtwork = Boolean(next.coverKey);
-    next.coverLoadState = next.coverKey === embeddedArtworkKey
-      ? (values.coverPath ? "loaded" : "idle")
-      : (next.coverKey ? "loaded" : "none");
+    next.coverPreviewState = next.coverKey === embeddedArtworkKey
+      ? (track.coverPreviewPath ? "loaded" : "idle")
+      : "none";
   }
   if (changedFields.length) {
     const dirtyFields = { ...(track.dirtyFields || {}) };
