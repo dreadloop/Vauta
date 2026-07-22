@@ -11,8 +11,9 @@ Vauta keeps your music and metadata on your computer. It has no account system, 
 ## What it supports
 
 - Opening individual MP3s or recursively importing folders with live status progress
+- Opening associated MP3 files from Finder, Explorer, and Linux desktop environments
 - Editing title, artist, album, filename, and front cover art
-- Multi-cell editing, copy/paste, undo/redo, sorting, and drag-and-drop
+- Multi-cell editing, cross-platform desktop clipboard copy/paste, undo/redo, sorting, and drag-and-drop
 - Replacing cover art with one front-cover image, or preserving existing artwork when cover art is not changed
 - Per-file save results: failed files remain unchanged and successful files are reported separately
 

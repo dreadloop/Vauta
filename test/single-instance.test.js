@@ -15,7 +15,7 @@ test("temporary cover cleanup only runs after the single-instance guard", async 
   const setup = runFunction.indexOf(".setup(|app|");
   const cleanup = runFunction.indexOf("cleanup_stale_cover_dirs();");
   assert(guard >= 0 && guard < setup, "single-instance plugin must be registered before app setup");
-  assert(cleanup > setup, "cover cleanup must only run during primary-instance setup");
+  assert(cleanup > setup, "cover cleanup must only run during accepted app setup");
   assert.match(runFunction, /window\.unminimize\(\)/);
   assert.match(runFunction, /window\.set_focus\(\)/);
 });

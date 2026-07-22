@@ -389,8 +389,7 @@ $("#close-open-modal").onclick = () => hideModal(openModal);
 $("#pick-files").onclick = async () => { hideModal(openModal); try { const paths = await invoke("select_mp3_files"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open MP3 picker: ${error}`); } };
 $("#pick-folders").onclick = async () => { hideModal(openModal); try { const paths = await invoke("select_directories"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open folder picker: ${error}`); } };
 const darkMode = $("#dark-mode");
-darkMode.checked = localStorage.getItem("vauta-dark-mode") !== "false";
-document.documentElement.classList.toggle("dark", darkMode.checked);
+darkMode.checked = document.documentElement.classList.contains("dark");
 darkMode.onchange = e => { document.documentElement.classList.toggle("dark", e.target.checked); localStorage.setItem("vauta-dark-mode", String(e.target.checked)); };
 $("#app-toolbar").addEventListener("mousedown", event => {
   if (event.buttons !== 1 || event.target.closest("button, label, input")) return;
@@ -554,9 +553,16 @@ $("#save-and-remove").onclick = async () => {
   if (retained) status(`Removed ${tracks.length - retained} track${tracks.length - retained === 1 ? "" : "s"}; ${retained} could not be saved and remain in the list.`);
 };
 function showSaveErrors(failed) { const list = $("#save-error-list"); list.replaceChildren(...failed.map(({ filename, error }) => { const item = document.createElement("li"); item.textContent = `${filename}: ${error}`; return item; })); showModal($("#save-error-modal")); }
-$("#close-save-errors").onclick = () => hideModal($("#save-error-modal"));
 let savingChanges = false;
 let activeSaveJob = null;
+let closeRequestedAfterSave = false;
+function continueQueuedClose() {
+  if (!closeRequestedAfterSave) return;
+  if (!$("#save-error-modal").classList.contains("hidden")) return status("Save finished with errors. Review them before closing.");
+  closeRequestedAfterSave = false;
+  requestAppClose();
+}
+$("#close-save-errors").onclick = () => { hideModal($("#save-error-modal")); continueQueuedClose(); };
 tauri.event.listen("track-save-progress", event => { const { jobId, completed, total } = event.payload; if (jobId !== activeSaveJob || !total) return; const percent = Math.round((completed / total) * 100); $("#progress-bar").style.width = `${percent}%`; $("#progress-text").textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`; });
 async function saveAll(tracksToSave = state.tracks) {
   if (savingChanges) return false;
@@ -595,6 +601,7 @@ async function saveAll(tracksToSave = state.tracks) {
     savingChanges = false;
     hideModal($("#progress-modal"));
     updateControls();
+    continueQueuedClose();
   }
 }
 $("#save-all").onclick = () => { void saveAll(); };
@@ -706,7 +713,7 @@ window.addEventListener("paste", async e => {
   updateTracks(updates); render(); status("Pasted cell value.");
 }, true);
 tauri.event.listen("open-paths", event => addPaths(event.payload));
-void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by macOS", error));
+void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by the operating system", error));
 getCurrentWindow().onDragDropEvent(async event => {
   if (event.payload.type !== "drop" || savingChanges) return;
   try {
@@ -725,11 +732,16 @@ document.addEventListener("dragover", e => e.preventDefault()); document.addEven
 let closePromptOpen = false;
 const closeModal = $("#close-modal");
 function requestAppClose() {
+  if (savingChanges) {
+    closeRequestedAfterSave = true;
+    status("Finishing the current save before closing…");
+    return;
+  }
   if (!state.tracks.some(track => track.dirty)) {
     void invoke("quit_application");
     return;
   }
-  if (savingChanges || closePromptOpen) return;
+  if (closePromptOpen) return;
   closePromptOpen = true;
   showModal(closeModal);
 }

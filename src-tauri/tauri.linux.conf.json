@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["mp3"],
+        "name": "MP3 audio",
+        "description": "MP3 audio file",
+        "role": "Editor",
+        "mimeType": "audio/mpeg"
+      }
+    ]
+  }
+}

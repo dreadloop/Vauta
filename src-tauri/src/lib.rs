@@ -17,6 +17,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use walkdir::WalkDir;
 
 #[cfg(target_os = "macos")]
@@ -58,55 +59,25 @@ fn replace_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     app_menu.append(&quit)
 }
 
-#[cfg(target_os = "macos")]
-fn copy_cover_to_system_clipboard(path: &str) -> Result<(), String> {
-    use objc2::{runtime::ProtocolObject, AnyThread};
-    use objc2_app_kit::{NSImage, NSPasteboard, NSPasteboardWriting};
-    use objc2_foundation::{NSArray, NSData};
-
+fn copy_cover_to_system_clipboard(app: &tauri::AppHandle, path: &str) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|error| format!("Could not read cover art: {error}"))?;
-    let data = NSData::with_bytes(&bytes);
-    let image = NSImage::initWithData(NSImage::alloc(), &data)
-        .ok_or("Could not read cover art as an image")?;
-    let image = ProtocolObject::<dyn NSPasteboardWriting>::from_retained(image);
-    let images = NSArray::from_retained_slice(&[image]);
-    let pasteboard = NSPasteboard::generalPasteboard();
-
-    pasteboard.clearContents();
-    if pasteboard.writeObjects(&images) {
-        Ok(())
-    } else {
-        Err("macOS could not write the cover art to the clipboard".to_string())
-    }
+    let decoded = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("Could not identify cover art: {error}"))?
+        .decode()
+        .map_err(|error| format!("Could not decode cover art: {error}"))?
+        .to_rgba8();
+    let (width, height) = decoded.dimensions();
+    let image = tauri::image::Image::new_owned(decoded.into_raw(), width, height);
+    app.clipboard()
+        .write_image(&image)
+        .map_err(|error| format!("Could not write cover art to the clipboard: {error}"))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn copy_cover_to_system_clipboard(_path: &str) -> Result<(), String> {
-    Err("Copying cover art is only supported on macOS".to_string())
-}
-
-#[cfg(target_os = "macos")]
-fn copy_text_to_system_clipboard(text: &str) -> Result<(), String> {
-    use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
-    use objc2_foundation::{NSArray, NSString};
-
-    let text = NSString::from_str(text);
-    let text = ProtocolObject::<dyn NSPasteboardWriting>::from_retained(text);
-    let strings = NSArray::from_retained_slice(&[text]);
-    let pasteboard = NSPasteboard::generalPasteboard();
-
-    pasteboard.clearContents();
-    if pasteboard.writeObjects(&strings) {
-        Ok(())
-    } else {
-        Err("macOS could not write the text to the clipboard".to_string())
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn copy_text_to_system_clipboard(_text: &str) -> Result<(), String> {
-    Err("Copying text is only supported on macOS".to_string())
+fn copy_text_to_system_clipboard(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|error| format!("Could not write text to the clipboard: {error}"))
 }
 
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -116,6 +87,45 @@ static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 struct OpenPathState {
     frontend_ready: AtomicBool,
     pending: Mutex<Vec<String>>,
+}
+
+fn launch_open_paths(args: &[String], cwd: &Path) -> Vec<String> {
+    args.iter()
+        .skip(1)
+        .filter(|argument| !argument.starts_with('-'))
+        .filter_map(|argument| {
+            let path = PathBuf::from(argument);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                cwd.join(path)
+            };
+            let path = path.canonicalize().ok()?;
+            let supported = path.is_dir()
+                || (path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3")));
+            supported.then(|| path.to_string_lossy().to_string())
+        })
+        .collect()
+}
+
+fn forward_open_paths(app: &tauri::AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    let state = app.state::<OpenPathState>();
+    if state.frontend_ready.load(Ordering::Acquire) {
+        let _ = app.emit("open-paths", paths);
+    } else {
+        state
+            .pending
+            .lock()
+            .expect("open path state is poisoned")
+            .extend(paths);
+    }
 }
 
 #[derive(Default)]
@@ -602,13 +612,20 @@ fn save_temp_image_from_path(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn copy_cover_art_to_clipboard(path: String) -> Result<(), String> {
-    copy_cover_to_system_clipboard(&path)
+async fn copy_cover_art_to_clipboard(
+    path: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || copy_cover_to_system_clipboard(&app, &path))
+        .await
+        .map_err(|error| format!("Cover-art clipboard worker failed: {error}"))?
 }
 
 #[tauri::command]
-fn copy_text_to_clipboard(text: String) -> Result<(), String> {
-    copy_text_to_system_clipboard(&text)
+async fn copy_text_to_clipboard(text: String, app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || copy_text_to_system_clipboard(&app, &text))
+        .await
+        .map_err(|error| format!("Text clipboard worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -1214,9 +1231,10 @@ fn quit_application(app: tauri::AppHandle, exit_approval: tauri::State<'_, ExitA
 
 pub fn run() {
     let result = tauri::Builder::default()
-        // This must be the first plugin. A duplicate process exits during plugin
-        // setup, before primary-instance setup is allowed to clean temporary covers.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        // This must be the first plugin. A rejected launch exits during plugin
+        // setup, before normal app setup is allowed to clean temporary covers.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            forward_open_paths(app, launch_open_paths(&args, Path::new(&cwd)));
             #[cfg(target_os = "macos")]
             let _ = app.show();
             if let Some(window) = app.get_webview_window("main") {
@@ -1225,8 +1243,20 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(OpenPathState::default())
         .manage(ExitApproval::default())
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                let window = webview.window();
+                if window.label() == "main" {
+                    // Reveal the native window only after its initial document has
+                    // painted. This runs in Rust and does not depend on frontend ACLs.
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        })
         .on_menu_event(|app, event| {
             #[cfg(target_os = "macos")]
             if event.id() == "request-quit" {
@@ -1237,6 +1267,9 @@ pub fn run() {
             cleanup_stale_cover_dirs();
             let app_data_dir = app.path().app_data_dir()?;
             recover_save_transactions(&app_data_dir).map_err(std::io::Error::other)?;
+            let args = std::env::args().collect::<Vec<_>>();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
             #[cfg(target_os = "macos")]
             {
                 replace_quit_menu(app.handle())?;
@@ -1281,20 +1314,7 @@ pub fn run() {
                     .filter_map(|url| url.to_file_path().ok())
                     .map(|path| path.to_string_lossy().to_string())
                     .collect();
-                if paths.is_empty() {
-                    return;
-                }
-
-                let state = app.state::<OpenPathState>();
-                if state.frontend_ready.load(Ordering::Acquire) {
-                    let _ = app.emit("open-paths", paths);
-                } else {
-                    state
-                        .pending
-                        .lock()
-                        .expect("open path state is poisoned")
-                        .extend(paths);
-                }
+                forward_open_paths(app, paths);
             }
         }));
     if let Some(path) = COVER_RUN_DIR.get() {
@@ -1307,8 +1327,8 @@ pub fn run() {
 mod tests {
     use super::{
         convert_to_jpeg, create_save_journal, create_transaction_marker, decode_artwork_base64,
-        is_jpeg, preserves_original_extension, recover_save_transactions, valid_filename,
-        SaveJournal, SaveJournalEntry, MAX_ARTWORK_DIMENSION, TEMP_FILE_COUNTER,
+        is_jpeg, launch_open_paths, preserves_original_extension, recover_save_transactions,
+        valid_filename, SaveJournal, SaveJournalEntry, MAX_ARTWORK_DIMENSION, TEMP_FILE_COUNTER,
     };
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use std::{
@@ -1349,6 +1369,42 @@ mod tests {
             .encode_image(&image)
             .expect("test JPEG should encode");
         bytes
+    }
+
+    #[test]
+    fn launch_arguments_accept_mp3_files_and_folders() {
+        let root = TestDirectory::new();
+        let folder = root.0.join("album");
+        fs::create_dir(&folder).unwrap();
+        write(&root.0.join("song.MP3"), "audio");
+        write(&root.0.join("notes.txt"), "notes");
+        let args = vec![
+            "vauta".to_string(),
+            "song.MP3".to_string(),
+            "album".to_string(),
+            "notes.txt".to_string(),
+            "--ignored".to_string(),
+        ];
+
+        let paths = launch_open_paths(&args, &root.0);
+
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(
+            &root
+                .0
+                .join("song.MP3")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        ));
+        assert!(paths.contains(
+            &folder
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        ));
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {
