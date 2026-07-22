@@ -40,7 +40,7 @@ npm run build
 
 Vauta scans folders and reads tags on a bounded background worker pool, while preserving deterministic file order. Progress updates are coalesced before rendering, the table mounts only visible rows plus a small buffer, and embedded artwork is extracted and cached only when a row becomes visible. This keeps imports responsive without changing the editing workflow or writing a temporary image for every track.
 
-Artwork supplied by the user is still normalized into a session-temporary JPEG. That file is needed to preview, copy, undo, and safely apply the replacement during save; untouched embedded artwork does not take this path.
+Artwork supplied by the user is still normalized into a session-temporary JPEG. Clipboard images are transferred to the backend as raw bytes, avoiding Base64 expansion and encode/decode work. The temporary file is needed to preview, copy, undo, and safely apply the replacement during save; untouched embedded artwork does not take this path.
 
 The remaining large-library safeguard is an explicit total-track import limit. Artwork byte, dimension, and decoded-pixel limits are already enforced for pasted, selected, and dropped replacement images.
 

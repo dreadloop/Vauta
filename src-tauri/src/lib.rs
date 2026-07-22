@@ -1,4 +1,3 @@
-use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use id3::{
     frame::{Picture, PictureType},
     no_tag_ok, Tag, TagLike, Version,
@@ -18,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{Emitter, Manager};
+use tauri::{ipc::InvokeBody, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use walkdir::WalkDir;
 
@@ -304,15 +303,51 @@ fn remove_file_if_exists(path: &Path) -> Result<(), String> {
 }
 
 const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
-const MAX_ARTWORK_BASE64_BYTES: usize = ((MAX_ARTWORK_BYTES + 2) / 3) * 4;
 const MAX_ARTWORK_DIMENSION: u32 = 3000;
 const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
 const JPEG_QUALITY: u8 = 88;
 
-fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
-    if bytes.len() > MAX_ARTWORK_BYTES {
-        return Err("Artwork is larger than 32 MB".to_string());
+fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {
+    if byte_length > MAX_ARTWORK_BYTES {
+        Err("Artwork is larger than 32 MB".to_string())
+    } else {
+        Ok(())
     }
+}
+
+fn artwork_bytes_from_ipc(body: &InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        InvokeBody::Raw(bytes) => {
+            // Validate before cloning so an oversized IPC request does not create a
+            // second oversized allocation just to report the error.
+            validate_artwork_byte_length(bytes.len())?;
+            Ok(bytes.clone())
+        }
+        // Tauri's postMessage fallback represents a nested ArrayBuffer as a JSON
+        // byte array. The CSP enables the faster raw protocol, but accepting this
+        // form keeps paste functional if a platform has to use the fallback.
+        InvokeBody::Json(serde_json::Value::Array(values)) => {
+            validate_artwork_byte_length(values.len())?;
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|byte| u8::try_from(byte).ok())
+                        .ok_or_else(|| {
+                            "Could not receive clipboard artwork as binary data".to_string()
+                        })
+                })
+                .collect()
+        }
+        InvokeBody::Json(_) => {
+            Err("Could not receive clipboard artwork as binary data".to_string())
+        }
+    }
+}
+
+fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
+    validate_artwork_byte_length(bytes.len())?;
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| format!("Could not identify image: {e}"))?;
@@ -361,19 +396,6 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
         return Err(error);
     }
     Ok(path.to_string_lossy().to_string())
-}
-
-fn decode_artwork_base64(data: &str) -> Result<Vec<u8>, String> {
-    if data.len() > MAX_ARTWORK_BASE64_BYTES {
-        return Err("Artwork is larger than 32 MB".to_string());
-    }
-    let bytes = BASE64_STANDARD
-        .decode(data)
-        .map_err(|_| "Could not decode the clipboard artwork".to_string())?;
-    if bytes.len() > MAX_ARTWORK_BYTES {
-        return Err("Artwork is larger than 32 MB".to_string());
-    }
-    Ok(bytes)
 }
 
 fn supported_artwork(tag: &Tag) -> Option<&Picture> {
@@ -695,13 +717,11 @@ fn select_cover_art() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn save_temp_image_from_bytes(data: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let bytes = decode_artwork_base64(&data)?;
-        convert_to_jpeg(&bytes)
-    })
-    .await
-    .map_err(|error| format!("Artwork processing task failed: {error}"))?
+async fn save_temp_image_from_bytes(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = artwork_bytes_from_ipc(request.body())?;
+    tauri::async_runtime::spawn_blocking(move || convert_to_jpeg(&bytes))
+        .await
+        .map_err(|error| format!("Artwork processing task failed: {error}"))?
 }
 
 fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
@@ -1447,10 +1467,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        convert_to_jpeg, create_save_journal, create_transaction_marker, decode_artwork_base64,
-        is_jpeg, launch_open_paths, preserves_original_extension, recover_save_transactions,
-        track_info, valid_filename, SaveJournal, SaveJournalEntry, MAX_ARTWORK_DIMENSION,
-        TEMP_FILE_COUNTER,
+        convert_to_jpeg, create_save_journal, create_transaction_marker, is_jpeg,
+        artwork_bytes_from_ipc, launch_open_paths, preserves_original_extension,
+        recover_save_transactions, track_info, valid_filename, validate_artwork_byte_length,
+        SaveJournal, SaveJournalEntry, MAX_ARTWORK_BYTES, MAX_ARTWORK_DIMENSION, TEMP_FILE_COUNTER,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
@@ -1612,9 +1632,39 @@ mod tests {
     }
 
     #[test]
-    fn decodes_base64_artwork_payload() {
-        assert_eq!(decode_artwork_base64("AQID").unwrap(), vec![1, 2, 3]);
-        assert!(decode_artwork_base64("not valid base64").is_err());
+    fn accepts_raw_artwork_without_text_encoding() {
+        let body = tauri::ipc::InvokeBody::Raw(vec![1, 2, 3]);
+        assert_eq!(artwork_bytes_from_ipc(&body).unwrap(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn rejects_json_artwork_payloads() {
+        let body = tauri::ipc::InvokeBody::Json(serde_json::Value::Null);
+        assert_eq!(
+            artwork_bytes_from_ipc(&body).unwrap_err(),
+            "Could not receive clipboard artwork as binary data"
+        );
+    }
+
+    #[test]
+    fn accepts_tauris_json_byte_array_fallback() {
+        let body = tauri::ipc::InvokeBody::Json(serde_json::json!([1, 2, 255]));
+        assert_eq!(artwork_bytes_from_ipc(&body).unwrap(), vec![1, 2, 255]);
+
+        let invalid = tauri::ipc::InvokeBody::Json(serde_json::json!([256]));
+        assert_eq!(
+            artwork_bytes_from_ipc(&invalid).unwrap_err(),
+            "Could not receive clipboard artwork as binary data"
+        );
+    }
+
+    #[test]
+    fn rejects_artwork_over_the_byte_limit() {
+        assert!(validate_artwork_byte_length(MAX_ARTWORK_BYTES).is_ok());
+        assert_eq!(
+            validate_artwork_byte_length(MAX_ARTWORK_BYTES + 1).unwrap_err(),
+            "Artwork is larger than 32 MB"
+        );
     }
 
     #[test]
