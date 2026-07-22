@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, editableTrackFields, savedValues, shouldReplaceCellContent, trackTarget } from "./track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, shouldReplaceCellContent, trackTarget } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -6,7 +6,7 @@ const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
-const state = { tracks: [], selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Set() };
+const state = { tracks: [], tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Set() };
 let selectionAnchor = null;
 let selectionRect = null;
 let selectionDrag = false;
@@ -17,6 +17,8 @@ let selectionPointer = null;
 let selectionPointerId = null;
 let selectionScrollFrame = null;
 let activeCell = null;
+let selectionBoundsCache = null;
+let selectionBoundsCacheValid = false;
 let lastCellPointerDown = null;
 let pendingCellSelection = null;
 let contextCell = null;
@@ -79,6 +81,12 @@ function filenameForTrack(track, stem) {
 }
 function displayValue(track, key) { return key === "filename" ? filenameStem(track.filename) : track[key] || ""; }
 
+function invalidateSelectionBounds() { selectionBoundsCacheValid = false; }
+function rebuildTrackIndexes() {
+  rebuildIndexes(state.tracks, state.tracksById, state.rowsByTrackId);
+  invalidateSelectionBounds();
+}
+
 function applyColumnWidths() {
   const table = $("#track-grid");
   Object.entries(columnWidths).forEach(([column, width]) => table.querySelector(`col[data-column="${column}"]`).style.width = `${width}px`);
@@ -111,6 +119,7 @@ function applyCurrentSort() {
   const { column, direction } = state.sort;
   if (!column || direction === 0) {
     state.tracks.sort((a, b) => a.originalIndex - b.originalIndex);
+    rebuildTrackIndexes();
     return;
   }
   const field = column === "cover_path" ? "coverPath" : column;
@@ -121,6 +130,7 @@ function applyCurrentSort() {
     // Keep imports and equal values predictably ordered in both directions.
     return compared ? compared * direction : a.originalIndex - b.originalIndex;
   });
+  rebuildTrackIndexes();
 }
 function sortTracks(column) {
   state.sort = state.sort.column === column
@@ -139,7 +149,7 @@ document.querySelectorAll("#track-grid th[data-column]").forEach(header => heade
 // Selection must survive reordering.  Rows are only a view concern; a track's
 // id is assigned once when it enters the list.
 function trackId(row, key) { return `${state.tracks[row]?.id}:${key}`; }
-function targetForTrackId(id, key) { return trackTarget(state.tracks, id, key); }
+function targetForTrackId(id, key) { return trackTarget(state.tracks, id, key, state.rowsByTrackId); }
 function selectionTarget(id) {
   const separator = id.indexOf(":");
   if (separator < 0) return null;
@@ -158,12 +168,12 @@ function record(action) {
 }
 function applyAction(action, forward) {
   if (action.type === "patch") {
-    const tracksById = new Map(state.tracks.map(track => [track.id, track]));
-    action.changes.forEach(change => { const track = tracksById.get(change.id); if (track) applyTrackChange(track, change, forward); });
+    action.changes.forEach(change => { const track = state.tracksById.get(change.id); if (track) applyTrackChange(track, change, forward); });
   }
   if (action.type === "remove") {
     if (forward) state.tracks = state.tracks.filter(track => !action.removed.some(item => item.track.id === track.id));
     else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
+    rebuildTrackIndexes();
   }
 }
 function updateTracks(updates) {
@@ -178,7 +188,7 @@ function releaseUnusedCoverPaths(paths) {
   const unused = [...new Set(paths.filter(path => path && !inUse.has(path)))];
   if (unused.length) void invoke("remove_temp_cover_images", { paths: unused }).catch(error => console.error("Could not remove temporary cover art", error));
 }
-function clearSelection() { state.selected.clear(); selectionAnchor = null; selectionRect = null; activeCell = null; }
+function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); selectionAnchor = null; selectionRect = null; activeCell = null; }
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
   selectionPointer = null; selectionPointerId = null;
@@ -240,6 +250,7 @@ function setRangeCell(row, column, selected) {
   cellAt(row, column)?.classList.toggle("selected", selected);
 }
 function setRangeRows(firstRow, lastRow, firstColumn, lastColumn, selected) {
+  invalidateSelectionBounds();
   for (let row = firstRow; row <= lastRow; row++) {
     for (let column = firstColumn; column <= lastColumn; column++) setRangeCell(row, column, selected);
   }
@@ -262,6 +273,7 @@ function selectRange(anchor, target, additive = false) {
   // Rebuild the rectangle instead of trying to patch the overlap. The old
   // incremental approach selected rows between two non-overlapping rectangles.
   state.selected.clear();
+  invalidateSelectionBounds();
   clearSelectionClasses();
   setRangeRows(next.firstRow, next.lastRow, next.firstColumn, next.lastColumn, true);
   selectionRect = next;
@@ -270,6 +282,7 @@ function selectCell(row, key, additive = false) {
   selectionRect = null;
   if (!additive) state.selected.clear();
   state.selected.add(trackId(row, key));
+  invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
   refreshSelection();
@@ -293,6 +306,7 @@ function toggleCell(row, key) {
   selectionRect = null;
   const id = trackId(row, key);
   if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+  invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
   refreshSelection();
@@ -336,7 +350,7 @@ function editCell(row, key, preserveSelection = false) {
   if (key === "coverPath") { pickCover(row); return; }
   const track = state.tracks[row];
   if (!track) return;
-  if (!preserveSelection) { state.selected.clear(); state.selected.add(trackId(row, key)); selectionAnchor = { row, key }; activeCell = { row, key }; }
+  if (!preserveSelection) { state.selected.clear(); state.selected.add(trackId(row, key)); invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key }; }
   state.editing = { trackId: track.id, key }; render();
   const td = body.querySelector(`td[data-row="${row}"][data-key="${key}"]`); const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
@@ -355,7 +369,7 @@ async function pickCover(row) {
   if (targetId === undefined) return;
   try {
     const path = await invoke("select_cover_art");
-    const track = state.tracks.find(candidate => candidate.id === targetId);
+    const track = state.tracksById.get(targetId);
     if (path && track) { updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
   } catch (error) { status(`Could not select cover art: ${error}`); }
 }
@@ -611,12 +625,11 @@ async function copyCoverToSystemClipboard(coverPath) {
   catch (error) { console.error("Could not copy cover art to the system clipboard", error); status(`Could not copy cover art: ${error}`); }
 }
 function selectedCellBounds() {
-  const cells = selectedTargets().map(({ row, key }) => ({ row, column: editable.indexOf(key), key })).filter(cell => cell.column >= 0);
-  if (!cells.length) return null;
-  return {
-    firstRow: Math.min(...cells.map(cell => cell.row)), lastRow: Math.max(...cells.map(cell => cell.row)),
-    firstColumn: Math.min(...cells.map(cell => cell.column)), lastColumn: Math.max(...cells.map(cell => cell.column)),
-  };
+  if (!selectionBoundsCacheValid) {
+    selectionBoundsCache = selectionBounds(state.selected, state.rowsByTrackId, editable);
+    selectionBoundsCacheValid = true;
+  }
+  return selectionBoundsCache;
 }
 function selectedText() {
   const bounds = selectedCellBounds();
@@ -723,7 +736,7 @@ getCurrentWindow().onDragDropEvent(async event => {
       const targetId = state.tracks[+target.dataset.row]?.id;
       if (targetId === undefined) return;
       const path = await invoke("save_temp_image_from_path", { path: image });
-      const track = state.tracks.find(candidate => candidate.id === targetId);
+      const track = state.tracksById.get(targetId);
       if (track) { updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
     } else addPaths(event.payload.paths);
   } catch (error) { status(`Could not import dropped files: ${error}`); }
@@ -765,6 +778,7 @@ document.addEventListener("keydown", event => {
   if (event.key.toLowerCase() === "a" && !state.editing) {
     event.preventDefault();
     state.selected = new Set(state.tracks.flatMap((_, row) => editable.map(key => trackId(row, key))));
+    invalidateSelectionBounds();
     selectionAnchor = state.tracks.length ? { row: 0, key: editable[0] } : null;
     activeCell = selectionAnchor;
     refreshSelection();

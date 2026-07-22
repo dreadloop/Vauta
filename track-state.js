@@ -1,8 +1,38 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
 
-export function trackTarget(tracks, id, key) {
-  const row = tracks.findIndex(track => track.id === id);
+export function rebuildTrackIndexes(tracks, tracksById, rowsByTrackId) {
+  tracksById.clear();
+  rowsByTrackId.clear();
+  tracks.forEach((track, row) => {
+    tracksById.set(track.id, track);
+    rowsByTrackId.set(track.id, row);
+  });
+}
+
+export function trackTarget(tracks, id, key, rowsByTrackId) {
+  const row = rowsByTrackId ? rowsByTrackId.get(id) ?? -1 : tracks.findIndex(track => track.id === id);
   return row < 0 ? null : { row, key };
+}
+
+export function selectionBounds(selected, rowsByTrackId, fields) {
+  let firstRow = Infinity;
+  let lastRow = -1;
+  let firstColumn = Infinity;
+  let lastColumn = -1;
+
+  for (const cellId of selected) {
+    const separator = cellId.indexOf(":");
+    if (separator < 0) continue;
+    const row = rowsByTrackId.get(Number(cellId.slice(0, separator)));
+    const column = fields.indexOf(cellId.slice(separator + 1));
+    if (row === undefined || column < 0) continue;
+    firstRow = Math.min(firstRow, row);
+    lastRow = Math.max(lastRow, row);
+    firstColumn = Math.min(firstColumn, column);
+    lastColumn = Math.max(lastColumn, column);
+  }
+
+  return lastRow < 0 ? null : { firstRow, lastRow, firstColumn, lastColumn };
 }
 
 export function shouldReplaceCellContent(cachedValue, value, hasEditor, isActiveEditor) {

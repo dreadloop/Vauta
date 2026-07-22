@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, savedValues, shouldReplaceCellContent, trackPatch, trackTarget } from "../track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, rebuildTrackIndexes, savedValues, selectionBounds, shouldReplaceCellContent, trackPatch, trackTarget } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -36,6 +36,51 @@ test("persistent track targets follow a track when rows reorder", () => {
   tracks.reverse();
 
   assert.deepEqual(trackTarget(tracks, editing.trackId, editing.key), { row: 0, key: "title" });
+});
+
+test("persistent row indexes resolve targets without scanning the track array", () => {
+  const tracks = new Proxy([track({ id: 1 }), track({ id: 2 })], {
+    get(target, property, receiver) {
+      assert.notEqual(property, "findIndex", "indexed lookup must not scan tracks");
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const rowsByTrackId = new Map([[2, 1]]);
+
+  assert.deepEqual(trackTarget(tracks, 2, "artist", rowsByTrackId), { row: 1, key: "artist" });
+  assert.equal(trackTarget(tracks, 3, "artist", rowsByTrackId), null);
+});
+
+test("track indexes rebuild after reorder and removal", () => {
+  const first = track({ id: 1 });
+  const second = track({ id: 2 });
+  const tracks = [first, second];
+  const tracksById = new Map();
+  const rowsByTrackId = new Map();
+
+  rebuildTrackIndexes(tracks, tracksById, rowsByTrackId);
+  assert.equal(tracksById.get(2), second);
+  assert.equal(rowsByTrackId.get(2), 1);
+
+  tracks.reverse();
+  tracks.pop();
+  rebuildTrackIndexes(tracks, tracksById, rowsByTrackId);
+  assert.equal(rowsByTrackId.get(2), 0);
+  assert.equal(tracksById.has(1), false);
+  assert.equal(rowsByTrackId.has(1), false);
+});
+
+test("selection bounds use persistent rows after tracks reorder", () => {
+  const selected = new Set(["1:title", "2:album", "2:filename", "missing:title"]);
+  const rowsByTrackId = new Map([[2, 0], [1, 3]]);
+
+  assert.deepEqual(selectionBounds(selected, rowsByTrackId, editableTrackFields), {
+    firstRow: 0,
+    lastRow: 3,
+    firstColumn: 0,
+    lastColumn: 4,
+  });
+  assert.equal(selectionBounds(new Set(), rowsByTrackId, editableTrackFields), null);
 });
 
 test("rendering removes a finished editor even when its value is unchanged", () => {
