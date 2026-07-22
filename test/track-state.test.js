@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, embeddedArtworkKey, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -224,4 +224,43 @@ test("cover undo after save recomputes coverChanged", () => {
   applyTrackChange(value, action, true);
   assert.equal(value.coverChanged, false);
   assert.equal(value.dirty, false);
+});
+
+test("an unloaded embedded cover can be cleared and restored without losing its identity", () => {
+  const value = track({
+    coverPath: "",
+    coverKey: embeddedArtworkKey,
+    hasArtwork: true,
+    coverLoadState: "idle",
+  });
+  const action = createTrackChange(value, { coverPath: "" });
+
+  assert(action, "clearing an unloaded embedded cover must create an undo record");
+  assert.equal(action.before.coverKey, embeddedArtworkKey);
+  applyTrackChange(value, action, true);
+  assert.equal(value.hasArtwork, false);
+  assert.equal(value.coverChanged, true);
+  assert.equal(value.dirty, true);
+
+  applyTrackChange(value, action, false);
+  assert.equal(value.hasArtwork, true);
+  assert.equal(value.coverLoadState, "idle");
+  assert.equal(value.coverChanged, false);
+  assert.equal(value.dirty, false);
+});
+
+test("loading the cached path for embedded artwork does not change saved identity", () => {
+  const value = track({
+    coverPath: "",
+    coverKey: embeddedArtworkKey,
+    hasArtwork: true,
+    coverLoadState: "idle",
+  });
+
+  value.coverPath = "/tmp/lazy-cover";
+  value.coverLoadState = "loaded";
+
+  assert.equal(savedValues(value).coverPath, embeddedArtworkKey);
+  assert.equal(value.dirty, false);
+  assert.equal(value.coverChanged, false);
 });

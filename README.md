@@ -38,10 +38,11 @@ npm run build
 
 ## Scaling large libraries
 
-The MVP imports folders in background batches and uses compact, operation-based undo records. The table still renders every loaded track, so very large libraries will eventually become slow or memory-hungry. Recommended future improvements, in order:
+Vauta scans folders and reads tags on a bounded background worker pool, while preserving deterministic file order. Progress updates are coalesced before rendering, the table mounts only visible rows plus a small buffer, and embedded artwork is extracted and cached only when a row becomes visible. This keeps imports responsive without changing the editing workflow or writing a temporary image for every track.
 
-1. **Virtualize the table rows.** Render only visible rows plus a small buffer. This gives the largest responsiveness improvement, but complicates cell selection, keyboard navigation, and variable row measurements.
-2. **Set explicit import and artwork limits.** Cap total tracks per import, encoded image bytes, and decoded image dimensions. This protects against accidental huge folders and decompression bombs, with the trade-off that unusually large legitimate imports/images need a clear user-facing error.
+Artwork supplied by the user is still normalized into a session-temporary JPEG. That file is needed to preview, copy, undo, and safely apply the replacement during save; untouched embedded artwork does not take this path.
+
+The remaining large-library safeguard is an explicit total-track import limit. Artwork byte, dimension, and decoded-pixel limits are already enforced for pasted, selected, and dropped replacement images.
 
 ## License
 

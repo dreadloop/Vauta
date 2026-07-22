@@ -13,6 +13,7 @@ test("artwork paste uses compact base64 IPC that survives Tauri's fallback trans
   assert(pasteHandler, "paste handler was not found");
   assert.match(source, /reader\.readAsDataURL\(file\)/);
   assert.match(pasteHandler, /invoke\("save_temp_image_from_bytes", \{ data: await fileAsBase64\(file\) \}\)/);
+  assert.match(pasteHandler, /await preserveOriginalCovers\(coverTracks\)/);
   assert.doesNotMatch(pasteHandler, /Uint8Array\(/);
   assert.doesNotMatch(pasteHandler, /Array\.from\(/);
   assert.match(pasteHandler, /Processing pasted artwork/);

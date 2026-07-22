@@ -7,14 +7,16 @@ use image::{codecs::jpeg::JpegEncoder, ImageFormat, ImageReader};
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, HashSet},
     fs::{self, OpenOptions},
     io::{BufWriter, Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, OnceLock,
+        mpsc::{self, RecvTimeoutError},
+        Arc, Condvar, Mutex, OnceLock,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -142,6 +144,7 @@ struct TrackInfo {
     artist: String,
     album: String,
     cover_path: Option<String>,
+    has_artwork: bool,
     tag_error: Option<String>,
 }
 
@@ -373,19 +376,22 @@ fn decode_artwork_base64(data: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn image_from_tag(tag: &Tag) -> Option<String> {
-    // Loading never transforms embedded artwork. Conversion to JPEG is only
-    // performed when the user explicitly replaces cover art.
+fn supported_artwork(tag: &Tag) -> Option<&Picture> {
     tag.pictures()
         .filter(|picture| picture.picture_type == PictureType::CoverFront)
         .chain(tag.pictures())
         .find(|picture| image_extension(&picture.data).is_some())
-        .and_then(|picture| {
-            let extension = image_extension(&picture.data)?;
-            let path = temp_image_path(extension).ok()?;
-            fs::write(&path, &picture.data).ok()?;
-            Some(path.to_string_lossy().to_string())
-        })
+}
+
+fn image_from_tag(tag: &Tag) -> Option<String> {
+    // Loading never transforms embedded artwork. Conversion to JPEG is only
+    // performed when the user explicitly replaces cover art.
+    supported_artwork(tag).and_then(|picture| {
+        let extension = image_extension(&picture.data)?;
+        let path = temp_image_path(extension).ok()?;
+        fs::write(&path, &picture.data).ok()?;
+        Some(path.to_string_lossy().to_string())
+    })
 }
 
 fn image_extension(data: &[u8]) -> Option<&'static str> {
@@ -437,16 +443,31 @@ fn track_info(path: PathBuf) -> TrackInfo {
             Some(format!("Could not read ID3 tags: {error}")),
         ),
     };
-    let cover_path = image_from_tag(&tag);
+    let has_artwork = supported_artwork(&tag).is_some();
     TrackInfo {
         path: path.to_string_lossy().to_string(),
         filename,
         title: tag.title().unwrap_or_default().to_owned(),
         artist: tag.artist().unwrap_or_default().to_owned(),
         album: tag.album().unwrap_or_default().to_owned(),
-        cover_path,
+        // Embedded artwork is extracted only when its virtualized row becomes
+        // visible. This keeps large imports from writing thousands of images
+        // that the user may never view.
+        cover_path: None,
+        has_artwork,
         tag_error,
     }
+}
+
+#[tauri::command]
+async fn load_track_cover(path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let tag = no_tag_ok(Tag::read_from_path(path))
+            .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+        Ok(tag.as_ref().and_then(image_from_tag))
+    })
+    .await
+    .map_err(|error| format!("Artwork loading task failed: {error}"))?
 }
 
 fn emit_load_progress(
@@ -472,62 +493,161 @@ fn emit_load_progress(
 #[tauri::command]
 fn load_tracks_incrementally(paths: Vec<String>, job_id: String, app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        const BATCH_SIZE: usize = 100;
-        const PROGRESS_INTERVAL: usize = 250;
-        let mut batch = Vec::with_capacity(BATCH_SIZE);
-        let mut scanned = 0;
-        let mut loaded = 0;
+        const BATCH_SIZE: usize = 128;
+        const SCAN_SIGNAL_INTERVAL: usize = 256;
+        const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 
-        for raw_path in paths {
-            let path = PathBuf::from(raw_path);
-            let entries: Box<dyn Iterator<Item = PathBuf>> = if path.is_dir() {
-                Box::new(
-                    WalkDir::new(path)
-                        .into_iter()
-                        .filter_map(Result::ok)
-                        .filter(|entry| entry.file_type().is_file())
-                        .map(|entry| entry.into_path()),
-                )
-            } else {
-                Box::new(std::iter::once(path))
-            };
+        enum ImportMessage {
+            Scanned(usize),
+            Track(usize, TrackInfo),
+            ScanFinished { scanned: usize, tracks: usize },
+        }
 
-            for candidate in entries {
-                scanned += 1;
-                if scanned % PROGRESS_INTERVAL == 0 && !batch.is_empty() {
-                    emit_load_progress(
-                        &app,
-                        &job_id,
-                        std::mem::take(&mut batch),
-                        scanned,
-                        loaded,
-                        false,
-                    );
-                }
-                if !candidate
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
-                {
-                    if scanned % PROGRESS_INTERVAL == 0 {
-                        emit_load_progress(&app, &job_id, Vec::new(), scanned, loaded, false);
+        let worker_count = std::thread::available_parallelism()
+            .map(|parallelism| parallelism.get())
+            .unwrap_or(1)
+            .clamp(1, 8);
+        let (work_sender, work_receiver) = mpsc::sync_channel(worker_count * 4);
+        let work_receiver = Arc::new(Mutex::new(work_receiver));
+        let (message_sender, message_receiver) = mpsc::channel();
+        let reorder_progress = Arc::new((Mutex::new(0_usize), Condvar::new()));
+        let reorder_window = worker_count * 8;
+
+        std::thread::scope(|scope| {
+            let producer_messages = message_sender.clone();
+            let producer_progress = Arc::clone(&reorder_progress);
+            scope.spawn(move || {
+                let mut scanned = 0;
+                let mut tracks = 0;
+                let mut queued_paths = HashSet::new();
+                for raw_path in paths {
+                    let path = PathBuf::from(raw_path);
+                    let entries: Box<dyn Iterator<Item = PathBuf>> = if path.is_dir() {
+                        Box::new(
+                            WalkDir::new(path)
+                                .into_iter()
+                                .filter_map(Result::ok)
+                                .filter(|entry| entry.file_type().is_file())
+                                .map(|entry| entry.into_path()),
+                        )
+                    } else {
+                        Box::new(std::iter::once(path))
+                    };
+
+                    for candidate in entries {
+                        scanned += 1;
+                        if candidate
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
+                            && queued_paths.insert(candidate.clone())
+                        {
+                            let (completed, changed) = &*producer_progress;
+                            let mut completed = completed.lock().expect("import progress is poisoned");
+                            while tracks >= *completed + reorder_window {
+                                completed = changed
+                                    .wait(completed)
+                                    .expect("import progress is poisoned");
+                            }
+                            drop(completed);
+                            if work_sender.send((tracks, candidate)).is_err() {
+                                return;
+                            }
+                            tracks += 1;
+                        }
+                        if scanned % SCAN_SIGNAL_INTERVAL == 0 {
+                            let _ = producer_messages.send(ImportMessage::Scanned(scanned));
+                        }
                     }
-                    continue;
                 }
-                batch.push(track_info(candidate));
-                loaded += 1;
-                if batch.len() == BATCH_SIZE {
-                    emit_load_progress(
-                        &app,
-                        &job_id,
-                        std::mem::take(&mut batch),
-                        scanned,
-                        loaded,
-                        false,
-                    );
+                drop(work_sender);
+                let _ = producer_messages.send(ImportMessage::ScanFinished { scanned, tracks });
+            });
+
+            for _ in 0..worker_count {
+                let receiver = Arc::clone(&work_receiver);
+                let worker_messages = message_sender.clone();
+                scope.spawn(move || loop {
+                    let work = receiver
+                        .lock()
+                        .expect("import work queue is poisoned")
+                        .recv();
+                    let Ok((index, path)) = work else { break };
+                    if worker_messages
+                        .send(ImportMessage::Track(index, track_info(path)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                });
+            }
+            drop(message_sender);
+
+            let mut batch = Vec::with_capacity(BATCH_SIZE);
+            let mut pending = BTreeMap::new();
+            let mut next_track = 0;
+            let mut received_tracks = 0;
+            let mut emitted_tracks = 0;
+            let mut scanned = 0;
+            let mut expected_tracks = None;
+            let mut progress_changed = false;
+            let mut last_emit = Instant::now();
+
+            loop {
+                match message_receiver.recv_timeout(Duration::from_millis(25)) {
+                    Ok(ImportMessage::Scanned(count)) => {
+                        scanned = scanned.max(count);
+                        progress_changed = true;
+                    }
+                    Ok(ImportMessage::Track(index, track)) => {
+                        received_tracks += 1;
+                        pending.insert(index, track);
+                        let previous_next = next_track;
+                        while let Some(track) = pending.remove(&next_track) {
+                            batch.push(track);
+                            next_track += 1;
+                        }
+                        if next_track != previous_next {
+                            let (completed, changed) = &*reorder_progress;
+                            *completed.lock().expect("import progress is poisoned") = next_track;
+                            changed.notify_all();
+                        }
+                        progress_changed = true;
+                    }
+                    Ok(ImportMessage::ScanFinished {
+                        scanned: count,
+                        tracks,
+                    }) => {
+                        scanned = scanned.max(count);
+                        expected_tracks = Some(tracks);
+                        progress_changed = true;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+
+                let finished = expected_tracks.is_some_and(|total| received_tracks == total);
+                while batch.len() >= BATCH_SIZE && !finished {
+                    let remaining = batch.split_off(BATCH_SIZE);
+                    let outgoing = std::mem::replace(&mut batch, remaining);
+                    emitted_tracks += outgoing.len();
+                    emit_load_progress(&app, &job_id, outgoing, scanned, emitted_tracks, false);
+                    progress_changed = false;
+                    last_emit = Instant::now();
+                }
+                if progress_changed && last_emit.elapsed() >= EMIT_INTERVAL && !finished {
+                    let outgoing = std::mem::take(&mut batch);
+                    emitted_tracks += outgoing.len();
+                    emit_load_progress(&app, &job_id, outgoing, scanned, emitted_tracks, false);
+                    progress_changed = false;
+                    last_emit = Instant::now();
+                }
+                if finished {
+                    emitted_tracks += batch.len();
+                    emit_load_progress(&app, &job_id, batch, scanned, emitted_tracks, true);
+                    break;
                 }
             }
-        }
-        emit_load_progress(&app, &job_id, batch, scanned, loaded, true);
+        });
     });
 }
 
@@ -1281,6 +1401,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             load_tracks_incrementally,
+            load_track_cover,
             select_directory,
             select_directories,
             select_mp3_files,
@@ -1328,8 +1449,10 @@ mod tests {
     use super::{
         convert_to_jpeg, create_save_journal, create_transaction_marker, decode_artwork_base64,
         is_jpeg, launch_open_paths, preserves_original_extension, recover_save_transactions,
-        valid_filename, SaveJournal, SaveJournalEntry, MAX_ARTWORK_DIMENSION, TEMP_FILE_COUNTER,
+        track_info, valid_filename, SaveJournal, SaveJournalEntry, MAX_ARTWORK_DIMENSION,
+        TEMP_FILE_COUNTER,
     };
+    use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use std::{
         fs,
@@ -1466,6 +1589,26 @@ mod tests {
 
         assert_eq!(fs::read(&output_path).unwrap(), input);
         fs::remove_file(output_path).unwrap();
+    }
+
+    #[test]
+    fn importing_detects_embedded_artwork_without_extracting_it() {
+        let root = TestDirectory::new();
+        let path = root.0.join("artwork.mp3");
+        fs::write(&path, []).unwrap();
+        let mut tag = Tag::new();
+        tag.add_frame(Picture {
+            mime_type: "image/jpeg".to_string(),
+            picture_type: PictureType::CoverFront,
+            description: String::new(),
+            data: jpeg_bytes(8, 8),
+        });
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+
+        let track = track_info(path);
+
+        assert!(track.has_artwork);
+        assert!(track.cover_path.is_none());
     }
 
     #[test]

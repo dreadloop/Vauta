@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -6,7 +6,11 @@ const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
-const state = { tracks: [], tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Set() };
+const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
+const coverLoadPromises = new Map();
+const coverLoadQueue = [];
+let activeCoverLoads = 0;
+const MAX_CONCURRENT_COVER_LOADS = 4;
 let selectionAnchor = null;
 let selectionRect = null;
 let selectionDrag = false;
@@ -100,6 +104,7 @@ function invalidateSelectionBounds() { selectionBoundsCacheValid = false; }
 function invalidateCells(trackId, fields = null) { markInvalidatedCells(invalidatedCells, trackId, fields); }
 function rebuildTrackIndexes() {
   rebuildIndexes(state.tracks, state.tracksById, state.rowsByTrackId);
+  state.trackPaths = new Set(state.tracks.map(track => track.path));
   invalidateSelectionBounds();
   trackStructureVersion += 1;
 }
@@ -132,21 +137,18 @@ function setupResizableColumns() {
 }
 setupResizableColumns();
 
-function applyCurrentSort() {
+function compareTracks(left, right) {
   const { column, direction } = state.sort;
-  if (!column || direction === 0) {
-    state.tracks.sort((a, b) => a.originalIndex - b.originalIndex);
-    rebuildTrackIndexes();
-    return;
-  }
+  if (!column || direction === 0) return left.originalIndex - right.originalIndex;
   const field = column === "cover_path" ? "coverPath" : column;
-  state.tracks.sort((a, b) => {
-    const left = field === "coverPath" ? (a.coverPath ? "artwork" : "") : (a[field] || "");
-    const right = field === "coverPath" ? (b.coverPath ? "artwork" : "") : (b[field] || "");
-    const compared = left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
-    // Keep imports and equal values predictably ordered in both directions.
-    return compared ? compared * direction : a.originalIndex - b.originalIndex;
-  });
+  const leftValue = field === "coverPath" ? (left.hasArtwork ? "artwork" : "") : (left[field] || "");
+  const rightValue = field === "coverPath" ? (right.hasArtwork ? "artwork" : "") : (right[field] || "");
+  const compared = leftValue.localeCompare(rightValue, undefined, { sensitivity: "base", numeric: true });
+  // Keep imports and equal values predictably ordered in both directions.
+  return compared ? compared * direction : left.originalIndex - right.originalIndex;
+}
+function applyCurrentSort() {
+  state.tracks.sort(compareTracks);
   rebuildTrackIndexes();
 }
 function sortTracks(column) {
@@ -215,6 +217,63 @@ function releaseUnusedCoverPaths(paths) {
   const unused = [...new Set(paths.filter(path => path && !inUse.has(path)))];
   if (unused.length) void invoke("remove_temp_cover_images", { paths: unused }).catch(error => console.error("Could not remove temporary cover art", error));
 }
+function runCoverLoadQueue() {
+  while (activeCoverLoads < MAX_CONCURRENT_COVER_LOADS && coverLoadQueue.length) {
+    const task = coverLoadQueue.shift();
+    activeCoverLoads += 1;
+    invoke("load_track_cover", { path: task.path })
+      .then(task.resolve, task.reject)
+      .finally(() => { activeCoverLoads -= 1; runCoverLoadQueue(); });
+  }
+}
+function queueTrackCoverLoad(path) {
+  return new Promise((resolve, reject) => {
+    coverLoadQueue.push({ path, resolve, reject });
+    runCoverLoadQueue();
+  });
+}
+function ensureTrackCover(track) {
+  if (track.coverPath) return Promise.resolve(track.coverPath);
+  if (!track.hasArtwork || currentCoverKey(track) !== embeddedArtworkKey || track.coverLoadState === "error") return Promise.resolve(null);
+  const existing = coverLoadPromises.get(track.id);
+  if (existing) return existing;
+  track.coverLoadState = "loading";
+  invalidateCells(track.id, ["coverPath"]);
+  const promise = queueTrackCoverLoad(track.path).then(path => {
+    const current = state.tracksById.get(track.id);
+    if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) {
+      if (path) releaseUnusedCoverPaths([path]);
+      return null;
+    }
+    if (!path) {
+      track.coverLoadState = "error";
+      invalidateCells(track.id, ["coverPath"]);
+      scheduleVirtualRender();
+      return null;
+    }
+    track.coverPath = path;
+    track.coverLoadState = "loaded";
+    invalidateCells(track.id, ["coverPath"]);
+    scheduleVirtualRender();
+    return path;
+  }).catch(error => {
+    if (state.tracksById.get(track.id) === track && currentCoverKey(track) === embeddedArtworkKey) {
+      track.coverLoadState = "error";
+      invalidateCells(track.id, ["coverPath"]);
+      scheduleVirtualRender();
+    }
+    console.error(`Could not load artwork for ${track.filename}`, error);
+    return null;
+  }).finally(() => coverLoadPromises.delete(track.id));
+  coverLoadPromises.set(track.id, promise);
+  return promise;
+}
+async function preserveOriginalCovers(tracks) {
+  const originals = [...new Set(tracks)].filter(track => currentCoverKey(track) === embeddedArtworkKey && !track.coverPath);
+  if (!originals.length) return;
+  const paths = await Promise.all(originals.map(ensureTrackCover));
+  if (paths.some(path => !path)) throw new Error("The original cover art could not be loaded, so it was left unchanged.");
+}
 function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; }
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
@@ -256,14 +315,18 @@ function updateTrackCell(cell, track, row, key) {
   cell.tabIndex = 0;
   if (state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
-  const value = key === "coverPath" ? track.coverPath || "" : displayValue(track, key);
+  const value = key === "coverPath" ? `${currentCoverKey(track)}|${track.coverPath || ""}|${track.coverLoadState || "none"}` : displayValue(track, key);
   const hasEditor = cell.firstElementChild?.matches("input") === true;
   const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
   if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) return;
   cell.dataset.value = value;
   if (key === "coverPath") {
-    const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: "No artwork" });
+    const placeholder = track.hasArtwork
+      ? (track.coverLoadState === "error" ? "Artwork unavailable" : "Loading artwork…")
+      : "No artwork";
+    const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: placeholder });
     cell.replaceChildren(content);
+    if (!track.coverPath && track.hasArtwork && track.coverLoadState !== "error") void ensureTrackCover(track);
   } else cell.textContent = value;
 }
 function updateTrackRow(rowElement, track, row, fields = null) {
@@ -450,15 +513,18 @@ function closeContextMenu() {
   contextCell = null;
   contextMenu.classList.add("hidden");
 }
-function clearCells(ids) {
-  const targets = ids.filter(id => !id.endsWith(":filename"));
+async function clearCells(ids) {
+  const targets = ids.filter(id => !id.endsWith(":filename")).map(selectionTarget).filter(Boolean).map(({ row, key }) => ({ trackId: state.tracks[row].id, key }));
   if (!targets.length) return status("Filename cannot be cleared; its original extension is kept automatically.");
-  if (updateTracks(targets.map(id => {
-    const target = selectionTarget(id);
-    if (!target) return null;
-    const { row, key } = target;
-    return { track: state.tracks[row], values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } };
-  }).filter(Boolean))) render();
+  try {
+    const coverTracks = targets.filter(({ key }) => key === "coverPath").map(({ trackId }) => state.tracksById.get(trackId)).filter(Boolean);
+    if (coverTracks.some(track => currentCoverKey(track) === embeddedArtworkKey && !track.coverPath)) status("Preparing original cover art…");
+    await preserveOriginalCovers(coverTracks);
+    if (updateTracks(targets.map(({ trackId, key }) => {
+      const track = state.tracksById.get(trackId);
+      return track ? { track, values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } } : null;
+    }).filter(Boolean))) render();
+  } catch (error) { status(`${error}`); }
 }
 function toggleCell(row, key) {
   selectionRect = null;
@@ -536,32 +602,92 @@ async function pickCover(row) {
   try {
     const path = await invoke("select_cover_art");
     const track = state.tracksById.get(targetId);
-    if (path && track) { updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
+    if (path && track) {
+      try {
+        await preserveOriginalCovers([track]);
+        updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render();
+      } catch (error) {
+        releaseUnusedCoverPaths([path]);
+        throw error;
+      }
+    } else if (path) releaseUnusedCoverPaths([path]);
   } catch (error) { status(`Could not select cover art: ${error}`); }
 }
 function appendTracks(incoming) {
-  const known = new Set(state.tracks.map(track => track.path));
   const newTracks = [];
   for (const track of incoming) {
-    if (known.has(track.path)) continue;
-    known.add(track.path);
-    newTracks.push({
+    if (state.trackPaths.has(track.path)) continue;
+    state.trackPaths.add(track.path);
+    const next = {
       ...track,
       id: state.nextTrackId++,
       originalFilename: track.filename,
       originalIndex: state.nextOriginalIndex++,
-      savedValues: savedValues(track),
+      coverPath: track.coverPath || "",
+      coverKey: track.hasArtwork ? embeddedArtworkKey : "",
+      coverLoadState: track.hasArtwork ? "idle" : "none",
       dirtyFields: {},
       dirty: false,
       coverChanged: false,
-    });
+    };
+    next.savedValues = savedValues(next);
+    newTracks.push(next);
   }
-  state.tracks.push(...newTracks);
-  if (newTracks.length) applyCurrentSort();
+  if (!newTracks.length) return 0;
+  const sorting = state.sort.column && state.sort.direction !== 0;
+  if (!sorting) {
+    const start = state.tracks.length;
+    state.tracks.push(...newTracks);
+    newTracks.forEach((track, offset) => {
+      state.tracksById.set(track.id, track);
+      state.rowsByTrackId.set(track.id, start + offset);
+    });
+    trackStructureVersion += 1;
+  } else {
+    newTracks.sort(compareTracks);
+    const merged = [];
+    let existingIndex = 0, newIndex = 0;
+    while (existingIndex < state.tracks.length && newIndex < newTracks.length) {
+      if (compareTracks(state.tracks[existingIndex], newTracks[newIndex]) <= 0) merged.push(state.tracks[existingIndex++]);
+      else merged.push(newTracks[newIndex++]);
+    }
+    state.tracks = merged.concat(state.tracks.slice(existingIndex), newTracks.slice(newIndex));
+    rebuildTrackIndexes();
+  }
   return newTracks.length;
 }
-async function addPaths(paths) { if (!paths.length) return; const jobId = `${Date.now()}-${crypto.randomUUID()}`; state.loadingJobs.add(jobId); status("Scanning folders and reading MP3 tags…"); try { await invoke("load_tracks_incrementally", { paths, jobId }); } catch (error) { state.loadingJobs.delete(jobId); status(`Could not start import: ${error}`); } }
-tauri.event.listen("track-load-progress", event => { const { jobId, tracks, scanned, loaded, finished } = event.payload; if (!state.loadingJobs.has(jobId)) return; const added = appendTracks(tracks); if (added) { clearSelection(); cancelSelectionDrag(); render(); } if (finished) { state.loadingJobs.delete(jobId); const unreadable = state.tracks.filter(track => track.tagError).length; status(`Loaded ${loaded} track${loaded === 1 ? "" : "s"} after scanning ${scanned} file${scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`); } else status(`Loaded ${loaded} track${loaded === 1 ? "" : "s"}; scanned ${scanned} file${scanned === 1 ? "" : "s"}…`); });
+async function addPaths(paths) { if (!paths.length) return; const jobId = `${Date.now()}-${crypto.randomUUID()}`; state.loadingJobs.set(jobId, { unreadable: 0 }); status("Scanning folders and reading MP3 tags…"); try { await invoke("load_tracks_incrementally", { paths, jobId }); } catch (error) { state.loadingJobs.delete(jobId); status(`Could not start import: ${error}`); } }
+const pendingLoadProgress = new Map();
+let loadProgressFrame = null;
+function flushLoadProgress() {
+  loadProgressFrame = null;
+  let added = 0;
+  pendingLoadProgress.forEach(progress => {
+    pendingLoadProgress.delete(progress.jobId);
+    const job = state.loadingJobs.get(progress.jobId);
+    if (!job) return;
+    job.unreadable += progress.tracks.filter(track => track.tagError).length;
+    added += appendTracks(progress.tracks);
+    if (progress.finished) {
+      state.loadingJobs.delete(progress.jobId);
+      const unreadable = job.unreadable;
+      status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`);
+    } else status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
+  });
+  if (added) render();
+}
+tauri.event.listen("track-load-progress", event => {
+  const { jobId, tracks, scanned, loaded, finished } = event.payload;
+  if (!state.loadingJobs.has(jobId)) return;
+  const pending = pendingLoadProgress.get(jobId);
+  if (pending) {
+    pending.tracks.push(...tracks);
+    pending.scanned = Math.max(pending.scanned, scanned);
+    pending.loaded = Math.max(pending.loaded, loaded);
+    pending.finished ||= finished;
+  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished });
+  if (loadProgressFrame === null) loadProgressFrame = requestAnimationFrame(flushLoadProgress);
+});
 
 const openModal = $("#open-modal");
 $("#open-directory").onclick = $("#open-directory-empty").onclick = () => showModal(openModal);
@@ -735,12 +861,12 @@ contextMenu.addEventListener("click", e => {
   closeContextMenu();
   if (!action || !target || savingChanges) return;
   if (action === "edit") editCell(target.row, target.key);
-  else if (action === "clear") clearCells([trackId(target.row, target.key)]);
+  else if (action === "clear") void clearCells([trackId(target.row, target.key)]);
   else if (action === "remove") requestTrackRemoval([state.tracks[target.row]].filter(Boolean));
 });
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
 window.addEventListener("blur", closeContextMenu);
-$("#clear-tag").onclick = () => { if (savingChanges || !state.selected.size) return; clearCells([...state.selected]); };
+$("#clear-tag").onclick = () => { if (savingChanges || !state.selected.size) return; void clearCells([...state.selected]); };
 let pendingRemovalTracks = null;
 function removeRowsUnchecked(rows) {
   if (savingChanges) return;
@@ -825,6 +951,7 @@ async function saveAll(tracksToSave = state.tracks) {
       track.dirty = false;
       invalidateCells(track.id);
     });
+    if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => track.path));
     const saved = result.successful.length, failed = result.failed.length;
     status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} failed.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);
     render();
@@ -844,8 +971,12 @@ async function saveAll(tracksToSave = state.tracks) {
 }
 $("#save-all").onclick = () => { void saveAll(); };
 $("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
-async function copyCoverToSystemClipboard(coverPath) {
-  try { await invoke("copy_cover_art_to_clipboard", { path: coverPath }); status("Copied cover art."); }
+async function copyCoverToSystemClipboard(track) {
+  try {
+    const path = track.coverPath || await ensureTrackCover(track);
+    if (!path) return status("This cover art could not be loaded.");
+    await invoke("copy_cover_art_to_clipboard", { path }); status("Copied cover art.");
+  }
   catch (error) { console.error("Could not copy cover art to the system clipboard", error); status(`Could not copy cover art: ${error}`); }
 }
 function selectedCellBounds() {
@@ -874,9 +1005,9 @@ window.addEventListener("copy", e => {
   const bounds = selectedCellBounds();
   const onlyCover = bounds && bounds.firstRow === bounds.lastRow && bounds.firstColumn === bounds.lastColumn && editable[bounds.firstColumn] === "coverPath";
   if (onlyCover) {
-    const coverPath = state.tracks[bounds.firstRow].coverPath;
-    if (!coverPath) return status("This cell has no cover art to copy.");
-    e.preventDefault(); void copyCoverToSystemClipboard(coverPath); return;
+    const track = state.tracks[bounds.firstRow];
+    if (!track?.hasArtwork) return status("This cell has no cover art to copy.");
+    e.preventDefault(); void copyCoverToSystemClipboard(track); return;
   }
   e.preventDefault();
   e.clipboardData?.setData("text/plain", selectedText());
@@ -917,14 +1048,18 @@ window.addEventListener("paste", async e => {
       .map(({ row }) => state.tracks[row]?.id)
       .filter(id => id !== undefined));
     e.preventDefault();
+    let path = null;
     try {
       const file = await clipboardImage(e); if (!file) throw new Error("No image was found on the clipboard.");
       if (file.size > 32 * 1024 * 1024) throw new Error("Clipboard artwork is larger than 32 MB.");
       status("Processing pasted artwork…");
-      const path = await invoke("save_temp_image_from_bytes", { data: await fileAsBase64(file) });
-      updateTracks(state.tracks.filter(track => coverTargetIds.has(track.id)).map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
+      path = await invoke("save_temp_image_from_bytes", { data: await fileAsBase64(file) });
+      const coverTracks = state.tracks.filter(track => coverTargetIds.has(track.id));
+      await preserveOriginalCovers(coverTracks);
+      if (!coverTracks.length) { releaseUnusedCoverPaths([path]); return; }
+      updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
       render(); status("Pasted cover art.");
-    } catch (error) { status(`Could not paste cover art: ${error}`); }
+    } catch (error) { if (path) releaseUnusedCoverPaths([path]); status(`Could not paste cover art: ${error}`); }
     return;
   }
   if (!e.clipboardData.types.includes("text/plain")) return;
@@ -961,7 +1096,15 @@ getCurrentWindow().onDragDropEvent(async event => {
       if (targetId === undefined) return;
       const path = await invoke("save_temp_image_from_path", { path: image });
       const track = state.tracksById.get(targetId);
-      if (track) { updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render(); }
+      if (track) {
+        try {
+          await preserveOriginalCovers([track]);
+          updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render();
+        } catch (error) {
+          releaseUnusedCoverPaths([path]);
+          throw error;
+        }
+      } else releaseUnusedCoverPaths([path]);
     } else addPaths(event.payload.paths);
   } catch (error) { status(`Could not import dropped files: ${error}`); }
 });

@@ -1,4 +1,9 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
+export const embeddedArtworkKey = "embedded-artwork";
+
+export function currentCoverKey(track) {
+  return track.coverKey ?? track.coverPath ?? "";
+}
 
 export function visibleRowRange(totalRows, scrollTop, viewportHeight, rowHeight, headerHeight, overscan) {
   if (totalRows <= 0) return { start: 0, end: 0 };
@@ -121,21 +126,32 @@ export function shouldReplaceCellContent(cachedValue, value, hasEditor, isActive
 }
 
 export function savedValues(track) {
-  return Object.fromEntries(editableTrackFields.map(key => [key, track[key] || ""]));
+  return Object.fromEntries(editableTrackFields.map(key => [
+    key,
+    key === "coverPath" ? currentCoverKey(track) : track[key] || "",
+  ]));
 }
 
 export function trackPatch(track, values) {
   const next = { ...values };
   const changedFields = Object.keys(values).filter(key => editableTrackFields.includes(key));
+  if (changedFields.includes("coverPath")) {
+    next.coverKey = values.coverKey ?? values.coverPath ?? "";
+    next.hasArtwork = Boolean(next.coverKey);
+    next.coverLoadState = next.coverKey === embeddedArtworkKey
+      ? (values.coverPath ? "loaded" : "idle")
+      : (next.coverKey ? "loaded" : "none");
+  }
   if (changedFields.length) {
     const dirtyFields = { ...(track.dirtyFields || {}) };
     changedFields.forEach(key => {
-      if ((values[key] || "") === (track.savedValues?.[key] || "")) delete dirtyFields[key];
+      const value = key === "coverPath" ? next.coverKey : values[key] || "";
+      if (value === (track.savedValues?.[key] || "")) delete dirtyFields[key];
       else dirtyFields[key] = true;
     });
     next.dirtyFields = dirtyFields;
     next.dirty = Object.keys(dirtyFields).length > 0;
-    if (changedFields.includes("coverPath")) next.coverChanged = (values.coverPath || "") !== (track.savedValues?.coverPath || "");
+    if (changedFields.includes("coverPath")) next.coverChanged = next.coverKey !== (track.savedValues?.coverPath || "");
   }
   return next;
 }
@@ -143,6 +159,10 @@ export function trackPatch(track, values) {
 export function createTrackChange(track, values) {
   const after = Object.fromEntries(editableTrackFields.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
   const before = Object.fromEntries(Object.keys(after).map(key => [key, track[key]]));
+  if (Object.hasOwn(after, "coverPath")) {
+    before.coverKey = currentCoverKey(track);
+    after.coverKey = values.coverKey ?? values.coverPath ?? "";
+  }
   return Object.keys(after).some(key => before[key] !== after[key]) ? { id: track.id, before, after } : null;
 }
 
