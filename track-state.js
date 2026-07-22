@@ -1,5 +1,36 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
 
+export function visibleRowRange(totalRows, scrollTop, viewportHeight, rowHeight, headerHeight, overscan) {
+  if (totalRows <= 0) return { start: 0, end: 0 };
+  const contentHeight = Math.max(rowHeight, viewportHeight - headerHeight);
+  const maxScrollTop = Math.max(0, totalRows * rowHeight - contentHeight);
+  const effectiveScrollTop = Math.max(0, Math.min(scrollTop, maxScrollTop));
+  const firstVisible = Math.floor(effectiveScrollTop / rowHeight);
+  const lastVisible = Math.ceil((effectiveScrollTop + contentHeight) / rowHeight);
+  return {
+    start: Math.max(0, firstVisible - overscan),
+    end: Math.min(totalRows, lastVisible + overscan),
+  };
+}
+
+export function shouldRefreshVisibleRange(renderedRange, viewportRange, totalRows, guardRows) {
+  if (viewportRange.start < renderedRange.start || viewportRange.end > renderedRange.end) return true;
+  const nearingStart = renderedRange.start > 0 && viewportRange.start - renderedRange.start <= guardRows;
+  const nearingEnd = renderedRange.end < totalRows && renderedRange.end - viewportRange.end <= guardRows;
+  return nearingStart || nearingEnd;
+}
+
+export function invalidateTrackCells(invalidatedCells, trackId, fields = null) {
+  if (fields === null) {
+    invalidatedCells.set(trackId, null);
+    return;
+  }
+  if (!fields.length || (invalidatedCells.has(trackId) && invalidatedCells.get(trackId) === null)) return;
+  const invalidatedFields = invalidatedCells.get(trackId) || new Set();
+  fields.forEach(field => invalidatedFields.add(field));
+  invalidatedCells.set(trackId, invalidatedFields);
+}
+
 export function rebuildTrackIndexes(tracks, tracksById, rowsByTrackId) {
   tracksById.clear();
   rowsByTrackId.clear();

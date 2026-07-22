@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, editableTrackFields, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, shouldReplaceCellContent, trackTarget } from "./track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -19,13 +19,26 @@ let selectionScrollFrame = null;
 let activeCell = null;
 let selectionBoundsCache = null;
 let selectionBoundsCacheValid = false;
+let trackStructureVersion = 0;
+let renderedStructureVersion = -1;
+let renderedRange = { start: 0, end: 0 };
+let renderedRowsByIndex = new Map();
+let renderedRowsByTrackId = new Map();
+let virtualRenderFrame = null;
+const invalidatedCells = new Map();
 let lastCellPointerDown = null;
 let pendingCellSelection = null;
 let contextCell = null;
 const $ = (selector) => document.querySelector(selector);
 const body = $("#track-grid tbody");
+const grid = $("#grid-wrap");
+const table = $("#track-grid");
 const contextMenu = $("#cell-context-menu");
 const editable = editableTrackFields;
+const ROW_HEIGHT = 44;
+const HEADER_HEIGHT = 44;
+const MIN_ROW_OVERSCAN = 24;
+const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
 const status = (text) => $("#status").textContent = text;
 let modalReturnFocus = null;
 function showModal(modal) {
@@ -82,9 +95,11 @@ function filenameForTrack(track, stem) {
 function displayValue(track, key) { return key === "filename" ? filenameStem(track.filename) : track[key] || ""; }
 
 function invalidateSelectionBounds() { selectionBoundsCacheValid = false; }
+function invalidateCells(trackId, fields = null) { markInvalidatedCells(invalidatedCells, trackId, fields); }
 function rebuildTrackIndexes() {
   rebuildIndexes(state.tracks, state.tracksById, state.rowsByTrackId);
   invalidateSelectionBounds();
+  trackStructureVersion += 1;
 }
 
 function applyColumnWidths() {
@@ -168,13 +183,23 @@ function record(action) {
 }
 function applyAction(action, forward) {
   if (action.type === "patch") {
-    action.changes.forEach(change => { const track = state.tracksById.get(change.id); if (track) applyTrackChange(track, change, forward); });
+    action.changes.forEach(change => {
+      const track = state.tracksById.get(change.id);
+      if (track) {
+        applyTrackChange(track, change, forward);
+        invalidateCells(change.id, Object.keys(forward ? change.after : change.before));
+      }
+    });
   }
   if (action.type === "remove") {
     if (forward) state.tracks = state.tracks.filter(track => !action.removed.some(item => item.track.id === track.id));
     else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
     rebuildTrackIndexes();
   }
+}
+function stopEditing() {
+  if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
+  state.editing = null;
 }
 function updateTracks(updates) {
   // History stores only user-editable values. Derived save state must be
@@ -195,55 +220,185 @@ function cancelSelectionDrag() {
   if (selectionScrollFrame) cancelAnimationFrame(selectionScrollFrame);
   selectionScrollFrame = null;
 }
-function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); state.editing = null; render(); status("Undid last change."); }
-function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); state.editing = null; render(); status("Redid last change."); }
+function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
+function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateControls() { const hasTracks = state.tracks.length > 0; ["#save-all", "#clear-tag", "#remove-rows", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges); $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`; }
+function createSpacerRow() {
+  const row = document.createElement("tr");
+  row.className = "virtual-spacer";
+  row.setAttribute("aria-hidden", "true");
+  const cell = document.createElement("td");
+  cell.colSpan = editable.length + 1;
+  row.append(cell);
+  return row;
+}
+const topSpacer = createSpacerRow();
+const bottomSpacer = createSpacerRow();
+function setSpacerHeight(spacer, height) {
+  spacer.hidden = height === 0;
+  const pixels = `${Math.max(0, height)}px`;
+  spacer.style.height = pixels;
+  spacer.firstElementChild.style.height = pixels;
+}
+function createTrackRow() {
+  const row = document.createElement("tr");
+  row.append(document.createElement("td"));
+  editable.forEach(() => row.append(document.createElement("td")));
+  return row;
+}
+function updateTrackCell(cell, track, row, key) {
+  cell.className = "cell";
+  cell.dataset.row = row;
+  cell.dataset.key = key;
+  cell.tabIndex = 0;
+  if (state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
+  if (track.dirtyFields?.[key]) cell.classList.add("dirty");
+  const value = key === "coverPath" ? track.coverPath || "" : displayValue(track, key);
+  const hasEditor = cell.firstElementChild?.matches("input") === true;
+  const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
+  if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) return;
+  cell.dataset.value = value;
+  if (key === "coverPath") {
+    const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: "No artwork" });
+    cell.replaceChildren(content);
+  } else cell.textContent = value;
+}
+function updateTrackRow(rowElement, track, row, fields = null) {
+  rowElement.dataset.trackId = track.id;
+  rowElement.dataset.row = row;
+  rowElement.setAttribute("aria-rowindex", String(row + 2));
+  if (track.tagError) { rowElement.classList.add("load-error"); rowElement.title = `Unreadable ID3 tag: ${track.tagError}`; }
+  else { rowElement.classList.remove("load-error"); rowElement.removeAttribute("title"); }
+  const rowNumber = rowElement.cells[0];
+  rowNumber.className = "row-number";
+  rowNumber.textContent = track.tagError ? "!" : String(row + 1);
+  const fieldsToUpdate = fields === null ? editable : fields;
+  fieldsToUpdate.forEach(key => {
+    const column = editable.indexOf(key);
+    if (column >= 0) updateTrackCell(rowElement.cells[column + 1], track, row, key);
+  });
+}
+function viewportRowCount() {
+  return Math.ceil(Math.max(ROW_HEIGHT, grid.clientHeight - HEADER_HEIGHT) / ROW_HEIGHT);
+}
+function currentVisibleRange(overscan = 0) {
+  return visibleRowRange(state.tracks.length, grid.scrollTop, grid.clientHeight, ROW_HEIGHT, HEADER_HEIGHT, overscan);
+}
+function targetVisibleRange() {
+  const visibleRows = viewportRowCount();
+  const overscan = Math.max(MIN_ROW_OVERSCAN, visibleRows * VIEWPORT_OVERSCAN_MULTIPLIER);
+  return { range: currentVisibleRange(overscan), guardRows: visibleRows };
+}
+function reconcileBodyRows(desiredRows) {
+  desiredRows.forEach((row, index) => {
+    const current = body.children[index];
+    if (current !== row) body.insertBefore(row, current || null);
+  });
+  while (body.children.length > desiredRows.length) body.lastElementChild.remove();
+}
+function rebuildVisibleRows(range) {
+  const nextRowsByIndex = new Map();
+  const nextRowsByTrackId = new Map();
+  const desiredRows = [topSpacer];
+  setSpacerHeight(topSpacer, range.start * ROW_HEIGHT);
+  for (let row = range.start; row < range.end; row++) {
+    const track = state.tracks[row];
+    const rowElement = renderedRowsByTrackId.get(track.id) || createTrackRow();
+    updateTrackRow(rowElement, track, row);
+    nextRowsByIndex.set(row, rowElement);
+    nextRowsByTrackId.set(track.id, rowElement);
+    desiredRows.push(rowElement);
+  }
+  setSpacerHeight(bottomSpacer, (state.tracks.length - range.end) * ROW_HEIGHT);
+  desiredRows.push(bottomSpacer);
+  reconcileBodyRows(desiredRows);
+  renderedRowsByIndex = nextRowsByIndex;
+  renderedRowsByTrackId = nextRowsByTrackId;
+  renderedRange = range;
+  renderedStructureVersion = trackStructureVersion;
+}
+function patchInvalidatedCells() {
+  invalidatedCells.forEach((fields, trackId) => {
+    const rowElement = renderedRowsByTrackId.get(trackId);
+    const track = state.tracksById.get(trackId);
+    const row = state.rowsByTrackId.get(trackId);
+    if (rowElement && track && row !== undefined) updateTrackRow(rowElement, track, row, fields);
+  });
+}
 function render() {
-  selectionRect = null;
-  const rowsByTrackId = new Map([...body.rows].map(row => [row.dataset.trackId, row]));
-  const rendered = new Set();
-  state.tracks.forEach((track, row) => {
-    const trackKey = String(track.id);
-    let tr = rowsByTrackId.get(trackKey);
-    if (!tr) {
-      tr = document.createElement("tr");
-      tr.dataset.trackId = trackKey;
-      tr.append(document.createElement("td"));
-      editable.forEach(() => tr.append(document.createElement("td")));
-    }
-    rendered.add(tr);
-    if (track.tagError) { tr.classList.add("load-error"); tr.title = `Unreadable ID3 tag: ${track.tagError}`; }
-    else { tr.classList.remove("load-error"); tr.removeAttribute("title"); }
-    const rowNumber = tr.cells[0];
-    rowNumber.className = "row-number";
-    rowNumber.textContent = track.tagError ? "!" : String(row + 1);
-    editable.forEach((key, column) => {
-      const td = tr.cells[column + 1]; td.className = "cell"; td.dataset.row = row; td.dataset.key = key; td.tabIndex = 0;
-      if (state.selected.has(trackId(row, key))) td.classList.add("selected");
-      if (track.dirtyFields?.[key]) td.classList.add("dirty");
-      const value = key === "coverPath" ? track.coverPath || "" : displayValue(track, key);
-      const hasEditor = td.firstElementChild?.matches("input") === true;
-      const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
-      if (!shouldReplaceCellContent(td.dataset.value, value, hasEditor, isActiveEditor)) return;
-      td.dataset.value = value;
-      if (key === "coverPath") {
-        const content = track.coverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(track.coverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: "No artwork" });
-        td.replaceChildren(content);
-      } else td.textContent = value;
-    });
-    body.append(tr);
-  }); updateControls(); $("#drop-zone").classList.toggle("hidden", state.tracks.length > 0); $("#grid-wrap").classList.toggle("hidden", state.tracks.length === 0);
-  [...body.rows].forEach(row => { if (!rendered.has(row)) row.remove(); });
+  updateControls();
+  const hasTracks = state.tracks.length > 0;
+  $("#drop-zone").classList.toggle("hidden", hasTracks);
+  grid.classList.toggle("hidden", !hasTracks);
+  table.setAttribute("aria-rowcount", String(state.tracks.length + 1));
+  if (!hasTracks) {
+    body.replaceChildren();
+    renderedRowsByIndex = new Map();
+    renderedRowsByTrackId = new Map();
+    renderedRange = { start: 0, end: 0 };
+    renderedStructureVersion = trackStructureVersion;
+    invalidatedCells.clear();
+    return;
+  }
+  const viewportRange = currentVisibleRange();
+  const { range: targetRange, guardRows } = targetVisibleRange();
+  const refreshRange = renderedStructureVersion !== trackStructureVersion
+    || shouldRefreshVisibleRange(renderedRange, viewportRange, state.tracks.length, guardRows);
+  const range = refreshRange ? targetRange : renderedRange;
+  const editing = editingTarget();
+  if (refreshRange && editing && (editing.row < range.start || editing.row >= range.end)) {
+    const input = body.querySelector("td.cell input");
+    if (input) { commitEdit(input.value, false); return; }
+    stopEditing();
+  }
+  if (refreshRange) rebuildVisibleRows(range);
+  else patchInvalidatedCells();
+  invalidatedCells.clear();
 }
 function refreshSelection() {
   selectionRect = null;
-  body.querySelectorAll("td.cell.selected").forEach(cell => cell.classList.remove("selected"));
-  selectedTargets().forEach(({ row, key }) => {
-    cellAt(row, editable.indexOf(key))?.classList.add("selected");
+  renderedRowsByIndex.forEach((rowElement, row) => {
+    editable.forEach((key, column) => {
+      rowElement.cells[column + 1].classList.toggle("selected", state.selected.has(trackId(row, key)));
+    });
   });
 }
-function cellAt(row, column) { return body.rows[row]?.cells[column + 1]; }
+function cellAt(row, column) { return renderedRowsByIndex.get(row)?.cells[column + 1]; }
+function revealRow(row) {
+  const contentHeight = Math.max(ROW_HEIGHT, grid.clientHeight - HEADER_HEIGHT);
+  const rowTop = row * ROW_HEIGHT;
+  const rowBottom = rowTop + ROW_HEIGHT;
+  let nextScrollTop = grid.scrollTop;
+  if (rowTop < grid.scrollTop) nextScrollTop = rowTop;
+  else if (rowBottom > grid.scrollTop + contentHeight) nextScrollTop = rowBottom - contentHeight;
+  if (nextScrollTop === grid.scrollTop) return false;
+  grid.scrollTop = nextScrollTop;
+  return true;
+}
+function scheduleVirtualRender() {
+  if (virtualRenderFrame !== null) return;
+  virtualRenderFrame = requestAnimationFrame(() => {
+    virtualRenderFrame = null;
+    render();
+  });
+}
+function handleVirtualScroll() {
+  const viewportRange = currentVisibleRange();
+  const viewportIsMounted = renderedStructureVersion === trackStructureVersion
+    && viewportRange.start >= renderedRange.start
+    && viewportRange.end <= renderedRange.end;
+  if (viewportIsMounted) {
+    const guardRows = viewportRowCount();
+    if (shouldRefreshVisibleRange(renderedRange, viewportRange, state.tracks.length, guardRows)) scheduleVirtualRender();
+    return;
+  }
+  if (virtualRenderFrame !== null) cancelAnimationFrame(virtualRenderFrame);
+  virtualRenderFrame = null;
+  render();
+}
+grid.addEventListener("scroll", handleVirtualScroll, { passive: true });
+new ResizeObserver(scheduleVirtualRender).observe(grid);
 function setRangeCell(row, column, selected) {
   const id = trackId(row, editable[column]);
   if (selected) state.selected.add(id); else state.selected.delete(id);
@@ -285,6 +440,7 @@ function selectCell(row, key, additive = false) {
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
+  if (revealRow(row)) render();
   refreshSelection();
   $("#grid-wrap").focus();
 }
@@ -315,7 +471,7 @@ function toggleCell(row, key) {
 function commitEdit(value, focusGrid = true) {
   if (!state.editing || savingChanges) return;
   const editing = editingTarget();
-  if (!editing) { state.editing = null; render(); return; }
+  if (!editing) { stopEditing(); render(); return; }
   const { row, key } = editing;
   const targets = [...state.selected].filter(id => !id.endsWith(":coverPath"));
   updateTracks((targets.length ? targets : [trackId(row, key)]).map(id => {
@@ -325,7 +481,7 @@ function commitEdit(value, focusGrid = true) {
     const track = state.tracks[targetRow];
     return { track, values: { [targetKey]: targetKey === "filename" ? filenameForTrack(track, value) : value, dirty: true } };
   }).filter(Boolean));
-  state.editing = null; render();
+  stopEditing(); render();
   // Re-establish grid focus after replacing the input so the cell selection,
   // rather than the input's text selection, is what remains visible.
   if (focusGrid) {
@@ -351,8 +507,11 @@ function editCell(row, key, preserveSelection = false) {
   const track = state.tracks[row];
   if (!track) return;
   if (!preserveSelection) { state.selected.clear(); state.selected.add(trackId(row, key)); invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key }; }
+  revealRow(row);
   state.editing = { trackId: track.id, key }; render();
-  const td = body.querySelector(`td[data-row="${row}"][data-key="${key}"]`); const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
+  const td = cellAt(row, editable.indexOf(key));
+  if (!td) { stopEditing(); render(); return; }
+  const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
       e.preventDefault(); e.stopPropagation();
@@ -360,7 +519,7 @@ function editCell(row, key, preserveSelection = false) {
       const next = current ? nextCellInRowOrder(current.row, editable.indexOf(key)) : null;
       commitEdit(input.value, false);
       if (next) selectCell(next.row, next.key); else $("#grid-wrap").focus();
-    } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); state.editing = null; render(); $("#grid-wrap").focus(); }
+    } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stopEditing(); render(); $("#grid-wrap").focus(); }
   }); input.addEventListener("blur", () => commitInputBlur(input.value), { once: true });
 }
 async function pickCover(row) {
@@ -432,6 +591,7 @@ function autoScrollSelection() {
   const dy = velocity(selectionPointer.y, rect.top, rect.bottom);
   if (dx || dy) {
     grid.scrollBy(dx, dy);
+    render();
     updateDragSelection(selectionPointer.x, selectionPointer.y, true);
     selectionScrollFrame = requestAnimationFrame(autoScrollSelection);
   } else selectionScrollFrame = null;
@@ -600,6 +760,7 @@ async function saveAll(tracksToSave = state.tracks) {
       track.dirtyFields = {};
       track.coverChanged = false;
       track.dirty = false;
+      invalidateCells(track.id);
     });
     const saved = result.successful.length, failed = result.failed.length;
     status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} failed.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);

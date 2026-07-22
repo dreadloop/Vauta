@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, editableTrackFields, rebuildTrackIndexes, savedValues, selectionBounds, shouldReplaceCellContent, trackPatch, trackTarget } from "../track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -81,6 +81,33 @@ test("selection bounds use persistent rows after tracks reorder", () => {
     lastColumn: 4,
   });
   assert.equal(selectionBounds(new Set(), rowsByTrackId, editableTrackFields), null);
+});
+
+test("visible row ranges include overscan and clamp at both ends", () => {
+  assert.deepEqual(visibleRowRange(100, 0, 220, 44, 44, 2), { start: 0, end: 6 });
+  assert.deepEqual(visibleRowRange(100, 440, 220, 44, 44, 2), { start: 8, end: 16 });
+  assert.deepEqual(visibleRowRange(100, 100_000, 220, 44, 44, 2), { start: 94, end: 100 });
+  assert.deepEqual(visibleRowRange(0, 0, 220, 44, 44, 2), { start: 0, end: 0 });
+});
+
+test("virtual ranges refresh near their guard band without churning at list edges", () => {
+  assert.equal(shouldRefreshVisibleRange({ start: 0, end: 50 }, { start: 0, end: 10 }, 100, 10), false);
+  assert.equal(shouldRefreshVisibleRange({ start: 20, end: 80 }, { start: 40, end: 54 }, 100, 10), false);
+  assert.equal(shouldRefreshVisibleRange({ start: 20, end: 80 }, { start: 30, end: 44 }, 100, 10), true);
+  assert.equal(shouldRefreshVisibleRange({ start: 20, end: 80 }, { start: 56, end: 70 }, 100, 10), true);
+  assert.equal(shouldRefreshVisibleRange({ start: 50, end: 100 }, { start: 90, end: 100 }, 100, 10), false);
+  assert.equal(shouldRefreshVisibleRange({ start: 20, end: 80 }, { start: 81, end: 95 }, 100, 10), true);
+});
+
+test("cell invalidations merge fields and full-row invalidation wins", () => {
+  const invalidated = new Map();
+  invalidateTrackCells(invalidated, 7, ["title"]);
+  invalidateTrackCells(invalidated, 7, ["artist", "title"]);
+  assert.deepEqual([...invalidated.get(7)], ["title", "artist"]);
+
+  invalidateTrackCells(invalidated, 7);
+  invalidateTrackCells(invalidated, 7, ["album"]);
+  assert.equal(invalidated.get(7), null);
 });
 
 test("rendering removes a finished editor even when its value is unchanged", () => {
