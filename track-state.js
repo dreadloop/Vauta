@@ -66,6 +66,55 @@ export function selectionBounds(selected, rowsByTrackId, fields) {
   return lastRow < 0 ? null : { firstRow, lastRow, firstColumn, lastColumn };
 }
 
+function selectionRectangleIntersection(left, right) {
+  if (!left || !right) return null;
+  const intersection = {
+    firstRow: Math.max(left.firstRow, right.firstRow),
+    lastRow: Math.min(left.lastRow, right.lastRow),
+    firstColumn: Math.max(left.firstColumn, right.firstColumn),
+    lastColumn: Math.min(left.lastColumn, right.lastColumn),
+  };
+  return intersection.firstRow <= intersection.lastRow && intersection.firstColumn <= intersection.lastColumn ? intersection : null;
+}
+
+function subtractSelectionRectangle(source, excluded) {
+  if (!source) return [];
+  const overlap = selectionRectangleIntersection(source, excluded);
+  if (!overlap) return [source];
+  const rectangles = [];
+  if (source.firstRow < overlap.firstRow) rectangles.push({ ...source, lastRow: overlap.firstRow - 1 });
+  if (overlap.lastRow < source.lastRow) rectangles.push({ ...source, firstRow: overlap.lastRow + 1 });
+  if (source.firstColumn < overlap.firstColumn) rectangles.push({
+    firstRow: overlap.firstRow,
+    lastRow: overlap.lastRow,
+    firstColumn: source.firstColumn,
+    lastColumn: overlap.firstColumn - 1,
+  });
+  if (overlap.lastColumn < source.lastColumn) rectangles.push({
+    firstRow: overlap.firstRow,
+    lastRow: overlap.lastRow,
+    firstColumn: overlap.lastColumn + 1,
+    lastColumn: source.lastColumn,
+  });
+  return rectangles;
+}
+
+export function selectionRectangleDelta(previous, next) {
+  return {
+    added: subtractSelectionRectangle(next, previous),
+    removed: subtractSelectionRectangle(previous, next),
+  };
+}
+
+export function selectionRowAtPoint(totalRows, scrollTop, clientY, viewportTop, viewportBottom, rowHeight, clampToViewport) {
+  if (totalRows <= 0 || viewportBottom <= viewportTop) return -1;
+  if (!clampToViewport && (clientY < viewportTop || clientY >= viewportBottom)) return -1;
+  const y = clampToViewport
+    ? viewportTop + Math.max(0, Math.min(clientY - viewportTop, viewportBottom - viewportTop - 1e-6))
+    : clientY;
+  return Math.max(0, Math.min(totalRows - 1, Math.floor((scrollTop + y - viewportTop) / rowHeight)));
+}
+
 export function shouldReplaceCellContent(cachedValue, value, hasEditor, isActiveEditor) {
   if (hasEditor && isActiveEditor) return false;
   return hasEditor || cachedValue !== value;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -81,6 +81,41 @@ test("selection bounds use persistent rows after tracks reorder", () => {
     lastColumn: 4,
   });
   assert.equal(selectionBounds(new Set(), rowsByTrackId, editableTrackFields), null);
+});
+
+test("selection rectangle deltas contain only cells entering and leaving the rectangle", () => {
+  const previous = { firstRow: 10, lastRow: 20, firstColumn: 1, lastColumn: 3 };
+  assert.deepEqual(selectionRectangleDelta(previous, { ...previous, lastRow: 21 }), {
+    added: [{ firstRow: 21, lastRow: 21, firstColumn: 1, lastColumn: 3 }],
+    removed: [],
+  });
+  assert.deepEqual(selectionRectangleDelta(previous, { firstRow: 12, lastRow: 18, firstColumn: 2, lastColumn: 3 }), {
+    added: [],
+    removed: [
+      { firstRow: 10, lastRow: 11, firstColumn: 1, lastColumn: 3 },
+      { firstRow: 19, lastRow: 20, firstColumn: 1, lastColumn: 3 },
+      { firstRow: 12, lastRow: 18, firstColumn: 1, lastColumn: 1 },
+    ],
+  });
+});
+
+test("selection rectangle deltas handle disjoint and unchanged selections", () => {
+  const previous = { firstRow: 1, lastRow: 2, firstColumn: 0, lastColumn: 1 };
+  const next = { firstRow: 8, lastRow: 9, firstColumn: 3, lastColumn: 4 };
+  assert.deepEqual(selectionRectangleDelta(previous, next), { added: [next], removed: [previous] });
+  assert.deepEqual(selectionRectangleDelta(previous, previous), { added: [], removed: [] });
+  assert.deepEqual(selectionRectangleDelta(null, next), { added: [next], removed: [] });
+});
+
+test("selection rows are derived from scroll position and clamp beyond viewport edges", () => {
+  assert.equal(selectionRowAtPoint(100, 440, 100, 100, 320, 44, false), 10);
+  assert.equal(selectionRowAtPoint(100, 440, 143.9, 100, 320, 44, false), 10);
+  assert.equal(selectionRowAtPoint(100, 440, 144, 100, 320, 44, false), 11);
+  assert.equal(selectionRowAtPoint(100, 440, 319, 100, 320, 44, false), 14);
+  assert.equal(selectionRowAtPoint(100, 440, -500, 100, 320, 44, true), 10);
+  assert.equal(selectionRowAtPoint(100, 440, 900, 100, 320, 44, true), 14);
+  assert.equal(selectionRowAtPoint(100, 440, 99, 100, 320, 44, false), -1);
+  assert.equal(selectionRowAtPoint(0, 0, 100, 100, 320, 44, true), -1);
 });
 
 test("visible row ranges include overscan and clamp at both ends", () => {

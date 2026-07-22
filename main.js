@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, createTrackChange, editableTrackFields, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -15,7 +15,8 @@ let selectionDragMoved = false;
 let ignoreGridClick = false;
 let selectionPointer = null;
 let selectionPointerId = null;
-let selectionScrollFrame = null;
+let selectionDragOrigin = null;
+let selectionPaintFrame = null;
 let activeCell = null;
 let selectionBoundsCache = null;
 let selectionBoundsCacheValid = false;
@@ -37,6 +38,7 @@ const contextMenu = $("#cell-context-menu");
 const editable = editableTrackFields;
 const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 44;
+const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
 const status = (text) => $("#status").textContent = text;
@@ -213,12 +215,12 @@ function releaseUnusedCoverPaths(paths) {
   const unused = [...new Set(paths.filter(path => path && !inUse.has(path)))];
   if (unused.length) void invoke("remove_temp_cover_images", { paths: unused }).catch(error => console.error("Could not remove temporary cover art", error));
 }
-function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); selectionAnchor = null; selectionRect = null; activeCell = null; }
+function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; }
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
-  selectionPointer = null; selectionPointerId = null;
-  if (selectionScrollFrame) cancelAnimationFrame(selectionScrollFrame);
-  selectionScrollFrame = null;
+  selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
+  if (selectionPaintFrame !== null) cancelAnimationFrame(selectionPaintFrame);
+  selectionPaintFrame = null;
 }
 function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
 function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
@@ -404,44 +406,44 @@ function setRangeCell(row, column, selected) {
   if (selected) state.selected.add(id); else state.selected.delete(id);
   cellAt(row, column)?.classList.toggle("selected", selected);
 }
-function setRangeRows(firstRow, lastRow, firstColumn, lastColumn, selected) {
+function paintSelectionRectangles(rectangles, selected) {
+  if (!rectangles.length) return;
   invalidateSelectionBounds();
-  for (let row = firstRow; row <= lastRow; row++) {
-    for (let column = firstColumn; column <= lastColumn; column++) setRangeCell(row, column, selected);
-  }
+  rectangles.forEach(rectangle => {
+    for (let row = rectangle.firstRow; row <= rectangle.lastRow; row++) {
+      for (let column = rectangle.firstColumn; column <= rectangle.lastColumn; column++) setRangeCell(row, column, selected);
+    }
+  });
 }
 function clearSelectionClasses() {
   body.querySelectorAll("td.cell.selected").forEach(cell => cell.classList.remove("selected"));
 }
-function selectRange(anchor, target, additive = false) {
+function selectRange(anchor, target, additive = false, reset = false) {
   const next = {
     firstRow: Math.min(anchor.row, target.row), lastRow: Math.max(anchor.row, target.row),
     firstColumn: Math.min(editable.indexOf(anchor.key), editable.indexOf(target.key)), lastColumn: Math.max(editable.indexOf(anchor.key), editable.indexOf(target.key)),
   };
-  const previous = selectionRect;
-  if (previous?.firstRow === next.firstRow && previous.lastRow === next.lastRow && previous.firstColumn === next.firstColumn && previous.lastColumn === next.lastColumn) return;
-  if (additive) {
-    setRangeRows(next.firstRow, next.lastRow, next.firstColumn, next.lastColumn, true);
-    selectionRect = next;
-    return;
+  const previous = reset ? null : selectionRect;
+  if (!reset && previous?.firstRow === next.firstRow && previous.lastRow === next.lastRow && previous.firstColumn === next.firstColumn && previous.lastColumn === next.lastColumn) return;
+  if (reset && !additive) {
+    state.selected.clear();
+    invalidateSelectionBounds();
+    clearSelectionClasses();
   }
-  // Rebuild the rectangle instead of trying to patch the overlap. The old
-  // incremental approach selected rows between two non-overlapping rectangles.
-  state.selected.clear();
-  invalidateSelectionBounds();
-  clearSelectionClasses();
-  setRangeRows(next.firstRow, next.lastRow, next.firstColumn, next.lastColumn, true);
+  const delta = selectionRectangleDelta(previous, next);
+  if (!additive) paintSelectionRectangles(delta.removed, false);
+  paintSelectionRectangles(delta.added, true);
   selectionRect = next;
 }
 function selectCell(row, key, additive = false) {
   selectionRect = null;
-  if (!additive) state.selected.clear();
+  if (!additive) { state.selected.clear(); clearSelectionClasses(); }
   state.selected.add(trackId(row, key));
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
   if (revealRow(row)) render();
-  refreshSelection();
+  cellAt(row, editable.indexOf(key))?.classList.add("selected");
   $("#grid-wrap").focus();
 }
 function closeContextMenu() {
@@ -461,11 +463,12 @@ function clearCells(ids) {
 function toggleCell(row, key) {
   selectionRect = null;
   const id = trackId(row, key);
-  if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+  const selected = !state.selected.has(id);
+  if (selected) state.selected.add(id); else state.selected.delete(id);
+  cellAt(row, editable.indexOf(key))?.classList.toggle("selected", selected);
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
-  refreshSelection();
   $("#grid-wrap").focus();
 }
 function commitEdit(value, focusGrid = true) {
@@ -506,11 +509,15 @@ function editCell(row, key, preserveSelection = false) {
   if (key === "coverPath") { pickCover(row); return; }
   const track = state.tracks[row];
   if (!track) return;
-  if (!preserveSelection) { state.selected.clear(); state.selected.add(trackId(row, key)); invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key }; }
+  if (!preserveSelection) {
+    state.selected.clear(); clearSelectionClasses(); state.selected.add(trackId(row, key));
+    invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key };
+  }
   revealRow(row);
   state.editing = { trackId: track.id, key }; render();
   const td = cellAt(row, editable.indexOf(key));
   if (!td) { stopEditing(); render(); return; }
+  td.classList.add("selected");
   const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
@@ -571,30 +578,68 @@ $("#app-toolbar").addEventListener("mousedown", event => {
   else void appWindow.startDragging().catch(error => console.error("Could not drag Vauta window", error));
 });
 function updateDragSelection(clientX, clientY, clampToGrid = false) {
-  const grid = $("#grid-wrap"), gridRect = grid.getBoundingClientRect();
-  const headerBottom = $("#track-grid thead").getBoundingClientRect().bottom;
-  const x = clampToGrid ? Math.max(gridRect.left + 1, Math.min(gridRect.right - 1, clientX)) : clientX;
-  const y = clampToGrid ? Math.max(headerBottom + 1, Math.min(gridRect.bottom - 1, clientY)) : clientY;
-  const td = document.elementFromPoint(x, y)?.closest("td.cell");
-  if (td) {
-    const target = { row: +td.dataset.row, key: td.dataset.key };
-    if (selectionAdditiveDrag && (target.row !== selectionAnchor.row || target.key !== selectionAnchor.key)) selectionDragMoved = true;
-    selectRange(selectionAnchor, target, selectionAdditiveDrag);
-    activeCell = target;
+  if (!clampToGrid) {
+    const cell = document.elementFromPoint(clientX, clientY)?.closest("td.cell");
+    if (!cell || !body.contains(cell)) return;
+    updateDragSelectionTarget({ row: +cell.dataset.row, key: cell.dataset.key });
+    return;
   }
+  const gridRect = grid.getBoundingClientRect();
+  const headerBottom = selectionViewportTop();
+  const projectedY = headerBottom + Math.max(0, Math.min(clientY - headerBottom, gridRect.bottom - headerBottom - 1e-6));
+  const estimatedRow = selectionRowAtPoint(state.tracks.length, grid.scrollTop, projectedY, headerBottom, gridRect.bottom, ROW_HEIGHT, true);
+  const row = [estimatedRow - 1, estimatedRow, estimatedRow + 1].find(candidate => {
+    const rect = renderedRowsByIndex.get(candidate)?.getBoundingClientRect();
+    return rect && projectedY >= rect.top && projectedY < rect.bottom;
+  }) ?? estimatedRow;
+  const headerRects = [...table.tHead.querySelectorAll("th[data-column]")].map(header => header.getBoundingClientRect());
+  let x = clientX;
+  if (headerRects.length) x = Math.max(headerRects[0].left, Math.min(x, headerRects.at(-1).right - 1e-6));
+  const column = headerRects.findIndex(rect => x >= rect.left && x < rect.right);
+  if (!Number.isInteger(row) || row < 0 || column < 0) return;
+  updateDragSelectionTarget({ row, key: editable[column] });
 }
-function autoScrollSelection() {
-  if (!selectionDrag || !selectionPointer) { selectionScrollFrame = null; return; }
-  const grid = $("#grid-wrap"), rect = grid.getBoundingClientRect();
-  const velocity = (position, start, end) => position < start ? -Math.min(28, 5 + (start - position) * 0.45) : position > end ? Math.min(28, 5 + (position - end) * 0.45) : 0;
-  const dx = velocity(selectionPointer.x, rect.left, rect.right);
-  const dy = velocity(selectionPointer.y, rect.top, rect.bottom);
-  if (dx || dy) {
+function updateDragSelectionTarget(target) {
+  if (selectionAdditiveDrag) {
+    const movedFromAnchor = target.row !== selectionAnchor.row || target.key !== selectionAnchor.key;
+    if (movedFromAnchor) selectionDragMoved = true;
+    else if (!selectionDragMoved) return;
+  }
+  selectRange(selectionAnchor, target, selectionAdditiveDrag);
+  activeCell = target;
+}
+function selectionScrollVelocity(position, start, end) {
+  return position < start ? -Math.min(28, 5 + (start - position) * 0.45) : position > end ? Math.min(28, 5 + (position - end) * 0.45) : 0;
+}
+function selectionViewportTop() {
+  return table.tHead.rows[0]?.cells[0].getBoundingClientRect().bottom ?? grid.getBoundingClientRect().top + HEADER_HEIGHT;
+}
+function paintDragSelectionFrame() {
+  selectionPaintFrame = null;
+  if (!selectionDrag || !selectionPointer) return;
+  const rect = grid.getBoundingClientRect();
+  const selectionTop = selectionViewportTop();
+  const dx = selectionScrollVelocity(selectionPointer.x, rect.left, rect.right);
+  const dy = selectionScrollVelocity(selectionPointer.y, selectionTop, rect.bottom);
+  const autoScrolling = dx !== 0 || dy !== 0;
+  if (autoScrolling) {
     grid.scrollBy(dx, dy);
     render();
-    updateDragSelection(selectionPointer.x, selectionPointer.y, true);
-    selectionScrollFrame = requestAnimationFrame(autoScrollSelection);
-  } else selectionScrollFrame = null;
+  }
+  updateDragSelection(selectionPointer.x, selectionPointer.y, autoScrolling);
+  if (autoScrolling) selectionPaintFrame = requestAnimationFrame(paintDragSelectionFrame);
+}
+function scheduleSelectionPaint() {
+  if (selectionPaintFrame === null) selectionPaintFrame = requestAnimationFrame(paintDragSelectionFrame);
+}
+function flushSelectionPaint() {
+  if (!selectionPointer) return;
+  if (selectionPaintFrame !== null) cancelAnimationFrame(selectionPaintFrame);
+  selectionPaintFrame = null;
+  const rect = grid.getBoundingClientRect();
+  const selectionTop = selectionViewportTop();
+  const outsideGrid = selectionPointer.x < rect.left || selectionPointer.x >= rect.right || selectionPointer.y < selectionTop || selectionPointer.y >= rect.bottom;
+  updateDragSelection(selectionPointer.x, selectionPointer.y, outsideGrid);
 }
 body.addEventListener("pointerdown", e => {
   const td = e.target.closest("td.cell"); if (!td || savingChanges) return;
@@ -622,27 +667,45 @@ body.addEventListener("pointerdown", e => {
   try { body.setPointerCapture(e.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
   activeCell = target;
   selectionAdditiveDrag = false; selectionDragMoved = false;
-  if (e.shiftKey && selectionAnchor) { selectionRect = null; selectRange(selectionAnchor, target); selectionDrag = true; }
+  if (e.shiftKey && selectionAnchor) { selectRange(selectionAnchor, target, false, true); selectionDrag = true; }
   else if (e.metaKey || e.ctrlKey) { selectionAnchor = target; selectionRect = null; selectionAdditiveDrag = true; selectionDrag = true; }
-  else { selectionAnchor = target; selectionRect = null; selectRange(target, target); selectionDrag = true; }
+  else { selectionAnchor = target; selectRange(target, target, false, true); selectionDrag = true; }
   selectionPointerId = e.pointerId;
+  selectionDragOrigin = { x: e.clientX, y: e.clientY };
   ignoreGridClick = true; $("#grid-wrap").focus();
 });
 body.addEventListener("selectstart", e => { if (!state.editing && !e.target.closest("input")) e.preventDefault(); });
 window.addEventListener("pointermove", e => {
   if (!selectionDrag || !selectionAnchor || e.pointerId !== selectionPointerId) return;
-  selectionPointer = { x: e.clientX, y: e.clientY };
-  updateDragSelection(e.clientX, e.clientY);
-  if (!selectionScrollFrame) selectionScrollFrame = requestAnimationFrame(autoScrollSelection);
+  const latest = e.getCoalescedEvents?.().at(-1) || e;
+  const pointer = { x: latest.clientX, y: latest.clientY };
+  const movedEnough = selectionPointer !== null || !selectionDragOrigin
+    || Math.hypot(pointer.x - selectionDragOrigin.x, pointer.y - selectionDragOrigin.y) >= SELECTION_DRAG_THRESHOLD;
+  if (movedEnough) selectionPointer = pointer;
+  if (e.buttons === 0) { finishSelectionDrag(e); return; }
+  if (!movedEnough) return;
+  scheduleSelectionPaint();
 });
 function finishSelectionDrag(event) {
-  if (!selectionDrag || (event && event.pointerId !== selectionPointerId)) return;
+  if (!selectionDrag || (event?.pointerId !== undefined && event.pointerId !== selectionPointerId)) return;
+  if (selectionPointer && (event?.type === "pointerup" || event?.type === "mouseup")) selectionPointer = { x: event.clientX, y: event.clientY };
+  flushSelectionPaint();
   if (selectionAdditiveDrag && !selectionDragMoved && selectionAnchor) toggleCell(selectionAnchor.row, selectionAnchor.key);
   cancelSelectionDrag();
 }
 window.addEventListener("pointerup", finishSelectionDrag);
 window.addEventListener("pointercancel", finishSelectionDrag);
-window.addEventListener("blur", () => { ignoreGridClick = false; cancelSelectionDrag(); });
+window.addEventListener("mouseup", finishSelectionDrag);
+window.addEventListener("pointerover", event => {
+  if (!selectionDrag || event.pointerId !== selectionPointerId || event.buttons !== 0) return;
+  selectionPointer = { x: event.clientX, y: event.clientY };
+  finishSelectionDrag(event);
+});
+body.addEventListener("lostpointercapture", event => {
+  if (event.buttons === 0 || event.buttons === undefined) finishSelectionDrag(event);
+});
+window.addEventListener("blur", () => { ignoreGridClick = false; finishSelectionDrag(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) finishSelectionDrag(); });
 body.addEventListener("click", e => { const td = e.target.closest("td.cell"); if (!td) return; if (ignoreGridClick) { ignoreGridClick = false; return; } const editing = editingTarget(); if (editing && +td.dataset.row === editing.row && td.dataset.key === editing.key) return; selectCell(+td.dataset.row, td.dataset.key, e.metaKey || e.ctrlKey); });
 body.addEventListener("dblclick", e => { const td = e.target.closest("td.cell"); if (td && !state.editing) { e.preventDefault(); editCell(+td.dataset.row, td.dataset.key); } });
 body.addEventListener("contextmenu", e => {
