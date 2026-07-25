@@ -1043,6 +1043,11 @@ function canHandleGridClipboard(event) {
 window.addEventListener("copy", e => {
   if (!state.selected.size || state.editing || !canHandleGridClipboard(e)) return;
   const bounds = selectedCellBounds();
+  if (bounds && bounds.firstRow !== bounds.lastRow) {
+    e.preventDefault();
+    status("Copying selections across multiple rows is not supported.");
+    return;
+  }
   const onlyCover = bounds && bounds.firstRow === bounds.lastRow && bounds.firstColumn === bounds.lastColumn && editable[bounds.firstColumn] === "coverPath";
   if (onlyCover) {
     const track = state.tracks[bounds.firstRow];
@@ -1108,8 +1113,12 @@ window.addEventListener("paste", async e => {
       updates.push({ track, values: { [key]: key === "filename" ? filenameForTrack(track, matrix[0][0]) : matrix[0][0], dirty: true } });
     }
   } else {
-    matrix.forEach((values, rowOffset) => values.forEach((value, columnOffset) => {
-      const row = bounds.firstRow + rowOffset, column = bounds.firstColumn + columnOffset;
+    const targetRows = [...new Set(selectedTargets().map(({ row }) => row))].sort((left, right) => left - right);
+    const pasteRows = matrix.length === 1
+      ? targetRows.map(row => ({ row, values: matrix[0] }))
+      : matrix.map((values, rowOffset) => ({ row: bounds.firstRow + rowOffset, values }));
+    pasteRows.forEach(({ row, values }) => values.forEach((value, columnOffset) => {
+      const column = bounds.firstColumn + columnOffset;
       if (row >= state.tracks.length || column >= editable.length || editable[column] === "coverPath") return;
       const key = editable[column], track = state.tracks[row];
       updates.push({ track, values: { [key]: key === "filename" ? filenameForTrack(track, value) : value, dirty: true } });
