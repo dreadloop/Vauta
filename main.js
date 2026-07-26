@@ -40,6 +40,7 @@ const body = $("#track-grid tbody");
 const grid = $("#grid-wrap");
 const table = $("#track-grid");
 const contextMenu = $("#cell-context-menu");
+const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
 const editable = editableTrackFields;
 const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 44;
@@ -879,6 +880,7 @@ body.addEventListener("contextmenu", e => {
   if (!td || savingChanges) return;
   e.preventDefault();
   const target = { row: +td.dataset.row, key: td.dataset.key };
+  const targetTrack = state.tracks[target.row];
   if (state.editing) {
     const input = body.querySelector("td.cell input");
     const editing = editingTarget();
@@ -886,6 +888,7 @@ body.addEventListener("contextmenu", e => {
   }
   selectCell(target.row, target.key);
   contextCell = target;
+  previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
   contextMenu.style.left = `${Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
   contextMenu.style.top = `${Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
   contextMenu.classList.remove("hidden");
@@ -903,9 +906,56 @@ contextMenu.addEventListener("click", e => {
   if (action === "edit") editCell(target.row, target.key);
   else if (action === "clear") void clearCells([trackId(target.row, target.key)]);
   else if (action === "remove") requestTrackRemoval([state.tracks[target.row]].filter(Boolean));
+  else if (action === "preview") {
+    const track = state.tracks[target.row];
+    if (track?.hasArtwork) void previewCoverArt(track);
+  }
 });
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
 window.addEventListener("blur", closeContextMenu);
+const coverPreviewModal = $("#cover-preview-modal");
+const coverPreviewImage = $("#cover-preview-image");
+const coverPreviewLoading = $("#cover-preview-loading");
+let coverPreviewRequest = 0;
+function closeCoverPreview() {
+  coverPreviewRequest += 1;
+  coverPreviewImage.removeAttribute("src");
+  hideModal(coverPreviewModal);
+}
+async function previewCoverArt(track) {
+  const request = ++coverPreviewRequest;
+  coverPreviewImage.removeAttribute("src");
+  coverPreviewImage.classList.add("hidden");
+  coverPreviewLoading.classList.remove("hidden");
+  coverPreviewImage.alt = track.album ? `Cover art for ${track.album}` : `Cover art for ${track.filename}`;
+  showModal(coverPreviewModal);
+  const path = track.coverPath || await ensureTrackCover(track);
+  if (request !== coverPreviewRequest || coverPreviewModal.classList.contains("hidden")) return;
+  if (!path) {
+    closeCoverPreview();
+    return status("This cover art could not be loaded.");
+  }
+  coverPreviewImage.onload = () => {
+    if (request !== coverPreviewRequest) return;
+    coverPreviewLoading.classList.add("hidden");
+    coverPreviewImage.classList.remove("hidden");
+  };
+  coverPreviewImage.onerror = () => {
+    if (request !== coverPreviewRequest) return;
+    closeCoverPreview();
+    status("This cover art could not be displayed.");
+  };
+  coverPreviewImage.src = assetUrl(path);
+}
+$("#close-cover-preview").onclick = closeCoverPreview;
+coverPreviewModal.addEventListener("pointerdown", event => {
+  if (event.target === coverPreviewModal) closeCoverPreview();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || coverPreviewModal.classList.contains("hidden")) return;
+  event.preventDefault();
+  closeCoverPreview();
+});
 $("#clear-tag").onclick = () => { if (savingChanges || !state.selected.size) return; void clearCells([...state.selected]); };
 let pendingRemovalTracks = null;
 function removeRowsUnchecked(rows) {
