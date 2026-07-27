@@ -42,7 +42,7 @@ Vauta scans folders and reads tags on a bounded background worker pool, while pr
 
 Artwork supplied by the user is still normalized into a session-temporary JPEG. Clipboard images are transferred to the backend as raw bytes, avoiding Base64 expansion and encode/decode work. The temporary file is needed to preview, copy, undo, and safely apply the replacement during save. Untouched embedded artwork keeps its original bytes inside the MP3; Vauta extracts the full-quality image only when an operation such as copy or edit actually needs it.
 
-The remaining large-library safeguard is an explicit total-track import limit. Artwork byte, dimension, and decoded-pixel limits are already enforced for pasted, selected, and dropped replacement images.
+The remaining large-library safeguard is an explicit total-track import limit. Artwork files are read through capped handles, and byte, dimension, decoded-pixel, and decoder-allocation limits are enforced across pasted, selected, dropped, embedded-preview, full-quality extraction, clipboard-copy, and save paths.
 
 ## License
 

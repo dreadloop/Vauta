@@ -2,14 +2,14 @@ use id3::{
     frame::{Picture, PictureType},
     no_tag_ok, Tag, TagLike, Version,
 };
-use image::{codecs::jpeg::JpegEncoder, ImageFormat, ImageReader};
+use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader, Limits};
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::{self, OpenOptions},
-    io::{BufWriter, Cursor, ErrorKind, Write},
+    fs::{self, File, OpenOptions},
+    io::{BufWriter, Cursor, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -64,11 +64,8 @@ fn replace_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 fn copy_cover_to_system_clipboard(app: &tauri::AppHandle, path: &str) -> Result<(), String> {
-    let bytes = fs::read(path).map_err(|error| format!("Could not read cover art: {error}"))?;
-    let decoded = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| format!("Could not identify cover art: {error}"))?
-        .decode()
+    let bytes = read_artwork_file(path)?;
+    let decoded = decode_artwork(&bytes)
         .map_err(|error| format!("Could not decode cover art: {error}"))?
         .to_rgba8();
     let (width, height) = decoded.dimensions();
@@ -449,6 +446,7 @@ fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
 const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARTWORK_DIMENSION: u32 = 3000;
 const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
+const MAX_ARTWORK_DECODE_BYTES: u64 = MAX_ARTWORK_PIXELS * 4;
 const JPEG_QUALITY: u8 = 88;
 const THUMBNAIL_DIMENSION: u32 = 96;
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
@@ -460,6 +458,98 @@ fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+fn read_artwork_file(path: impl AsRef<Path>) -> Result<Vec<u8>, String> {
+    let path = path.as_ref();
+    let file = File::open(path).map_err(|error| format!("Could not read cover art: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("Could not inspect cover art: {error}"))?;
+    if !metadata.is_file() {
+        return Err("Cover art must be a file".to_string());
+    }
+    let byte_length = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    validate_artwork_byte_length(byte_length)?;
+
+    // Read through a capped handle as well as checking metadata. This keeps the
+    // allocation bounded if a file is replaced or grows between inspection and read.
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(byte_length)
+        .map_err(|_| "There is not enough memory to read the cover art".to_string())?;
+    file.take((MAX_ARTWORK_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Could not read cover art: {error}"))?;
+    validate_artwork_byte_length(bytes.len())?;
+    Ok(bytes)
+}
+
+fn artwork_decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    // The pixel-count check below is the tighter constraint for normal images.
+    // These strict axis limits also reject pathological 1-pixel-wide images
+    // before a decoder can allocate from attacker-controlled dimensions.
+    limits.max_image_width = Some(MAX_ARTWORK_PIXELS as u32);
+    limits.max_image_height = Some(MAX_ARTWORK_PIXELS as u32);
+    limits.max_alloc = Some(MAX_ARTWORK_DECODE_BYTES);
+    limits
+}
+
+fn validate_artwork_dimensions(width: u32, height: u32) -> Result<(), String> {
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .ok_or("Artwork dimensions are too large")?;
+    if pixels > MAX_ARTWORK_PIXELS {
+        Err("Artwork exceeds the 40-megapixel decoding limit".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn inspect_artwork(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
+    validate_artwork_byte_length(bytes.len())?;
+    let format =
+        image::guess_format(bytes).map_err(|error| format!("Could not identify image: {error}"))?;
+    if !matches!(
+        format,
+        ImageFormat::Bmp
+            | ImageFormat::Gif
+            | ImageFormat::Jpeg
+            | ImageFormat::Png
+            | ImageFormat::WebP
+    ) {
+        return Err("Could not identify the artwork format".to_string());
+    }
+
+    // GIF decoding is deliberately not compiled into the native image pipeline,
+    // but its logical-screen dimensions are fixed in the ten-byte header.
+    let (width, height) = if format == ImageFormat::Gif {
+        if bytes.len() < 10 {
+            return Err("Could not read image dimensions: truncated GIF header".to_string());
+        }
+        (
+            u32::from(u16::from_le_bytes([bytes[6], bytes[7]])),
+            u32::from(u16::from_le_bytes([bytes[8], bytes[9]])),
+        )
+    } else {
+        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+        reader.limits(artwork_decode_limits());
+        reader
+            .into_dimensions()
+            .map_err(|error| format!("Could not read image dimensions: {error}"))?
+    };
+    validate_artwork_dimensions(width, height)?;
+    Ok((format, width, height))
+}
+
+fn decode_artwork(bytes: &[u8]) -> Result<DynamicImage, String> {
+    let (format, _, _) = inspect_artwork(bytes)?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(artwork_decode_limits());
+    reader
+        .decode()
+        .map_err(|error| format!("Could not read image: {error}"))
 }
 
 fn artwork_bytes_from_ipc(body: &InvokeBody) -> Result<Vec<u8>, String> {
@@ -494,22 +584,7 @@ fn artwork_bytes_from_ipc(body: &InvokeBody) -> Result<Vec<u8>, String> {
 }
 
 fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
-    validate_artwork_byte_length(bytes.len())?;
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| format!("Could not identify image: {e}"))?;
-    let format = reader
-        .format()
-        .ok_or("Could not identify the artwork format")?;
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|e| format!("Could not read image dimensions: {e}"))?;
-    let pixels = u64::from(width)
-        .checked_mul(u64::from(height))
-        .ok_or("Artwork dimensions are too large")?;
-    if pixels > MAX_ARTWORK_PIXELS {
-        return Err("Artwork exceeds the 40-megapixel decoding limit".to_string());
-    }
+    let (format, width, height) = inspect_artwork(bytes)?;
     let needs_resize = width > MAX_ARTWORK_DIMENSION || height > MAX_ARTWORK_DIMENSION;
     let path = temp_jpeg_path()?;
 
@@ -521,11 +596,7 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
     }
 
     let converted = (|| {
-        let image = ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|e| e.to_string())?
-            .decode()
-            .map_err(|e| format!("Could not read image: {e}"))?;
+        let image = decode_artwork(bytes)?;
         let image = if needs_resize {
             image.thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION)
         } else {
@@ -571,27 +642,12 @@ fn write_original_preview(data: &[u8], key: &str, extension: &str) -> ThumbnailR
 
 fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
     let extension = image_extension(data).ok_or("Could not identify the artwork format")?;
-    let reader = match ImageReader::new(Cursor::new(data)).with_guessed_format() {
-        Ok(reader) => reader,
-        Err(_) => return write_original_preview(data, key, extension),
-    };
-    let dimensions = reader.into_dimensions();
-    let safe_to_decode = dimensions.is_ok_and(|(width, height)| {
-        u64::from(width)
-            .checked_mul(u64::from(height))
-            .is_some_and(|pixels| pixels <= MAX_ARTWORK_PIXELS)
-    });
-    if !safe_to_decode {
+    let (format, _, _) = inspect_artwork(data)?;
+    if format == ImageFormat::Gif {
         return write_original_preview(data, key, extension);
     }
 
-    let image = match ImageReader::new(Cursor::new(data))
-        .with_guessed_format()
-        .and_then(|reader| reader.decode().map_err(std::io::Error::other))
-    {
-        Ok(image) => image.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION),
-        Err(_) => return write_original_preview(data, key, extension),
-    };
+    let image = decode_artwork(data)?.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION);
     let path = content_addressed_preview_path(key, "jpg")?;
     if path.exists() {
         return Ok(path);
@@ -614,6 +670,7 @@ fn cached_artwork_preview(tag: &Tag) -> Result<Option<String>, String> {
     let Some(picture) = supported_artwork(tag) else {
         return Ok(None);
     };
+    validate_artwork_byte_length(picture.data.len())?;
     let key = artwork_cache_key(&picture.data);
     let cache = THUMBNAIL_CACHE.get_or_init(|| Mutex::new(ThumbnailCache::default()));
     let (result, evicted) = cache
@@ -629,15 +686,19 @@ fn cached_artwork_preview(tag: &Tag) -> Result<Option<String>, String> {
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
-fn original_image_from_tag(tag: &Tag) -> Option<String> {
+fn original_image_from_tag(tag: &Tag) -> Result<Option<String>, String> {
     // Full-quality extraction never transforms embedded artwork. Only the
     // separate grid preview is resized; copy, undo, and save use these bytes.
-    supported_artwork(tag).and_then(|picture| {
-        let extension = image_extension(&picture.data)?;
-        let path = temp_image_path(extension).ok()?;
-        fs::write(&path, &picture.data).ok()?;
-        Some(path.to_string_lossy().to_string())
-    })
+    let Some(picture) = supported_artwork(tag) else {
+        return Ok(None);
+    };
+    let (_, _, _) = inspect_artwork(&picture.data)?;
+    let extension =
+        image_extension(&picture.data).ok_or("Could not identify the artwork format")?;
+    let path = temp_image_path(extension)?;
+    fs::write(&path, &picture.data)
+        .map_err(|error| format!("Could not extract cover art: {error}"))?;
+    Ok(Some(path.to_string_lossy().to_string()))
 }
 
 fn image_extension(data: &[u8]) -> Option<&'static str> {
@@ -710,7 +771,7 @@ async fn load_track_cover(path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let tag = no_tag_ok(Tag::read_from_path(path))
             .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-        Ok(tag.as_ref().and_then(original_image_from_tag))
+        tag.as_ref().map(original_image_from_tag).unwrap_or(Ok(None))
     })
     .await
     .map_err(|error| format!("Artwork loading task failed: {error}"))?
@@ -944,9 +1005,7 @@ fn select_cover_art() -> Result<Option<String>, String> {
         .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
         .pick_file()
     {
-        Some(path) => Ok(Some(convert_to_jpeg(
-            &fs::read(path).map_err(|e| e.to_string())?,
-        )?)),
+        Some(path) => Ok(Some(convert_to_jpeg(&read_artwork_file(path)?)?)),
         None => Ok(None),
     }
 }
@@ -983,7 +1042,7 @@ fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
 #[tauri::command]
 fn save_temp_image_from_path(path: String) -> Result<String, String> {
     let path = validated_dropped_image_path(path)?;
-    convert_to_jpeg(&fs::read(path).map_err(|e| e.to_string())?)
+    convert_to_jpeg(&read_artwork_file(path)?)
 }
 
 #[tauri::command]
@@ -1341,8 +1400,7 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
             .as_ref()
             .filter(|cover| !cover.trim().is_empty())
             .map(|cover| {
-                let data = fs::read(cover)
-                    .map_err(|error| format!("Could not read cover art: {error}"))?;
+                let data = read_artwork_file(cover)?;
                 Ok::<_, String>((cover.clone(), data))
             })
             .transpose()?
@@ -1721,13 +1779,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        artwork_bytes_from_ipc, artwork_cache_key, cached_artwork_preview, convert_to_jpeg,
-        create_save_journal, create_transaction_marker, is_jpeg, launch_open_paths,
+        artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits,
+        cached_artwork_preview, convert_to_jpeg, create_save_journal, create_thumbnail,
+        create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
         original_image_from_tag, portable_path_key, preserves_original_extension,
-        recover_save_transactions, rename_without_replace, track_info, valid_filename,
-        validate_artwork_byte_length, SaveJournal, SaveJournalEntry, ThumbnailCache,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DIMENSION, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
-        THUMBNAIL_DIMENSION,
+        read_artwork_file, recover_save_transactions, rename_without_replace, track_info,
+        valid_filename, validate_artwork_byte_length, SaveJournal, SaveJournalEntry,
+        ThumbnailCache, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
+        MAX_ARTWORK_PIXELS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
@@ -1976,7 +2035,7 @@ mod tests {
 
         let first = PathBuf::from(cached_artwork_preview(&tag).unwrap().unwrap());
         let second = PathBuf::from(cached_artwork_preview(&tag).unwrap().unwrap());
-        let original = PathBuf::from(original_image_from_tag(&tag).unwrap());
+        let original = PathBuf::from(original_image_from_tag(&tag).unwrap().unwrap());
         let (width, height) = ImageReader::open(&first)
             .unwrap()
             .into_dimensions()
@@ -2050,6 +2109,49 @@ mod tests {
         assert_eq!(
             validate_artwork_byte_length(MAX_ARTWORK_BYTES + 1).unwrap_err(),
             "Artwork is larger than 32 MB"
+        );
+    }
+
+    #[test]
+    fn artwork_file_reads_are_capped_before_allocation() {
+        let root = TestDirectory::new();
+        let path = root.0.join("oversized.jpg");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len((MAX_ARTWORK_BYTES + 1) as u64).unwrap();
+
+        assert_eq!(
+            read_artwork_file(path).unwrap_err(),
+            "Artwork is larger than 32 MB"
+        );
+    }
+
+    #[test]
+    fn artwork_decoders_use_the_pixel_memory_ceiling() {
+        let limits = artwork_decode_limits();
+
+        assert_eq!(limits.max_alloc, Some(MAX_ARTWORK_DECODE_BYTES));
+        assert_eq!(
+            limits.max_image_width,
+            Some(MAX_ARTWORK_PIXELS as u32)
+        );
+        assert_eq!(
+            limits.max_image_height,
+            Some(MAX_ARTWORK_PIXELS as u32)
+        );
+    }
+
+    #[test]
+    fn oversized_gif_is_not_passed_through_as_a_browser_preview() {
+        let data = b"GIF89a\xff\xff\xff\xff";
+        let key = artwork_cache_key(data);
+
+        assert_eq!(
+            inspect_artwork(data).unwrap_err(),
+            "Artwork exceeds the 40-megapixel decoding limit"
+        );
+        assert_eq!(
+            create_thumbnail(data, &key).unwrap_err(),
+            "Artwork exceeds the 40-megapixel decoding limit"
         );
     }
 
