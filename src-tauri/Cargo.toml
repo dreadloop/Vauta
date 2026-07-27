@@ -22,6 +22,14 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg",
 sha2 = "0.10"
 rfd = "0.15"
 walkdir = "2"
+unicode-casefold = "0.2"
+unicode-normalization = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

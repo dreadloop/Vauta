@@ -20,6 +20,8 @@ use std::{
 };
 use tauri::{ipc::InvokeBody, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use unicode_casefold::UnicodeCaseFold;
+use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 #[cfg(target_os = "macos")]
@@ -365,6 +367,83 @@ fn remove_file_if_exists(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("Could not remove '{}': {error}", path.display())),
     }
+}
+
+#[cfg(target_vendor = "apple")]
+fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let source = CString::new(source.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
+    let target = CString::new(target.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Target path contains NUL"))?;
+    if unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let source = CString::new(source.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
+    let target = CString::new(target.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Target path contains NUL"))?;
+    if unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            source.as_ptr(),
+            libc::AT_FDCWD,
+            target.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    } == 0
+    {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+
+    let source = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let target = target
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "windows"
+)))]
+fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::hard_link(source, target)?;
+    if let Err(error) = fs::remove_file(source) {
+        let _ = fs::remove_file(target);
+        return Err(error);
+    }
+    Ok(())
 }
 
 const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
@@ -930,25 +1009,39 @@ fn take_pending_open_paths(state: tauri::State<'_, OpenPathState>) -> Vec<String
     std::mem::take(&mut *state.pending.lock().expect("open path state is poisoned"))
 }
 
+fn portable_text_key(value: &str) -> String {
+    // Compatibility normalization catches canonically equivalent spellings and
+    // width variants. Full Unicode case folding then catches multi-character
+    // mappings such as "ß" and "SS". Normalize once more because folding can
+    // introduce a decomposed sequence.
+    value.chars().nfkc().case_fold().nfkc().collect::<String>()
+}
+
 fn valid_filename(filename: &str) -> bool {
     let stem = Path::new(filename)
         .file_stem()
         .and_then(|stem| stem.to_str());
-    let normalized = filename.trim_end_matches([' ', '.']);
+    let trimmed = filename.trim_end_matches([' ', '.']);
+    let portable_stem = portable_text_key(filename)
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
     let reserved = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4",
+        "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+        "LPT7", "LPT8", "LPT9",
     ];
     !filename.trim().is_empty()
-        && filename == normalized
+        && filename == trimmed
+        && filename == filename.trim()
         && filename.len() <= 255
-        && !filename.contains(['/', '\\', '\0', '<', '>', ':', '"', '|', '?', '*'])
+        && filename.encode_utf16().count() <= 255
+        && !filename.chars().any(|character| character <= '\u{1f}')
+        && !filename.contains(['/', '\\', '<', '>', ':', '"', '|', '?', '*'])
         && filename.to_ascii_lowercase().ends_with(".mp3")
-        && stem.is_some_and(|stem| {
-            !stem.trim().is_empty()
-                && stem == stem.trim_end_matches([' ', '.'])
-                && !reserved.iter().any(|name| stem.eq_ignore_ascii_case(name))
-        })
+        && stem.is_some_and(|stem| !stem.is_empty() && stem == stem.trim_end_matches('.').trim())
+        && !reserved.contains(&portable_stem.as_str())
 }
 
 fn preserves_original_extension(original: &Path, filename: &str) -> bool {
@@ -964,7 +1057,7 @@ fn preserves_original_extension(original: &Path, filename: &str) -> bool {
 }
 
 fn portable_path_key(path: &Path) -> String {
-    path.to_string_lossy().to_ascii_lowercase()
+    portable_text_key(&path.to_string_lossy())
 }
 
 struct PreparedSave {
@@ -1446,15 +1539,19 @@ fn save_tracks_blocking(
     }
 
     for (installed, save) in prepared.iter().enumerate() {
-        if let Err(error) = fs::rename(&save.staged, &save.target) {
+        if let Err(error) = rename_without_replace(&save.staged, &save.target) {
+            let message = if error.kind() == ErrorKind::AlreadyExists {
+                format!(
+                    "A file named '{}' appeared before the save could finish",
+                    tracks[save.index].filename
+                )
+            } else {
+                format!("Could not replace original after staging: {error}")
+            };
             failed.push(SaveFailure {
                 index: save.index,
                 filename: tracks[save.index].filename.clone(),
-                error: abort_save_transaction(
-                    &journal_path,
-                    &journal,
-                    format!("Could not replace original after staging: {error}"),
-                ),
+                error: abort_save_transaction(&journal_path, &journal, message),
             });
             return SaveResult { successful, failed };
         }
@@ -1626,10 +1723,11 @@ mod tests {
     use super::{
         artwork_bytes_from_ipc, artwork_cache_key, cached_artwork_preview, convert_to_jpeg,
         create_save_journal, create_transaction_marker, is_jpeg, launch_open_paths,
-        original_image_from_tag, preserves_original_extension, recover_save_transactions,
-        track_info, valid_filename, validate_artwork_byte_length, SaveJournal, SaveJournalEntry,
-        ThumbnailCache, MAX_ARTWORK_BYTES, MAX_ARTWORK_DIMENSION, MAX_THUMBNAIL_CACHE_ENTRIES,
-        TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        original_image_from_tag, portable_path_key, preserves_original_extension,
+        recover_save_transactions, rename_without_replace, track_info, valid_filename,
+        validate_artwork_byte_length, SaveJournal, SaveJournalEntry, ThumbnailCache,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DIMENSION, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
+        THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
@@ -1740,12 +1838,85 @@ mod tests {
             "",
             "song.wav",
             "CON.mp3",
+            "CON.notes.mp3",
+            "ＣＯＮ.mp3",
+            "COM¹.mp3",
             "song?.mp3",
             "song .mp3",
+            " song.mp3",
             "song.mp3 ",
+            "song\u{a0}.mp3",
+            "song\nname.mp3",
         ] {
             assert!(!valid_filename(filename), "{filename} should be rejected");
         }
+    }
+
+    #[test]
+    fn portable_path_keys_fold_case_and_unicode_equivalents() {
+        let pairs = [
+            ("Song.mp3", "song.MP3"),
+            ("É.mp3", "e\u{301}.mp3"),
+            ("Straße.mp3", "STRASSE.mp3"),
+            ("Ｓｏｎｇ.mp3", "song.mp3"),
+        ];
+
+        for (left, right) in pairs {
+            assert_eq!(
+                portable_path_key(Path::new(left)),
+                portable_path_key(Path::new(right)),
+                "{left} and {right} should have the same portable identity"
+            );
+        }
+    }
+
+    #[test]
+    fn no_replace_rename_preserves_an_existing_destination() {
+        let root = TestDirectory::new();
+        let staged = root.0.join(".track.staged");
+        let target = root.0.join("Track.mp3");
+        write(&staged, "replacement");
+        write(&target, "existing");
+
+        let error = rename_without_replace(&staged, &target).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&staged).unwrap(), "replacement");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "existing");
+    }
+
+    #[test]
+    fn no_replace_rename_allows_a_prepared_filename_swap() {
+        let root = TestDirectory::new();
+        let journal = swap_journal(&root.0);
+        write(&journal.entries[0].original, "original A");
+        write(&journal.entries[1].original, "original B");
+        write(&journal.entries[0].staged, "replacement A");
+        write(&journal.entries[1].staged, "replacement B");
+        for entry in &journal.entries {
+            fs::rename(&entry.original, &entry.backup).unwrap();
+        }
+
+        for entry in &journal.entries {
+            rename_without_replace(&entry.staged, &entry.target).unwrap();
+        }
+
+        assert_eq!(
+            fs::read_to_string(&journal.entries[0].target).unwrap(),
+            "replacement A"
+        );
+        assert_eq!(
+            fs::read_to_string(&journal.entries[1].target).unwrap(),
+            "replacement B"
+        );
+        assert_eq!(
+            fs::read_to_string(&journal.entries[0].backup).unwrap(),
+            "original A"
+        );
+        assert_eq!(
+            fs::read_to_string(&journal.entries[1].backup).unwrap(),
+            "original B"
+        );
     }
 
     #[test]
