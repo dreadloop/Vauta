@@ -36,6 +36,22 @@ Create a distributable build with:
 npm run build
 ```
 
+## Testing
+
+Run the complete frontend and Rust test suite with:
+
+```sh
+npm test
+```
+
+Run the tests plus Rust's static checks with:
+
+```sh
+npm run check
+```
+
+The save-path tests create isolated MP3s in temporary directories and never use files from your music library. See [TESTING.md](TESTING.md) for the test layers, focused commands, and current coverage boundaries.
+
 ## Scaling large libraries
 
 Vauta processes import requests through one FIFO workload and reads tags on a bounded background worker pool, while preserving deterministic file order. A session accepts at most 50,000 unique tracks and reports clearly if that limit stops a scan. Progress updates are coalesced before rendering, the table mounts only visible rows plus a small buffer, and embedded artwork previews are generated only when a row becomes visible. Matching artwork shares one content-addressed 96-pixel thumbnail in a bounded cache, while cache misses are coalesced so the same image is not decoded concurrently. Pending artwork work is bounded, stale off-screen thumbnail requests are discarded, and deliberate copy, edit, and full-preview requests retain priority. This keeps imports and scrolling responsive without changing the editing workflow or writing a full-size temporary image for every visible track.

@@ -1,4 +1,4 @@
-import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells as markInvalidatedCells, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -104,24 +104,6 @@ function savedColumnWidths() {
 }
 const columnWidths = { ...columnDefaults, ...savedColumnWidths() };
 
-function filenameExtension(filename) {
-  const dot = filename.lastIndexOf(".");
-  return dot > 0 ? filename.slice(dot + 1) : "mp3";
-}
-function filenameStem(filename) {
-  const dot = filename.lastIndexOf(".");
-  return dot > 0 ? filename.slice(0, dot) : filename;
-}
-function filenameForTrack(track, stem) {
-  const extension = filenameExtension(track.filename);
-  const suffix = `.${extension}`;
-  // Treat a pasted or typed copy of the hidden extension as part of the UI
-  // value, so it cannot become a second extension on save.
-  const base = stem.toLocaleLowerCase().endsWith(suffix.toLocaleLowerCase())
-    ? stem.slice(0, -suffix.length)
-    : stem;
-  return `${base}${suffix}`;
-}
 function displayValue(track, key) { return key === "filename" ? filenameStem(track.filename) : track[key] || ""; }
 
 function invalidateSelectionBounds() { selectionBoundsCacheValid = false; }
@@ -1351,26 +1333,7 @@ window.addEventListener("paste", async e => {
   if (!e.clipboardData.types.includes("text/plain")) return;
   e.preventDefault();
   const matrix = e.clipboardData.getData("text/plain").split(/\r\n|\n|\r/).map(line => line.split("\t"));
-  const scalar = matrix.length === 1 && matrix[0].length === 1;
-  const updates = [];
-  if (scalar) {
-    for (const { row, key } of selectedTargets()) {
-      if (key === "coverPath") continue;
-      const track = state.tracks[row];
-      updates.push({ track, values: { [key]: key === "filename" ? filenameForTrack(track, matrix[0][0]) : matrix[0][0], dirty: true } });
-    }
-  } else {
-    const targetRows = [...new Set(selectedTargets().map(({ row }) => row))].sort((left, right) => left - right);
-    const pasteRows = matrix.length === 1
-      ? targetRows.map(row => ({ row, values: matrix[0] }))
-      : matrix.map((values, rowOffset) => ({ row: bounds.firstRow + rowOffset, values }));
-    pasteRows.forEach(({ row, values }) => values.forEach((value, columnOffset) => {
-      const column = bounds.firstColumn + columnOffset;
-      if (row >= state.tracks.length || column >= editable.length || editable[column] === "coverPath") return;
-      const key = editable[column], track = state.tracks[row];
-      updates.push({ track, values: { [key]: key === "filename" ? filenameForTrack(track, value) : value, dirty: true } });
-    }));
-  }
+  const updates = pasteTrackUpdates(state.tracks, selectedTargets(), editable, bounds, matrix);
   if (!updates.length) return status("No editable cells were selected.");
   updateTracks(updates); render(); status("Pasted cell value.");
 }, true);

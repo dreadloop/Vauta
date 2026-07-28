@@ -23,12 +23,10 @@ test("copying a selection spanning multiple rows is blocked", async () => {
   );
 });
 
-test("pasting a horizontal selection repeats it across selected rows", async () => {
+test("text pasting delegates behavior to the tested track-state workflow", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
   const pasteHandler = source.match(/window\.addEventListener\("paste",[\s\S]+?\n\}, true\);/)?.[0];
 
   assert(pasteHandler, "paste handler was not found");
-  assert.match(pasteHandler, /const targetRows = \[\.\.\.new Set\(selectedTargets\(\)\.map\(\(\{ row \}\) => row\)\)\]/);
-  assert.match(pasteHandler, /matrix\.length === 1[\s\S]+?targetRows\.map\(row => \(\{ row, values: matrix\[0\] \}\)\)/);
-  assert.match(pasteHandler, /matrix\.map\(\(values, rowOffset\) => \(\{ row: bounds\.firstRow \+ rowOffset, values \}\)\)/);
+  assert.match(pasteHandler, /pasteTrackUpdates\(state\.tracks, selectedTargets\(\), editable, bounds, matrix\)/);
 });

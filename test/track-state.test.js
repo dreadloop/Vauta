@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, pasteTrackUpdates, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -105,6 +105,104 @@ test("selection rectangle deltas handle disjoint and unchanged selections", () =
   assert.deepEqual(selectionRectangleDelta(previous, next), { added: [next], removed: [previous] });
   assert.deepEqual(selectionRectangleDelta(previous, previous), { added: [], removed: [] });
   assert.deepEqual(selectionRectangleDelta(null, next), { added: [next], removed: [] });
+});
+
+test("selection rectangle deltas handle changes at both column edges", () => {
+  const previous = { firstRow: 4, lastRow: 8, firstColumn: 1, lastColumn: 3 };
+  const next = { firstRow: 4, lastRow: 8, firstColumn: 0, lastColumn: 4 };
+
+  assert.deepEqual(selectionRectangleDelta(previous, next), {
+    added: [
+      { firstRow: 4, lastRow: 8, firstColumn: 0, lastColumn: 0 },
+      { firstRow: 4, lastRow: 8, firstColumn: 4, lastColumn: 4 },
+    ],
+    removed: [],
+  });
+});
+
+test("filename editing preserves the original extension without duplicating it", () => {
+  const value = track({ filename: "Original.MP3" });
+
+  assert.equal(filenameStem(value.filename), "Original");
+  assert.equal(filenameForTrack(value, "Renamed"), "Renamed.MP3");
+  assert.equal(filenameForTrack(value, "Renamed.mp3"), "Renamed.MP3");
+  assert.equal(filenameForTrack(value, "Renamed.MP3"), "Renamed.MP3");
+  assert.equal(filenameForTrack(track({ filename: "tagless" }), "Renamed"), "Renamed.mp3");
+});
+
+test("scalar paste applies to every selected editable cell and preserves filename extensions", () => {
+  const tracks = [
+    track({ id: 1, filename: "First.MP3" }),
+    track({ id: 2, filename: "Second.mp3" }),
+  ];
+  const targets = [
+    { row: 0, key: "title" },
+    { row: 0, key: "coverPath" },
+    { row: 1, key: "filename" },
+  ];
+
+  const updates = pasteTrackUpdates(
+    tracks,
+    targets,
+    editableTrackFields,
+    { firstRow: 0, lastRow: 1, firstColumn: 0, lastColumn: 4 },
+    [["Replacement"]],
+  );
+
+  assert.deepEqual(updates, [
+    { track: tracks[0], values: { title: "Replacement", dirty: true } },
+    { track: tracks[1], values: { filename: "Replacement.mp3", dirty: true } },
+  ]);
+});
+
+test("horizontal paste repeats across selected rows and skips the artwork column", () => {
+  const tracks = [
+    track({ id: 1 }),
+    track({ id: 2 }),
+    track({ id: 3 }),
+  ];
+  const targets = [
+    { row: 0, key: "artist" },
+    { row: 2, key: "artist" },
+  ];
+
+  const updates = pasteTrackUpdates(
+    tracks,
+    targets,
+    editableTrackFields,
+    { firstRow: 0, lastRow: 2, firstColumn: 1, lastColumn: 3 },
+    [["Artist", "Album", "ignored artwork"]],
+  );
+
+  assert.deepEqual(updates, [
+    { track: tracks[0], values: { artist: "Artist", dirty: true } },
+    { track: tracks[0], values: { album: "Album", dirty: true } },
+    { track: tracks[2], values: { artist: "Artist", dirty: true } },
+    { track: tracks[2], values: { album: "Album", dirty: true } },
+  ]);
+});
+
+test("multi-row paste starts at the selection and stops at track and field boundaries", () => {
+  const tracks = [
+    track({ id: 1 }),
+    track({ id: 2, filename: "Second.MP3" }),
+  ];
+
+  const updates = pasteTrackUpdates(
+    tracks,
+    [{ row: 1, key: "album" }],
+    editableTrackFields,
+    { firstRow: 1, lastRow: 1, firstColumn: 2, lastColumn: 2 },
+    [
+      ["Album", "ignored artwork", "Renamed.mp3", "past field boundary"],
+      ["past track boundary"],
+    ],
+  );
+
+  assert.deepEqual(updates, [
+    { track: tracks[1], values: { album: "Album", dirty: true } },
+    { track: tracks[1], values: { filename: "Renamed.MP3", dirty: true } },
+  ]);
 });
 
 test("selection rows are derived from scroll position and clamp beyond viewport edges", () => {

@@ -1,6 +1,63 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
 export const embeddedArtworkKey = "embedded-artwork";
 
+export function filenameExtension(filename) {
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 ? filename.slice(dot + 1) : "mp3";
+}
+
+export function filenameStem(filename) {
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 ? filename.slice(0, dot) : filename;
+}
+
+export function filenameForTrack(track, stem) {
+  const extension = filenameExtension(track.filename);
+  const suffix = `.${extension}`;
+  // A pasted or typed copy of the hidden extension is part of the UI value,
+  // so it must not become a second extension when the track is saved.
+  const base = stem.toLocaleLowerCase().endsWith(suffix.toLocaleLowerCase())
+    ? stem.slice(0, -suffix.length)
+    : stem;
+  return `${base}${suffix}`;
+}
+
+export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
+  if (!bounds || !matrix.length) return [];
+  const scalar = matrix.length === 1 && matrix[0].length === 1;
+  const updates = [];
+  if (scalar) {
+    for (const { row, key } of targets) {
+      const track = tracks[row];
+      if (!track || key === "coverPath") continue;
+      const pasted = matrix[0][0];
+      updates.push({
+        track,
+        values: { [key]: key === "filename" ? filenameForTrack(track, pasted) : pasted, dirty: true },
+      });
+    }
+    return updates;
+  }
+
+  const targetRows = [...new Set(targets.map(({ row }) => row))].sort((left, right) => left - right);
+  const pasteRows = matrix.length === 1
+    ? targetRows.map(row => ({ row, values: matrix[0] }))
+    : matrix.map((values, rowOffset) => ({ row: bounds.firstRow + rowOffset, values }));
+  for (const { row, values } of pasteRows) {
+    values.forEach((value, columnOffset) => {
+      const column = bounds.firstColumn + columnOffset;
+      const key = fields[column];
+      const track = tracks[row];
+      if (!track || !key || key === "coverPath") return;
+      updates.push({
+        track,
+        values: { [key]: key === "filename" ? filenameForTrack(track, value) : value, dirty: true },
+      });
+    });
+  }
+  return updates;
+}
+
 export function currentCoverKey(track) {
   return track.coverKey ?? track.coverPath ?? "";
 }

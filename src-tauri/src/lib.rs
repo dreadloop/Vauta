@@ -2005,7 +2005,7 @@ mod tests {
         cached_artwork_preview, committed_save_result, convert_to_jpeg, create_save_journal,
         create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
         original_image_from_tag, portable_path_key, preserves_original_extension,
-        read_artwork_file, record_scan_failure, recover_save_transactions,
+        prepare_save, read_artwork_file, record_scan_failure, recover_save_transactions,
         remove_temp_cover_images,
         rename_without_replace, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
@@ -2047,6 +2047,60 @@ mod tests {
 
     fn write(path: &Path, contents: &str) {
         fs::write(path, contents).expect("test file should be written");
+    }
+
+    fn test_audio_payload() -> Vec<u8> {
+        (0u8..16)
+            .flat_map(|index| {
+                [
+                    0xff,
+                    0xfb,
+                    0x90,
+                    0x64,
+                    index,
+                    index.wrapping_add(1),
+                    index.wrapping_add(2),
+                    index.wrapping_add(3),
+                ]
+            })
+            .collect()
+    }
+
+    fn audio_payload(path: &Path) -> Vec<u8> {
+        let contents = fs::read(path).expect("test MP3 should be readable");
+        if contents.len() < 10 || &contents[..3] != b"ID3" {
+            return contents;
+        }
+        let tag_size = contents[6..10]
+            .iter()
+            .fold(0usize, |size, byte| (size << 7) | usize::from(byte & 0x7f));
+        let footer_size = if contents[5] & 0x10 == 0x10 { 10 } else { 0 };
+        contents[10 + tag_size + footer_size..].to_vec()
+    }
+
+    fn write_tagged_mp3(path: &Path, pictures: Vec<Picture>) -> Vec<u8> {
+        let audio = test_audio_payload();
+        fs::write(path, &audio).expect("test audio should be written");
+        let mut tag = Tag::new();
+        tag.set_title("Original title");
+        tag.set_artist("Original artist");
+        tag.set_album("Original album");
+        for picture in pictures {
+            tag.add_frame(picture);
+        }
+        tag.write_to_path(path, Version::Id3v24)
+            .expect("test ID3 tag should be written");
+        assert_eq!(audio_payload(path), audio);
+        audio
+    }
+
+    fn front_cover(data: Vec<u8>) -> Picture {
+        Picture {
+            mime_type: "image/jpeg".to_string(),
+            picture_type: PictureType::CoverFront,
+            description: "Front".to_string(),
+            data,
+        }
     }
 
     fn jpeg_bytes(width: u32, height: u32) -> Vec<u8> {
@@ -2382,6 +2436,131 @@ mod tests {
 
         assert!(track.has_artwork);
         assert!(track.cover_path.is_none());
+    }
+
+    #[test]
+    fn preparing_save_updates_tags_without_touching_the_original_or_audio_payload() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let original_cover = jpeg_bytes(24, 24);
+        let secondary_cover = jpeg_bytes(16, 16);
+        let audio = write_tagged_mp3(
+            &path,
+            vec![
+                front_cover(original_cover.clone()),
+                Picture {
+                    mime_type: "image/jpeg".to_string(),
+                    picture_type: PictureType::Artist,
+                    description: "Artist".to_string(),
+                    data: secondary_cover.clone(),
+                },
+            ],
+        );
+        let original_file = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "Updated title".to_string();
+        track.artist = "Updated artist".to_string();
+        track.album = "Updated album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(fs::read(&path).unwrap(), original_file);
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.title(), Some("Updated title"));
+        assert_eq!(staged_tag.artist(), Some("Updated artist"));
+        assert_eq!(staged_tag.album(), Some("Updated album"));
+        let staged_pictures = staged_tag.pictures().collect::<Vec<_>>();
+        assert_eq!(staged_pictures.len(), 2);
+        assert_eq!(staged_pictures[0].data, original_cover);
+        assert_eq!(staged_pictures[1].data, secondary_cover);
+    }
+
+    #[test]
+    fn preparing_save_replaces_all_embedded_pictures_with_one_front_cover() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_tagged_mp3(
+            &path,
+            vec![
+                front_cover(jpeg_bytes(24, 24)),
+                Picture {
+                    mime_type: "image/jpeg".to_string(),
+                    picture_type: PictureType::Artist,
+                    description: "Artist".to_string(),
+                    data: jpeg_bytes(16, 16),
+                },
+            ],
+        );
+        let replacement = jpeg_bytes(32, 32);
+        let replacement_path = root.0.join("replacement.jpg");
+        fs::write(&replacement_path, &replacement).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.cover_changed = true;
+        track.cover_path = Some(replacement_path.to_string_lossy().to_string());
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        let pictures = staged_tag.pictures().collect::<Vec<_>>();
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(pictures[0].picture_type, PictureType::CoverFront);
+        assert_eq!(pictures[0].mime_type, "image/jpeg");
+        assert_eq!(pictures[0].data, replacement);
+    }
+
+    #[test]
+    fn preparing_save_can_remove_artwork_without_changing_audio() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_tagged_mp3(&path, vec![front_cover(jpeg_bytes(24, 24))]);
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.cover_changed = true;
+        track.cover_path = None;
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.pictures().count(), 0);
+    }
+
+    #[test]
+    fn preparing_save_adds_tags_to_a_tagless_mp3_without_changing_audio() {
+        let root = TestDirectory::new();
+        let path = root.0.join("tagless.mp3");
+        let audio = test_audio_payload();
+        fs::write(&path, &audio).unwrap();
+        let mut track = track_to_save(&root.0, "tagless.mp3");
+        track.title = "New title".to_string();
+        track.artist = "New artist".to_string();
+        track.album = "New album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.title(), Some("New title"));
+        assert_eq!(staged_tag.artist(), Some("New artist"));
+        assert_eq!(staged_tag.album(), Some("New album"));
+    }
+
+    #[test]
+    fn preparing_save_rejects_a_malformed_tag_without_modifying_the_original() {
+        let root = TestDirectory::new();
+        let path = root.0.join("malformed.mp3");
+        let malformed = b"ID3\x04\x00\x01\x00\x00\x00\x00invalid header flags";
+        fs::write(&path, malformed).unwrap();
+        let track = track_to_save(&root.0, "malformed.mp3");
+
+        let error = prepare_save(0, &track)
+            .err()
+            .expect("malformed tags must not be staged");
+
+        assert!(error.contains("Could not read ID3 tags"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), malformed);
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
     }
 
     #[test]
