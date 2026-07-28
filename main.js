@@ -166,7 +166,7 @@ document.addEventListener("keydown", event => {
   event.preventDefault(); focusable[next].focus();
 }, true);
 const assetUrl = (path) => path ? convertFileSrc(path) : "";
-const columnDefaults = { row: 48, title: 240, artist: 200, album: 200, cover_path: 100, filename: 255 };
+const columnDefaults = { row: 48, title: 240, artist: 200, album: 200, cover_path: 72, filename: 255 };
 function savedColumnWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem("vauta-column-widths") || "{}");
@@ -191,12 +191,16 @@ function rebuildTrackIndexes() {
 function applyColumnWidths() {
   const table = $("#track-grid");
   Object.entries(columnWidths).forEach(([column, width]) => table.querySelector(`col[data-column="${column}"]`).style.width = `${width}px`);
-  table.style.width = `${Object.values(columnWidths).reduce((total, width) => total + width, 0)}px`;
+  const minPx = Object.values(columnWidths).reduce((total, width) => total + width, 0);
+  table.style.width = `max(${minPx}px, 100%)`;
 }
 function setupResizableColumns() {
   applyColumnWidths();
-  document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
-    const column = header.dataset.column;
+  const headers = [
+    { header: document.querySelector("#track-grid th.row-number"), column: "row" },
+    ...Array.from(document.querySelectorAll("#track-grid th[data-column]")).map(header => ({ header, column: header.dataset.column })),
+  ];
+  headers.forEach(({ header, column }) => {
     const handle = document.createElement("span"); handle.className = "column-resizer"; header.append(handle);
     handle.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
@@ -204,11 +208,21 @@ function setupResizableColumns() {
       try { handle.setPointerCapture(event.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
       handle.classList.add("dragging");
       const startX = event.clientX, startWidth = columnWidths[column];
-      const resize = move => { if (move.pointerId === event.pointerId) { columnWidths[column] = Math.max(column === "cover_path" ? 72 : 110, startWidth + move.clientX - startX); applyColumnWidths(); } };
+      let dragged = false;
+      const resize = move => {
+        if (move.pointerId !== event.pointerId) return;
+        if (Math.abs(move.clientX - startX) >= 2) dragged = true;
+        columnWidths[column] = Math.max(column === "cover_path" ? 72 : column === "row" ? 32 : 110, startWidth + move.clientX - startX);
+        applyColumnWidths();
+      };
       const finish = end => {
         if (end?.pointerId !== undefined && end.pointerId !== event.pointerId) return;
-        handle.classList.remove("dragging"); localStorage.setItem("vauta-column-widths", JSON.stringify(columnWidths));
+        handle.classList.remove("dragging");
+        localStorage.setItem("vauta-column-widths", JSON.stringify(columnWidths));
         window.removeEventListener("pointermove", resize); window.removeEventListener("pointerup", finish); window.removeEventListener("pointercancel", finish); window.removeEventListener("blur", finish);
+        // Suppress the click the browser synthesizes after a drag so it doesn't
+        // reach the sort listener on the th.
+        if (dragged) header.addEventListener("click", e => e.stopPropagation(), { capture: true, once: true });
       };
       window.addEventListener("pointermove", resize); window.addEventListener("pointerup", finish); window.addEventListener("pointercancel", finish); window.addEventListener("blur", finish, { once: true });
     });
