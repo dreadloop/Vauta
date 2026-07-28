@@ -207,7 +207,7 @@ function setupResizableColumns() {
       event.preventDefault(); event.stopPropagation();
       try { handle.setPointerCapture(event.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
       handle.classList.add("dragging");
-      const startX = event.clientX, startWidth = columnWidths[column];
+      const startX = event.clientX, startWidth = header.getBoundingClientRect().width;
       let dragged = false;
       const resize = move => {
         if (move.pointerId !== event.pointerId) return;
