@@ -51,7 +51,7 @@ Save tests construct small MP3-like files in a unique temporary directory. They 
 
 `npm run test:e2e` builds Vauta with the test-only `e2e` Cargo feature, which replaces the single-instance plugin with an embedded WebDriver server. Default development and production builds do not register that server.
 
-The runner creates an isolated MP3 in the operating system's temporary directory, launches the real Tauri binary with that file, and interacts with the visible grid through WebDriver. It edits the title, artist, album, and filename; saves and verifies the resulting ID3 frames and unchanged audio hash; removes the clean row; then reopens the saved file and verifies the rendered values. The app process and temporary directory are cleaned up whether the test passes or fails.
+The runner creates isolated MP3s in the operating system's temporary directory, launches the real Tauri binary with each file, and interacts with the visible grid through WebDriver. The golden-path journey edits the title, artist, album, and filename; saves and verifies the resulting ID3 frames and unchanged audio hash; removes the clean row; then reopens the saved file and verifies the rendered values. The artwork journey drops a replacement image onto an existing cover, saves, verifies the embedded image and unchanged audio hash, then reopens the file and confirms the cover still renders. The history journey edits a title, drives undo and redo through keyboard shortcuts, confirms undo has not touched disk, then saves and reopens the redone value. The filename-conflict journey attempts an occupied name, verifies both MP3s remain intact, then corrects the name and saves successfully. The close-safety journey sends the app's intercepted exit request with an unsaved edit, verifies cancellation keeps the session alive, then confirms explicit discard exits without altering the file. App processes and temporary directories are cleaned up whether a test passes or fails.
 
 Keep this suite small. It should cover complete high-value user journeys, while detailed edge cases stay in the faster frontend and Rust suites.
 
@@ -74,4 +74,4 @@ Keep tests deterministic. Wait for explicit results or events instead of arbitra
 
 ## Current next steps
 
-The next desktop journeys should cover artwork replacement and the unsaved-close prompt. Cross-platform native dialogs, clipboard behavior, drag and drop, file associations, and installers should then be exercised in a release checklist or platform test matrix.
+The initial desktop journey set is complete. Cross-platform native dialogs, clipboard behavior, file associations, and installers should next be exercised in a release checklist or platform test matrix.

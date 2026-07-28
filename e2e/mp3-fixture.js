@@ -22,17 +22,42 @@ function textFrame(id, value) {
   ]);
 }
 
+function binaryFrame(id, payload) {
+  return Buffer.concat([
+    Buffer.from(id, "ascii"),
+    synchsafe(payload.length),
+    Buffer.from([0, 0]),
+    payload,
+  ]);
+}
+
+function pictureFrame(data, mimeType) {
+  return binaryFrame("APIC", Buffer.concat([
+    Buffer.from([3]),
+    Buffer.from(`${mimeType}\0`, "utf8"),
+    Buffer.from([3, 0]),
+    data,
+  ]));
+}
+
 function audioHash(audio) {
   return createHash("sha256").update(audio).digest("hex");
 }
 
-export function createFixture() {
+export function createFixture({ withArtwork = false, withFilenameConflict = false } = {}) {
   const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.mp3");
+  const originalArtwork = withArtwork
+    ? readFileSync(new URL("../app-icon.png", import.meta.url))
+    : null;
+  const replacementArtwork = readFileSync(new URL("../clean-list-broom.png", import.meta.url));
+  const replacementArtworkPath = path.join(directory, "Replacement artwork.png");
+  writeFileSync(replacementArtworkPath, replacementArtwork);
   const frames = Buffer.concat([
     textFrame("TIT2", "Original title"),
     textFrame("TPE1", "Original artist"),
     textFrame("TALB", "Original album"),
+    ...(originalArtwork ? [pictureFrame(originalArtwork, "image/png")] : []),
   ]);
   const header = Buffer.concat([
     Buffer.from("ID3", "ascii"),
@@ -43,7 +68,34 @@ export function createFixture() {
     [0xff, 0xfb, 0x90, 0x64, index & 0xff, (index + 1) & 0xff]
   )).flat());
   writeFileSync(fixturePath, Buffer.concat([header, frames, audio]));
-  return { directory, fixturePath, audioHash: audioHash(audio) };
+  const conflictPath = path.join(directory, "Existing Track.mp3");
+  let conflictAudioHash = null;
+  if (withFilenameConflict) {
+    const conflictFrames = Buffer.concat([
+      textFrame("TIT2", "Existing destination"),
+      textFrame("TPE1", "Other artist"),
+      textFrame("TALB", "Other album"),
+    ]);
+    const conflictHeader = Buffer.concat([
+      Buffer.from("ID3", "ascii"),
+      Buffer.from([4, 0, 0]),
+      synchsafe(conflictFrames.length),
+    ]);
+    const conflictAudio = Buffer.from(Array.from({ length: 128 }, (_, index) => (
+      [0xff, 0xfb, 0x90, 0x64, (255 - index) & 0xff, index & 0xff]
+    )).flat());
+    conflictAudioHash = audioHash(conflictAudio);
+    writeFileSync(conflictPath, Buffer.concat([conflictHeader, conflictFrames, conflictAudio]));
+  }
+  return {
+    directory,
+    fixturePath,
+    conflictPath,
+    replacementArtworkPath,
+    audioHash: audioHash(audio),
+    conflictAudioHash,
+    originalArtworkHash: originalArtwork ? audioHash(originalArtwork) : null,
+  };
 }
 
 function decodeText(payload) {
@@ -73,6 +125,7 @@ export function readFixture(fixturePath) {
   const tagEnd = 10 + tagSize;
   const version = contents[3];
   const tags = {};
+  const artwork = [];
   for (let offset = 10; offset + 10 <= tagEnd;) {
     const id = contents.subarray(offset, offset + 4).toString("ascii");
     if (!id.trim() || id.includes("\0")) break;
@@ -82,13 +135,48 @@ export function readFixture(fixturePath) {
       : sizeBytes.readUInt32BE(0);
     const payload = contents.subarray(offset + 10, offset + 10 + size);
     if (id.startsWith("T") && payload.length) tags[id] = decodeText(payload);
+    if (id === "APIC" && payload.length) {
+      const mimeEnd = payload.indexOf(0, 1);
+      const imageStart = [
+        payload.indexOf(Buffer.from([0xff, 0xd8, 0xff]), mimeEnd + 2),
+        payload.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]), mimeEnd + 2),
+      ].filter(index => index >= 0).sort((left, right) => left - right)[0];
+      if (mimeEnd >= 0 && imageStart !== undefined) {
+        const data = payload.subarray(imageStart);
+        artwork.push({
+          mimeType: payload.subarray(1, mimeEnd).toString("latin1"),
+          hash: audioHash(data),
+          dimensions: imageDimensions(data),
+        });
+      }
+    }
     offset += 10 + size;
   }
   const footerSize = contents[5] & 0x10 ? 10 : 0;
   return {
     tags,
+    artwork,
     audioHash: audioHash(contents.subarray(tagEnd + footerSize)),
   };
+}
+
+function imageDimensions(data) {
+  if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
+  }
+  for (let offset = 2; offset + 9 < data.length;) {
+    if (data[offset] !== 0xff) break;
+    const marker = data[offset + 1];
+    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+      return { width: data.readUInt16BE(offset + 7), height: data.readUInt16BE(offset + 5) };
+    }
+    if (marker === 0xd8 || marker === 0xd9) {
+      offset += 2;
+    } else {
+      offset += 2 + data.readUInt16BE(offset + 2);
+    }
+  }
+  return null;
 }
 
 export function removeFixtureDirectory(directory) {

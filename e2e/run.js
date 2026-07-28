@@ -3,11 +3,14 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 
+import { runArtworkReplacement } from "./artwork.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
+import { runFilenameConflict } from "./filename-conflict.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
+import { runUndoRedoSave } from "./undo-redo.e2e.js";
+import { runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
 
-const fixture = createFixture();
 const binaryName = process.platform === "win32" ? "vauta.exe" : "vauta";
 const appBinaryPath = path.resolve("src-tauri", "target", "debug", binaryName);
 
@@ -49,32 +52,57 @@ async function stopApp(app) {
   if (app.exitCode === null) app.kill("SIGKILL");
 }
 
-let app = null;
-let browser = null;
-let appOutput = "";
-try {
+async function runJourney(name, journey, fixtureOptions) {
+  const fixture = createFixture(fixtureOptions);
+  let app = null;
+  let browser = null;
+  let appOutput = "";
   const port = await availablePort();
-  app = spawn(appBinaryPath, [fixture.fixturePath], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      TAURI_WEBDRIVER_PORT: String(port),
-      WDIO_EMBEDDED_SERVER: "true",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  app.stdout.on("data", chunk => { appOutput += chunk; });
-  app.stderr.on("data", chunk => { appOutput += chunk; });
-  await waitForDriver(port, app);
-  browser = await WebDriverClient.connect(port);
-
-  await runGoldenPath(browser, fixture);
-  console.log("✓ Vauta imported, edited, saved, and reopened an isolated MP3 without changing its audio.");
-} catch (error) {
-  if (appOutput.trim()) console.error(appOutput.trim());
-  throw error;
-} finally {
-  await browser?.deleteSession().catch(() => {});
-  if (app) await stopApp(app);
-  removeFixtureDirectory(fixture.directory);
+  try {
+    app = spawn(appBinaryPath, [fixture.fixturePath], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        TAURI_WEBDRIVER_PORT: String(port),
+        WDIO_EMBEDDED_SERVER: "true",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    app.stdout.on("data", chunk => { appOutput += chunk; });
+    app.stderr.on("data", chunk => { appOutput += chunk; });
+    await waitForDriver(port, app);
+    browser = await WebDriverClient.connect(port);
+    await journey(browser, fixture, { app });
+    console.log(`✓ ${name}`);
+  } catch (error) {
+    if (appOutput.trim()) console.error(appOutput.trim());
+    throw error;
+  } finally {
+    await browser?.deleteSession().catch(() => {});
+    if (app) await stopApp(app);
+    removeFixtureDirectory(fixture.directory);
+  }
 }
+
+await runJourney(
+  "Vauta imported, edited, saved, and reopened an isolated MP3 without changing its audio.",
+  runGoldenPath,
+);
+await runJourney(
+  "Vauta replaced embedded artwork, saved, and reopened an isolated MP3 without changing its audio.",
+  runArtworkReplacement,
+  { withArtwork: true },
+);
+await runJourney(
+  "Vauta undid and redid an edit, saved it, and reopened the isolated MP3.",
+  runUndoRedoSave,
+);
+await runJourney(
+  "Vauta rejected an occupied filename without data loss, then saved a corrected filename.",
+  runFilenameConflict,
+  { withFilenameConflict: true },
+);
+await runJourney(
+  "Vauta prompted before closing, respected cancellation, and discarded only after confirmation.",
+  runUnsavedClose,
+);
