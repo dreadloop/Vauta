@@ -57,6 +57,9 @@ const contextMenu = $("#cell-context-menu");
 const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
 const copyContextAction = contextMenu.querySelector('[data-action="copy"]');
 const pasteContextAction = contextMenu.querySelector('[data-action="paste"]');
+const clearContextAction = contextMenu.querySelector('[data-action="clear"]');
+const removeContextAction = contextMenu.querySelector('[data-action="remove"]');
+const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]');
 const editable = editableTrackFields;
 const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 44;
@@ -402,7 +405,7 @@ async function preserveOriginalCovers(tracks) {
   await Promise.all(workers);
   if (paths.some(path => !path)) throw new Error("The original cover art could not be loaded, so it was left unchanged.");
 }
-function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; updateClipboardControls(); }
+function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; updateSelectionControls(); }
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
   selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
@@ -419,9 +422,9 @@ function updateHistoryControls() {
 }
 function updateControls() {
   const hasTracks = state.tracks.length > 0;
-  ["#save-all", "#clear-tag", "#remove-rows", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges);
+  ["#save-all", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges);
   updateHistoryControls();
-  updateClipboardControls();
+  updateSelectionControls();
   $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
 }
 function createSpacerRow() {
@@ -582,7 +585,7 @@ function refreshSelection() {
       rowElement.cells[column + 1].classList.toggle("selected", state.selected.has(trackId(row, key)));
     });
   });
-  updateClipboardControls();
+  updateSelectionControls();
 }
 function cellAt(row, column) { return renderedRowsByIndex.get(row)?.cells[column + 1]; }
 function revealRow(row) {
@@ -653,7 +656,7 @@ function selectRange(anchor, target, additive = false, reset = false) {
   if (!additive) paintSelectionRectangles(delta.removed, false);
   paintSelectionRectangles(delta.added, true);
   selectionRect = next;
-  updateClipboardControls();
+  updateSelectionControls();
 }
 function selectCell(row, key, additive = false) {
   selectionRect = null;
@@ -664,7 +667,7 @@ function selectCell(row, key, additive = false) {
   activeCell = { row, key };
   if (revealRow(row)) render();
   cellAt(row, editable.indexOf(key))?.classList.add("selected");
-  updateClipboardControls();
+  updateSelectionControls();
   $("#grid-wrap").focus();
 }
 function closeContextMenu(returnFocus = false) {
@@ -695,7 +698,7 @@ function toggleCell(row, key) {
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
-  updateClipboardControls();
+  updateSelectionControls();
   $("#grid-wrap").focus();
 }
 function commitEdit(value, focusGrid = true) {
@@ -1072,7 +1075,8 @@ body.addEventListener("contextmenu", e => {
   contextCell = targetTrack ? { trackId: targetTrack.id, key: target.key } : null;
   contextMenuReturnFocus = grid;
   previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
-  updateClipboardControls();
+  updateSelectionControls();
+  updateContextMenuActions();
   contextMenu.style.left = `${Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
   contextMenu.style.top = `${Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
   contextMenu.classList.remove("hidden");
@@ -1089,8 +1093,8 @@ contextMenu.addEventListener("click", e => {
   closeContextMenu();
   if (!action || !target || savingChanges) return;
   if (action === "edit") editCell(target.row, target.key);
-  else if (action === "clear") void clearCells([trackId(target.row, target.key)]);
-  else if (action === "remove") requestTrackRemoval([state.tracks[target.row]].filter(Boolean));
+  else if (action === "clear") void clearCells([...state.selected]);
+  else if (action === "remove") requestTrackRemoval(selectedRows().map(row => state.tracks[row]).filter(Boolean));
   else if (action === "copy") void copySelection();
   else if (action === "paste") void pasteSelection();
   else if (action === "preview") {
@@ -1101,6 +1105,7 @@ contextMenu.addEventListener("click", e => {
 const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutModifier}C`;
 contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
+contextMenu.querySelector('[data-shortcut="clear"]').textContent = shortcutModifier === "⌘" ? "⌫" : "Backspace";
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
 window.addEventListener("blur", closeContextMenu);
 contextMenu.addEventListener("keydown", event => {
@@ -1274,7 +1279,7 @@ async function saveAll(tracksToSave = state.tracks) {
   }
 }
 $("#save-all").onclick = () => { void saveAll(); };
-$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
+$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { void clearCells([...state.selected]); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
 async function copyCoverToSystemClipboard(track) {
   let retainedPath = null;
   try {
@@ -1313,13 +1318,37 @@ function selectionClipboardKind() {
   }
   return "text";
 }
-function updateClipboardControls() {
+function updateSelectionControls() {
   const copyEnabled = selectionClipboardKind() !== null;
   const pasteEnabled = state.selected.size > 0 && !state.editing && !savingChanges;
+  const clearEnabled = [...state.selected].some(id => !id.endsWith(":filename")) && !state.editing && !savingChanges;
+  const removeEnabled = selectedTargets().length > 0 && !state.editing && !savingChanges;
   $("#copy-selected").disabled = !copyEnabled;
   $("#paste-selected").disabled = !pasteEnabled;
+  $("#clear-tag").disabled = !clearEnabled;
+  $("#remove-rows").disabled = !removeEnabled;
   copyContextAction.disabled = !copyEnabled;
   pasteContextAction.disabled = !pasteEnabled;
+  clearContextAction.disabled = !clearEnabled;
+  removeContextAction.disabled = !removeEnabled;
+}
+function updateContextMenuActions() {
+  const targets = selectedTargets();
+  const clearable = targets.filter(({ key }) => key !== "filename");
+  const clearVisible = clearable.length > 0;
+  clearContextAction.classList.toggle("hidden", !clearVisible);
+  clearContextSeparator.classList.toggle("hidden", !clearVisible);
+  if (clearVisible) {
+    const allCovers = clearable.every(({ key }) => key === "coverPath");
+    const label = clearable.length === 1
+      ? (allCovers ? "Remove cover art" : "Clear value")
+      : (allCovers ? "Remove selected cover art" : "Clear selected values");
+    clearContextAction.querySelector("[data-label]").textContent = label;
+  }
+  const rows = new Set(targets.map(({ row }) => row)).size;
+  removeContextAction.querySelector("[data-label]").textContent = rows === 1
+    ? "Remove track from list"
+    : `Remove ${rows} tracks from list`;
 }
 function clipboardSelectionSnapshot() {
   const bounds = selectedCellBounds();

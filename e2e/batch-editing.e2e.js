@@ -103,6 +103,24 @@ export async function runBatchEditing(browser, fixture) {
     await browser.waitForText(cell(row, "album"), "Original album");
   }
 
+  assert.equal(await openContextMenu(browser, cell(1, "title")), true);
+  await browser.waitForText('#cell-context-menu [data-action="remove"] [data-label]', "Remove 2 tracks from list");
+  await browser.click('#cell-context-menu [data-action="remove"]');
+  await browser.waitForText("#remove-warning", "2 tracks have unsaved changes. Removing them will discard those changes.");
+  await browser.click("#cancel-remove");
+
+  await selectCells(browser, [cell(1, "album"), cell(2, "album")]);
+  assert.equal(await openContextMenu(browser, cell(1, "album")), true);
+  await browser.waitForText('#cell-context-menu [data-action="clear"] [data-label]', "Clear selected values");
+  await browser.click('#cell-context-menu [data-action="clear"]');
+  await browser.waitUntil(
+    async () => await browser.text(cell(1, "album")) === "" && await browser.text(cell(2, "album")) === "",
+    5_000,
+    "Expected the context-menu clear action to affect both selected album cells",
+  );
+  await browser.click("#undo-action");
+  for (const row of [1, 2]) await browser.waitForText(cell(row, "album"), "Original album");
+
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 3 tracks.");
   for (const track of fixture.trackFixtures) {

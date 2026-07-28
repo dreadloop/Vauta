@@ -48,7 +48,9 @@ background imports change the visible row order.
 
 The toolbar and cell context menu also expose Copy and Paste. Right-clicking a
 cell already inside a multi-cell selection preserves the selection; right-clicking
-outside it selects only that cell.
+outside it selects only that cell. Selection-level context actions then apply to
+the preserved selection: clearing affects the selected fields, while removing
+from the list affects every track represented by the selected cells.
 
 The filename cell displays only the stem. Vauta keeps the original `.mp3`
 extension and does not support changing it.
@@ -56,7 +58,10 @@ extension and does not support changing it.
 ### Batch editing
 
 Editing a text cell while several compatible cells are selected applies the value
-to the selection. **Clear tag** clears every selected editable cell.
+to the selection. **Clear fields** clears every selected editable field. In the
+context menu, this action is called **Clear value**, **Clear selected values**, or
+**Remove cover art**, according to the selection. Filename cells cannot be
+cleared.
 
 Text copy uses tab-separated columns. Copy is intentionally limited to a selection
 within one row. Copy and Paste are available from the toolbar, the cell context
@@ -80,8 +85,8 @@ Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 Right-click a cover cell to preview it. Select exactly one cover cell and use
 Copy or **Ctrl/Cmd+C** to copy its image to the system clipboard. Select one or
 more cover cells and use Paste or **Ctrl/Cmd+V** to paste clipboard artwork.
-Clearing a cover cell
-removes pictures from that MP3 when saved. If you never change a track's artwork,
+Clearing a cover cell removes pictures from that MP3 when saved. If you never
+change a track's artwork,
 all existing embedded picture frames are preserved byte-for-byte. If you do
 change it, Vauta replaces all picture frames with one front-cover frame.
 
@@ -109,7 +114,9 @@ and surfaces any errors before asking again.
 
 ## List and appearance controls
 
-- **Remove** removes selected tracks from the list, never from disk.
+- **Remove from list** removes selected tracks from the current list, never from
+  disk. The context menu states the number of affected tracks when several rows
+  are represented by the selection.
 - **Clean list** removes all tracks that have no unsaved changes.
 - Drag column borders to resize them; widths are saved locally.
 - The theme switch and saved column widths live in the desktop webview's local

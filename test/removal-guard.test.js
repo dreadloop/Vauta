@@ -12,5 +12,6 @@ test("context-menu removal uses the guarded removal workflow", async () => {
 
   assert(contextHandler, "context-menu click handler was not found");
   assert.match(contextHandler, /action === "remove"\) requestTrackRemoval\(/);
+  assert.match(contextHandler, /selectedRows\(\)\.map\(row => state\.tracks\[row\]\)/);
   assert.doesNotMatch(contextHandler, /action === "remove"\) remove(?:Rows|Tracks)/);
 });

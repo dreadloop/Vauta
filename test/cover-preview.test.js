@@ -13,7 +13,7 @@ test("cover art can be previewed from its context menu at an 80% window fit", as
     readFile(path.join(projectRoot, "styles.css"), "utf8"),
   ]);
 
-  assert.match(html, /data-action="preview"[^>]*>Preview<\/button>/);
+  assert.match(html, /data-action="preview"[^>]*>[\s\S]*?<span data-label>Preview<\/span>[\s\S]*?<\/button>/);
   assert.match(html, /id="cover-preview-modal"[\s\S]+?aria-label="Cover art preview"/);
   assert.match(frontend, /target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork/);
   assert.match(frontend, /track\.coverPath \|\| await ensureTrackCover\(track\)/);
