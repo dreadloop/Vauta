@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+import { readFixture } from "./mp3-fixture.js";
+
+async function waitForTrackCount(browser, text) {
+  await browser.waitForText("#track-count", text);
+}
+
+async function editCell(browser, key, value) {
+  const cellSelector = `#track-grid tbody tr[data-track-id] td.cell[data-key="${key}"]`;
+  await browser.click(cellSelector);
+  await browser.pressEnter();
+  const input = await browser.waitForElement(`${cellSelector} input`);
+  await browser.clear(input);
+  await browser.sendKeys(input, value);
+  await browser.pressEnter();
+  await browser.waitForText(cellSelector, value);
+}
+
+export async function runGoldenPath(browser, fixture) {
+  const originalPath = fixture.fixturePath;
+  const savedPath = path.join(path.dirname(originalPath), "Renamed Track.mp3");
+
+  await waitForTrackCount(browser, "1 track");
+  await editCell(browser, "title", "Golden title");
+  await editCell(browser, "artist", "Golden artist");
+  await editCell(browser, "album", "Golden album");
+  await editCell(browser, "filename", "Renamed Track");
+
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+
+  assert.equal(existsSync(originalPath), false);
+  assert.equal(existsSync(savedPath), true);
+  const saved = readFixture(savedPath);
+  assert.equal(saved.tags.TIT2, "Golden title");
+  assert.equal(saved.tags.TPE1, "Golden artist");
+  assert.equal(saved.tags.TALB, "Golden album");
+  assert.equal(saved.audioHash, fixture.audioHash);
+
+  await browser.click("#clean-list");
+  await waitForTrackCount(browser, "0 tracks");
+  const reopenError = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.event.emit("open-paths", [arguments[0]])
+      .then(() => done(null), error => done(String(error)));
+  `, [savedPath]);
+  assert.equal(reopenError, null);
+  await waitForTrackCount(browser, "1 track");
+
+  assert.equal(await browser.text('td.cell[data-key="title"]'), "Golden title");
+  assert.equal(await browser.text('td.cell[data-key="artist"]'), "Golden artist");
+  assert.equal(await browser.text('td.cell[data-key="album"]'), "Golden album");
+  assert.equal(await browser.text('td.cell[data-key="filename"]'), "Renamed Track");
+}

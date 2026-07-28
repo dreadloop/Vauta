@@ -1904,7 +1904,9 @@ fn quit_application(app: tauri::AppHandle, exit_approval: tauri::State<'_, ExitA
 }
 
 pub fn run() {
-    let result = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(feature = "e2e"))]
+    let builder = builder
         // This must be the first plugin. A rejected launch exits during plugin
         // setup, before normal app setup is allowed to clean temporary covers.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -1916,7 +1918,10 @@ pub fn run() {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    #[cfg(feature = "e2e")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    let result = builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(OpenPathState::default())
         .manage(ImportCoordinator::default())

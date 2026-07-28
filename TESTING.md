@@ -20,6 +20,9 @@ npm run test:frontend:coverage
 # Rust unit and filesystem integration tests
 npm run test:rust
 
+# Build and drive the real desktop app through its golden path
+npm run test:e2e
+
 # Rust static analysis with warnings treated as errors
 npm run lint:rust
 ```
@@ -44,6 +47,14 @@ The Rust tests exercise filename portability, import coordination, artwork limit
 
 Save tests construct small MP3-like files in a unique temporary directory. They verify both the ID3 result and the audio payload, then remove the entire directory when the test completes. New filesystem tests must follow the same isolation pattern.
 
+### Desktop end-to-end behavior
+
+`npm run test:e2e` builds Vauta with the test-only `e2e` Cargo feature, which replaces the single-instance plugin with an embedded WebDriver server. Default development and production builds do not register that server.
+
+The runner creates an isolated MP3 in the operating system's temporary directory, launches the real Tauri binary with that file, and interacts with the visible grid through WebDriver. It edits the title, artist, album, and filename; saves and verifies the resulting ID3 frames and unchanged audio hash; removes the clean row; then reopens the saved file and verifies the rendered values. The app process and temporary directory are cleaned up whether the test passes or fails.
+
+Keep this suite small. It should cover complete high-value user journeys, while detailed edge cases stay in the faster frontend and Rust suites.
+
 ## Coverage boundaries
 
 The frontend coverage command reports coverage for modules imported by the tests. At present that principally means `track-state.js`; it does not imply equivalent coverage of `main.js`.
@@ -63,4 +74,4 @@ Keep tests deterministic. Wait for explicit results or events instead of arbitra
 
 ## Current next steps
 
-The largest remaining gap is executable coverage of the DOM and Tauri wiring in `main.js`. The next pragmatic layer is a small desktop end-to-end suite covering import, edit, save, reopen, artwork replacement, and the unsaved-close prompt. Cross-platform native dialogs, clipboard behavior, drag and drop, file associations, and installers should then be exercised in a release checklist or platform test matrix.
+The next desktop journeys should cover artwork replacement and the unsaved-close prompt. Cross-platform native dialogs, clipboard behavior, drag and drop, file associations, and installers should then be exercised in a release checklist or platform test matrix.

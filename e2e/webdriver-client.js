@@ -1,0 +1,134 @@
+const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
+const ENTER = "\uE007";
+
+function delay(milliseconds) {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+export class WebDriverClient {
+  constructor(port, sessionId) {
+    this.baseUrl = `http://127.0.0.1:${port}`;
+    this.sessionId = sessionId;
+  }
+
+  static async connect(port) {
+    const client = new WebDriverClient(port, null);
+    const session = await client.request("POST", "/session", {
+      capabilities: { alwaysMatch: {} },
+    });
+    if (!session?.sessionId) throw new Error("WebDriver did not return a session ID.");
+    client.sessionId = session.sessionId;
+    return client;
+  }
+
+  async request(method, pathname, body) {
+    const response = await fetch(`${this.baseUrl}${pathname}`, {
+      method,
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || payload?.value?.error) {
+      const error = new Error(payload?.value?.message ?? `${method} ${pathname} failed (${response.status}).`);
+      error.code = payload?.value?.error;
+      throw error;
+    }
+    return payload?.value;
+  }
+
+  sessionPath(pathname = "") {
+    return `/session/${this.sessionId}${pathname}`;
+  }
+
+  async find(selector) {
+    const element = await this.request("POST", this.sessionPath("/element"), {
+      using: "css selector",
+      value: selector,
+    });
+    const elementId = element?.[ELEMENT_KEY];
+    if (!elementId) throw new Error(`WebDriver returned no element ID for "${selector}".`);
+    return elementId;
+  }
+
+  async waitForElement(selector, timeout = 15_000) {
+    let elementId;
+    await this.waitUntil(async () => {
+      try {
+        elementId = await this.find(selector);
+        return true;
+      } catch (error) {
+        if (error.code === "no such element") return false;
+        throw error;
+      }
+    }, timeout, `Expected "${selector}" to appear`);
+    return elementId;
+  }
+
+  async click(selector) {
+    const elementId = await this.waitForElement(selector);
+    await this.request("POST", this.sessionPath(`/element/${elementId}/click`), {});
+  }
+
+  async clear(elementId) {
+    await this.request("POST", this.sessionPath(`/element/${elementId}/clear`), {});
+  }
+
+  async sendKeys(elementId, text) {
+    await this.request("POST", this.sessionPath(`/element/${elementId}/value`), { text });
+  }
+
+  async pressEnter() {
+    await this.request("POST", this.sessionPath("/actions"), {
+      actions: [{
+        type: "key",
+        id: "keyboard",
+        actions: [
+          { type: "keyDown", value: ENTER },
+          { type: "keyUp", value: ENTER },
+        ],
+      }],
+    });
+  }
+
+  async text(selector) {
+    const elementId = await this.find(selector);
+    return this.request("GET", this.sessionPath(`/element/${elementId}/text`));
+  }
+
+  async waitForText(selector, expected, timeout = 15_000) {
+    await this.waitUntil(async () => {
+      try {
+        return await this.text(selector) === expected;
+      } catch (error) {
+        if (error.code === "no such element" || error.code === "stale element reference") return false;
+        throw error;
+      }
+    }, timeout, `Expected "${selector}" to display "${expected}"`);
+  }
+
+  async executeAsync(script, args = []) {
+    return this.request("POST", this.sessionPath("/execute/async"), { script, args });
+  }
+
+  async waitUntil(predicate, timeout, message) {
+    const deadline = Date.now() + timeout;
+    let lastError;
+    while (Date.now() < deadline) {
+      try {
+        if (await predicate()) return;
+      } catch (error) {
+        lastError = error;
+      }
+      await delay(100);
+    }
+    const error = new Error(message);
+    if (lastError) error.cause = lastError;
+    throw error;
+  }
+
+  async deleteSession() {
+    if (!this.sessionId) return;
+    await this.request("DELETE", this.sessionPath());
+    this.sessionId = null;
+  }
+}

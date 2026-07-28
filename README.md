@@ -50,6 +50,12 @@ Run the tests plus Rust's static checks with:
 npm run check
 ```
 
+Run the isolated desktop golden-path test with:
+
+```sh
+npm run test:e2e
+```
+
 The save-path tests create isolated MP3s in temporary directories and never use files from your music library. See [TESTING.md](TESTING.md) for the test layers, focused commands, and current coverage boundaries.
 
 ## Scaling large libraries
