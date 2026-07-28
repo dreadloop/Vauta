@@ -57,6 +57,10 @@ without Tauri or a DOM.
 7. Cleanup may delete only paths inside the current process's cover directory.
 8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
    growth is bounded.
+9. Clipboard text and parsed cell counts are bounded before paste updates are
+   constructed.
+10. Toolbar and context-menu clipboard reads snapshot stable track targets before
+    awaiting native data.
 
 ## Imports and responsiveness
 

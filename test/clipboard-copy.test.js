@@ -8,25 +8,27 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 test("copying a selection spanning multiple rows is blocked", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const copyHandler = source.match(/window\.addEventListener\("copy",[\s\S]+?\n\}, true\);/)?.[0];
+  const copyCommand = source.match(/async function copySelection\([\s\S]+?\n\}/)?.[0];
 
-  assert(copyHandler, "copy handler was not found");
-  const multiRowBranch = copyHandler.match(/if \(bounds && bounds\.firstRow !== bounds\.lastRow\) \{[\s\S]+?\n  \}/)?.[0];
+  assert(copyCommand, "copy command was not found");
+  const multiRowBranch = copyCommand.match(/if \(bounds && bounds\.firstRow !== bounds\.lastRow\) \{[\s\S]+?\n  \}/)?.[0];
 
   assert(multiRowBranch, "multi-row copy guard was not found");
-  assert.match(multiRowBranch, /e\.preventDefault\(\)/);
   assert.match(multiRowBranch, /status\("Copying selections across multiple rows is not supported\."\)/);
   assert.match(multiRowBranch, /return/);
   assert(
-    copyHandler.indexOf(multiRowBranch) < copyHandler.indexOf('e.clipboardData?.setData("text/plain", selectedText())'),
+    copyCommand.indexOf(multiRowBranch) < copyCommand.indexOf('clipboardData.setData("text/plain", text)'),
     "multi-row selections must be rejected before clipboard data is written",
   );
+  assert.match(source, /void copySelection\(e\.clipboardData\)/);
+  assert.match(source, /write_text_to_clipboard/);
 });
 
 test("text pasting delegates behavior to the tested track-state workflow", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const pasteHandler = source.match(/window\.addEventListener\("paste",[\s\S]+?\n\}, true\);/)?.[0];
+  const pasteCommand = source.match(/function pasteText\([\s\S]+?\n\}/)?.[0];
 
-  assert(pasteHandler, "paste handler was not found");
-  assert.match(pasteHandler, /pasteTrackUpdates\(state\.tracks, selectedTargets\(\), editable, bounds, matrix\)/);
+  assert(pasteCommand, "text paste command was not found");
+  assert.match(pasteCommand, /parseClipboardText\(text\)/);
+  assert.match(pasteCommand, /pasteTrackUpdates\(snapshot\.tracks, snapshot\.targets, editable, snapshot\.bounds, matrix\)/);
 });

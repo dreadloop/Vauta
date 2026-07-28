@@ -43,6 +43,10 @@ platform's additive-selection modifier to extend a selection. Use:
 Changes apply to the tracks identified when the action began, even if sorting or
 background imports change the visible row order.
 
+The toolbar and cell context menu also expose Copy and Paste. Right-clicking a
+cell already inside a multi-cell selection preserves the selection; right-clicking
+outside it selects only that cell.
+
 The filename cell displays only the stem. Vauta keeps the original `.mp3`
 extension and does not support changing it.
 
@@ -52,7 +56,8 @@ Editing a text cell while several compatible cells are selected applies the valu
 to the selection. **Clear tag** clears every selected editable cell.
 
 Text copy uses tab-separated columns. Copy is intentionally limited to a selection
-within one row. Paste behavior is spreadsheet-like:
+within one row. Copy and Paste are available from the toolbar, the cell context
+menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
 
 - one pasted value fills every selected editable cell;
 - one pasted row repeats across each selected row; and
@@ -61,6 +66,8 @@ within one row. Paste behavior is spreadsheet-like:
 
 Artwork cells are skipped during text paste.
 
+Clipboard text is limited to 4 MB and 250,000 tab-separated cells.
+
 ## Cover artwork
 
 Click or edit a cover cell to choose PNG, JPEG, or WebP artwork. You can also drop
@@ -68,7 +75,9 @@ an image onto a cover cell or paste an image into one or more selected cover cel
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 
 Right-click a cover cell to preview it. Select exactly one cover cell and use
-**Ctrl/Cmd+C** to copy its image to the system clipboard. Clearing a cover cell
+Copy or **Ctrl/Cmd+C** to copy its image to the system clipboard. Select one or
+more cover cells and use Paste or **Ctrl/Cmd+V** to paste clipboard artwork.
+Clearing a cover cell
 removes pictures from that MP3 when saved. If you never change a track's artwork,
 all existing embedded picture frames are preserved byte-for-byte. If you do
 change it, Vauta replaces all picture frames with one front-cover frame.

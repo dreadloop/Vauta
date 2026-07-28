@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, pasteTrackUpdates, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -203,6 +203,21 @@ test("multi-row paste starts at the selection and stops at track and field bound
     { track: tracks[1], values: { album: "Album", dirty: true } },
     { track: tracks[1], values: { filename: "Renamed.MP3", dirty: true } },
   ]);
+});
+
+test("clipboard text parsing preserves TSV structure and bounds bytes and cells", () => {
+  assert.deepEqual(parseClipboardText("Title\tArtist\r\nSecond\tPerformer"), [
+    ["Title", "Artist"],
+    ["Second", "Performer"],
+  ]);
+  assert.throws(
+    () => parseClipboardText("é".repeat(Math.floor(maxClipboardTextBytes / 2) + 1)),
+    /larger than 4 MB/,
+  );
+  assert.throws(
+    () => parseClipboardText(`${"\t".repeat(maxClipboardCells)}`),
+    /more than 250,000 cells/,
+  );
 });
 
 test("selection rows are derived from scroll position and clamp beyond viewport edges", () => {

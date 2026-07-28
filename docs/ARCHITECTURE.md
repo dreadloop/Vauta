@@ -77,6 +77,8 @@ JavaScript invokes these Rust commands:
 | `save_temp_image_from_bytes` | Accept pasted artwork over raw binary IPC |
 | `save_temp_image_from_path` | Validate a dropped image path and normalize it |
 | `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |
+| `write_text_to_clipboard` / `read_text_from_clipboard` | Provide explicit toolbar and context-menu text clipboard operations |
+| `paste_cover_art_from_clipboard` | Read native RGBA clipboard artwork, validate it, and persist a normalized temporary JPEG |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Mark the frontend ready and drain OS-opened paths |
 | `save_tracks` | Run the blocking transactional save worker |
@@ -124,6 +126,11 @@ is coalesced and the completed cache is capped at 512 least-recently-used entrie
 The frontend allows four concurrent cover loads and 128 pending requests. Visible
 preview work is disposable; full extraction, copy, edit, and preview operations
 receive priority.
+
+Keyboard clipboard events and explicit toolbar/context-menu actions share the same
+frontend copy/paste commands. Explicit actions use the native clipboard plugin on
+a blocking worker. Paste snapshots the selected track objects before reading the
+clipboard so sorting or incremental imports cannot redirect an asynchronous edit.
 
 All artwork reads are capped at 32 MB. Dimension inspection is capped at 40
 megapixels and decoder allocation at 160 MB. User-supplied BMP, JPEG, PNG, or WebP
@@ -204,3 +211,5 @@ build.
 | Artwork pixels | 40,000,000 |
 | Artwork decode allocation | 160 MB |
 | Normalized artwork maximum axis | 3000 px |
+| Clipboard text | 4 MB |
+| Parsed clipboard cells | 250,000 |

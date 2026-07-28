@@ -101,6 +101,9 @@ starts the real Tauri binary, and currently verifies six journeys:
 5. cancel and then confirm closing with unsaved changes; and
 6. batch edit, copy/paste, save, and reopen three tracks.
 
+The batch-editing journey copies through the toolbar and pastes through the cell
+context menu using the native system clipboard.
+
 Each save journey verifies tags and the audio payload. Processes and fixture
 directories are cleaned up whether the journey passes or fails.
 

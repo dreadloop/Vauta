@@ -522,6 +522,7 @@ const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARTWORK_DIMENSION: u32 = 3000;
 const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
 const MAX_ARTWORK_DECODE_BYTES: u64 = MAX_ARTWORK_PIXELS * 4;
+const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 88;
 const THUMBNAIL_DIMENSION: u32 = 96;
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
@@ -689,6 +690,76 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
         return Err(error);
     }
     Ok(path.to_string_lossy().to_string())
+}
+
+fn validate_clipboard_text(text: &str) -> Result<(), String> {
+    if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
+        Err("Clipboard text is larger than 4 MB".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
+    if width == 0 || height == 0 {
+        return Err("Clipboard artwork has empty dimensions".to_string());
+    }
+    validate_artwork_dimensions(width, height)?;
+    let expected_bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or("Clipboard artwork dimensions are too large")?;
+    if expected_bytes > MAX_ARTWORK_DECODE_BYTES
+        || usize::try_from(expected_bytes).ok() != Some(rgba.len())
+    {
+        return Err("Clipboard artwork contains an invalid RGBA buffer".to_string());
+    }
+    let rgb_bytes = usize::try_from(
+        u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or("Clipboard artwork dimensions are too large")?,
+    )
+    .map_err(|_| "Clipboard artwork dimensions are too large")?;
+    let mut rgb = Vec::new();
+    rgb.try_reserve_exact(rgb_bytes)
+        .map_err(|_| "There is not enough memory to process clipboard artwork")?;
+    for pixel in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&pixel[..3]);
+    }
+    let path = temp_jpeg_path()?;
+    let converted = (|| {
+        let file = fs::File::create(&path).map_err(|error| error.to_string())?;
+        let mut output = BufWriter::new(file);
+        let mut encoder = JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY);
+        if width > MAX_ARTWORK_DIMENSION || height > MAX_ARTWORK_DIMENSION {
+            let image = image::RgbImage::from_raw(width, height, rgb)
+                .ok_or("Clipboard artwork contains an invalid RGB buffer")?;
+            encoder
+                .encode_image(
+                    &DynamicImage::ImageRgb8(image)
+                        .thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION),
+                )
+        } else {
+            encoder.encode(&rgb, width, height, image::ColorType::Rgb8.into())
+        }
+        .map_err(|error| format!("Could not encode clipboard artwork: {error}"))?;
+        drop(encoder);
+        output.flush().map_err(|error| error.to_string())
+    })();
+    if let Err(error) = converted {
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+fn paste_cover_from_system_clipboard(app: &tauri::AppHandle) -> Result<String, String> {
+    let image = app
+        .clipboard()
+        .read_image()
+        .map_err(|error| format!("Could not read cover art from the clipboard: {error}"))?;
+    convert_clipboard_rgba_to_jpeg(image.rgba(), image.width(), image.height())
 }
 
 fn supported_artwork(tag: &Tag) -> Option<&Picture> {
@@ -1253,6 +1324,39 @@ fn save_temp_image_from_path(path: String) -> Result<String, String> {
 #[tauri::command]
 async fn copy_cover_art_to_clipboard(path: String, app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || copy_cover_to_system_clipboard(&app, &path))
+        .await
+        .map_err(|error| format!("Cover-art clipboard worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn write_text_to_clipboard(text: String, app: tauri::AppHandle) -> Result<(), String> {
+    validate_clipboard_text(&text)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.clipboard()
+            .write_text(text)
+            .map_err(|error| format!("Could not write text to the clipboard: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Clipboard text worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn read_text_from_clipboard(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = app
+            .clipboard()
+            .read_text()
+            .map_err(|error| format!("Could not read text from the clipboard: {error}"))?;
+        validate_clipboard_text(&text)?;
+        Ok(text)
+    })
+    .await
+    .map_err(|error| format!("Clipboard text worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn paste_cover_art_from_clipboard(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || paste_cover_from_system_clipboard(&app))
         .await
         .map_err(|error| format!("Cover-art clipboard worker failed: {error}"))?
 }
@@ -1967,6 +2071,9 @@ pub fn run() {
             select_mp3_files,
             select_cover_art,
             copy_cover_art_to_clipboard,
+            write_text_to_clipboard,
+            read_text_from_clipboard,
+            paste_cover_art_from_clipboard,
             take_pending_open_paths,
             save_temp_image_from_bytes,
             save_temp_image_from_path,
@@ -2007,16 +2114,19 @@ pub fn run() {
 mod tests {
     use super::{
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits,
-        cached_artwork_preview, committed_save_result, convert_to_jpeg, create_save_journal,
-        create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
+        cached_artwork_preview, committed_save_result, convert_clipboard_rgba_to_jpeg,
+        convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
+        inspect_artwork, is_jpeg, launch_open_paths,
         original_image_from_tag, portable_path_key, preserves_original_extension,
         prepare_save, read_artwork_file, record_scan_failure, recover_save_transactions,
         remove_temp_cover_images,
         rename_without_replace, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
+        validate_clipboard_text,
         ImportCoordinator, ImportRequest, PreparedSave, SaveFailure, SaveJournal,
         SaveJournalEntry, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
         MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_CLIPBOARD_TEXT_BYTES,
         MAX_IMPORTED_TRACKS, MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
         MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
@@ -2628,6 +2738,33 @@ mod tests {
     fn accepts_raw_artwork_without_text_encoding() {
         let body = tauri::ipc::InvokeBody::Raw(vec![1, 2, 3]);
         assert_eq!(artwork_bytes_from_ipc(&body).unwrap(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn clipboard_text_is_explicitly_bounded() {
+        assert!(validate_clipboard_text("Title\tArtist").is_ok());
+        assert_eq!(
+            validate_clipboard_text(&"x".repeat(MAX_CLIPBOARD_TEXT_BYTES + 1)).unwrap_err(),
+            "Clipboard text is larger than 4 MB"
+        );
+    }
+
+    #[test]
+    fn clipboard_rgba_is_validated_and_normalized_to_jpeg() {
+        let path = convert_clipboard_rgba_to_jpeg(&[255; 4 * 2 * 3], 2, 3).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let (width, height) = ImageReader::open(&path)
+            .unwrap()
+            .into_dimensions()
+            .unwrap();
+
+        assert!(is_jpeg(&bytes));
+        assert_eq!((width, height), (2, 3));
+        assert_eq!(
+            convert_clipboard_rgba_to_jpeg(&[0; 3], 1, 1).unwrap_err(),
+            "Clipboard artwork contains an invalid RGBA buffer"
+        );
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

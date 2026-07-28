@@ -1,5 +1,28 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
 export const embeddedArtworkKey = "embedded-artwork";
+export const maxClipboardTextBytes = 4 * 1024 * 1024;
+export const maxClipboardCells = 250_000;
+
+function utf8ByteLength(value) {
+  let bytes = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+    if (bytes > maxClipboardTextBytes) break;
+  }
+  return bytes;
+}
+
+export function parseClipboardText(text) {
+  if (typeof text !== "string") throw new Error("The clipboard does not contain text.");
+  if (text.length > maxClipboardTextBytes || utf8ByteLength(text) > maxClipboardTextBytes) {
+    throw new Error("Clipboard text is larger than 4 MB.");
+  }
+  const matrix = text.split(/\r\n|\n|\r/).map(line => line.split("\t"));
+  const cells = matrix.reduce((total, row) => total + row.length, 0);
+  if (cells > maxClipboardCells) throw new Error("Clipboard text contains more than 250,000 cells.");
+  return matrix;
+}
 
 export function filenameExtension(filename) {
   const dot = filename.lastIndexOf(".");

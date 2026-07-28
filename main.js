@@ -1,4 +1,4 @@
-import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells as markInvalidatedCells, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells as markInvalidatedCells, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -46,6 +46,7 @@ const invalidatedCells = new Map();
 let lastCellPointerDown = null;
 let pendingCellSelection = null;
 let contextCell = null;
+let contextMenuReturnFocus = null;
 const $ = (selector) => document.querySelector(selector);
 const scanDetailsButton = $("#scan-details");
 let scanFailureReport = null;
@@ -54,6 +55,8 @@ const grid = $("#grid-wrap");
 const table = $("#track-grid");
 const contextMenu = $("#cell-context-menu");
 const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
+const copyContextAction = contextMenu.querySelector('[data-action="copy"]');
+const pasteContextAction = contextMenu.querySelector('[data-action="paste"]');
 const editable = editableTrackFields;
 const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 44;
@@ -399,7 +402,7 @@ async function preserveOriginalCovers(tracks) {
   await Promise.all(workers);
   if (paths.some(path => !path)) throw new Error("The original cover art could not be loaded, so it was left unchanged.");
 }
-function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; }
+function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; updateClipboardControls(); }
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
   selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
@@ -409,7 +412,12 @@ function cancelSelectionDrag() {
 function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
 function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
-function updateControls() { const hasTracks = state.tracks.length > 0; ["#save-all", "#clear-tag", "#remove-rows", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges); $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`; }
+function updateControls() {
+  const hasTracks = state.tracks.length > 0;
+  ["#save-all", "#clear-tag", "#remove-rows", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges);
+  updateClipboardControls();
+  $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
+}
 function createSpacerRow() {
   const row = document.createElement("tr");
   row.className = "virtual-spacer";
@@ -568,6 +576,7 @@ function refreshSelection() {
       rowElement.cells[column + 1].classList.toggle("selected", state.selected.has(trackId(row, key)));
     });
   });
+  updateClipboardControls();
 }
 function cellAt(row, column) { return renderedRowsByIndex.get(row)?.cells[column + 1]; }
 function revealRow(row) {
@@ -638,6 +647,7 @@ function selectRange(anchor, target, additive = false, reset = false) {
   if (!additive) paintSelectionRectangles(delta.removed, false);
   paintSelectionRectangles(delta.added, true);
   selectionRect = next;
+  updateClipboardControls();
 }
 function selectCell(row, key, additive = false) {
   selectionRect = null;
@@ -648,11 +658,14 @@ function selectCell(row, key, additive = false) {
   activeCell = { row, key };
   if (revealRow(row)) render();
   cellAt(row, editable.indexOf(key))?.classList.add("selected");
+  updateClipboardControls();
   $("#grid-wrap").focus();
 }
-function closeContextMenu() {
+function closeContextMenu(returnFocus = false) {
   contextCell = null;
   contextMenu.classList.add("hidden");
+  if (returnFocus) contextMenuReturnFocus?.focus?.();
+  contextMenuReturnFocus = null;
 }
 async function clearCells(ids) {
   const targets = ids.filter(id => !id.endsWith(":filename")).map(selectionTarget).filter(Boolean).map(({ row, key }) => ({ trackId: state.tracks[row].id, key }));
@@ -676,6 +689,7 @@ function toggleCell(row, key) {
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
+  updateClipboardControls();
   $("#grid-wrap").focus();
 }
 function commitEdit(value, focusGrid = true) {
@@ -1048,33 +1062,56 @@ body.addEventListener("contextmenu", e => {
     const editing = editingTarget();
     commitEdit(input?.value ?? (editing ? displayValue(state.tracks[editing.row], editing.key) : ""), false);
   }
-  selectCell(target.row, target.key);
-  contextCell = target;
+  if (!state.selected.has(trackId(target.row, target.key))) selectCell(target.row, target.key);
+  contextCell = targetTrack ? { trackId: targetTrack.id, key: target.key } : null;
+  contextMenuReturnFocus = grid;
   previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
+  updateClipboardControls();
   contextMenu.style.left = `${Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
   contextMenu.style.top = `${Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
   contextMenu.classList.remove("hidden");
   // Measure after it becomes visible so a menu near an edge stays on-screen.
   contextMenu.style.left = `${Math.max(6, Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6))}px`;
   contextMenu.style.top = `${Math.max(6, Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6))}px`;
+  requestAnimationFrame(() => contextMenu.querySelector("button:not(.hidden):not([disabled])")?.focus());
 });
 // Tauri's WebView otherwise exposes its built-in Reload menu outside a cell.
 document.addEventListener("contextmenu", e => e.preventDefault());
 contextMenu.addEventListener("click", e => {
   const action = e.target.closest("button")?.dataset.action;
-  const target = contextCell;
+  const target = contextCell ? targetForTrackId(contextCell.trackId, contextCell.key) : null;
   closeContextMenu();
   if (!action || !target || savingChanges) return;
   if (action === "edit") editCell(target.row, target.key);
   else if (action === "clear") void clearCells([trackId(target.row, target.key)]);
   else if (action === "remove") requestTrackRemoval([state.tracks[target.row]].filter(Boolean));
+  else if (action === "copy") void copySelection();
+  else if (action === "paste") void pasteSelection();
   else if (action === "preview") {
     const track = state.tracks[target.row];
     if (track?.hasArtwork) void previewCoverArt(track);
   }
 });
+const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutModifier}C`;
+contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
 window.addEventListener("blur", closeContextMenu);
+contextMenu.addEventListener("keydown", event => {
+  const actions = [...contextMenu.querySelectorAll("button:not(.hidden):not([disabled])")];
+  const index = actions.indexOf(document.activeElement);
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeContextMenu(true);
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const offset = event.key === "ArrowDown" ? 1 : -1;
+    actions[(index + offset + actions.length) % actions.length]?.focus();
+  } else if (event.key === "Home" || event.key === "End") {
+    event.preventDefault();
+    actions[event.key === "Home" ? 0 : actions.length - 1]?.focus();
+  }
+});
 const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewImage = $("#cover-preview-image");
 const coverPreviewLoading = $("#cover-preview-loading");
@@ -1261,14 +1298,36 @@ function selectedText() {
     }).join("\t")
   ).join("\n");
 }
-function canHandleGridClipboard(event) {
-  return document.activeElement === $("#grid-wrap") || event.target.closest?.("#grid-wrap");
+function selectionClipboardKind() {
+  if (!state.selected.size || state.editing || savingChanges) return null;
+  const bounds = selectedCellBounds();
+  if (!bounds || bounds.firstRow !== bounds.lastRow) return null;
+  if (bounds.firstColumn === bounds.lastColumn && editable[bounds.firstColumn] === "coverPath") {
+    return state.tracks[bounds.firstRow]?.hasArtwork ? "cover" : null;
+  }
+  return "text";
 }
-window.addEventListener("copy", e => {
-  if (!state.selected.size || state.editing || !canHandleGridClipboard(e)) return;
+function updateClipboardControls() {
+  const copyEnabled = selectionClipboardKind() !== null;
+  const pasteEnabled = state.selected.size > 0 && !state.editing && !savingChanges;
+  $("#copy-selected").disabled = !copyEnabled;
+  $("#paste-selected").disabled = !pasteEnabled;
+  copyContextAction.disabled = !copyEnabled;
+  pasteContextAction.disabled = !pasteEnabled;
+}
+function clipboardSelectionSnapshot() {
+  const bounds = selectedCellBounds();
+  if (!bounds) return null;
+  return {
+    bounds: { ...bounds },
+    tracks: [...state.tracks],
+    targets: selectedTargets().map(target => ({ ...target })),
+  };
+}
+async function copySelection(clipboardData = null) {
+  if (!state.selected.size || state.editing || savingChanges) return;
   const bounds = selectedCellBounds();
   if (bounds && bounds.firstRow !== bounds.lastRow) {
-    e.preventDefault();
     status("Copying selections across multiple rows is not supported.");
     return;
   }
@@ -1276,11 +1335,26 @@ window.addEventListener("copy", e => {
   if (onlyCover) {
     const track = state.tracks[bounds.firstRow];
     if (!track?.hasArtwork) return status("This cell has no cover art to copy.");
-    e.preventDefault(); void copyCoverToSystemClipboard(track); return;
+    await copyCoverToSystemClipboard(track);
+    return;
   }
+  const text = selectedText();
+  try {
+    parseClipboardText(text);
+    if (clipboardData) clipboardData.setData("text/plain", text);
+    else await invoke("write_text_to_clipboard", { text });
+    status("Copied selected cells.");
+  } catch (error) {
+    status(`Could not copy selected cells: ${error}`);
+  }
+}
+function canHandleGridClipboard(event) {
+  return document.activeElement === $("#grid-wrap") || event.target.closest?.("#grid-wrap");
+}
+window.addEventListener("copy", e => {
+  if (!state.selected.size || state.editing || !canHandleGridClipboard(e)) return;
   e.preventDefault();
-  e.clipboardData?.setData("text/plain", selectedText());
-  status("Copied selected cells.");
+  void copySelection(e.clipboardData);
 }, true);
 async function clipboardImage(event) {
   const imageItem = [...event.clipboardData.items].find(item => item.type.startsWith("image/"));
@@ -1300,43 +1374,72 @@ async function clipboardImageBytes(file) {
     throw new Error("Could not read the clipboard artwork.");
   }
 }
-window.addEventListener("paste", async e => {
+async function installPastedCover(path, snapshot) {
+  let installed = false;
+  path = registerActiveTempCoverPath(path);
+  try {
+    const coverTracks = [...new Set(snapshot.targets
+      .filter(({ key }) => key === "coverPath")
+      .map(({ row }) => snapshot.tracks[row])
+      .filter(track => track && state.tracksById.get(track.id) === track))];
+    await preserveOriginalCovers(coverTracks);
+    if (!coverTracks.length) return;
+    installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
+    render();
+    status("Pasted cover art.");
+  } finally {
+    releaseActiveTempCoverPath(path, !installed);
+  }
+}
+function pasteText(text, snapshot) {
+  const matrix = parseClipboardText(text);
+  const updates = pasteTrackUpdates(snapshot.tracks, snapshot.targets, editable, snapshot.bounds, matrix)
+    .filter(({ track }) => state.tracksById.get(track.id) === track);
+  if (!updates.length) return status("No editable cells were selected.");
+  updateTracks(updates);
+  render();
+  status("Pasted cell value.");
+}
+async function pasteSelection(clipboardData = null) {
+  if (!state.selected.size || state.editing || savingChanges) return;
+  const snapshot = clipboardSelectionSnapshot();
+  if (!snapshot) return;
+  const coverOnly = editable[snapshot.bounds.firstColumn] === "coverPath"
+    && snapshot.bounds.firstColumn === snapshot.bounds.lastColumn;
+  try {
+    if (coverOnly) {
+      status("Processing pasted artwork…");
+      let path;
+      if (clipboardData) {
+        const file = await clipboardImage({ clipboardData });
+        if (!file) throw new Error("No image was found on the clipboard.");
+        if (file.size > 32 * 1024 * 1024) throw new Error("Clipboard artwork is larger than 32 MB.");
+        path = await invoke("save_temp_image_from_bytes", await clipboardImageBytes(file));
+      } else {
+        path = await invoke("paste_cover_art_from_clipboard");
+      }
+      await installPastedCover(path, snapshot);
+      return;
+    }
+    const text = clipboardData
+      ? clipboardData.getData("text/plain")
+      : await invoke("read_text_from_clipboard");
+    pasteText(text, snapshot);
+  } catch (error) {
+    status(coverOnly ? `Could not paste cover art: ${error}` : `Could not paste selected cells: ${error}`);
+  }
+}
+window.addEventListener("paste", e => {
   if (!state.selected.size || state.editing || !canHandleGridClipboard(e)) return;
   const bounds = selectedCellBounds();
   if (!bounds) return;
-  const activeKey = editable[bounds.firstColumn];
-  if (activeKey === "coverPath" && bounds.firstColumn === bounds.lastColumn) {
-    const coverTargetIds = new Set(selectedTargets()
-      .filter(({ key }) => key === "coverPath")
-      .map(({ row }) => state.tracks[row]?.id)
-      .filter(id => id !== undefined));
-    e.preventDefault();
-    let path = null;
-    let installed = false;
-    try {
-      const file = await clipboardImage(e); if (!file) throw new Error("No image was found on the clipboard.");
-      if (file.size > 32 * 1024 * 1024) throw new Error("Clipboard artwork is larger than 32 MB.");
-      status("Processing pasted artwork…");
-      path = registerActiveTempCoverPath(await invoke("save_temp_image_from_bytes", await clipboardImageBytes(file)));
-      const coverTracks = state.tracks.filter(track => coverTargetIds.has(track.id));
-      await preserveOriginalCovers(coverTracks);
-      if (!coverTracks.length) return;
-      installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
-      render(); status("Pasted cover art.");
-    } catch (error) {
-      status(`Could not paste cover art: ${error}`);
-    } finally {
-      releaseActiveTempCoverPath(path, !installed);
-    }
-    return;
-  }
-  if (!e.clipboardData.types.includes("text/plain")) return;
+  const coverOnly = editable[bounds.firstColumn] === "coverPath" && bounds.firstColumn === bounds.lastColumn;
+  if (!coverOnly && !e.clipboardData.types.includes("text/plain")) return;
   e.preventDefault();
-  const matrix = e.clipboardData.getData("text/plain").split(/\r\n|\n|\r/).map(line => line.split("\t"));
-  const updates = pasteTrackUpdates(state.tracks, selectedTargets(), editable, bounds, matrix);
-  if (!updates.length) return status("No editable cells were selected.");
-  updateTracks(updates); render(); status("Pasted cell value.");
+  void pasteSelection(e.clipboardData);
 }, true);
+$("#copy-selected").onclick = () => { void copySelection(); };
+$("#paste-selected").onclick = () => { void pasteSelection(); };
 tauri.event.listen("open-paths", event => addPaths(event.payload));
 void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by the operating system", error));
 getCurrentWindow().onDragDropEvent(async event => {

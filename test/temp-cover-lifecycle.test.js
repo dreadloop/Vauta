@@ -18,7 +18,9 @@ test("temporary artwork cleanup accounts for live state, history, and active ope
 test("every full-quality artwork source enters the managed lifecycle", () => {
   assert.match(source, /registerActiveTempCoverPath\(loadedPath\)/);
   assert.match(source, /registerActiveTempCoverPath\(await invoke\("select_cover_art"\)\)/);
-  assert.match(source, /registerActiveTempCoverPath\(await invoke\("save_temp_image_from_bytes"/);
+  assert.match(source, /path = registerActiveTempCoverPath\(path\)/);
+  assert.match(source, /path = await invoke\("save_temp_image_from_bytes"/);
+  assert.match(source, /path = await invoke\("paste_cover_art_from_clipboard"\)/);
   assert.match(source, /registerActiveTempCoverPath\(await invoke\("save_temp_image_from_path"/);
 });
 

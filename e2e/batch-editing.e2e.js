@@ -43,18 +43,19 @@ async function copySelectedText(browser) {
   `);
 }
 
-async function pasteSelectedText(browser, text) {
+async function openContextMenu(browser, selector) {
   return browser.executeSync(`
-    const text = arguments[0];
-    const clipboardData = {
-      types: ["text/plain"],
-      getData(type) { return type === "text/plain" ? text : ""; }
-    };
-    const event = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(event, "clipboardData", { value: clipboardData });
-    document.querySelector("#grid-wrap").dispatchEvent(event);
-    return event.defaultPrevented;
-  `, [text]);
+    const element = document.querySelector(arguments[0]);
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    element.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + 8,
+      clientY: rect.top + 8
+    }));
+    return true;
+  `, [selector]);
 }
 
 async function reopenTracks(browser, paths) {
@@ -86,12 +87,15 @@ export async function runBatchEditing(browser, fixture) {
   const copied = await copySelectedText(browser);
   assert.equal(copied, "Original title\tBatch artist\tOriginal album");
   await browser.waitForText("#status", "Copied selected cells.");
+  await browser.click("#copy-selected");
+  await browser.waitForText("#status", "Copied selected cells.");
 
   await selectCells(browser, [
     cell(1, "title"), cell(1, "artist"), cell(1, "album"),
     cell(2, "title"), cell(2, "artist"), cell(2, "album"),
   ]);
-  assert.equal(await pasteSelectedText(browser, copied), true);
+  assert.equal(await openContextMenu(browser, cell(1, "title")), true);
+  await browser.click('#cell-context-menu [data-action="paste"]');
   await browser.waitForText("#status", "Pasted cell value.");
   for (const row of [1, 2]) {
     await browser.waitForText(cell(row, "title"), "Original title");
