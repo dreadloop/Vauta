@@ -103,6 +103,7 @@ starts the real Tauri binary, and currently verifies six journeys:
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard.
+The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture
 directories are cleaned up whether the journey passes or fails.

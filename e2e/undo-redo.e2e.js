@@ -30,12 +30,12 @@ export async function runUndoRedoSave(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await editTitle(browser, "History title");
 
-  await browser.pressShortcut("z");
+  await browser.click("#undo-action");
   await browser.waitForText("#status", "Undid last change.");
   await browser.waitForText(titleSelector, "Original title");
   assert.equal(readFixture(fixture.fixturePath).tags.TIT2, "Original title");
 
-  await browser.pressShortcut("z", { shift: true });
+  await browser.click("#redo-action");
   await browser.waitForText("#status", "Redid last change.");
   await browser.waitForText(titleSelector, "History title");
 

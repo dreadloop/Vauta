@@ -412,9 +412,15 @@ function cancelSelectionDrag() {
 function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
 function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
+function updateHistoryControls() {
+  const blocked = savingChanges || state.editing !== null;
+  $("#undo-action").disabled = blocked || state.undo.length === 0;
+  $("#redo-action").disabled = blocked || state.redo.length === 0;
+}
 function updateControls() {
   const hasTracks = state.tracks.length > 0;
   ["#save-all", "#clear-tag", "#remove-rows", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges);
+  updateHistoryControls();
   updateClipboardControls();
   $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
 }
@@ -1440,6 +1446,8 @@ window.addEventListener("paste", e => {
 }, true);
 $("#copy-selected").onclick = () => { void copySelection(); };
 $("#paste-selected").onclick = () => { void pasteSelection(); };
+$("#undo-action").onclick = undo;
+$("#redo-action").onclick = redo;
 tauri.event.listen("open-paths", event => addPaths(event.payload));
 void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by the operating system", error));
 getCurrentWindow().onDragDropEvent(async event => {
@@ -1498,7 +1506,10 @@ document.addEventListener("keydown", event => {
   if (savingChanges && ["s", "z", "a"].includes(event.key.toLowerCase())) { event.preventDefault(); return; }
   if (event.key.toLowerCase() === "o") { event.preventDefault(); showModal(openModal); }
   if (event.key.toLowerCase() === "s") { event.preventDefault(); $("#save-all").click(); }
-  if (event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
+  if (event.key.toLowerCase() === "z" && !state.editing) {
+    event.preventDefault();
+    event.shiftKey ? $("#redo-action").click() : $("#undo-action").click();
+  }
   if (event.key.toLowerCase() === "a" && !state.editing) {
     event.preventDefault();
     state.selected = new Set(state.tracks.flatMap((_, row) => editable.map(key => trackId(row, key))));

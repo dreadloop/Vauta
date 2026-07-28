@@ -21,9 +21,9 @@ td.cell.dirty::after { content:""; position:absolute; top:0; right:0; width:0; h
 .cell-context-menu button.danger { color:#c0392b; }
 .cell-context-menu kbd { color:var(--muted); font-family:inherit; font-size:11px; line-height:1.2; }
 .context-separator { height:1px; margin:4px 5px; padding:0; list-style:none; background:var(--line); }
-@media (max-width: 960px) {
-  .clipboard-action .button-label { display:none; }
-  .clipboard-action .button-icon { margin-right:0; }
+@media (max-width: 1050px) {
+  .toolbar-compact .button-label { display:none; }
+  .toolbar-compact .button-icon { margin-right:0; }
 }
 .cover-preview-card { position:relative; width:80vmin; height:80vmin; display:grid; place-items:center; }
 .cover-preview-image { width:100%; height:100%; object-fit:contain; filter:drop-shadow(0 12px 30px #0008); }

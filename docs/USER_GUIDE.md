@@ -40,6 +40,9 @@ platform's additive-selection modifier to extend a selection. Use:
 - **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo; and
 - a column heading to cycle ascending, descending, and original import order.
 
+Undo and Redo are also available from the toolbar. Their buttons are enabled only
+when the corresponding history action is available.
+
 Changes apply to the tracks identified when the action began, even if sorting or
 background imports change the visible row order.
 
