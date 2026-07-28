@@ -43,6 +43,26 @@ export async function runArtworkReplacement(browser, fixture) {
     15_000,
     "Expected the dropped replacement artwork to appear in the grid",
   );
+  const replacementCellValue = await browser.attribute(coverSelector, "data-value");
+
+  await browser.click(coverSelector);
+  await browser.click("#revert-selected");
+  await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
+  await browser.waitUntil(
+    async () => await browser.attribute(coverSelector, "data-value") !== replacementCellValue,
+    15_000,
+    "Expected revert to restore the saved cover artwork",
+  );
+  const reverted = readFixture(fixture.fixturePath);
+  assert.equal(reverted.artwork[0].hash, fixture.originalArtworkHash);
+  assert.equal(reverted.audioHash, fixture.audioHash);
+
+  await browser.click("#undo-action");
+  await browser.waitUntil(
+    async () => await browser.attribute(coverSelector, "data-value") === replacementCellValue,
+    15_000,
+    "Expected undo to restore the replacement cover artwork",
+  );
 
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");

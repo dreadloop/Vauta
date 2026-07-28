@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -49,6 +49,131 @@ test("persistent row indexes resolve targets without scanning the track array", 
 
   assert.deepEqual(trackTarget(tracks, 2, "artist", rowsByTrackId), { row: 1, key: "artist" });
   assert.equal(trackTarget(tracks, 3, "artist", rowsByTrackId), null);
+});
+
+test("selected changed fields revert to their latest saved values once per track", () => {
+  const first = track({
+    id: 1,
+    title: "Edited title",
+    artist: "Edited artist",
+    savedValues: {
+      title: "Saved title",
+      artist: "Saved artist",
+      album: "Original album",
+      coverPath: "/tmp/original-cover",
+      filename: "original.mp3",
+    },
+    dirtyFields: { title: true, artist: true },
+    dirty: true,
+  });
+  const second = track({
+    id: 2,
+    album: "Edited album",
+    filename: "renamed.mp3",
+    savedValues: {
+      title: "Original title",
+      artist: "Original artist",
+      album: "Saved album",
+      coverPath: "/tmp/original-cover",
+      filename: "saved-name.mp3",
+    },
+    dirtyFields: { album: true, filename: true },
+    dirty: true,
+  });
+  const tracksById = new Map([[1, first], [2, second]]);
+  const selected = new Set(["1:title", "1:artist", "1:filename", "2:album", "2:filename", "missing:title"]);
+
+  assert.equal(revertableSelectionCount(selected, tracksById), 4);
+  assert.deepEqual(revertTrackUpdates(selected, tracksById), [
+    { track: first, values: { title: "Saved title", artist: "Saved artist" } },
+    { track: second, values: { album: "Saved album", filename: "saved-name.mp3" } },
+  ]);
+});
+
+test("cover revert uses a fresh on-disk path while retaining the saved artwork identity", () => {
+  const value = track({
+    coverPath: "/tmp/replacement-cover",
+    coverKey: "/tmp/replacement-cover",
+    hasArtwork: true,
+    savedValues: {
+      title: "Original title",
+      artist: "Original artist",
+      album: "Original album",
+      coverPath: embeddedArtworkKey,
+      filename: "original.mp3",
+    },
+    dirtyFields: { coverPath: true },
+    dirty: true,
+    coverChanged: true,
+  });
+  const tracksById = new Map([[value.id, value]]);
+  const selected = new Set([`${value.id}:coverPath`]);
+  const restoredPaths = new Map([[value.id, "/tmp/freshly-extracted-saved-cover"]]);
+  const [update] = revertTrackUpdates(selected, tracksById, restoredPaths);
+  const change = createTrackChange(update.track, update.values);
+
+  assert.deepEqual(update.values, {
+    coverPath: "/tmp/freshly-extracted-saved-cover",
+    coverKey: embeddedArtworkKey,
+  });
+  applyTrackChange(value, change, true);
+  assert.equal(value.dirty, false);
+  assert.equal(value.coverChanged, false);
+
+  applyTrackChange(value, change, false);
+  assert.equal(value.coverPath, "/tmp/replacement-cover");
+  assert.equal(value.dirty, true);
+  assert.equal(value.coverChanged, true);
+});
+
+test("cover revert can restore a saved replacement after its original temp path expired", () => {
+  const value = track({
+    coverPath: "/tmp/current-cover",
+    coverKey: "/tmp/current-cover",
+    hasArtwork: true,
+    savedValues: {
+      title: "Original title",
+      artist: "Original artist",
+      album: "Original album",
+      coverPath: "/tmp/expired-saved-cover",
+      filename: "original.mp3",
+    },
+    dirtyFields: { coverPath: true },
+    dirty: true,
+    coverChanged: true,
+  });
+  const [update] = revertTrackUpdates(
+    new Set([`${value.id}:coverPath`]),
+    new Map([[value.id, value]]),
+    new Map([[value.id, "/tmp/re-extracted-saved-cover"]]),
+  );
+  const change = createTrackChange(value, update.values);
+
+  applyTrackChange(value, change, true);
+  assert.equal(value.coverPath, "/tmp/re-extracted-saved-cover");
+  assert.equal(value.coverKey, "/tmp/expired-saved-cover");
+  assert.equal(value.dirty, false);
+  assert.equal(value.coverChanged, false);
+});
+
+test("revert ignores clean, invalid, and unselected dirty fields", () => {
+  const value = track({
+    title: "Edited title",
+    savedValues: {
+      title: "Original title",
+      artist: "Original artist",
+      album: "Original album",
+      coverPath: "/tmp/original-cover",
+      filename: "original.mp3",
+    },
+    dirtyFields: { title: true },
+    dirty: true,
+  });
+  const tracksById = new Map([[value.id, value]]);
+  const selected = new Set([`${value.id}:artist`, `${value.id}:unknown`, "invalid"]);
+
+  assert.equal(revertableSelectionCount(selected, tracksById), 0);
+  assert.deepEqual(revertTrackUpdates(selected, tracksById), []);
 });
 
 test("track indexes rebuild after reorder and removal", () => {

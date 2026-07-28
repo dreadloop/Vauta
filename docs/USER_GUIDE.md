@@ -37,11 +37,14 @@ platform's additive-selection modifier to extend a selection. Use:
 - **Tab** to move to the next cell;
 - **Delete** or **Backspace** to clear selected editable cells;
 - **Ctrl/Cmd+A** to select all editable cells;
+- **Ctrl/Cmd+R** to revert selected cells to their latest saved values;
 - **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo; and
 - a column heading to cycle ascending, descending, and original import order.
 
-Undo and Redo are also available from the toolbar. Their buttons are enabled only
-when the corresponding history action is available.
+Undo, Redo, and Revert are also available from the toolbar. Their buttons are
+enabled only when the corresponding action is available. Revert is selective:
+it restores only the selected values that differ from their latest successful
+save. It is recorded as one action, so the entire revert can itself be undone.
 
 Changes apply to the tracks identified when the action began, even if sorting or
 background imports change the visible row order.
@@ -49,8 +52,9 @@ background imports change the visible row order.
 The toolbar and cell context menu also expose Copy and Paste. Right-clicking a
 cell already inside a multi-cell selection preserves the selection; right-clicking
 outside it selects only that cell. Selection-level context actions then apply to
-the preserved selection: clearing affects the selected fields, while removing
-from the list affects every track represented by the selected cells.
+the preserved selection: reverting restores the selected fields from disk,
+clearing affects the selected fields, while removing from the list affects every
+track represented by the selected cells.
 
 The filename cell displays only the stem. Vauta keeps the original `.mp3`
 extension and does not support changing it.
@@ -75,6 +79,17 @@ menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
 Artwork cells are skipped during text paste.
 
 Clipboard text is limited to 4 MB and 250,000 tab-separated cells.
+
+### Revert to saved
+
+Select one or more cells and use **Revert**, **Ctrl/Cmd+R**, or **Revert to saved**
+in the cell context menu. Clean selected cells are ignored. Text, filename, and
+cover-art values return to the baseline established by the latest successful
+save; if a track has not been saved during this session, its imported values are
+the baseline. Saving therefore establishes a new value for future reverts.
+
+Saved cover art is restored from the MP3 on disk. Vauta does not depend on an old
+temporary artwork file still being available.
 
 ## Cover artwork
 

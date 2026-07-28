@@ -90,12 +90,12 @@ await runJourney(
   runGoldenPath,
 );
 await runJourney(
-  "Vauta replaced embedded artwork, saved, and reopened an isolated MP3 without changing its audio.",
+  "Vauta reverted and restored replacement artwork, then saved and reopened it without changing audio.",
   runArtworkReplacement,
   { withArtwork: true },
 );
 await runJourney(
-  "Vauta undid and redid an edit, saved it, and reopened the isolated MP3.",
+  "Vauta undid, redid, and selectively reverted edits before reopening the isolated MP3.",
   runUndoRedoSave,
 );
 await runJourney(

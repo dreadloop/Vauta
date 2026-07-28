@@ -59,6 +59,12 @@ Undo and redo store patches or removed-track snapshots. Dirty state is always
 recomputed against the latest `savedValues`; history does not preserve stale dirty
 flags. This is essential after a partial save.
 
+Selective revert groups the selected changed fields into at most one patch per
+stable track ID and restores them from `savedValues`. It is recorded as one
+undoable action. Saved cover art is re-extracted from the track on disk with the
+bounded priority artwork queue, while its saved identity remains the dirty-state
+comparison key; this avoids depending on an expired temporary path.
+
 The table is virtualized at a fixed 44-pixel row height. Only the visible range
 plus overscan is mounted. Cell invalidation allows small edits to patch mounted
 rows without rebuilding the table.
@@ -131,6 +137,8 @@ Keyboard clipboard events and explicit toolbar/context-menu actions share the sa
 frontend copy/paste commands. Explicit actions use the native clipboard plugin on
 a blocking worker. Paste snapshots the selected track objects before reading the
 clipboard so sorting or incremental imports cannot redirect an asynchronous edit.
+Artwork revert similarly snapshots stable targets before re-extracting saved
+images and applies nothing if a required saved image cannot be loaded.
 
 All artwork reads are capped at 32 MB. Dimension inspection is capped at 40
 megapixels and decoder allocation at 160 MB. User-supplied BMP, JPEG, PNG, or WebP

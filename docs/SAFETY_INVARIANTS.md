@@ -37,7 +37,10 @@ and recovery helpers, and their Rust tests as one unit.
 5. Undo/redo must not replay stale `dirty`, `dirtyFields`, or `coverChanged` flags.
 6. Saving, undoing, and partially failing a save must leave each track's dirty state
    independent and correct.
-7. Removing a row never deletes its source file and warns before discarding dirty
+7. Selective revert must use stable track IDs and the latest successful save
+   baseline. Restoring saved artwork must not depend on a temporary path still
+   existing.
+8. Removing a row never deletes its source file and warns before discarding dirty
    changes.
 
 Pure state transitions belong in `track-state.js`, where they can be executed

@@ -193,6 +193,48 @@ export function selectionBounds(selected, rowsByTrackId, fields) {
   return lastRow < 0 ? null : { firstRow, lastRow, firstColumn, lastColumn };
 }
 
+function selectedTrackField(cellId, tracksById) {
+  if (typeof cellId !== "string") return null;
+  const separator = cellId.indexOf(":");
+  if (separator < 1) return null;
+  const key = cellId.slice(separator + 1);
+  if (!editableTrackFields.includes(key)) return null;
+  const track = tracksById.get(Number(cellId.slice(0, separator)));
+  return track ? { track, key } : null;
+}
+
+function trackFieldValue(track, key) {
+  return key === "coverPath" ? currentCoverKey(track) : track[key] || "";
+}
+
+export function revertableSelectionCount(selected, tracksById) {
+  let count = 0;
+  for (const cellId of selected) {
+    const target = selectedTrackField(cellId, tracksById);
+    if (target && trackFieldValue(target.track, target.key) !== (target.track.savedValues?.[target.key] || "")) count += 1;
+  }
+  return count;
+}
+
+export function revertTrackUpdates(selected, tracksById, savedCoverPaths = new Map()) {
+  const valuesByTrack = new Map();
+  for (const cellId of selected) {
+    const target = selectedTrackField(cellId, tracksById);
+    if (!target) continue;
+    const { track, key } = target;
+    const saved = track.savedValues?.[key] || "";
+    if (trackFieldValue(track, key) === saved) continue;
+    const values = valuesByTrack.get(track) || {};
+    if (key === "coverPath") {
+      if (saved && saved !== embeddedArtworkKey && !savedCoverPaths.has(track.id)) continue;
+      values.coverPath = savedCoverPaths.get(track.id) || "";
+      values.coverKey = saved;
+    } else values[key] = saved;
+    valuesByTrack.set(track, values);
+  }
+  return [...valuesByTrack].map(([track, values]) => ({ track, values }));
+}
+
 function selectionRectangleIntersection(left, right) {
   if (!left || !right) return null;
   const intersection = {

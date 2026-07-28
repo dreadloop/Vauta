@@ -46,6 +46,7 @@ covers:
 - selection bounds, drag deltas, and virtual row ranges;
 - filename extension preservation;
 - scalar, horizontal, and multi-row paste;
+- selective revert against imported and latest-save baselines;
 - targeted cell invalidation;
 - dirty-state derivation through save, partial failure, undo, and redo; and
 - artwork identity and temporary-path reachability.
@@ -95,8 +96,10 @@ The runner creates isolated MP3s in the operating system's temporary directory,
 starts the real Tauri binary, and currently verifies six journeys:
 
 1. import, edit title/artist/album/filename, save, remove, and reopen;
-2. replace embedded artwork, save, verify, and reopen;
-3. edit, undo, redo, save, and reopen;
+2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
+   and reopen;
+3. edit, undo, redo, selectively revert through the toolbar, keyboard, and context
+   menu, then reopen;
 4. reject an occupied filename without data loss, then save a correction;
 5. cancel and then confirm closing with unsaved changes; and
 6. batch edit, copy/paste, save, and reopen three tracks.

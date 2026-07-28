@@ -26,6 +26,21 @@ async function reopenTrack(browser, filePath) {
   await browser.waitForText("#track-count", "1 track");
 }
 
+async function openContextMenu(browser, selector) {
+  return browser.executeSync(`
+    const element = document.querySelector(arguments[0]);
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    element.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + 8,
+      clientY: rect.top + 8
+    }));
+    return true;
+  `, [selector]);
+}
+
 export async function runUndoRedoSave(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await editTitle(browser, "History title");
@@ -44,6 +59,28 @@ export async function runUndoRedoSave(browser, fixture) {
   const saved = readFixture(fixture.fixturePath);
   assert.equal(saved.tags.TIT2, "History title");
   assert.equal(saved.audioHash, fixture.audioHash);
+
+  await editTitle(browser, "Toolbar revert");
+  await browser.click("#revert-selected");
+  await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
+  await browser.waitForText(titleSelector, "History title");
+
+  await browser.click("#undo-action");
+  await browser.waitForText(titleSelector, "Toolbar revert");
+  await browser.click(titleSelector);
+  await browser.pressShortcut("r");
+  await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
+  await browser.waitForText(titleSelector, "History title");
+
+  await editTitle(browser, "Context revert");
+  assert.equal(await openContextMenu(browser, titleSelector), true);
+  await browser.waitForText('#cell-context-menu [data-action="revert"] [data-label]', "Revert value to saved");
+  await browser.click('#cell-context-menu [data-action="revert"]');
+  await browser.waitForText(titleSelector, "History title");
+
+  const reverted = readFixture(fixture.fixturePath);
+  assert.equal(reverted.tags.TIT2, "History title");
+  assert.equal(reverted.audioHash, fixture.audioHash);
 
   await reopenTrack(browser, fixture.fixturePath);
   assert.equal(await browser.text(titleSelector), "History title");
