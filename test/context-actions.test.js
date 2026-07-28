@@ -30,6 +30,8 @@ test("context clearing and removal act on the preserved selection", async () => 
 test("toolbar labels explain metadata clearing and non-file removal", async () => {
   const html = await readFile(path.join(projectRoot, "index.html"), "utf8");
 
+  assert.match(html, /id="save-all" disabled/);
+  assert.doesNotMatch(html, /id="save-all"[^>]*class="primary"/);
   assert.match(html, /id="clear-tag"[^>]*title="Clear selected metadata fields"[\s\S]+?Clear fields/);
   assert.match(html, /id="remove-rows"[^>]*title="Remove selected tracks from the list; files are not deleted"[\s\S]+?Remove from list/);
 });
