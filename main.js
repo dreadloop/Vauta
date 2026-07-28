@@ -47,6 +47,8 @@ let lastCellPointerDown = null;
 let pendingCellSelection = null;
 let contextCell = null;
 const $ = (selector) => document.querySelector(selector);
+const scanDetailsButton = $("#scan-details");
+let scanFailureReport = null;
 const body = $("#track-grid tbody");
 const grid = $("#grid-wrap");
 const table = $("#track-grid");
@@ -58,7 +60,16 @@ const HEADER_HEIGHT = 44;
 const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
-const status = (text) => $("#status").textContent = text;
+const status = (text) => {
+  $("#status").textContent = text;
+  scanFailureReport = null;
+  scanDetailsButton.classList.add("hidden");
+};
+function statusWithScanFailures(text, count, failures) {
+  status(text);
+  scanFailureReport = { count, failures: [...failures] };
+  scanDetailsButton.classList.remove("hidden");
+}
 let modalReturnFocus = null;
 function showModal(modal) {
   modalReturnFocus = document.activeElement;
@@ -836,15 +847,22 @@ function flushLoadProgress() {
     if (progress.finished) {
       state.loadingJobs.delete(progress.jobId);
       const unreadable = job.unreadable;
-      if (progress.limitReached) {
-        status(`Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-track safety limit. ${state.tracks.length.toLocaleString()} tracks are available.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`);
-      } else status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`);
+      const unreadableWarning = unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : "";
+      const scanFailureWarning = progress.scanFailureCount ? ` ${progress.scanFailureCount} item${progress.scanFailureCount === 1 ? "" : "s"} could not be accessed.` : "";
+      const finalStatus = progress.limitReached
+        ? `Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-track safety limit. ${state.tracks.length.toLocaleString()} tracks are available.${unreadableWarning}${scanFailureWarning}`
+        : `Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${unreadableWarning}${scanFailureWarning}`;
+      if (progress.scanFailureCount) {
+        statusWithScanFailures(finalStatus, progress.scanFailureCount, progress.scanFailures);
+      } else {
+        status(finalStatus);
+      }
     } else status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
   });
   if (added) render();
 }
 tauri.event.listen("track-load-progress", event => {
-  const { jobId, tracks, scanned, loaded, finished, limitReached = false } = event.payload;
+  const { jobId, tracks, scanned, loaded, finished, limitReached = false, scanFailureCount = 0, scanFailures = [] } = event.payload;
   if (!state.loadingJobs.has(jobId)) return;
   const pending = pendingLoadProgress.get(jobId);
   if (pending) {
@@ -853,8 +871,43 @@ tauri.event.listen("track-load-progress", event => {
     pending.loaded = Math.max(pending.loaded, loaded);
     pending.finished ||= finished;
     pending.limitReached ||= limitReached;
-  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished, limitReached });
+    pending.scanFailureCount = Math.max(pending.scanFailureCount, scanFailureCount);
+    if (scanFailures.length) pending.scanFailures = [...scanFailures];
+  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished, limitReached, scanFailureCount, scanFailures: [...scanFailures] });
   if (loadProgressFrame === null) loadProgressFrame = requestAnimationFrame(flushLoadProgress);
+});
+
+const scanErrorModal = $("#scan-error-modal");
+function closeScanErrors() {
+  hideModal(scanErrorModal);
+  $("#scan-error-list").replaceChildren();
+}
+scanDetailsButton.onclick = () => {
+  if (!scanFailureReport) return;
+  const { count, failures } = scanFailureReport;
+  const shown = failures.length;
+  $("#scan-error-summary").textContent = `Vauta encountered ${count} access error${count === 1 ? "" : "s"} during the most recent import.${shown < count ? ` Showing ${shown} distinct paths.` : ""}`;
+  $("#scan-error-list").replaceChildren(...failures.map(failure => {
+    const item = document.createElement("li");
+    const path = document.createElement("span");
+    const reason = document.createElement("span");
+    path.className = "scan-error-path";
+    reason.className = "scan-error-reason";
+    path.textContent = failure.path;
+    reason.textContent = failure.error;
+    item.append(path, reason);
+    return item;
+  }));
+  showModal(scanErrorModal);
+};
+$("#close-scan-errors").onclick = closeScanErrors;
+scanErrorModal.addEventListener("pointerdown", event => {
+  if (event.target === scanErrorModal) closeScanErrors();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || scanErrorModal.classList.contains("hidden")) return;
+  event.preventDefault();
+  closeScanErrors();
 });
 
 const openModal = $("#open-modal");

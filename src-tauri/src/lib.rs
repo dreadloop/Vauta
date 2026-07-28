@@ -156,6 +156,7 @@ struct OpenPathState {
 
 const MAX_IMPORTED_TRACKS: usize = 50_000;
 const MAX_PENDING_IMPORT_REQUESTS: usize = 32;
+const MAX_SCAN_FAILURE_DETAILS: usize = 100;
 
 #[derive(Default)]
 struct ImportQueueState {
@@ -307,6 +308,13 @@ struct SaveResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct FilesystemScanFailure {
+    path: String,
+    error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct TrackLoadProgress {
     job_id: String,
     tracks: Vec<TrackInfo>,
@@ -314,6 +322,18 @@ struct TrackLoadProgress {
     loaded: usize,
     finished: bool,
     limit_reached: bool,
+    scan_failure_count: usize,
+    scan_failures: Vec<FilesystemScanFailure>,
+}
+
+#[derive(Default)]
+struct TrackLoadProgressUpdate {
+    scanned: usize,
+    loaded: usize,
+    finished: bool,
+    limit_reached: bool,
+    scan_failure_count: usize,
+    scan_failures: Vec<FilesystemScanFailure>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -853,22 +873,39 @@ fn emit_load_progress(
     app: &tauri::AppHandle,
     job_id: &str,
     tracks: Vec<TrackInfo>,
-    scanned: usize,
-    loaded: usize,
-    finished: bool,
-    limit_reached: bool,
+    update: TrackLoadProgressUpdate,
 ) {
     let _ = app.emit(
         "track-load-progress",
         TrackLoadProgress {
             job_id: job_id.to_owned(),
             tracks,
-            scanned,
-            loaded,
-            finished,
-            limit_reached,
+            scanned: update.scanned,
+            loaded: update.loaded,
+            finished: update.finished,
+            limit_reached: update.limit_reached,
+            scan_failure_count: update.scan_failure_count,
+            scan_failures: update.scan_failures,
         },
     );
+}
+
+fn record_scan_failure(
+    path: PathBuf,
+    error: String,
+    seen_paths: &mut HashSet<PathBuf>,
+    count: &mut usize,
+    details: &mut Vec<FilesystemScanFailure>,
+) {
+    *count += 1;
+    // Keep the complete error count, but bound both retained paths and details.
+    if details.len() >= MAX_SCAN_FAILURE_DETAILS || !seen_paths.insert(path.clone()) {
+        return;
+    }
+    details.push(FilesystemScanFailure {
+        path: path.to_string_lossy().to_string(),
+        error,
+    });
 }
 
 fn process_import_request(
@@ -888,6 +925,8 @@ fn process_import_request(
             scanned: usize,
             tracks: usize,
             limit_reached: bool,
+            scan_failure_count: usize,
+            scan_failures: Vec<FilesystemScanFailure>,
         },
     }
 
@@ -910,21 +949,57 @@ fn process_import_request(
             let mut tracks = 0;
             let mut queued_paths = HashSet::new();
             let mut limit_reached = false;
+            let mut scan_failure_paths = HashSet::new();
+            let mut scan_failure_count = 0;
+            let mut scan_failures = Vec::new();
             'scan: for raw_path in paths {
                 let path = PathBuf::from(raw_path);
-                let entries: Box<dyn Iterator<Item = PathBuf>> = if path.is_dir() {
+                let metadata = match fs::metadata(&path) {
+                    Ok(metadata) => metadata,
+                    Err(error) => {
+                        record_scan_failure(
+                            path,
+                            error.to_string(),
+                            &mut scan_failure_paths,
+                            &mut scan_failure_count,
+                            &mut scan_failures,
+                        );
+                        continue;
+                    }
+                };
+                let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> = if metadata.is_dir() {
                     Box::new(
-                        WalkDir::new(path)
+                        WalkDir::new(path.clone())
                             .into_iter()
-                            .filter_map(Result::ok)
-                            .filter(|entry| entry.file_type().is_file())
-                            .map(|entry| entry.into_path()),
+                            .filter_map(|entry| match entry {
+                                Ok(entry) if entry.file_type().is_file() => Some(Ok(entry.into_path())),
+                                Ok(_) => None,
+                                Err(error) => Some(Err(error)),
+                            }),
                     )
                 } else {
-                    Box::new(std::iter::once(path))
+                    Box::new(std::iter::once(Ok(path.clone())))
                 };
 
-                for candidate in entries {
+                for entry in entries {
+                    let candidate = match entry {
+                        Ok(candidate) => candidate,
+                        Err(error) => {
+                            let failure_path = error.path().unwrap_or(&path).to_path_buf();
+                            let reason = error
+                                .io_error()
+                                .map(ToString::to_string)
+                                .unwrap_or_else(|| error.to_string());
+                            record_scan_failure(
+                                failure_path,
+                                reason,
+                                &mut scan_failure_paths,
+                                &mut scan_failure_count,
+                                &mut scan_failures,
+                            );
+                            continue;
+                        }
+                    };
                     scanned += 1;
                     if candidate
                         .extension()
@@ -959,6 +1034,8 @@ fn process_import_request(
                 scanned,
                 tracks,
                 limit_reached,
+                scan_failure_count,
+                scan_failures,
             });
         });
 
@@ -989,6 +1066,8 @@ fn process_import_request(
         let mut scanned = 0;
         let mut expected_tracks = None;
         let mut limit_reached = false;
+        let mut scan_failure_count = 0;
+        let mut scan_failures = Vec::new();
         let mut progress_changed = false;
         let mut last_emit = Instant::now();
 
@@ -1017,10 +1096,14 @@ fn process_import_request(
                     scanned: count,
                     tracks,
                     limit_reached: reached,
+                    scan_failure_count: failures,
+                    scan_failures: failure_details,
                 }) => {
                     scanned = scanned.max(count);
                     expected_tracks = Some(tracks);
                     limit_reached = reached;
+                    scan_failure_count = failures;
+                    scan_failures = failure_details;
                     progress_changed = true;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -1032,14 +1115,32 @@ fn process_import_request(
                 let remaining = batch.split_off(BATCH_SIZE);
                 let outgoing = std::mem::replace(&mut batch, remaining);
                 emitted_tracks += outgoing.len();
-                emit_load_progress(app, &job_id, outgoing, scanned, emitted_tracks, false, false);
+                emit_load_progress(
+                    app,
+                    &job_id,
+                    outgoing,
+                    TrackLoadProgressUpdate {
+                        scanned,
+                        loaded: emitted_tracks,
+                        ..Default::default()
+                    },
+                );
                 progress_changed = false;
                 last_emit = Instant::now();
             }
             if progress_changed && last_emit.elapsed() >= EMIT_INTERVAL && !finished {
                 let outgoing = std::mem::take(&mut batch);
                 emitted_tracks += outgoing.len();
-                emit_load_progress(app, &job_id, outgoing, scanned, emitted_tracks, false, false);
+                emit_load_progress(
+                    app,
+                    &job_id,
+                    outgoing,
+                    TrackLoadProgressUpdate {
+                        scanned,
+                        loaded: emitted_tracks,
+                        ..Default::default()
+                    },
+                );
                 progress_changed = false;
                 last_emit = Instant::now();
             }
@@ -1049,10 +1150,14 @@ fn process_import_request(
                     app,
                     &job_id,
                     batch,
-                    scanned,
-                    emitted_tracks,
-                    true,
-                    limit_reached,
+                    TrackLoadProgressUpdate {
+                        scanned,
+                        loaded: emitted_tracks,
+                        finished: true,
+                        limit_reached,
+                        scan_failure_count,
+                        scan_failures,
+                    },
                 );
                 break;
             }
@@ -1925,18 +2030,20 @@ mod tests {
         cached_artwork_preview, committed_save_result, convert_to_jpeg, create_save_journal,
         create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
         original_image_from_tag, portable_path_key, preserves_original_extension,
-        read_artwork_file, recover_save_transactions, remove_temp_cover_images,
+        read_artwork_file, record_scan_failure, recover_save_transactions,
+        remove_temp_cover_images,
         rename_without_replace, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
         ImportCoordinator, ImportRequest, PreparedSave, SaveFailure, SaveJournal,
         SaveJournalEntry, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
         MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_IMPORTED_TRACKS, MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES,
-        TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        MAX_IMPORTED_TRACKS, MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
+        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use std::{
+        collections::HashSet,
         fs,
         io::Cursor,
         path::{Path, PathBuf},
@@ -2099,6 +2206,35 @@ mod tests {
 
         assert!(coordinator.reserve_track(PathBuf::from("track-0.mp3")));
         assert!(!coordinator.reserve_track(PathBuf::from("one-too-many.mp3")));
+    }
+
+    #[test]
+    fn filesystem_scan_failure_details_are_bounded_while_the_total_stays_accurate() {
+        let mut seen_paths = HashSet::new();
+        let mut count = 0;
+        let mut details = Vec::new();
+        for index in 0..MAX_SCAN_FAILURE_DETAILS + 5 {
+            record_scan_failure(
+                PathBuf::from(format!("/music/inaccessible-{index}")),
+                "Permission denied".to_string(),
+                &mut seen_paths,
+                &mut count,
+                &mut details,
+            );
+        }
+        record_scan_failure(
+            PathBuf::from("/music/inaccessible-0"),
+            "Permission denied".to_string(),
+            &mut seen_paths,
+            &mut count,
+            &mut details,
+        );
+
+        assert_eq!(count, MAX_SCAN_FAILURE_DETAILS + 6);
+        assert_eq!(details.len(), MAX_SCAN_FAILURE_DETAILS);
+        assert_eq!(seen_paths.len(), MAX_SCAN_FAILURE_DETAILS);
+        assert_eq!(details[0].path, "/music/inaccessible-0");
+        assert_eq!(details[0].error, "Permission denied");
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {

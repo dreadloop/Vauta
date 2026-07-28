@@ -38,7 +38,7 @@
         </table>
       </section>
     </main>
-    <footer><span id="status" aria-live="polite">Drop a folder or MP3 files to get started.</span><span id="track-count">0 tracks</span></footer>
+    <footer><span class="status-area"><span id="status" aria-live="polite">Drop a folder or MP3 files to get started.</span><button id="scan-details" class="status-details hidden" type="button">Show details…</button></span><span id="track-count">0 tracks</span></footer>
     <menu id="cell-context-menu" class="cell-context-menu hidden" aria-label="Cell actions">
       <button type="button" data-action="preview" class="hidden">Preview</button>
       <button type="button" data-action="edit">Edit</button>
@@ -54,6 +54,7 @@
     </div>
     <div id="progress-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card"><h2>Saving tags</h2><p id="progress-text">Preparing changes…</p><div class="progress"><i id="progress-bar"></i></div></div></div>
     <div id="open-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card open-card"><h2>Open music</h2><p>Choose what you want to add. Folder imports scan all subfolders for MP3s.</p><button id="pick-files" class="primary">MP3 file(s)</button><button id="pick-folders">Folder(s)</button><button id="close-open-modal" class="quiet">Cancel</button></div></div>
+    <div id="scan-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="scan-error-title"><div class="modal-card scan-error-card"><h2 id="scan-error-title">Some items could not be accessed</h2><p id="scan-error-summary"></p><ul id="scan-error-list" class="scan-error-list"></ul><button id="close-scan-errors" class="primary" type="button">OK</button></div></div>
     <div id="save-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-error-title"><div class="modal-card open-card"><h2 id="save-error-title">Some tracks could not be saved</h2><p>Successfully saved tracks were kept. The following files were left unchanged.</p><ul id="save-error-list" class="save-error-list"></ul><button id="close-save-errors" class="primary">OK</button></div></div>
     <div id="remove-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="remove-title"><div class="modal-card open-card"><h2 id="remove-title">Discard unsaved changes?</h2><p id="remove-warning">Removing this track will discard its unsaved changes.</p><button id="save-and-remove" class="primary">Save and remove</button><button id="confirm-remove">Remove anyway</button><button id="cancel-remove" class="quiet">Cancel</button></div></div>
     <div id="close-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="close-title"><div class="modal-card open-card"><h2 id="close-title">Save changes before closing?</h2><p>You have unsaved edits to your music tags.</p><button id="close-save" class="primary">Save and close</button><button id="close-discard">Close without saving</button><button id="close-cancel" class="quiet">Cancel</button></div></div>
