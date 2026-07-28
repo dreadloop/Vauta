@@ -44,7 +44,7 @@ function audioHash(audio) {
   return createHash("sha256").update(audio).digest("hex");
 }
 
-export function createFixture({ withArtwork = false, withFilenameConflict = false } = {}) {
+export function createFixture({ withArtwork = false, withFilenameConflict = false, batchSize = 1 } = {}) {
   const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.mp3");
   const originalArtwork = withArtwork
@@ -68,6 +68,36 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     [0xff, 0xfb, 0x90, 0x64, index & 0xff, (index + 1) & 0xff]
   )).flat());
   writeFileSync(fixturePath, Buffer.concat([header, frames, audio]));
+  const fixturePaths = [fixturePath];
+  const trackFixtures = [{
+    path: fixturePath,
+    audioHash: audioHash(audio),
+    tags: { TIT2: "Original title", TPE1: "Original artist", TALB: "Original album" },
+  }];
+  for (let index = 1; index < batchSize; index += 1) {
+    const number = index + 1;
+    const extraPath = path.join(directory, `Batch ${number}.mp3`);
+    const extraFrames = Buffer.concat([
+      textFrame("TIT2", `Title ${number}`),
+      textFrame("TPE1", `Artist ${number}`),
+      textFrame("TALB", `Album ${number}`),
+    ]);
+    const extraHeader = Buffer.concat([
+      Buffer.from("ID3", "ascii"),
+      Buffer.from([4, 0, 0]),
+      synchsafe(extraFrames.length),
+    ]);
+    const extraAudio = Buffer.from(Array.from({ length: 128 + index * 32 }, (_, offset) => (
+      [0xff, 0xfb, 0x90, 0x64, (offset + index * 37) & 0xff, (offset + index) & 0xff]
+    )).flat());
+    writeFileSync(extraPath, Buffer.concat([extraHeader, extraFrames, extraAudio]));
+    fixturePaths.push(extraPath);
+    trackFixtures.push({
+      path: extraPath,
+      audioHash: audioHash(extraAudio),
+      tags: { TIT2: `Title ${number}`, TPE1: `Artist ${number}`, TALB: `Album ${number}` },
+    });
+  }
   const conflictPath = path.join(directory, "Existing Track.mp3");
   let conflictAudioHash = null;
   if (withFilenameConflict) {
@@ -90,6 +120,8 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
   return {
     directory,
     fixturePath,
+    fixturePaths,
+    trackFixtures,
     conflictPath,
     replacementArtworkPath,
     audioHash: audioHash(audio),

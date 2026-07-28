@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 
 import { runArtworkReplacement } from "./artwork.e2e.js";
+import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
@@ -59,7 +60,7 @@ async function runJourney(name, journey, fixtureOptions) {
   let appOutput = "";
   const port = await availablePort();
   try {
-    app = spawn(appBinaryPath, [fixture.fixturePath], {
+    app = spawn(appBinaryPath, fixture.fixturePaths, {
       cwd: process.cwd(),
       env: {
         ...process.env,
@@ -105,4 +106,9 @@ await runJourney(
 await runJourney(
   "Vauta prompted before closing, respected cancellation, and discarded only after confirmation.",
   runUnsavedClose,
+);
+await runJourney(
+  "Vauta batch-edited, copied, pasted, saved, and reopened three isolated MP3s.",
+  runBatchEditing,
+  { batchSize: 3 },
 );

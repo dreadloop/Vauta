@@ -138,6 +138,10 @@ export class WebDriverClient {
     return this.request("POST", this.sessionPath("/execute/async"), { script, args });
   }
 
+  async executeSync(script, args = []) {
+    return this.request("POST", this.sessionPath("/execute/sync"), { script, args });
+  }
+
   async waitUntil(predicate, timeout, message) {
     const deadline = Date.now() + timeout;
     let lastError;
