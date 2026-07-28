@@ -1,0 +1,119 @@
+# Safety invariants
+
+These are behavioral contracts inferred from the implementation and tests. Treat
+them as requirements unless a product decision explicitly changes them. A change
+to an invariant must update the implementation, focused tests, end-to-end coverage
+when appropriate, and this document together.
+
+## Files and saves
+
+1. Never write tag changes directly to the only copy of a user's MP3.
+2. Never modify an original during per-track preparation.
+3. Never overwrite an unexpected destination file.
+4. A failure after batch installation begins must either roll back every prepared
+   track or retain enough durable recovery state to retry on startup.
+5. A committed replacement must not be reported as failed only because cleanup
+   failed.
+6. An absent ID3 tag is valid; an unreadable/malformed tag is not silently replaced.
+7. Audio payload bytes must survive tag and artwork changes.
+8. A partial preparation failure may coexist with a successful transaction for the
+   remaining files. Frontend saved baselines must update only for reported
+   successes.
+9. Filename validation and collision comparison must stay portable across
+   case-insensitive and Unicode-normalizing filesystems.
+10. Filename swaps within one prepared batch must remain possible.
+
+Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
+and recovery helpers, and their Rust tests as one unit.
+
+## Track identity and editing
+
+1. Track IDs are stable for the session; visible row numbers are not identities.
+2. Sorting, removal, and incremental import must rebuild ID/row indexes.
+3. An async edit or artwork operation must resolve its original stable target, not
+   whichever track later occupies that row.
+4. Dirty state is derived from the current value versus the latest successful disk
+   baseline.
+5. Undo/redo must not replay stale `dirty`, `dirtyFields`, or `coverChanged` flags.
+6. Saving, undoing, and partially failing a save must leave each track's dirty state
+   independent and correct.
+7. Removing a row never deletes its source file and warns before discarding dirty
+   changes.
+
+Pure state transitions belong in `track-state.js`, where they can be executed
+without Tauri or a DOM.
+
+## Artwork
+
+1. Untouched artwork preserves all original picture frames and bytes.
+2. A deliberate artwork change owns one slot: remove all pictures, then add at most
+   one front cover.
+3. Import must not extract full-size artwork eagerly.
+4. All byte, dimension, pixel, and decoder-allocation limits must apply on every
+   ingress and egress path, not only the file picker.
+5. Pasted artwork stays binary across IPC; do not introduce Base64 expansion.
+6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
+   action, preview, clipboard copy, save, or other active async operation.
+7. Cleanup may delete only paths inside the current process's cover directory.
+8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
+   growth is bounded.
+
+## Imports and responsiveness
+
+1. Import requests run FIFO and do not overlap.
+2. File scanning and tag reads remain off the UI thread and bounded in concurrency,
+   queues, retained failures, and session size.
+3. Parallel reads must emit tracks in deterministic scan order.
+4. One inaccessible path does not abort the accessible remainder of a folder.
+5. The full scan failure count is retained while detailed paths remain bounded.
+6. Incremental arrivals must not clear selection or invalidate an active edit.
+7. The grid mounts only a windowed subset of large collections.
+8. Stale off-screen preview work is disposable; deliberate full-quality operations
+   are not.
+
+## Native lifecycle and security
+
+1. The single-instance plugin remains the first production plugin because rejected
+   secondary launches must not run startup cleanup.
+2. OS-opened paths received before frontend readiness are queued and drained once.
+3. Every unapproved exit route passes through the frontend's unsaved-change flow.
+4. Close requests during a save wait until the result is known.
+5. The normal app must never expose the end-to-end WebDriver server.
+6. New frontend assets must be added to Tauri's packaged asset list.
+7. New native capabilities, CSP sources, asset scopes, or IPC commands should be as
+   narrow as the feature allows and documented in `docs/ARCHITECTURE.md`.
+
+## Change checklists
+
+### Save or filename changes
+
+- Add a Rust test using an isolated temporary directory.
+- Assert the ID3 result and unchanged audio payload.
+- Cover collision, rollback, or recovery behavior affected by the change.
+- Run `npm run test:rust`, `npm run lint:rust`, and the relevant desktop journey.
+
+### Editing or selection changes
+
+- Put the state rule in `track-state.js` when practical.
+- Test reorder, partial-save, or undo/redo interaction where relevant.
+- Check keyboard, mouse, clipboard, and sorted-grid behavior.
+
+### Artwork changes
+
+- Trace picker, drop, paste, embedded preview, full extraction, copy, undo/redo,
+  save, and cleanup paths.
+- Test upper bounds and temporary-file ownership.
+- Confirm untouched artwork and audio payload preservation.
+
+### Import changes
+
+- Check queue and memory bounds explicitly.
+- Preserve deterministic order and error continuation.
+- Test selection stability during incremental arrival.
+
+### Lifecycle or packaging changes
+
+- Check production and `e2e` feature paths separately.
+- Check close behavior, secondary launches, startup cleanup, and packaged asset
+  inclusion.
+- Check macOS, Windows, and Linux conditionals/configuration affected by the change.

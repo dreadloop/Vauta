@@ -1,0 +1,111 @@
+# User guide
+
+## What Vauta changes
+
+Vauta writes the Title, Artist, and Album ID3 fields, the file's name, and front
+cover artwork. It leaves the audio payload alone. Fields and filenames are changed
+on disk only when you save.
+
+Removing a row from Vauta does not delete the MP3. It only removes the track from
+the current list. If the row has unsaved edits, Vauta asks whether to save them,
+discard them, or cancel.
+
+## Open music
+
+Use **Open…** to choose one or more MP3 files or folders. Folder imports include
+MP3s in nested folders. You can also:
+
+- drag MP3 files or folders into the window;
+- open an associated MP3 from Finder, Explorer, or a Linux desktop; or
+- launch Vauta with MP3 files or folders as command-line arguments.
+
+Repeated paths are ignored. Multiple import requests run in first-in, first-out
+order. While an import is running, the status bar reports scan and load progress.
+
+An unreadable ID3 tag does not hide the file: Vauta adds the row, marks it as
+unreadable, and refuses to save it so existing metadata cannot be replaced with
+blank values. Inaccessible folders or files are counted separately; **Show
+details…** displays up to 100 distinct paths from the most recent incomplete scan.
+
+## Select and edit
+
+Click a cell to select it. Drag across cells to select a rectangle; hold the
+platform's additive-selection modifier to extend a selection. Use:
+
+- **Enter**, double-click, typing, or the context menu to edit a text cell;
+- arrow keys to move between cells;
+- **Tab** to move to the next cell;
+- **Delete** or **Backspace** to clear selected editable cells;
+- **Ctrl/Cmd+A** to select all editable cells;
+- **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo; and
+- a column heading to cycle ascending, descending, and original import order.
+
+Changes apply to the tracks identified when the action began, even if sorting or
+background imports change the visible row order.
+
+The filename cell displays only the stem. Vauta keeps the original `.mp3`
+extension and does not support changing it.
+
+### Batch editing
+
+Editing a text cell while several compatible cells are selected applies the value
+to the selection. **Clear tag** clears every selected editable cell.
+
+Text copy uses tab-separated columns. Copy is intentionally limited to a selection
+within one row. Paste behavior is spreadsheet-like:
+
+- one pasted value fills every selected editable cell;
+- one pasted row repeats across each selected row; and
+- multiple pasted rows start at the selection's upper-left cell and stop at the
+  grid boundary.
+
+Artwork cells are skipped during text paste.
+
+## Cover artwork
+
+Click or edit a cover cell to choose PNG, JPEG, or WebP artwork. You can also drop
+an image onto a cover cell or paste an image into one or more selected cover cells.
+Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
+
+Right-click a cover cell to preview it. Select exactly one cover cell and use
+**Ctrl/Cmd+C** to copy its image to the system clipboard. Clearing a cover cell
+removes pictures from that MP3 when saved. If you never change a track's artwork,
+all existing embedded picture frames are preserved byte-for-byte. If you do
+change it, Vauta replaces all picture frames with one front-cover frame.
+
+## Save and close
+
+**Save all** or **Ctrl/Cmd+S** writes only dirty tracks. A progress dialog tracks
+the installation phase. Preparation failures are shown per file. If a failure
+occurs after a multi-file installation starts, Vauta rolls that prepared batch
+back.
+
+Filename rules are deliberately portable. A filename must:
+
+- be a non-empty `.mp3` name no longer than 255 UTF-8 bytes or UTF-16 code units;
+- have no leading/trailing whitespace, trailing space/dot, control character, or
+  `/ \ < > : " | ? *`; and
+- not use a Windows device name such as `CON`, `AUX`, `COM1`, or `LPT1`.
+
+Vauta also rejects duplicate target names and existing destination files using
+Unicode-normalized, case-folded comparisons. Filename swaps among files in the
+same save batch are supported.
+
+Closing with unsaved changes offers **Save and close**, **Close without saving**,
+and **Cancel**. A close request received during a save waits for the save to finish
+and surfaces any errors before asking again.
+
+## List and appearance controls
+
+- **Remove** removes selected tracks from the list, never from disk.
+- **Clean list** removes all tracks that have no unsaved changes.
+- Drag column borders to resize them; widths are saved locally.
+- The theme switch and saved column widths live in the desktop webview's local
+  storage. Music metadata does not.
+
+## Privacy
+
+Vauta has no application accounts, telemetry, analytics, cloud synchronization,
+or metadata lookup. Music and artwork processing happens locally. The build tool
+and package manager may access their normal registries during installation or
+builds; that is separate from the packaged app's product behavior.

@@ -1,0 +1,114 @@
+# Development guide
+
+## Prerequisites
+
+Install Node.js/npm, Rust, and the native dependencies from the
+[Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your
+operating system.
+
+Install JavaScript tooling:
+
+```sh
+npm ci
+```
+
+The only npm development dependency is the Tauri CLI. Rust dependencies are
+declared in `src-tauri/Cargo.toml` and locked in `src-tauri/Cargo.lock`.
+Use `npm install` instead when intentionally changing JavaScript dependencies and
+the lockfile.
+
+## Common commands
+
+| Command | Result |
+| --- | --- |
+| `npm run dev` | Start the Tauri development app |
+| `npm run build` | Build platform distributables |
+| `npm test` | Run JavaScript and Rust tests |
+| `npm run check` | Run JavaScript tests, Rust tests, and strict Rust clippy |
+| `npm run test:frontend` | Run Node tests |
+| `npm run test:frontend:coverage` | Run Node tests with coverage |
+| `npm run test:rust` | Run Rust tests |
+| `npm run lint:rust` | Run clippy with warnings denied |
+| `npm run test:e2e` | Build the test-only desktop binary and run all journeys |
+
+The standard quality gate does not include the desktop suite. Run the latter for
+changes to complete workflows, native integration, packaging, or file safety.
+
+## Development loop
+
+1. Read the relevant architecture section and safety invariants.
+2. Add or adjust the smallest executable regression test.
+3. Make the change at the lowest appropriate layer.
+4. Run the focused test while iterating.
+5. Run `npm run check`.
+6. Run `npm run test:e2e` if the user-visible/native workflow could have changed.
+7. Update documentation in the same change when behavior, commands, limits,
+   architecture, or invariants changed.
+
+There is no frontend compilation step. A new local frontend module or asset must be
+listed in `build.frontendDist` in `src-tauri/tauri.conf.json`; the
+`frontend-assets` test enforces this.
+
+## Where code should go
+
+- Put pure, deterministic editing/state logic in `track-state.js` and export it for
+  Node tests.
+- Keep DOM wiring, Tauri calls, and session orchestration in `main.js`.
+- Put filesystem, native dialog, ID3, image, clipboard, lifecycle, and durable
+  recovery behavior in Rust.
+- Do not duplicate filename, artwork, or save safety validation only in JavaScript.
+  The native boundary must reject unsafe input independently.
+
+The current `main.js` and `src-tauri/src/lib.rs` are large. Prefer extracting a
+cohesive module when a change creates a stable boundary; do not split code solely
+to reduce line counts or move tightly coupled transaction steps apart.
+
+## Configuration and packaging
+
+`src-tauri/tauri.conf.json` defines the packaged frontend, main window, CSP,
+temporary-cover asset scope, icons, and bundle behavior. Windows and Linux file
+associations are in platform-specific overlays. macOS native integration also uses
+`src-tauri/Info.plist` and conditional Rust code.
+
+Production uses the single-instance plugin. The `e2e` Cargo feature intentionally
+uses the WebDriver plugin instead. Never enable `e2e` in a normal build.
+
+Application version currently appears in:
+
+- `package.json`;
+- `src-tauri/Cargo.toml`; and
+- `src-tauri/tauri.conf.json`.
+
+Update all three together for a release.
+
+## Debugging notes
+
+- Frontend errors are logged to the webview console and usually summarized in the
+  status bar.
+- Save cleanup failures after commit are written to stderr and retried at startup.
+- Temporary staged and backup files use `.vauta-*` names beside their MP3.
+- Durable save journals live in the platform-specific Tauri application data
+  directory under `save-transactions`.
+- Session artwork lives under the operating system temp directory at
+  `vauta_covers/<process-and-timestamp>/`.
+
+Do not manually delete transaction artifacts while debugging a recovery issue.
+Copy the isolated fixture or test directory first, then inspect the journal and
+phase markers against the recovery algorithm.
+
+## Documentation maintenance
+
+Documentation is organized by audience:
+
+- `README.md`: stable project overview and navigation;
+- `docs/USER_GUIDE.md`: observable product behavior;
+- `docs/ARCHITECTURE.md`: implementation and runtime contracts;
+- `docs/SAFETY_INVARIANTS.md`: regression-prevention rules;
+- `TESTING.md`: test strategy, commands, and coverage map;
+- `CONTRIBUTING.md`: contribution expectations; and
+- `AGENTS.md`: repository instructions for coding agents.
+
+Avoid copying volatile details into multiple files. Commands belong here and in the
+testing guide; implementation limits and protocols belong in Architecture; safety
+rules belong in Safety invariants. Update links or summaries elsewhere only when
+needed for discovery.

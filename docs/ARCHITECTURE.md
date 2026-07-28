@@ -1,0 +1,206 @@
+# Architecture
+
+This document describes the implementation in the current repository. The code is
+the final authority when this document and behavior disagree.
+
+## System shape
+
+```text
+index.html + styles.css
+          |
+       main.js  <---->  track-state.js
+          |
+      Tauri IPC and events
+          |
+ src-tauri/src/lib.rs
+          |
+ dialogs | filesystem | ID3 | image codecs | clipboard | native lifecycle
+```
+
+There is no frontend build step or framework. Tauri packages the files listed in
+`src-tauri/tauri.conf.json` directly. `theme-init.js` runs before the stylesheet to
+apply the saved theme without a startup flash. `src-tauri/src/main.rs` only calls
+the library's `run()` entry point.
+
+## Source map
+
+| Path | Responsibility |
+| --- | --- |
+| `index.html` | Accessible application shell, grid, menus, and dialogs |
+| `styles.css` | Complete light/dark visual system and virtualized grid layout |
+| `theme-init.js` | Pre-paint theme initialization |
+| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
+| `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, and artwork-reference logic |
+| `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, ID3/artwork processing, transactional saves, and tests |
+| `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
+| `src-tauri/tauri.*.conf.json` | Windows/Linux MP3 file associations |
+| `src-tauri/capabilities/default.json` | Narrow frontend permissions |
+| `test/` | Fast JavaScript behavior and structural regression tests |
+| `e2e/` | Isolated real-desktop journeys and MP3 fixture tooling |
+
+## Frontend state model
+
+`main.js` owns one in-memory session. A track receives a stable numeric `id` and
+`originalIndex` when imported. Selection and active edits refer to the stable ID,
+not the current row, because sorting and incremental import can reorder rows.
+`tracksById` and `rowsByTrackId` are rebuilt when structure changes.
+
+The editable fields are `title`, `artist`, `album`, `coverPath`, and `filename`.
+Each track keeps:
+
+- current values;
+- `savedValues`, the baseline that currently exists on disk;
+- `dirtyFields` and derived `dirty`;
+- `coverKey`, the identity used for dirty comparison;
+- `coverChanged`, which tells Rust whether picture frames may be rewritten; and
+- lazy preview state.
+
+Undo and redo store patches or removed-track snapshots. Dirty state is always
+recomputed against the latest `savedValues`; history does not preserve stale dirty
+flags. This is essential after a partial save.
+
+The table is virtualized at a fixed 44-pixel row height. Only the visible range
+plus overscan is mounted. Cell invalidation allows small edits to patch mounted
+rows without rebuilding the table.
+
+## Native command and event contract
+
+JavaScript invokes these Rust commands:
+
+| Command | Purpose |
+| --- | --- |
+| `load_tracks_incrementally` | Enqueue file/folder paths for scanning and tag reads |
+| `load_track_cover_preview` | Lazily create/reuse a 96-pixel grid thumbnail |
+| `load_track_cover` | Lazily extract original embedded artwork for full-quality operations |
+| `select_directories` / `select_mp3_files` | Show native open dialogs |
+| `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
+| `save_temp_image_from_bytes` | Accept pasted artwork over raw binary IPC |
+| `save_temp_image_from_path` | Validate a dropped image path and normalize it |
+| `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |
+| `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
+| `take_pending_open_paths` | Mark the frontend ready and drain OS-opened paths |
+| `save_tracks` | Run the blocking transactional save worker |
+| `quit_application` | Authorize one native exit after frontend confirmation |
+
+Rust emits:
+
+- `track-load-progress`: ordered track batches plus scan/load counters, completion,
+  limit status, and bounded scan failures;
+- `track-save-progress`: installed/total counts for the current job;
+- `open-paths`: paths received by the already-running single instance; and
+- `exit-requested`: a native quit that must pass through the unsaved-change flow.
+
+Payload structs use Serde `camelCase`. Job IDs prevent late events from one
+operation affecting another.
+
+## Import pipeline
+
+Import requests share one FIFO queue. The queue holds at most 32 waiting requests,
+and the coordinator reserves at most 50,000 unique MP3 paths for the process.
+Within a request:
+
+1. A producer recursively walks folders and accepts `.mp3`
+   case-insensitively.
+2. Duplicate candidates in that request are skipped.
+3. Between 1 and 8 tag-reading workers are used, based on available parallelism.
+4. Bounded channels and a bounded reorder window prevent unbounded work from
+   accumulating.
+5. Results are restored to deterministic scan order.
+6. Rust emits at most every 100 ms or after a 128-track batch; JavaScript coalesces
+   events again to animation frames.
+
+An absent ID3 tag becomes an empty editable tag. Any other ID3 read error is
+attached to the row and blocks saving it. Directory traversal continues after
+accessible errors, retaining the total failure count and at most 100 distinct
+details.
+
+## Artwork pipeline
+
+Embedded artwork is not extracted during import. The first supported picture is
+identified as existing artwork; a thumbnail is requested only when its row is
+visible. Identical image bytes share a SHA-256-addressed thumbnail. In-flight work
+is coalesced and the completed cache is capped at 512 least-recently-used entries.
+
+The frontend allows four concurrent cover loads and 128 pending requests. Visible
+preview work is disposable; full extraction, copy, edit, and preview operations
+receive priority.
+
+All artwork reads are capped at 32 MB. Dimension inspection is capped at 40
+megapixels and decoder allocation at 160 MB. User-supplied BMP, JPEG, PNG, or WebP
+can be decoded; safe compliant JPEG is preserved, otherwise the image is
+re-encoded at quality 88 and resized to fit within 3000×3000. GIF decoding is not
+compiled in; a safe embedded GIF may be exposed unchanged to the webview.
+
+Temporary full-quality images live under the current session's child of
+`$TEMP/vauta_covers`. Ownership is tracked across live tracks, undo/redo history,
+and active async operations. Only unreferenced, current-session paths can be
+deleted. Stale prior-session directories are removed at startup.
+
+## Save transaction
+
+Only dirty tracks are sent to Rust. Saving has two failure domains.
+
+### Per-track preparation
+
+For every submitted track, Rust:
+
+1. validates a portable filename and unchanged extension;
+2. reads the existing tag (an absent tag is allowed; malformed data is not);
+3. applies Title, Artist, Album, and—only when changed—artwork;
+4. copies the original to a unique sibling `.staged` file;
+5. writes an ID3v2.4 tag to the staged copy; and
+6. flushes the staged file.
+
+A failure here excludes only that track. Target filenames are then checked using
+Unicode NFKC normalization plus full case folding. Duplicate targets and occupied
+non-source paths are excluded; legal filename swaps remain eligible.
+
+### Atomic prepared batch
+
+The remaining prepared tracks form one recoverable transaction:
+
+1. A durable JSON journal is written under the application's data directory.
+2. Every original is renamed to a unique sibling `.backup`.
+3. Directories are flushed, then an `installing` marker is persisted.
+4. Every staged file is moved to its target with a no-overwrite primitive.
+5. Directories are flushed, then a `commit` marker is persisted.
+6. Backups, staging files, journal, and markers are removed.
+
+Any failure before commit rolls back the entire prepared batch. Startup inspects
+remaining journals: committed transactions finish cleanup; uncommitted
+transactions restore originals. A cleanup error after commit is logged and retried
+at startup, but does not falsely report the already-durable save as failed.
+
+## Native lifecycle and security
+
+Production builds register a single-instance plugin first. Later launches forward
+supported MP3/folder arguments to the active window. The native window starts
+hidden and is revealed after page load to avoid an unstyled startup frame.
+
+All close routes, including macOS Quit, are intercepted until the frontend
+authorizes an exit. The Content Security Policy permits only packaged content,
+Tauri IPC, local asset images, and data images. Asset-protocol access is scoped to
+temporary Vauta cover files. The frontend capability grants only core defaults,
+window dragging, and maximize toggling.
+
+The `e2e` Cargo feature replaces the single-instance plugin with an embedded
+WebDriver server. It is never included in a normal development or production
+build.
+
+## Runtime limits
+
+| Limit | Value |
+| --- | ---: |
+| Unique imported tracks per process | 50,000 |
+| Waiting import requests | 32 |
+| Tag-read workers | 1–8 |
+| Rust import result batch | 128 tracks |
+| Retained scan failure details | 100 |
+| Concurrent frontend artwork loads | 4 |
+| Pending frontend artwork loads | 128 |
+| Thumbnail cache entries | 512 |
+| Thumbnail size | 96 px |
+| Artwork bytes | 32 MB |
+| Artwork pixels | 40,000,000 |
+| Artwork decode allocation | 160 MB |
+| Normalized artwork maximum axis | 3000 px |

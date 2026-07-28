@@ -1,73 +1,109 @@
 # Vauta
 
-Vauta is a lightweight, local-first MP3 tag editor for personal music compilations. Edit titles, artists, albums, filenames, and cover art in a simple spreadsheet-like interface, then save changes directly to your files.
+Vauta is a small, local-first desktop editor for MP3 metadata. It is designed for
+quickly cleaning up personal music compilations in a spreadsheet-like grid without
+uploading files or guessing metadata.
 
-Vauta intentionally does **not** retrieve metadata automatically, identify tracks, or attempt enterprise-scale library management. It is for quickly tidying MP3s you already own and understand—not for replacing heavyweight automated tagging suites.
+Vauta edits:
 
-## Privacy
+- title, artist, and album ID3 fields;
+- the MP3 filename, while preserving its extension; and
+- one front-cover image.
 
-Vauta keeps your music and metadata on your computer. It has no account system, telemetry, analytics, cloud sync, or automated metadata lookup. The application does not upload your files or contact a metadata service.
+It can open individual MP3s, recursively scan folders, accept files opened by the
+operating system, and apply edits across multiple selected cells. Sorting,
+copy/paste, drag-and-drop, undo/redo, light and dark themes, and cover previews are
+built in.
 
-## What it supports
+Vauta does **not** identify songs, fetch metadata or artwork, play audio, organize a
+library, sync to the cloud, or edit audio data. It has no accounts, analytics,
+telemetry, or network-backed product features.
 
-- Opening individual MP3s or recursively importing folders with live status progress
-- Opening associated MP3 files from Finder, Explorer, and Linux desktop environments
-- Editing title, artist, album, filename, and front cover art
-- Multi-cell editing, cross-platform desktop clipboard copy/paste, undo/redo, sorting, and drag-and-drop
-- Replacing cover art with one front-cover image, or preserving existing artwork when cover art is not changed
-- Per-file save results: failed files remain unchanged and successful files are reported separately
+## Start here
 
-## Safety model
+| If you want to… | Read |
+| --- | --- |
+| Use the app | [User guide](docs/USER_GUIDE.md) |
+| Run or change the project | [Development guide](docs/DEVELOPMENT.md) |
+| Understand the implementation | [Architecture](docs/ARCHITECTURE.md) |
+| Change save, import, artwork, or editing behavior | [Safety invariants](docs/SAFETY_INVARIANTS.md) |
+| Add or choose regression tests | [Testing guide](TESTING.md) |
+| Contribute a change | [Contributing guide](CONTRIBUTING.md) |
 
-Before each save, Vauta creates and validates a sibling staging copy. Only after its tag write succeeds does it swap that staged file into place; the original is retained as a temporary rollback copy until the replacement succeeds. If Vauta cannot read an existing ID3 tag, it reports that file as an error instead of replacing its metadata with blank values.
+Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
 
-## Development
+## Quick start
 
-Prerequisites: Node.js, Rust, and the platform prerequisites for [Tauri v2](https://v2.tauri.app/start/prerequisites/).
+Prerequisites:
+
+- Node.js with npm;
+- a Rust toolchain; and
+- the operating-system dependencies listed in the
+  [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
-Create a distributable build with:
+Build a distributable application:
 
 ```sh
 npm run build
 ```
 
-## Testing
-
-Run the complete frontend and Rust test suite with:
-
-```sh
-npm test
-```
-
-Run the tests plus Rust's static checks with:
+Run the standard local quality gate:
 
 ```sh
 npm run check
 ```
 
-Run the isolated desktop golden-path test with:
+The end-to-end desktop suite is separate because it builds and launches a
+test-only application binary:
 
 ```sh
 npm run test:e2e
 ```
 
-The save-path tests create isolated MP3s in temporary directories and never use files from your music library. See [TESTING.md](TESTING.md) for the test layers, focused commands, and current coverage boundaries.
+## File safety
 
-## Scaling large libraries
+Saving is transactional. Vauta first copies every eligible source file to a sibling
+staging file and writes the new ID3v2.4 tag there. It validates filename conflicts,
+persists a recovery journal, moves the originals to temporary backups, installs all
+staged replacements without overwriting an unexpected file, and only then marks
+the transaction committed. An installation failure rolls the entire prepared
+batch back. A startup recovery pass resolves an interrupted transaction.
 
-Vauta processes import requests through one FIFO workload and reads tags on a bounded background worker pool, while preserving deterministic file order. A session accepts at most 50,000 unique tracks and reports clearly if that limit stops a scan. Progress updates are coalesced before rendering, the table mounts only visible rows plus a small buffer, and embedded artwork previews are generated only when a row becomes visible. Matching artwork shares one content-addressed 96-pixel thumbnail in a bounded cache, while cache misses are coalesced so the same image is not decoded concurrently. Pending artwork work is bounded, stale off-screen thumbnail requests are discarded, and deliberate copy, edit, and full-preview requests retain priority. This keeps imports and scrolling responsive without changing the editing workflow or writing a full-size temporary image for every visible track.
+Files that fail before the transaction begins—for example because of malformed
+ID3 data, an invalid filename, or unreadable artwork—are reported individually and
+excluded. Other successfully prepared files can still be committed together.
 
-If the operating system prevents part of a folder from being inspected, Vauta finishes importing everything accessible and reports the incomplete scan in the status bar. An optional details dialog lists up to the first 100 distinct inaccessible paths and reasons while keeping the complete failure count.
+This design protects the original audio payload, but any tool that writes files can
+still encounter hardware, filesystem, or operating-system failures. Keep backups
+of irreplaceable music.
 
-Artwork supplied by the user is still normalized into a session-temporary JPEG. Clipboard images are transferred to the backend as raw bytes, avoiding Base64 expansion and encode/decode work. The temporary file is needed to preview, copy, undo, and safely apply the replacement during save. Vauta removes these full-quality temporary files during the session once no live track, undo/redo entry, or active operation can still use them, while startup and exit cleanup remain as fallbacks. Untouched embedded artwork keeps its original bytes inside the MP3; Vauta extracts the full-quality image only when an operation such as copy or edit actually needs it.
+## Supported inputs and limits
 
-Artwork files are read through capped handles, and byte, dimension, decoded-pixel, and decoder-allocation limits are enforced across pasted, selected, dropped, embedded-preview, full-quality extraction, clipboard-copy, and save paths.
+- Audio input: files whose extension is `.mp3`, case-insensitively.
+- Artwork selection/drop: PNG, JPEG, or WebP. Embedded BMP and GIF artwork can be
+  recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
+- One session: at most 50,000 unique tracks and 32 queued import requests.
+- Artwork: at most 32 MB and 40 megapixels. User-supplied images larger than
+  3000 pixels on either axis are resized to fit.
+
+See [Architecture](docs/ARCHITECTURE.md) for the exact runtime limits and ownership
+model.
+
+## Technology
+
+Vauta is a Tauri v2 desktop app:
+
+- a dependency-free HTML/CSS/JavaScript frontend;
+- a Rust backend for dialogs, filesystem access, ID3 processing, artwork handling,
+  clipboard integration, recovery, and native application behavior; and
+- Node's built-in test runner plus Rust unit/integration tests and an embedded
+  WebDriver end-to-end suite.
 
 ## License
 
-Vauta is released under the [MIT License](LICENSE).
+[MIT](LICENSE)

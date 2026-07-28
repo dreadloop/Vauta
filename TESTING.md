@@ -1,77 +1,157 @@
 # Testing Vauta
 
-Vauta's tests prioritize the operations that can damage or incorrectly modify a music file. The complete local check is:
+Tests prioritize behavior that could lose edits, corrupt metadata, alter audio, or
+make the desktop lifecycle unsafe.
+
+## Commands
+
+The standard local quality gate is:
 
 ```sh
 npm run check
 ```
 
-This runs the frontend tests, Rust tests, and Rust static analysis. No test reads from or writes to a personal music library.
-
-## Focused commands
+It runs:
 
 ```sh
-# Frontend logic and architecture checks
 npm run test:frontend
-
-# Frontend logic with Node's coverage report
-npm run test:frontend:coverage
-
-# Rust unit and filesystem integration tests
 npm run test:rust
-
-# Build and drive the real desktop app through its golden path
-npm run test:e2e
-
-# Rust static analysis with warnings treated as errors
 npm run lint:rust
 ```
 
-`npm test` and `npm run test:all` both run the frontend and Rust suites.
+Other commands:
+
+```sh
+# JavaScript tests with Node's coverage report
+npm run test:frontend:coverage
+
+# Build and drive the real desktop app
+npm run test:e2e
+```
+
+`npm test` and `npm run test:all` both run the JavaScript and Rust test suites.
+The desktop suite is deliberately separate because it builds a test-only binary
+and launches the native application.
+
+No test should read or write a personal music library.
 
 ## Test layers
 
-### Frontend behavior
+### Pure frontend behavior
 
-`test/track-state.test.js` executes the pure state and editing logic. It covers selection, virtualization, dirty-state derivation, undo and redo, artwork ownership, filename editing, and text-paste behavior.
+`test/track-state.test.js` executes `track-state.js` without a DOM or Tauri. It
+covers:
 
-When frontend logic can be expressed without the DOM or Tauri, keep it in an importable module and test its observable inputs and outputs. `main.js` should primarily connect that logic to the desktop window.
+- stable track identity and indexes after reorder/removal;
+- selection bounds, drag deltas, and virtual row ranges;
+- filename extension preservation;
+- scalar, horizontal, and multi-row paste;
+- targeted cell invalidation;
+- dirty-state derivation through save, partial failure, undo, and redo; and
+- artwork identity and temporary-path reachability.
 
-### Frontend architecture checks
+New deterministic state transitions should generally start here.
 
-The other JavaScript test files currently inspect frontend source and configuration. These checks protect important integration decisions, but they do not prove that a user workflow succeeds. Prefer an executable behavior test for new logic. Retain a source-level assertion only when the source structure itself is the intended contract.
+### Frontend integration contracts
 
-### Rust behavior and file safety
+The remaining files in `test/` use Node's test runner to protect integration
+decisions that are difficult to execute outside a webview. They cover artwork IPC
+and ownership, clipboard restrictions, close-during-save behavior, cover preview,
+stable edit targets, asset packaging, bounded imports and thumbnails, scan errors,
+native clipboard/file associations, guarded removal, background saves,
+single-instance ordering, startup paint, theme initialization, and test-only
+WebDriver isolation.
 
-The Rust tests exercise filename portability, import coordination, artwork limits, thumbnail caching, staged saves, transaction rollback, and crash recovery.
+Some are source/configuration assertions. They protect architecture, not complete
+user behavior. Prefer an executable state or desktop test when practical; use a
+source assertion only when the source structure itself is the contract.
 
-Save tests construct small MP3-like files in a unique temporary directory. They verify both the ID3 result and the audio payload, then remove the entire directory when the test completes. New filesystem tests must follow the same isolation pattern.
+### Rust behavior and filesystem safety
 
-### Desktop end-to-end behavior
+Unit tests in `src-tauri/src/lib.rs` cover:
 
-`npm run test:e2e` builds Vauta with the test-only `e2e` Cargo feature, which replaces the single-instance plugin with an embedded WebDriver server. Default development and production builds do not register that server.
+- launch path filtering and import queue/session bounds;
+- deterministic scan failure retention;
+- portable filename and path comparison;
+- no-overwrite renames and legal filename swaps;
+- artwork format, byte, dimension, resize, cache, and IPC constraints;
+- tagless and malformed-tag behavior;
+- preservation/replacement/removal of pictures and audio payloads;
+- per-track preparation and partial failures;
+- transaction abort semantics; and
+- crash recovery before installation, during installation, and after commit.
 
-The runner creates isolated MP3s in the operating system's temporary directory, launches the real Tauri binary with each file, and interacts with the visible grid through WebDriver. The golden-path journey edits the title, artist, album, and filename; saves and verifies the resulting ID3 frames and unchanged audio hash; removes the clean row; then reopens the saved file and verifies the rendered values. The artwork journey drops a replacement image onto an existing cover, saves, verifies the embedded image and unchanged audio hash, then reopens the file and confirms the cover still renders. The history journey edits a title, drives undo and redo through keyboard shortcuts, confirms undo has not touched disk, then saves and reopens the redone value. The filename-conflict journey attempts an occupied name, verifies both MP3s remain intact, then corrects the name and saves successfully. The close-safety journey sends the app's intercepted exit request with an unsaved edit, verifies cancellation keeps the session alive, then confirms explicit discard exits without altering the file. The batch journey edits one field across three tracks, copies a supported single-row range, pastes it across two selected rows, saves all files, and verifies every tag and audio payload after reopening. App processes and temporary directories are cleaned up whether a test passes or fails.
+Filesystem tests create unique temporary directories and small MP3-like fixtures.
+When adding one, assert both the ID3 result and unchanged audio bytes, and remove
+the directory at completion.
 
-Keep this suite small. It should cover complete high-value user journeys, while detailed edge cases stay in the faster frontend and Rust suites.
+### Desktop end-to-end journeys
+
+`npm run test:e2e` builds with the Cargo `e2e` feature, which replaces the
+single-instance plugin with an embedded WebDriver server. Normal development and
+production binaries never register that server.
+
+The runner creates isolated MP3s in the operating system's temporary directory,
+starts the real Tauri binary, and currently verifies six journeys:
+
+1. import, edit title/artist/album/filename, save, remove, and reopen;
+2. replace embedded artwork, save, verify, and reopen;
+3. edit, undo, redo, save, and reopen;
+4. reject an occupied filename without data loss, then save a correction;
+5. cancel and then confirm closing with unsaved changes; and
+6. batch edit, copy/paste, save, and reopen three tracks.
+
+Each save journey verifies tags and the audio payload. Processes and fixture
+directories are cleaned up whether the journey passes or fails.
+
+Keep this suite focused on complete, high-value workflows. Detailed edge cases
+belong in the faster layers.
+
+## Choosing a regression test
+
+| Change | Minimum useful coverage |
+| --- | --- |
+| Pure edit/selection/dirty behavior | `track-state.test.js` |
+| DOM/Tauri wiring or configuration contract | Focused `test/*.test.js` |
+| ID3, filesystem, filename, artwork limits, transaction/recovery | Rust test |
+| Complete user/native workflow | End-to-end journey plus focused lower-layer test |
+| Bug fix | Smallest test that fails for the original reason |
+
+See [Safety invariants](docs/SAFETY_INVARIANTS.md) for flow-specific checklists.
+
+## Regression workflow
+
+1. Add the smallest test that reproduces the issue.
+2. Confirm it fails for the expected reason.
+3. Implement the change.
+4. Run the focused test.
+5. Run `npm run check`.
+6. Run `npm run test:e2e` when the affected behavior crosses the native UI/filesystem
+   boundary.
+
+Wait for explicit states or events; do not add arbitrary delays when a deterministic
+signal is available. Never share fixture paths or mutable state between tests.
 
 ## Coverage boundaries
 
-The frontend coverage command reports coverage for modules imported by the tests. At present that principally means `track-state.js`; it does not imply equivalent coverage of `main.js`.
+`npm run test:frontend:coverage` reports only modules imported by Node tests. That
+principally means `track-state.js`; it does not imply equivalent execution of
+`main.js`, browser behavior, Rust, or native integration.
 
-Coverage is a diagnostic, not a target by itself. A high-value save failure or state transition should be tested even when it adds little to the percentage. Conversely, executing a line without asserting its outcome is not meaningful protection.
+Coverage is diagnostic, not a target. Assert high-risk outcomes even when they add
+few covered lines. Executing a line without checking its effect is not protection.
 
-## Regression-test workflow
+## Manual release checks
 
-For a bug fix:
+Automated coverage does not fully prove installers, native file dialogs, OS
+clipboard behavior, or file associations on every platform. Before a public
+release, check on each supported target:
 
-1. Add the smallest test that reproduces the failure.
-2. Confirm the test fails for the expected reason.
-3. Fix the behavior.
-4. Run `npm run check`.
-
-Keep tests deterministic. Wait for explicit results or events instead of arbitrary delays, and avoid shared files or state between tests.
-
-## Current next steps
-
-The initial desktop journey set is complete. Cross-platform native dialogs, clipboard behavior, file associations, and installers should next be exercised in a release checklist or platform test matrix.
+- install, launch, upgrade, and uninstall behavior;
+- opening an MP3 through the operating system and forwarding to an existing
+  instance;
+- file/folder and artwork dialogs;
+- text and image clipboard behavior;
+- drag-and-drop;
+- native close/Quit with dirty and saving states; and
+- the produced application's identity, icons, and file association.
