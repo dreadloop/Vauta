@@ -14,3 +14,14 @@ test("disk-heavy saving runs outside the Tauri command thread", async () => {
   assert.match(command, /tauri::async_runtime::spawn_blocking/);
   assert.match(command, /save_tracks_blocking\(tracks, job_id, app\)/);
 });
+
+test("save progress counts only tracks that reached installation", async () => {
+  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const saveWorker = source.match(/fn save_tracks_blocking\([\s\S]+?\n\}/)?.[0];
+
+  assert(saveWorker, "blocking save worker was not found");
+  assert.match(saveWorker, /let install_total = prepared\.len\(\);/);
+  assert.match(saveWorker, /completed: 0,[\s\S]+?total: install_total/);
+  assert.match(saveWorker, /completed: installed \+ 1,[\s\S]+?total: install_total/);
+  assert.doesNotMatch(saveWorker, /let total = tracks\.len\(\);/);
+});

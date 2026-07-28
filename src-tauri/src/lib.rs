@@ -1378,6 +1378,46 @@ fn abort_save_transaction(journal_path: &Path, journal: &SaveJournal, error: Str
     }
 }
 
+fn transaction_failure_result(
+    tracks: &[TrackSaveInfo],
+    prepared: &[PreparedSave],
+    mut failed: Vec<SaveFailure>,
+    root_index: Option<usize>,
+    root_error: String,
+) -> SaveResult {
+    failed.extend(prepared.iter().map(|save| {
+        let error = if root_index.is_some_and(|index| index != save.index) {
+            format!(
+                "Not saved because the save transaction was rolled back after another track failed: {root_error}"
+            )
+        } else {
+            root_error.clone()
+        };
+        SaveFailure {
+            index: save.index,
+            filename: tracks[save.index].filename.clone(),
+            error,
+        }
+    }));
+    SaveResult {
+        successful: Vec::new(),
+        failed,
+    }
+}
+
+fn committed_save_result(prepared: &[PreparedSave], failed: Vec<SaveFailure>) -> SaveResult {
+    SaveResult {
+        successful: prepared
+            .iter()
+            .map(|save| SaveSuccess {
+                index: save.index,
+                path: save.target.to_string_lossy().to_string(),
+            })
+            .collect(),
+        failed,
+    }
+}
+
 fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
@@ -1449,9 +1489,7 @@ fn save_tracks_blocking(
     job_id: String,
     app: tauri::AppHandle,
 ) -> SaveResult {
-    let mut successful = Vec::new();
     let mut failed = Vec::new();
-    let total = tracks.len();
     let mut prepared = Vec::new();
 
     // Stage each file before moving its original. A failure here affects only that
@@ -1530,9 +1568,21 @@ fn save_tracks_blocking(
     }
 
     if prepared.is_empty() {
-        return SaveResult { successful, failed };
+        return SaveResult {
+            successful: Vec::new(),
+            failed,
+        };
     }
 
+    let install_total = prepared.len();
+    let _ = app.emit(
+        "track-save-progress",
+        SaveProgress {
+            job_id: job_id.clone(),
+            completed: 0,
+            total: install_total,
+        },
+    );
     let journal = SaveJournal::from_prepared(&prepared);
     let journal_path = match app
         .path()
@@ -1545,55 +1595,47 @@ fn save_tracks_blocking(
             for save in &prepared {
                 let _ = remove_file_if_exists(&save.staged);
             }
-            let save = &prepared[0];
-            failed.push(SaveFailure {
-                index: save.index,
-                filename: tracks[save.index].filename.clone(),
-                error: format!("Could not begin a recoverable save: {error}"),
-            });
-            return SaveResult { successful, failed };
+            return transaction_failure_result(
+                &tracks,
+                &prepared,
+                failed,
+                None,
+                format!("Could not begin a recoverable save: {error}"),
+            );
         }
     };
 
     for save in &prepared {
         if let Err(error) = fs::rename(&save.original, &save.backup) {
-            failed.push(SaveFailure {
-                index: save.index,
-                filename: tracks[save.index].filename.clone(),
-                error: abort_save_transaction(
-                    &journal_path,
-                    &journal,
-                    format!("Could not prepare original for replacement: {error}"),
-                ),
-            });
-            return SaveResult { successful, failed };
+            let root_error = abort_save_transaction(
+                &journal_path,
+                &journal,
+                format!("Could not prepare original for replacement: {error}"),
+            );
+            return transaction_failure_result(
+                &tracks,
+                &prepared,
+                failed,
+                Some(save.index),
+                root_error,
+            );
         }
     }
     if let Err(error) = sync_transaction_directories(&journal) {
-        let save = &prepared[0];
-        failed.push(SaveFailure {
-            index: save.index,
-            filename: tracks[save.index].filename.clone(),
-            error: abort_save_transaction(
-                &journal_path,
-                &journal,
-                format!("Could not persist original backups: {error}"),
-            ),
-        });
-        return SaveResult { successful, failed };
+        let root_error = abort_save_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not persist original backups: {error}"),
+        );
+        return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
     if let Err(error) = create_transaction_marker(&journal_path, "installing") {
-        let save = &prepared[0];
-        failed.push(SaveFailure {
-            index: save.index,
-            filename: tracks[save.index].filename.clone(),
-            error: abort_save_transaction(
-                &journal_path,
-                &journal,
-                format!("Could not persist the save installation phase: {error}"),
-            ),
-        });
-        return SaveResult { successful, failed };
+        let root_error = abort_save_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not persist the save installation phase: {error}"),
+        );
+        return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
 
     for (installed, save) in prepared.iter().enumerate() {
@@ -1606,47 +1648,39 @@ fn save_tracks_blocking(
             } else {
                 format!("Could not replace original after staging: {error}")
             };
-            failed.push(SaveFailure {
-                index: save.index,
-                filename: tracks[save.index].filename.clone(),
-                error: abort_save_transaction(&journal_path, &journal, message),
-            });
-            return SaveResult { successful, failed };
+            let root_error = abort_save_transaction(&journal_path, &journal, message);
+            return transaction_failure_result(
+                &tracks,
+                &prepared,
+                failed,
+                Some(save.index),
+                root_error,
+            );
         }
         let _ = app.emit(
             "track-save-progress",
             SaveProgress {
                 job_id: job_id.clone(),
                 completed: installed + 1,
-                total,
+                total: install_total,
             },
         );
     }
     if let Err(error) = sync_transaction_directories(&journal) {
-        let save = &prepared[0];
-        failed.push(SaveFailure {
-            index: save.index,
-            filename: tracks[save.index].filename.clone(),
-            error: abort_save_transaction(
-                &journal_path,
-                &journal,
-                format!("Could not persist replacement files: {error}"),
-            ),
-        });
-        return SaveResult { successful, failed };
+        let root_error = abort_save_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not persist replacement files: {error}"),
+        );
+        return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
     if let Err(error) = create_transaction_marker(&journal_path, "commit") {
-        let save = &prepared[0];
-        failed.push(SaveFailure {
-            index: save.index,
-            filename: tracks[save.index].filename.clone(),
-            error: abort_save_transaction(
-                &journal_path,
-                &journal,
-                format!("Could not commit the save transaction: {error}"),
-            ),
-        });
-        return SaveResult { successful, failed };
+        let root_error = abort_save_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not commit the save transaction: {error}"),
+        );
+        return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
 
     if let Err(error) = cleanup_committed_transaction(&journal_path, &journal) {
@@ -1654,13 +1688,7 @@ fn save_tracks_blocking(
         // are already durable, so cleanup trouble must not report a false save failure.
         eprintln!("Could not finish save transaction cleanup: {error}");
     }
-    for save in &prepared {
-        successful.push(SaveSuccess {
-            index: save.index,
-            path: save.target.to_string_lossy().to_string(),
-        });
-    }
-    SaveResult { successful, failed }
+    committed_save_result(&prepared, failed)
 }
 
 #[tauri::command]
@@ -1780,13 +1808,14 @@ pub fn run() {
 mod tests {
     use super::{
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits,
-        cached_artwork_preview, convert_to_jpeg, create_save_journal, create_thumbnail,
-        create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
+        cached_artwork_preview, committed_save_result, convert_to_jpeg, create_save_journal,
+        create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
         original_image_from_tag, portable_path_key, preserves_original_extension,
-        read_artwork_file, recover_save_transactions, rename_without_replace, track_info,
-        valid_filename, validate_artwork_byte_length, SaveJournal, SaveJournalEntry,
-        ThumbnailCache, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
-        MAX_ARTWORK_PIXELS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        read_artwork_file, recover_save_transactions, rename_without_replace,
+        transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
+        PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
@@ -1828,6 +1857,28 @@ mod tests {
             .encode_image(&image)
             .expect("test JPEG should encode");
         bytes
+    }
+
+    fn prepared_save(root: &Path, index: usize, filename: &str) -> PreparedSave {
+        PreparedSave {
+            index,
+            original: root.join(format!("original-{filename}")),
+            target: root.join(filename),
+            staged: root.join(format!("staged-{filename}")),
+            backup: root.join(format!("backup-{filename}")),
+        }
+    }
+
+    fn track_to_save(root: &Path, filename: &str) -> TrackSaveInfo {
+        TrackSaveInfo {
+            path: root.join(filename).to_string_lossy().to_string(),
+            filename: filename.to_string(),
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            cover_path: None,
+            cover_changed: false,
+        }
     }
 
     #[test]
@@ -2170,6 +2221,85 @@ mod tests {
         assert!(width <= MAX_ARTWORK_DIMENSION);
         assert!(height <= MAX_ARTWORK_DIMENSION);
         fs::remove_file(output_path).unwrap();
+    }
+
+    #[test]
+    fn committed_result_keeps_partial_preparation_failures_separate() {
+        let root = TestDirectory::new();
+        let prepared = vec![
+            prepared_save(&root.0, 0, "saved-a.mp3"),
+            prepared_save(&root.0, 2, "saved-b.mp3"),
+        ];
+        let failed = vec![SaveFailure {
+            index: 1,
+            filename: "failed.mp3".to_string(),
+            error: "Could not stage file".to_string(),
+        }];
+
+        let result = committed_save_result(&prepared, failed);
+
+        assert_eq!(
+            result
+                .successful
+                .iter()
+                .map(|save| save.index)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        assert_eq!(result.failed.len(), 1);
+        assert_eq!(result.failed[0].index, 1);
+        assert_eq!(result.failed[0].error, "Could not stage file");
+    }
+
+    #[test]
+    fn transaction_abort_reports_every_prepared_track_as_unsaved() {
+        let root = TestDirectory::new();
+        let tracks = vec![
+            track_to_save(&root.0, "failed-preparation.mp3"),
+            track_to_save(&root.0, "rolled-back.mp3"),
+            track_to_save(&root.0, "root-failure.mp3"),
+        ];
+        let prepared = vec![
+            prepared_save(&root.0, 1, "rolled-back.mp3"),
+            prepared_save(&root.0, 2, "root-failure.mp3"),
+        ];
+        let failed = vec![SaveFailure {
+            index: 0,
+            filename: tracks[0].filename.clone(),
+            error: "Could not stage file".to_string(),
+        }];
+        let root_error = "Could not replace original after staging: disk disconnected".to_string();
+
+        let result =
+            transaction_failure_result(&tracks, &prepared, failed, Some(2), root_error.clone());
+
+        assert!(result.successful.is_empty());
+        assert_eq!(result.failed.len(), tracks.len());
+        assert_eq!(
+            result
+                .failed
+                .iter()
+                .find(|failure| failure.index == 0)
+                .unwrap()
+                .error,
+            "Could not stage file"
+        );
+        let rolled_back = result
+            .failed
+            .iter()
+            .find(|failure| failure.index == 1)
+            .unwrap();
+        assert!(rolled_back.error.contains("transaction was rolled back"));
+        assert!(rolled_back.error.contains(&root_error));
+        assert_eq!(
+            result
+                .failed
+                .iter()
+                .find(|failure| failure.index == 2)
+                .unwrap()
+                .error,
+            root_error
+        );
     }
 
     #[test]
