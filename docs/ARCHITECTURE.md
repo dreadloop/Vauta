@@ -205,6 +205,8 @@ at startup, but does not falsely report the already-durable save as failed.
 Production builds register a single-instance plugin first. Later launches forward
 supported MP3/folder arguments to the active window. The native window starts
 hidden and is revealed after page load to avoid an unstyled startup frame.
+It opens at 1240×720 logical pixels and can shrink to 760×480; the toolbar
+progressively compacts measured, prioritized groups across that range.
 
 All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. The Content Security Policy permits only packaged content,

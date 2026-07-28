@@ -5,6 +5,12 @@ export const maxClipboardTextBytes = 4 * 1024 * 1024;
 export const maxClipboardCells = 250_000;
 export const maxFindQueryLength = 256;
 
+export function toolbarLayoutIndex(availableWidth, requiredWidths) {
+  if (!Number.isFinite(availableWidth) || !Array.isArray(requiredWidths) || requiredWidths.length === 0) return 0;
+  const firstFit = requiredWidths.findIndex(width => Number.isFinite(width) && width <= availableWidth);
+  return firstFit === -1 ? requiredWidths.length - 1 : firstFit;
+}
+
 function normalizedFindText(value) {
   return String(value ?? "").normalize("NFKC").toLocaleLowerCase();
 }

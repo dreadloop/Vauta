@@ -137,6 +137,10 @@ export class WebDriverClient {
     return this.request("GET", this.sessionPath(`/element/${elementId}/rect`));
   }
 
+  async setWindowRect(width, height) {
+    return this.request("POST", this.sessionPath("/window/rect"), { width, height });
+  }
+
   async waitForText(selector, expected, timeout = 15_000) {
     await this.waitUntil(async () => {
       try {

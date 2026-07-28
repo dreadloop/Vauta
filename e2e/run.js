@@ -9,6 +9,7 @@ import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
+import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
@@ -117,4 +118,8 @@ await runJourney(
   "Vauta found and navigated virtualized track values without replacing the cell selection.",
   runFind,
   { batchSize: 3 },
+);
+await runJourney(
+  "Vauta progressively compacted its toolbar without wrapping or losing actions.",
+  runResponsiveToolbar,
 );

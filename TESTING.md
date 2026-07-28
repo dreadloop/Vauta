@@ -94,7 +94,7 @@ single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
 The runner creates isolated MP3s in the operating system's temporary directory,
-starts the real Tauri binary, and currently verifies seven journeys:
+starts the real Tauri binary, and currently verifies eight journeys:
 
 1. import, edit title/artist/album/filename, save, remove, and reopen;
 2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
@@ -103,9 +103,11 @@ starts the real Tauri binary, and currently verifies seven journeys:
    menu, then reopen;
 4. reject an occupied filename without data loss, then save a correction;
 5. cancel and then confirm closing with unsaved changes;
-6. batch edit, copy/paste, save, and reopen three tracks; and
+6. batch edit, copy/paste, save, and reopen three tracks;
 7. find and navigate track values across edits and sorting without replacing the
-   editing selection or jumping when the active match is changed.
+   editing selection or jumping when the active match is changed; and
+8. progressively compact the toolbar across its supported window widths without
+   wrapping or losing actions.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context

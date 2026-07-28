@@ -50,7 +50,7 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
   const originalArtwork = withArtwork
     ? readFileSync(new URL("../app-icon.png", import.meta.url))
     : null;
-  const replacementArtwork = readFileSync(new URL("../clean-list-broom.png", import.meta.url));
+  const replacementArtwork = readFileSync(new URL("./replacement-artwork.png", import.meta.url));
   const replacementArtworkPath = path.join(directory, "Replacement artwork.png");
   writeFileSync(replacementArtworkPath, replacementArtwork);
   const frames = Buffer.concat([

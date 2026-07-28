@@ -1,4 +1,4 @@
-import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findTrackMatches, invalidateTrackCells as markInvalidatedCells, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findTrackMatches, invalidateTrackCells as markInvalidatedCells, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -49,6 +49,65 @@ let pendingCellSelection = null;
 let contextCell = null;
 let contextMenuReturnFocus = null;
 const $ = (selector) => document.querySelector(selector);
+const toolbar = $("#app-toolbar");
+const toolbarLeading = toolbar.querySelector(".toolbar-leading");
+const toolbarActions = toolbar.querySelector(".toolbar-actions");
+const toolbarTargetGroups = [...toolbar.querySelectorAll("[data-toolbar-priority]")]
+  .reduce((groups, target) => {
+    const priority = Number(target.dataset.toolbarPriority);
+    const group = groups.find(candidate => candidate.priority === priority);
+    if (group) group.targets.push(target);
+    else groups.push({ priority, targets: [target] });
+    return groups;
+  }, [])
+  .sort((left, right) => left.priority - right.priority);
+let toolbarRequiredWidths = [];
+let toolbarResizeFrame = null;
+const TOOLBAR_FIT_RESERVE = 1;
+
+function setToolbarTargetState(target, collapsed) {
+  const stateClass = target.dataset.toolbarMode === "compact" ? "toolbar-item-compact" : "toolbar-item-hidden";
+  target.classList.toggle(stateClass, collapsed);
+}
+function setToolbarLayout(index) {
+  toolbarTargetGroups.forEach((group, groupIndex) => {
+    group.targets.forEach(target => setToolbarTargetState(target, groupIndex < index));
+  });
+}
+function requiredToolbarWidth() {
+  const gap = Number.parseFloat(getComputedStyle(toolbar).columnGap) || 0;
+  return toolbarLeading.getBoundingClientRect().width + gap + toolbarActions.getBoundingClientRect().width;
+}
+function availableToolbarWidth() {
+  const style = getComputedStyle(toolbar);
+  return toolbar.clientWidth
+    - (Number.parseFloat(style.paddingLeft) || 0)
+    - (Number.parseFloat(style.paddingRight) || 0)
+    - TOOLBAR_FIT_RESERVE;
+}
+function applyToolbarLayout() {
+  setToolbarLayout(toolbarLayoutIndex(availableToolbarWidth(), toolbarRequiredWidths));
+}
+function measureToolbarLayouts() {
+  setToolbarLayout(0);
+  toolbarRequiredWidths = [requiredToolbarWidth()];
+  toolbarTargetGroups.forEach((group) => {
+    group.targets.forEach(target => setToolbarTargetState(target, true));
+    toolbarRequiredWidths.push(requiredToolbarWidth());
+  });
+  applyToolbarLayout();
+}
+function scheduleToolbarLayout() {
+  if (toolbarResizeFrame !== null) return;
+  toolbarResizeFrame = requestAnimationFrame(() => {
+    toolbarResizeFrame = null;
+    applyToolbarLayout();
+  });
+}
+measureToolbarLayouts();
+new ResizeObserver(scheduleToolbarLayout).observe(toolbar);
+document.fonts?.ready.then(measureToolbarLayouts);
+
 const scanDetailsButton = $("#scan-details");
 let scanFailureReport = null;
 const body = $("#track-grid tbody");
