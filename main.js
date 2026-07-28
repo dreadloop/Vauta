@@ -1,4 +1,4 @@
-import { applyTrackChange, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, invalidateTrackCells as markInvalidatedCells, rebuildTrackIndexes as rebuildIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -11,10 +11,17 @@ const originalCoverLoadPromises = new Map();
 const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
 let activeCoverLoads = 0;
+const ownedTempCoverPaths = new Set();
+const activeTempCoverPaths = new Map();
+const pendingTempCoverCleanup = new Set();
+const failedTempCoverCleanup = new Set();
+let tempCoverCleanupScheduled = false;
+let tempCoverCleanupRunning = false;
 const MAX_CONCURRENT_COVER_LOADS = 4;
 const MAX_PENDING_COVER_LOADS = 128;
 const MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS = 4;
 const MAX_SESSION_TRACKS = 50_000;
+const TEMP_COVER_CLEANUP_DELAY_MS = 100;
 const CANCELLED_COVER_LOAD = Symbol("cancelled-cover-load");
 let selectionAnchor = null;
 let selectionRect = null;
@@ -183,13 +190,67 @@ function selectionTarget(id) {
 }
 function selectedTargets() { return [...state.selected].map(selectionTarget).filter(Boolean); }
 function editingTarget() { return state.editing ? targetForTrackId(state.editing.trackId, state.editing.key) : null; }
+function queueTempCoverCleanup(paths) {
+  for (const path of paths) {
+    if (ownedTempCoverPaths.has(path)) pendingTempCoverCleanup.add(path);
+  }
+  if (tempCoverCleanupScheduled || tempCoverCleanupRunning || !pendingTempCoverCleanup.size) return;
+  tempCoverCleanupScheduled = true;
+  setTimeout(runTempCoverCleanup, TEMP_COVER_CLEANUP_DELAY_MS);
+}
+async function runTempCoverCleanup() {
+  tempCoverCleanupScheduled = false;
+  if (tempCoverCleanupRunning) return;
+  tempCoverCleanupRunning = true;
+  const candidates = new Set([...failedTempCoverCleanup, ...pendingTempCoverCleanup]);
+  failedTempCoverCleanup.clear();
+  pendingTempCoverCleanup.clear();
+  const ownedCandidates = [...candidates].filter(path => ownedTempCoverPaths.has(path));
+  const unused = [...unreferencedCoverPaths(ownedCandidates, state.tracks, state.undo, state.redo, activeTempCoverPaths.keys())];
+  try {
+    if (unused.length) {
+      await invoke("remove_temp_cover_images", { paths: unused });
+      unused.forEach(path => ownedTempCoverPaths.delete(path));
+    }
+  } catch (error) {
+    unused.forEach(path => failedTempCoverCleanup.add(path));
+    console.error("Could not remove temporary cover art", error);
+  } finally {
+    tempCoverCleanupRunning = false;
+    if (pendingTempCoverCleanup.size) {
+      tempCoverCleanupScheduled = true;
+      setTimeout(runTempCoverCleanup, TEMP_COVER_CLEANUP_DELAY_MS);
+    }
+  }
+}
+function registerActiveTempCoverPath(path) {
+  if (typeof path !== "string" || !path) return path;
+  ownedTempCoverPaths.add(path);
+  activeTempCoverPaths.set(path, (activeTempCoverPaths.get(path) || 0) + 1);
+  return path;
+}
+function retainActiveTempCoverPath(path) {
+  if (!ownedTempCoverPaths.has(path)) return false;
+  activeTempCoverPaths.set(path, (activeTempCoverPaths.get(path) || 0) + 1);
+  return true;
+}
+function releaseActiveTempCoverPath(path, mayBeUnused = true) {
+  const references = activeTempCoverPaths.get(path);
+  if (!references) return;
+  if (references === 1) activeTempCoverPaths.delete(path);
+  else activeTempCoverPaths.set(path, references - 1);
+  if (mayBeUnused) queueTempCoverCleanup([path]);
+}
 function record(action) {
   state.undo.push(action);
-  if (state.undo.length > 50) {
-    const expired = state.undo.shift();
-    if (expired?.type === "remove") releaseUnusedCoverPaths(expired.removed.map(({ track }) => track.coverPath));
-  }
+  const expired = state.undo.length > 50 ? state.undo.shift() : null;
+  const discardedRedo = state.redo;
   state.redo = [];
+  const cleanupCandidates = expired ? coverPathsInAction(expired) : new Set();
+  for (const discarded of discardedRedo) {
+    for (const path of coverPathsInAction(discarded)) cleanupCandidates.add(path);
+  }
+  queueTempCoverCleanup(cleanupCandidates);
 }
 function applyAction(action, forward) {
   if (action.type === "patch") {
@@ -217,11 +278,6 @@ function updateTracks(updates) {
   const changes = updates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
   if (!changes.length) return false;
   const action = { type: "patch", changes }; applyAction(action, true); record(action); return true;
-}
-function releaseUnusedCoverPaths(paths) {
-  const inUse = new Set(state.tracks.map(track => track.coverPath).filter(Boolean));
-  const unused = [...new Set(paths.filter(path => path && !inUse.has(path)))];
-  if (unused.length) void invoke("remove_temp_cover_images", { paths: unused }).catch(error => console.error("Could not remove temporary cover art", error));
 }
 function cancelQueuedCoverLoad(index) {
   const [task] = coverLoadQueue.splice(index, 1);
@@ -274,19 +330,23 @@ function ensureTrackCover(track) {
   const existing = originalCoverLoadPromises.get(track.id);
   if (existing) return existing;
   cancelQueuedCoverPreviewForTrack(track.id);
-  const promise = queueCoverLoad("load_track_cover", track.path, { priority: true }).then(path => {
-    const current = state.tracksById.get(track.id);
-    if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) {
-      if (path) releaseUnusedCoverPaths([path]);
-      return null;
+  const promise = queueCoverLoad("load_track_cover", track.path, { priority: true }).then(loadedPath => {
+    const path = registerActiveTempCoverPath(loadedPath);
+    let installed = false;
+    try {
+      const current = state.tracksById.get(track.id);
+      if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) return null;
+      if (!path) return null;
+      track.coverPath = path;
+      installed = true;
+      if (track.coverPreviewState === "error") {
+        invalidateCells(track.id, ["coverPath"]);
+        scheduleVirtualRender();
+      }
+      return path;
+    } finally {
+      releaseActiveTempCoverPath(path, !installed);
     }
-    if (!path) return null;
-    track.coverPath = path;
-    if (track.coverPreviewState === "error") {
-      invalidateCells(track.id, ["coverPath"]);
-      scheduleVirtualRender();
-    }
-    return path;
   }).catch(error => {
     console.error(`Could not load artwork for ${track.filename}`, error);
     return null;
@@ -687,19 +747,21 @@ async function pickCover(row) {
   if (savingChanges) return;
   const targetId = state.tracks[row]?.id;
   if (targetId === undefined) return;
+  let path = null;
+  let installed = false;
   try {
-    const path = await invoke("select_cover_art");
+    path = registerActiveTempCoverPath(await invoke("select_cover_art"));
     const track = state.tracksById.get(targetId);
     if (path && track) {
-      try {
-        await preserveOriginalCovers([track]);
-        updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render();
-      } catch (error) {
-        releaseUnusedCoverPaths([path]);
-        throw error;
-      }
-    } else if (path) releaseUnusedCoverPaths([path]);
-  } catch (error) { status(`Could not select cover art: ${error}`); }
+      await preserveOriginalCovers([track]);
+      installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
+      render();
+    }
+  } catch (error) {
+    status(`Could not select cover art: ${error}`);
+  } finally {
+    releaseActiveTempCoverPath(path, !installed);
+  }
 }
 function appendTracks(incoming) {
   const newTracks = [];
@@ -982,14 +1044,22 @@ const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewImage = $("#cover-preview-image");
 const coverPreviewLoading = $("#cover-preview-loading");
 let coverPreviewRequest = 0;
+let activeCoverPreviewPath = null;
+function releaseCoverPreviewPath() {
+  if (!activeCoverPreviewPath) return;
+  releaseActiveTempCoverPath(activeCoverPreviewPath);
+  activeCoverPreviewPath = null;
+}
 function closeCoverPreview() {
   coverPreviewRequest += 1;
   coverPreviewImage.removeAttribute("src");
+  releaseCoverPreviewPath();
   hideModal(coverPreviewModal);
 }
 async function previewCoverArt(track) {
   const request = ++coverPreviewRequest;
   coverPreviewImage.removeAttribute("src");
+  releaseCoverPreviewPath();
   coverPreviewImage.classList.add("hidden");
   coverPreviewLoading.classList.remove("hidden");
   coverPreviewImage.alt = track.album ? `Cover art for ${track.album}` : `Cover art for ${track.filename}`;
@@ -1000,6 +1070,7 @@ async function previewCoverArt(track) {
     closeCoverPreview();
     return status("This cover art could not be loaded.");
   }
+  if (retainActiveTempCoverPath(path)) activeCoverPreviewPath = path;
   coverPreviewImage.onload = () => {
     if (request !== coverPreviewRequest) return;
     coverPreviewLoading.classList.add("hidden");
@@ -1127,12 +1198,15 @@ async function saveAll(tracksToSave = state.tracks) {
 $("#save-all").onclick = () => { void saveAll(); };
 $("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { $("#clear-tag").click(); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
 async function copyCoverToSystemClipboard(track) {
+  let retainedPath = null;
   try {
     const path = track.coverPath || await ensureTrackCover(track);
     if (!path) return status("This cover art could not be loaded.");
+    if (retainActiveTempCoverPath(path)) retainedPath = path;
     await invoke("copy_cover_art_to_clipboard", { path }); status("Copied cover art.");
   }
   catch (error) { console.error("Could not copy cover art to the system clipboard", error); status(`Could not copy cover art: ${error}`); }
+  finally { releaseActiveTempCoverPath(retainedPath); }
 }
 function selectedCellBounds() {
   if (!selectionBoundsCacheValid) {
@@ -1203,17 +1277,22 @@ window.addEventListener("paste", async e => {
       .filter(id => id !== undefined));
     e.preventDefault();
     let path = null;
+    let installed = false;
     try {
       const file = await clipboardImage(e); if (!file) throw new Error("No image was found on the clipboard.");
       if (file.size > 32 * 1024 * 1024) throw new Error("Clipboard artwork is larger than 32 MB.");
       status("Processing pasted artwork…");
-      path = await invoke("save_temp_image_from_bytes", await clipboardImageBytes(file));
+      path = registerActiveTempCoverPath(await invoke("save_temp_image_from_bytes", await clipboardImageBytes(file)));
       const coverTracks = state.tracks.filter(track => coverTargetIds.has(track.id));
       await preserveOriginalCovers(coverTracks);
-      if (!coverTracks.length) { releaseUnusedCoverPaths([path]); return; }
-      updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
+      if (!coverTracks.length) return;
+      installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
       render(); status("Pasted cover art.");
-    } catch (error) { if (path) releaseUnusedCoverPaths([path]); status(`Could not paste cover art: ${error}`); }
+    } catch (error) {
+      status(`Could not paste cover art: ${error}`);
+    } finally {
+      releaseActiveTempCoverPath(path, !installed);
+    }
     return;
   }
   if (!e.clipboardData.types.includes("text/plain")) return;
@@ -1252,17 +1331,18 @@ getCurrentWindow().onDragDropEvent(async event => {
     if (target?.dataset.key === "coverPath" && image) {
       const targetId = state.tracks[+target.dataset.row]?.id;
       if (targetId === undefined) return;
-      const path = await invoke("save_temp_image_from_path", { path: image });
-      const track = state.tracksById.get(targetId);
-      if (track) {
-        try {
+      const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
+      let installed = false;
+      try {
+        const track = state.tracksById.get(targetId);
+        if (track) {
           await preserveOriginalCovers([track]);
-          updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]); render();
-        } catch (error) {
-          releaseUnusedCoverPaths([path]);
-          throw error;
+          installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
+          render();
         }
-      } else releaseUnusedCoverPaths([path]);
+      } finally {
+        releaseActiveTempCoverPath(path, !installed);
+      }
     } else addPaths(event.payload.paths);
   } catch (error) { status(`Could not import dropped files: ${error}`); }
 });

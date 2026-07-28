@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, createTrackChange, editableTrackFields, embeddedArtworkKey, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, invalidateTrackCells, rebuildTrackIndexes, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -224,6 +224,54 @@ test("cover undo after save recomputes coverChanged", () => {
   applyTrackChange(value, action, true);
   assert.equal(value.coverChanged, false);
   assert.equal(value.dirty, false);
+});
+
+test("cover path references include both sides of patch history", () => {
+  const action = {
+    type: "patch",
+    changes: [{
+      id: 1,
+      before: { coverPath: "/tmp/old-cover", coverKey: "/tmp/old-cover" },
+      after: { coverPath: "/tmp/new-cover", coverKey: "/tmp/new-cover" },
+    }],
+  };
+
+  assert.deepEqual([...coverPathsInAction(action)], ["/tmp/old-cover", "/tmp/new-cover"]);
+});
+
+test("cover path references include removed tracks but ignore embedded identity", () => {
+  const action = {
+    type: "remove",
+    removed: [
+      { index: 0, track: { coverPath: "/tmp/removed-cover", coverKey: "/tmp/removed-cover" } },
+      { index: 1, track: { coverPath: "", coverKey: embeddedArtworkKey } },
+    ],
+  };
+
+  assert.deepEqual([...coverPathsInAction(action)], ["/tmp/removed-cover"]);
+});
+
+test("only artwork absent from live tracks, both history stacks, and active operations is released", () => {
+  const live = track({ coverPath: "/tmp/live-cover", coverKey: "/tmp/live-cover" });
+  const undo = [{
+    type: "patch",
+    changes: [{ id: 1, before: { coverPath: "/tmp/shared-cover" }, after: { coverPath: "" } }],
+  }];
+  const redo = [{
+    type: "remove",
+    removed: [{ index: 0, track: { coverPath: "/tmp/redo-cover" } }],
+  }];
+
+  assert.deepEqual(
+    [...unreferencedCoverPaths(
+      ["/tmp/live-cover", "/tmp/shared-cover", "/tmp/redo-cover", "/tmp/active-cover", "/tmp/orphan-cover"],
+      [live],
+      undo,
+      redo,
+      ["/tmp/shared-cover", "/tmp/active-cover"],
+    )],
+    ["/tmp/orphan-cover"],
+  );
 });
 
 test("an unloaded embedded cover can be cleared and restored without losing its identity", () => {

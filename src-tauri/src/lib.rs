@@ -1925,7 +1925,8 @@ mod tests {
         cached_artwork_preview, committed_save_result, convert_to_jpeg, create_save_journal,
         create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg, launch_open_paths,
         original_image_from_tag, portable_path_key, preserves_original_extension,
-        read_artwork_file, recover_save_transactions, rename_without_replace,
+        read_artwork_file, recover_save_transactions, remove_temp_cover_images,
+        rename_without_replace, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
         ImportCoordinator, ImportRequest, PreparedSave, SaveFailure, SaveJournal,
         SaveJournalEntry, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
@@ -2232,6 +2233,24 @@ mod tests {
 
         assert_eq!(fs::read(&output_path).unwrap(), input);
         fs::remove_file(output_path).unwrap();
+    }
+
+    #[test]
+    fn temporary_cover_cleanup_is_limited_to_the_current_session_directory() {
+        let external_directory = TestDirectory::new();
+        let external_path = external_directory.0.join("external-cover.jpg");
+        let session_path = temp_jpeg_path().unwrap();
+        write(&external_path, "external");
+        write(&session_path, "session");
+
+        remove_temp_cover_images(vec![
+            external_path.to_string_lossy().to_string(),
+            session_path.to_string_lossy().to_string(),
+        ])
+        .unwrap();
+
+        assert!(external_path.exists());
+        assert!(!session_path.exists());
     }
 
     #[test]

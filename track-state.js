@@ -5,6 +5,48 @@ export function currentCoverKey(track) {
   return track.coverKey ?? track.coverPath ?? "";
 }
 
+function addCoverPaths(paths, value) {
+  if (!value || typeof value !== "object") return;
+  for (const key of ["coverPath", "coverKey"]) {
+    const path = value[key];
+    if (typeof path === "string" && path && path !== embeddedArtworkKey) paths.add(path);
+  }
+}
+
+export function coverPathsInAction(action) {
+  const paths = new Set();
+  if (action?.type === "patch") {
+    for (const change of action.changes || []) {
+      addCoverPaths(paths, change.before);
+      addCoverPaths(paths, change.after);
+    }
+  } else if (action?.type === "remove") {
+    for (const removed of action.removed || []) addCoverPaths(paths, removed.track);
+  }
+  return paths;
+}
+
+function discardCoverPaths(paths, value) {
+  if (!value || typeof value !== "object") return;
+  paths.delete(value.coverPath);
+  paths.delete(value.coverKey);
+}
+
+export function unreferencedCoverPaths(candidates, tracks, undo, redo, activePaths = []) {
+  const unused = new Set(candidates);
+  if (!unused.size) return unused;
+  for (const track of tracks) {
+    discardCoverPaths(unused, track);
+    if (!unused.size) return unused;
+  }
+  for (const action of [...undo, ...redo]) {
+    for (const path of coverPathsInAction(action)) unused.delete(path);
+    if (!unused.size) return unused;
+  }
+  for (const path of activePaths) unused.delete(path);
+  return unused;
+}
+
 export function visibleRowRange(totalRows, scrollTop, viewportHeight, rowHeight, headerHeight, overscan) {
   if (totalRows <= 0) return { start: 0, end: 0 };
   const contentHeight = Math.max(rowHeight, viewportHeight - headerHeight);
