@@ -12,10 +12,19 @@ test("large imports use bounded background work and lazy artwork", async () => {
 
   assert.match(backend, /available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
   assert.match(backend, /sync_channel\(worker_count \* 4\)/);
+  assert.match(backend, /const MAX_IMPORTED_TRACKS: usize = 50_000/);
+  assert.match(backend, /const MAX_PENDING_IMPORT_REQUESTS: usize = 32/);
+  assert.match(backend, /struct ImportQueueState[\s\S]+?VecDeque<ImportRequest>/);
+  assert.match(backend, /struct ImportCoordinator/);
+  assert.match(backend, /\.manage\(ImportCoordinator::default\(\)\)/);
   assert.match(backend, /cover_path: None,[\s\S]+?has_artwork/);
   assert.match(frontend, /const MAX_CONCURRENT_COVER_LOADS = 4/);
-  assert.match(frontend, /queueCoverLoad\("load_track_cover_preview", track\.path\)/);
-  assert.match(frontend, /queueCoverLoad\("load_track_cover", track\.path, true\)/);
+  assert.match(frontend, /const MAX_PENDING_COVER_LOADS = 128/);
+  assert.match(frontend, /queueCoverLoad\("load_track_cover_preview", track\.path, \{ trackId: track\.id \}\)/);
+  assert.match(frontend, /queueCoverLoad\("load_track_cover", track\.path, \{ priority: true \}\)/);
+  assert.match(frontend, /cancelStaleCoverPreviewLoads\(targetVisibleRange\(\)\.range\)/);
+  assert.match(frontend, /cancelQueuedCoverPreviewForTrack\(track\.id\)/);
+  assert.match(frontend, /Import stopped at Vauta's \$\{MAX_SESSION_TRACKS\.toLocaleString\(\)\}-track safety limit/);
 });
 
 test("cover previews are deduplicated, bounded thumbnails while original artwork stays separate", async () => {

@@ -12,6 +12,10 @@ const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
 let activeCoverLoads = 0;
 const MAX_CONCURRENT_COVER_LOADS = 4;
+const MAX_PENDING_COVER_LOADS = 128;
+const MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS = 4;
+const MAX_SESSION_TRACKS = 50_000;
+const CANCELLED_COVER_LOAD = Symbol("cancelled-cover-load");
 let selectionAnchor = null;
 let selectionRect = null;
 let selectionDrag = false;
@@ -219,6 +223,23 @@ function releaseUnusedCoverPaths(paths) {
   const unused = [...new Set(paths.filter(path => path && !inUse.has(path)))];
   if (unused.length) void invoke("remove_temp_cover_images", { paths: unused }).catch(error => console.error("Could not remove temporary cover art", error));
 }
+function cancelQueuedCoverLoad(index) {
+  const [task] = coverLoadQueue.splice(index, 1);
+  task?.resolve(CANCELLED_COVER_LOAD);
+}
+function cancelStaleCoverPreviewLoads(range) {
+  const retainedTrackIds = new Set(state.tracks.slice(range.start, range.end).map(track => track.id));
+  for (let index = coverLoadQueue.length - 1; index >= 0; index--) {
+    const task = coverLoadQueue[index];
+    if (!task.priority && task.trackId !== null && !retainedTrackIds.has(task.trackId)) cancelQueuedCoverLoad(index);
+  }
+}
+function cancelQueuedCoverPreviewForTrack(trackId) {
+  for (let index = coverLoadQueue.length - 1; index >= 0; index--) {
+    const task = coverLoadQueue[index];
+    if (!task.priority && task.trackId === trackId) cancelQueuedCoverLoad(index);
+  }
+}
 function runCoverLoadQueue() {
   while (activeCoverLoads < MAX_CONCURRENT_COVER_LOADS && coverLoadQueue.length) {
     const task = coverLoadQueue.shift();
@@ -228,11 +249,22 @@ function runCoverLoadQueue() {
       .finally(() => { activeCoverLoads -= 1; runCoverLoadQueue(); });
   }
 }
-function queueCoverLoad(command, path, priority = false) {
+function queueCoverLoad(command, path, { priority = false, trackId = null } = {}) {
   return new Promise((resolve, reject) => {
-    const task = { command, path, resolve, reject };
-    if (priority) coverLoadQueue.unshift(task);
-    else coverLoadQueue.push(task);
+    if (coverLoadQueue.length >= MAX_PENDING_COVER_LOADS) {
+      if (!priority) { resolve(CANCELLED_COVER_LOAD); return; }
+      let previewIndex = -1;
+      for (let index = coverLoadQueue.length - 1; index >= 0; index--) {
+        if (!coverLoadQueue[index].priority) { previewIndex = index; break; }
+      }
+      if (previewIndex >= 0) cancelQueuedCoverLoad(previewIndex);
+      else { reject(new Error("Too many artwork operations are already queued. Please wait and try again.")); return; }
+    }
+    const task = { command, path, priority, trackId, resolve, reject };
+    if (priority) {
+      const firstPreview = coverLoadQueue.findIndex(candidate => !candidate.priority);
+      coverLoadQueue.splice(firstPreview < 0 ? coverLoadQueue.length : firstPreview, 0, task);
+    } else coverLoadQueue.push(task);
     runCoverLoadQueue();
   });
 }
@@ -241,7 +273,8 @@ function ensureTrackCover(track) {
   if (!track.hasArtwork || currentCoverKey(track) !== embeddedArtworkKey) return Promise.resolve(null);
   const existing = originalCoverLoadPromises.get(track.id);
   if (existing) return existing;
-  const promise = queueCoverLoad("load_track_cover", track.path, true).then(path => {
+  cancelQueuedCoverPreviewForTrack(track.id);
+  const promise = queueCoverLoad("load_track_cover", track.path, { priority: true }).then(path => {
     const current = state.tracksById.get(track.id);
     if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) {
       if (path) releaseUnusedCoverPaths([path]);
@@ -268,9 +301,14 @@ function ensureTrackCoverPreview(track) {
   if (existing) return existing;
   track.coverPreviewState = "loading";
   invalidateCells(track.id, ["coverPath"]);
-  const promise = queueCoverLoad("load_track_cover_preview", track.path).then(path => {
+  const promise = queueCoverLoad("load_track_cover_preview", track.path, { trackId: track.id }).then(path => {
     const current = state.tracksById.get(track.id);
     if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) return null;
+    if (path === CANCELLED_COVER_LOAD) {
+      track.coverPreviewState = "idle";
+      invalidateCells(track.id, ["coverPath"]);
+      return null;
+    }
     if (!path) {
       track.coverPreviewState = "error";
       invalidateCells(track.id, ["coverPath"]);
@@ -297,7 +335,15 @@ function ensureTrackCoverPreview(track) {
 async function preserveOriginalCovers(tracks) {
   const originals = [...new Set(tracks)].filter(track => currentCoverKey(track) === embeddedArtworkKey && !track.coverPath);
   if (!originals.length) return;
-  const paths = await Promise.all(originals.map(ensureTrackCover));
+  const paths = new Array(originals.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS, originals.length) }, async () => {
+    while (next < originals.length) {
+      const index = next++;
+      paths[index] = await ensureTrackCover(originals[index]);
+    }
+  });
+  await Promise.all(workers);
   if (paths.some(path => !path)) throw new Error("The original cover art could not be loaded, so it was left unchanged.");
 }
 function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; }
@@ -437,6 +483,7 @@ function render() {
   grid.classList.toggle("hidden", !hasTracks);
   table.setAttribute("aria-rowcount", String(state.tracks.length + 1));
   if (!hasTracks) {
+    cancelStaleCoverPreviewLoads({ start: 0, end: 0 });
     body.replaceChildren();
     renderedRowsByIndex = new Map();
     renderedRowsByTrackId = new Map();
@@ -450,6 +497,7 @@ function render() {
   const refreshRange = renderedStructureVersion !== trackStructureVersion
     || shouldRefreshVisibleRange(renderedRange, viewportRange, state.tracks.length, guardRows);
   const range = refreshRange ? targetRange : renderedRange;
+  cancelStaleCoverPreviewLoads(targetRange);
   const editing = editingTarget();
   if (refreshRange && editing && (editing.row < range.start || editing.row >= range.end)) {
     const input = body.querySelector("td.cell input");
@@ -489,6 +537,7 @@ function scheduleVirtualRender() {
 }
 function handleVirtualScroll() {
   const viewportRange = currentVisibleRange();
+  cancelStaleCoverPreviewLoads(targetVisibleRange().range);
   const viewportIsMounted = renderedStructureVersion === trackStructureVersion
     && viewportRange.start >= renderedRange.start
     && viewportRange.end <= renderedRange.end;
@@ -656,6 +705,7 @@ function appendTracks(incoming) {
   const newTracks = [];
   for (const track of incoming) {
     if (state.trackPaths.has(track.path)) continue;
+    if (state.tracks.length + newTracks.length >= MAX_SESSION_TRACKS) break;
     state.trackPaths.add(track.path);
     const next = {
       ...track,
@@ -697,7 +747,19 @@ function appendTracks(incoming) {
   }
   return newTracks.length;
 }
-async function addPaths(paths) { if (!paths.length) return; const jobId = `${Date.now()}-${crypto.randomUUID()}`; state.loadingJobs.set(jobId, { unreadable: 0 }); status("Scanning folders and reading MP3 tags…"); try { await invoke("load_tracks_incrementally", { paths, jobId }); } catch (error) { state.loadingJobs.delete(jobId); status(`Could not start import: ${error}`); } }
+async function addPaths(paths) {
+  if (!paths.length) return;
+  const jobId = `${Date.now()}-${crypto.randomUUID()}`;
+  state.loadingJobs.set(jobId, { unreadable: 0 });
+  status("Scanning folders and reading MP3 tags…");
+  try {
+    const started = await invoke("load_tracks_incrementally", { paths, jobId });
+    if (!started) status("Added files to the import queue.");
+  } catch (error) {
+    state.loadingJobs.delete(jobId);
+    status(`Could not start import: ${error}`);
+  }
+}
 const pendingLoadProgress = new Map();
 let loadProgressFrame = null;
 function flushLoadProgress() {
@@ -712,13 +774,15 @@ function flushLoadProgress() {
     if (progress.finished) {
       state.loadingJobs.delete(progress.jobId);
       const unreadable = job.unreadable;
-      status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`);
+      if (progress.limitReached) {
+        status(`Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-track safety limit. ${state.tracks.length.toLocaleString()} tracks are available.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`);
+      } else status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : ""}`);
     } else status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
   });
   if (added) render();
 }
 tauri.event.listen("track-load-progress", event => {
-  const { jobId, tracks, scanned, loaded, finished } = event.payload;
+  const { jobId, tracks, scanned, loaded, finished, limitReached = false } = event.payload;
   if (!state.loadingJobs.has(jobId)) return;
   const pending = pendingLoadProgress.get(jobId);
   if (pending) {
@@ -726,7 +790,8 @@ tauri.event.listen("track-load-progress", event => {
     pending.scanned = Math.max(pending.scanned, scanned);
     pending.loaded = Math.max(pending.loaded, loaded);
     pending.finished ||= finished;
-  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished });
+    pending.limitReached ||= limitReached;
+  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished, limitReached });
   if (loadProgressFrame === null) loadProgressFrame = requestAnimationFrame(flushLoadProgress);
 });
 

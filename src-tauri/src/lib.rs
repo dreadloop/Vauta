@@ -7,7 +7,7 @@ use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{BufWriter, Cursor, ErrorKind, Read, Write},
     path::{Path, PathBuf},
@@ -154,6 +154,66 @@ struct OpenPathState {
     pending: Mutex<Vec<String>>,
 }
 
+const MAX_IMPORTED_TRACKS: usize = 50_000;
+const MAX_PENDING_IMPORT_REQUESTS: usize = 32;
+
+#[derive(Default)]
+struct ImportQueueState {
+    pending: VecDeque<ImportRequest>,
+    running: bool,
+    counted_paths: HashSet<PathBuf>,
+}
+
+#[derive(Clone, Default)]
+struct ImportCoordinator {
+    inner: Arc<Mutex<ImportQueueState>>,
+}
+
+struct ImportRequest {
+    paths: Vec<String>,
+    job_id: String,
+}
+
+impl ImportCoordinator {
+    fn enqueue(&self, request: ImportRequest) -> Result<bool, String> {
+        let mut state = self.inner.lock().expect("import coordinator is poisoned");
+        if state.pending.len() >= MAX_PENDING_IMPORT_REQUESTS {
+            return Err(
+                "Too many import requests are already queued. Please wait and try again."
+                    .to_string(),
+            );
+        }
+        state.pending.push_back(request);
+        if state.running {
+            Ok(false)
+        } else {
+            state.running = true;
+            Ok(true)
+        }
+    }
+
+    fn next_request(&self) -> Option<ImportRequest> {
+        let mut state = self.inner.lock().expect("import coordinator is poisoned");
+        let request = state.pending.pop_front();
+        if request.is_none() {
+            state.running = false;
+        }
+        request
+    }
+
+    fn reserve_track(&self, path: PathBuf) -> bool {
+        let mut state = self.inner.lock().expect("import coordinator is poisoned");
+        if state.counted_paths.contains(&path) {
+            return true;
+        }
+        if state.counted_paths.len() >= MAX_IMPORTED_TRACKS {
+            return false;
+        }
+        state.counted_paths.insert(path);
+        true
+    }
+}
+
 fn launch_open_paths(args: &[String], cwd: &Path) -> Vec<String> {
     args.iter()
         .skip(1)
@@ -253,6 +313,7 @@ struct TrackLoadProgress {
     scanned: usize,
     loaded: usize,
     finished: bool,
+    limit_reached: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -795,6 +856,7 @@ fn emit_load_progress(
     scanned: usize,
     loaded: usize,
     finished: bool,
+    limit_reached: bool,
 ) {
     let _ = app.emit(
         "track-load-progress",
@@ -804,169 +866,220 @@ fn emit_load_progress(
             scanned,
             loaded,
             finished,
+            limit_reached,
         },
     );
 }
 
-#[tauri::command]
-fn load_tracks_incrementally(paths: Vec<String>, job_id: String, app: tauri::AppHandle) {
-    std::thread::spawn(move || {
-        const BATCH_SIZE: usize = 128;
-        const SCAN_SIGNAL_INTERVAL: usize = 256;
-        const EMIT_INTERVAL: Duration = Duration::from_millis(100);
+fn process_import_request(
+    paths: Vec<String>,
+    job_id: String,
+    app: &tauri::AppHandle,
+    coordinator: &ImportCoordinator,
+) {
+    const BATCH_SIZE: usize = 128;
+    const SCAN_SIGNAL_INTERVAL: usize = 256;
+    const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 
-        enum ImportMessage {
-            Scanned(usize),
-            Track(usize, TrackInfo),
-            ScanFinished { scanned: usize, tracks: usize },
-        }
+    enum ImportMessage {
+        Scanned(usize),
+        Track(usize, TrackInfo),
+        ScanFinished {
+            scanned: usize,
+            tracks: usize,
+            limit_reached: bool,
+        },
+    }
 
-        let worker_count = std::thread::available_parallelism()
-            .map(|parallelism| parallelism.get())
-            .unwrap_or(1)
-            .clamp(1, 8);
-        let (work_sender, work_receiver) = mpsc::sync_channel(worker_count * 4);
-        let work_receiver = Arc::new(Mutex::new(work_receiver));
-        let (message_sender, message_receiver) = mpsc::channel();
-        let reorder_progress = Arc::new((Mutex::new(0_usize), Condvar::new()));
-        let reorder_window = worker_count * 8;
+    let worker_count = std::thread::available_parallelism()
+        .map(|parallelism| parallelism.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let (work_sender, work_receiver) = mpsc::sync_channel(worker_count * 4);
+    let work_receiver = Arc::new(Mutex::new(work_receiver));
+    let (message_sender, message_receiver) = mpsc::channel();
+    let reorder_progress = Arc::new((Mutex::new(0_usize), Condvar::new()));
+    let reorder_window = worker_count * 8;
 
-        std::thread::scope(|scope| {
-            let producer_messages = message_sender.clone();
-            let producer_progress = Arc::clone(&reorder_progress);
-            scope.spawn(move || {
-                let mut scanned = 0;
-                let mut tracks = 0;
-                let mut queued_paths = HashSet::new();
-                for raw_path in paths {
-                    let path = PathBuf::from(raw_path);
-                    let entries: Box<dyn Iterator<Item = PathBuf>> = if path.is_dir() {
-                        Box::new(
-                            WalkDir::new(path)
-                                .into_iter()
-                                .filter_map(Result::ok)
-                                .filter(|entry| entry.file_type().is_file())
-                                .map(|entry| entry.into_path()),
-                        )
-                    } else {
-                        Box::new(std::iter::once(path))
-                    };
-
-                    for candidate in entries {
-                        scanned += 1;
-                        if candidate
-                            .extension()
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
-                            && queued_paths.insert(candidate.clone())
-                        {
-                            let (completed, changed) = &*producer_progress;
-                            let mut completed = completed.lock().expect("import progress is poisoned");
-                            while tracks >= *completed + reorder_window {
-                                completed = changed
-                                    .wait(completed)
-                                    .expect("import progress is poisoned");
-                            }
-                            drop(completed);
-                            if work_sender.send((tracks, candidate)).is_err() {
-                                return;
-                            }
-                            tracks += 1;
-                        }
-                        if scanned % SCAN_SIGNAL_INTERVAL == 0 {
-                            let _ = producer_messages.send(ImportMessage::Scanned(scanned));
-                        }
-                    }
-                }
-                drop(work_sender);
-                let _ = producer_messages.send(ImportMessage::ScanFinished { scanned, tracks });
-            });
-
-            for _ in 0..worker_count {
-                let receiver = Arc::clone(&work_receiver);
-                let worker_messages = message_sender.clone();
-                scope.spawn(move || loop {
-                    let work = receiver
-                        .lock()
-                        .expect("import work queue is poisoned")
-                        .recv();
-                    let Ok((index, path)) = work else { break };
-                    if worker_messages
-                        .send(ImportMessage::Track(index, track_info(path)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                });
-            }
-            drop(message_sender);
-
-            let mut batch = Vec::with_capacity(BATCH_SIZE);
-            let mut pending = BTreeMap::new();
-            let mut next_track = 0;
-            let mut received_tracks = 0;
-            let mut emitted_tracks = 0;
+    std::thread::scope(|scope| {
+        let producer_messages = message_sender.clone();
+        let producer_progress = Arc::clone(&reorder_progress);
+        let producer_coordinator = coordinator.clone();
+        scope.spawn(move || {
             let mut scanned = 0;
-            let mut expected_tracks = None;
-            let mut progress_changed = false;
-            let mut last_emit = Instant::now();
+            let mut tracks = 0;
+            let mut queued_paths = HashSet::new();
+            let mut limit_reached = false;
+            'scan: for raw_path in paths {
+                let path = PathBuf::from(raw_path);
+                let entries: Box<dyn Iterator<Item = PathBuf>> = if path.is_dir() {
+                    Box::new(
+                        WalkDir::new(path)
+                            .into_iter()
+                            .filter_map(Result::ok)
+                            .filter(|entry| entry.file_type().is_file())
+                            .map(|entry| entry.into_path()),
+                    )
+                } else {
+                    Box::new(std::iter::once(path))
+                };
 
-            loop {
-                match message_receiver.recv_timeout(Duration::from_millis(25)) {
-                    Ok(ImportMessage::Scanned(count)) => {
-                        scanned = scanned.max(count);
-                        progress_changed = true;
-                    }
-                    Ok(ImportMessage::Track(index, track)) => {
-                        received_tracks += 1;
-                        pending.insert(index, track);
-                        let previous_next = next_track;
-                        while let Some(track) = pending.remove(&next_track) {
-                            batch.push(track);
-                            next_track += 1;
+                for candidate in entries {
+                    scanned += 1;
+                    if candidate
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
+                        && queued_paths.insert(candidate.clone())
+                    {
+                        if !producer_coordinator.reserve_track(candidate.clone()) {
+                            limit_reached = true;
+                            break 'scan;
                         }
-                        if next_track != previous_next {
-                            let (completed, changed) = &*reorder_progress;
-                            *completed.lock().expect("import progress is poisoned") = next_track;
-                            changed.notify_all();
+                        let (completed, changed) = &*producer_progress;
+                        let mut completed =
+                            completed.lock().expect("import progress is poisoned");
+                        while tracks >= *completed + reorder_window {
+                            completed = changed
+                                .wait(completed)
+                                .expect("import progress is poisoned");
                         }
-                        progress_changed = true;
+                        drop(completed);
+                        if work_sender.send((tracks, candidate)).is_err() {
+                            return;
+                        }
+                        tracks += 1;
                     }
-                    Ok(ImportMessage::ScanFinished {
-                        scanned: count,
-                        tracks,
-                    }) => {
-                        scanned = scanned.max(count);
-                        expected_tracks = Some(tracks);
-                        progress_changed = true;
+                    if scanned % SCAN_SIGNAL_INTERVAL == 0 {
+                        let _ = producer_messages.send(ImportMessage::Scanned(scanned));
                     }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
                 }
+            }
+            drop(work_sender);
+            let _ = producer_messages.send(ImportMessage::ScanFinished {
+                scanned,
+                tracks,
+                limit_reached,
+            });
+        });
 
-                let finished = expected_tracks.is_some_and(|total| received_tracks == total);
-                while batch.len() >= BATCH_SIZE && !finished {
-                    let remaining = batch.split_off(BATCH_SIZE);
-                    let outgoing = std::mem::replace(&mut batch, remaining);
-                    emitted_tracks += outgoing.len();
-                    emit_load_progress(&app, &job_id, outgoing, scanned, emitted_tracks, false);
-                    progress_changed = false;
-                    last_emit = Instant::now();
-                }
-                if progress_changed && last_emit.elapsed() >= EMIT_INTERVAL && !finished {
-                    let outgoing = std::mem::take(&mut batch);
-                    emitted_tracks += outgoing.len();
-                    emit_load_progress(&app, &job_id, outgoing, scanned, emitted_tracks, false);
-                    progress_changed = false;
-                    last_emit = Instant::now();
-                }
-                if finished {
-                    emitted_tracks += batch.len();
-                    emit_load_progress(&app, &job_id, batch, scanned, emitted_tracks, true);
+        for _ in 0..worker_count {
+            let receiver = Arc::clone(&work_receiver);
+            let worker_messages = message_sender.clone();
+            scope.spawn(move || loop {
+                let work = receiver
+                    .lock()
+                    .expect("import work queue is poisoned")
+                    .recv();
+                let Ok((index, path)) = work else { break };
+                if worker_messages
+                    .send(ImportMessage::Track(index, track_info(path)))
+                    .is_err()
+                {
                     break;
                 }
+            });
+        }
+        drop(message_sender);
+
+        let mut batch = Vec::with_capacity(BATCH_SIZE);
+        let mut pending = BTreeMap::new();
+        let mut next_track = 0;
+        let mut received_tracks = 0;
+        let mut emitted_tracks = 0;
+        let mut scanned = 0;
+        let mut expected_tracks = None;
+        let mut limit_reached = false;
+        let mut progress_changed = false;
+        let mut last_emit = Instant::now();
+
+        loop {
+            match message_receiver.recv_timeout(Duration::from_millis(25)) {
+                Ok(ImportMessage::Scanned(count)) => {
+                    scanned = scanned.max(count);
+                    progress_changed = true;
+                }
+                Ok(ImportMessage::Track(index, track)) => {
+                    received_tracks += 1;
+                    pending.insert(index, track);
+                    let previous_next = next_track;
+                    while let Some(track) = pending.remove(&next_track) {
+                        batch.push(track);
+                        next_track += 1;
+                    }
+                    if next_track != previous_next {
+                        let (completed, changed) = &*reorder_progress;
+                        *completed.lock().expect("import progress is poisoned") = next_track;
+                        changed.notify_all();
+                    }
+                    progress_changed = true;
+                }
+                Ok(ImportMessage::ScanFinished {
+                    scanned: count,
+                    tracks,
+                    limit_reached: reached,
+                }) => {
+                    scanned = scanned.max(count);
+                    expected_tracks = Some(tracks);
+                    limit_reached = reached;
+                    progress_changed = true;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
-        });
+
+            let finished = expected_tracks.is_some_and(|total| received_tracks == total);
+            while batch.len() >= BATCH_SIZE && !finished {
+                let remaining = batch.split_off(BATCH_SIZE);
+                let outgoing = std::mem::replace(&mut batch, remaining);
+                emitted_tracks += outgoing.len();
+                emit_load_progress(app, &job_id, outgoing, scanned, emitted_tracks, false, false);
+                progress_changed = false;
+                last_emit = Instant::now();
+            }
+            if progress_changed && last_emit.elapsed() >= EMIT_INTERVAL && !finished {
+                let outgoing = std::mem::take(&mut batch);
+                emitted_tracks += outgoing.len();
+                emit_load_progress(app, &job_id, outgoing, scanned, emitted_tracks, false, false);
+                progress_changed = false;
+                last_emit = Instant::now();
+            }
+            if finished {
+                emitted_tracks += batch.len();
+                emit_load_progress(
+                    app,
+                    &job_id,
+                    batch,
+                    scanned,
+                    emitted_tracks,
+                    true,
+                    limit_reached,
+                );
+                break;
+            }
+        }
     });
+}
+
+fn run_import_queue(coordinator: ImportCoordinator, app: tauri::AppHandle) {
+    while let Some(request) = coordinator.next_request() {
+        process_import_request(request.paths, request.job_id, &app, &coordinator);
+    }
+}
+
+#[tauri::command]
+fn load_tracks_incrementally(
+    paths: Vec<String>,
+    job_id: String,
+    app: tauri::AppHandle,
+    coordinator: tauri::State<'_, ImportCoordinator>,
+) -> Result<bool, String> {
+    let coordinator = coordinator.inner().clone();
+    let started = coordinator.enqueue(ImportRequest { paths, job_id })?;
+    if started {
+        let worker_coordinator = coordinator.clone();
+        std::thread::spawn(move || run_import_queue(worker_coordinator, app));
+    }
+    Ok(started)
 }
 
 #[tauri::command]
@@ -1724,6 +1837,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(OpenPathState::default())
+        .manage(ImportCoordinator::default())
         .manage(ExitApproval::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
@@ -1813,9 +1927,11 @@ mod tests {
         original_image_from_tag, portable_path_key, preserves_original_extension,
         read_artwork_file, recover_save_transactions, rename_without_replace,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
-        PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        ImportCoordinator, ImportRequest, PreparedSave, SaveFailure, SaveJournal,
+        SaveJournalEntry, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
+        MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_IMPORTED_TRACKS, MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES,
+        TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
@@ -1915,6 +2031,73 @@ mod tests {
                 .to_string_lossy()
                 .to_string()
         ));
+    }
+
+    #[test]
+    fn import_coordinator_runs_requests_one_at_a_time_in_fifo_order() {
+        let coordinator = ImportCoordinator::default();
+        assert!(
+            coordinator
+                .enqueue(ImportRequest {
+                    paths: vec!["first".to_string()],
+                    job_id: "first".to_string(),
+                })
+                .unwrap()
+        );
+        assert!(
+            !coordinator
+                .enqueue(ImportRequest {
+                    paths: vec!["second".to_string()],
+                    job_id: "second".to_string(),
+                })
+                .unwrap()
+        );
+
+        assert_eq!(coordinator.next_request().unwrap().job_id, "first");
+        assert_eq!(coordinator.next_request().unwrap().job_id, "second");
+        assert!(coordinator.next_request().is_none());
+        assert!(
+            coordinator
+                .enqueue(ImportRequest {
+                    paths: vec!["third".to_string()],
+                    job_id: "third".to_string(),
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn import_coordinator_bounds_waiting_requests() {
+        let coordinator = ImportCoordinator::default();
+        for index in 0..MAX_PENDING_IMPORT_REQUESTS {
+            coordinator
+                .enqueue(ImportRequest {
+                    paths: Vec::new(),
+                    job_id: index.to_string(),
+                })
+                .unwrap();
+        }
+
+        assert_eq!(
+            coordinator
+                .enqueue(ImportRequest {
+                    paths: Vec::new(),
+                    job_id: "overflow".to_string(),
+                })
+                .unwrap_err(),
+            "Too many import requests are already queued. Please wait and try again."
+        );
+    }
+
+    #[test]
+    fn import_coordinator_caps_unique_tracks_but_allows_known_paths() {
+        let coordinator = ImportCoordinator::default();
+        for index in 0..MAX_IMPORTED_TRACKS {
+            assert!(coordinator.reserve_track(PathBuf::from(format!("track-{index}.mp3"))));
+        }
+
+        assert!(coordinator.reserve_track(PathBuf::from("track-0.mp3")));
+        assert!(!coordinator.reserve_track(PathBuf::from("one-too-many.mp3")));
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {
