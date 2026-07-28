@@ -75,12 +75,6 @@ fn copy_cover_to_system_clipboard(app: &tauri::AppHandle, path: &str) -> Result<
         .map_err(|error| format!("Could not write cover art to the clipboard: {error}"))
 }
 
-fn copy_text_to_system_clipboard(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
-    app.clipboard()
-        .write_text(text)
-        .map_err(|error| format!("Could not write text to the clipboard: {error}"))
-}
-
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
@@ -1188,13 +1182,6 @@ fn load_tracks_incrementally(
 }
 
 #[tauri::command]
-fn select_directory() -> Option<String> {
-    FileDialog::new()
-        .pick_folder()
-        .map(|p| p.to_string_lossy().to_string())
-}
-
-#[tauri::command]
 fn select_directories() -> Option<Vec<String>> {
     FileDialog::new().pick_folders().map(|paths| {
         paths
@@ -1264,20 +1251,10 @@ fn save_temp_image_from_path(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn copy_cover_art_to_clipboard(
-    path: String,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
+async fn copy_cover_art_to_clipboard(path: String, app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || copy_cover_to_system_clipboard(&app, &path))
         .await
         .map_err(|error| format!("Cover-art clipboard worker failed: {error}"))?
-}
-
-#[tauri::command]
-async fn copy_text_to_clipboard(text: String, app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || copy_text_to_system_clipboard(&app, &text))
-        .await
-        .map_err(|error| format!("Text clipboard worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -1981,12 +1958,10 @@ pub fn run() {
             load_tracks_incrementally,
             load_track_cover,
             load_track_cover_preview,
-            select_directory,
             select_directories,
             select_mp3_files,
             select_cover_art,
             copy_cover_art_to_clipboard,
-            copy_text_to_clipboard,
             take_pending_open_paths,
             save_temp_image_from_bytes,
             save_temp_image_from_path,
