@@ -2,6 +2,7 @@ const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
 const ENTER = "\uE007";
 const CONTROL = "\uE009";
 const SHIFT = "\uE008";
+const ESCAPE = "\uE00C";
 
 function delay(milliseconds) {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -87,6 +88,19 @@ export class WebDriverClient {
         actions: [
           { type: "keyDown", value: ENTER },
           { type: "keyUp", value: ENTER },
+        ],
+      }],
+    });
+  }
+
+  async pressEscape() {
+    await this.request("POST", this.sessionPath("/actions"), {
+      actions: [{
+        type: "key",
+        id: "keyboard",
+        actions: [
+          { type: "keyDown", value: ESCAPE },
+          { type: "keyUp", value: ESCAPE },
         ],
       }],
     });

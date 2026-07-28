@@ -7,6 +7,7 @@ import { runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
+import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runUnsavedClose } from "./unsaved-close.e2e.js";
@@ -110,5 +111,10 @@ await runJourney(
 await runJourney(
   "Vauta batch-edited, copied, pasted, saved, and reopened three isolated MP3s.",
   runBatchEditing,
+  { batchSize: 3 },
+);
+await runJourney(
+  "Vauta found and navigated virtualized track values without replacing the cell selection.",
+  runFind,
   { batchSize: 3 },
 );

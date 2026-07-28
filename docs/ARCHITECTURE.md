@@ -69,6 +69,20 @@ The table is virtualized at a fixed 44-pixel row height. Only the visible range
 plus overscan is mounted. Cell invalidation allows small edits to patch mounted
 rows without rebuilding the table.
 
+Find operates on the complete in-memory track session rather than mounted DOM
+rows. A case-insensitive literal query checks title, artist, album, and the
+displayed filename stem in grid order. Matches retain stable track IDs and field
+names, so sorting, incremental imports, edits, undo/redo, and removals can
+reconcile the current result without replacing the user's cell selection. Only
+mounted matching cells are decorated; navigation resolves the current stable ID
+through `rowsByTrackId` before scrolling the virtualized grid.
+
+Mutation-driven refreshes do not navigate automatically. If an edit makes the
+current cell stop matching, its stable track ID and field remain as a detached
+navigation anchor while no remaining match is marked current. The next or previous
+command resumes after or before that anchor and only then scrolls to another
+result. Query changes and explicit navigation may reveal a match immediately.
+
 ## Native command and event contract
 
 JavaScript invokes these Rust commands:
@@ -221,3 +235,5 @@ build.
 | Normalized artwork maximum axis | 3000 px |
 | Clipboard text | 4 MB |
 | Parsed clipboard cells | 250,000 |
+| Find query length | 256 UTF-16 code units |
+| Retained find matches | 200,000 (4 fields × 50,000 tracks) |

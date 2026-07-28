@@ -1,7 +1,52 @@
 export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
+export const searchableTrackFields = ["title", "artist", "album", "filename"];
 export const embeddedArtworkKey = "embedded-artwork";
 export const maxClipboardTextBytes = 4 * 1024 * 1024;
 export const maxClipboardCells = 250_000;
+export const maxFindQueryLength = 256;
+
+function normalizedFindText(value) {
+  return String(value ?? "").normalize("NFKC").toLocaleLowerCase();
+}
+
+export function findTrackMatches(tracks, query) {
+  const normalizedQuery = normalizedFindText(query).slice(0, maxFindQueryLength);
+  if (!normalizedQuery) return [];
+  const matches = [];
+  for (const track of tracks) {
+    for (const key of searchableTrackFields) {
+      const value = key === "filename" ? filenameStem(track.filename || "") : track[key];
+      if (normalizedFindText(value).includes(normalizedQuery)) matches.push({ trackId: track.id, key });
+    }
+  }
+  return matches;
+}
+
+export function findMatchIndexFromAnchor(matches, anchor, rowsByTrackId, direction) {
+  if (!matches.length) return -1;
+  const backwards = direction < 0;
+  const fallback = backwards ? matches.length - 1 : 0;
+  const anchorRow = rowsByTrackId.get(anchor?.trackId);
+  const anchorColumn = searchableTrackFields.indexOf(anchor?.key);
+  if (anchorRow === undefined || anchorColumn < 0) return fallback;
+  const anchorPosition = anchorRow * searchableTrackFields.length + anchorColumn;
+  if (backwards) {
+    for (let index = matches.length - 1; index >= 0; index--) {
+      const match = matches[index];
+      const row = rowsByTrackId.get(match.trackId);
+      const column = searchableTrackFields.indexOf(match.key);
+      if (row !== undefined && column >= 0 && row * searchableTrackFields.length + column < anchorPosition) return index;
+    }
+    return matches.length - 1;
+  }
+  for (let index = 0; index < matches.length; index++) {
+    const match = matches[index];
+    const row = rowsByTrackId.get(match.trackId);
+    const column = searchableTrackFields.indexOf(match.key);
+    if (row !== undefined && column >= 0 && row * searchableTrackFields.length + column > anchorPosition) return index;
+  }
+  return 0;
+}
 
 function utf8ByteLength(value) {
   let bytes = 0;

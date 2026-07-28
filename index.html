@@ -15,6 +15,7 @@
       <div class="toolbar-actions" data-tauri-drag-region>
         <button id="open-directory"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg>Open…</button>
         <button id="save-all" disabled><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12.5L21 6.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2Zm2 0v6h9V3M7 21v-7h10v7" /></svg>Save all</button>
+        <button id="find-action" class="toolbar-compact" title="Find tracks" aria-controls="find-bar" aria-expanded="false" aria-keyshortcuts="Control+F Meta+F"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span class="button-label">Find</span></button>
         <button id="undo-action" class="toolbar-compact" disabled title="Undo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7-5 5 5 5" /><path d="M5 12h8.5a5.5 5.5 0 0 1 5.5 5.5V19" /></svg><span class="button-label">Undo</span></button>
         <button id="redo-action" class="toolbar-compact" disabled title="Redo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M19 12h-8.5A5.5 5.5 0 0 0 5 17.5V19" /></svg><span class="button-label">Redo</span></button>
         <button id="revert-selected" class="toolbar-compact" disabled title="Revert selected cells to their last saved values"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7-5 5 5 5" /><path d="M5 12h8a6 6 0 1 1-5.2 9" /></svg><span class="button-label">Revert</span></button>
@@ -26,6 +27,14 @@
         <label class="switch-label" aria-label="Dark mode" title="Dark mode"><svg class="theme-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.2A8.5 8.5 0 0 1 9.8 3.2 8.5 8.5 0 1 0 20.8 14.2Z" /></svg><input id="dark-mode" type="checkbox" /><span class="switch"></span></label>
       </div>
     </header>
+    <section id="find-bar" class="find-bar hidden" role="search" aria-label="Find tracks">
+      <label for="find-query">Find</label>
+      <input id="find-query" type="search" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Title, artist, album, or filename" aria-controls="track-grid" aria-keyshortcuts="Control+F Meta+F" />
+      <span id="find-results" class="find-results" role="status" aria-live="polite">Type to search</span>
+      <button id="find-previous" class="find-navigation" type="button" disabled title="Previous match (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5" /></svg></button>
+      <button id="find-next" class="find-navigation" type="button" disabled title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
+      <button id="close-find" class="find-navigation" type="button" title="Close find (Escape)" aria-label="Close find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
+    </section>
     <main>
       <section id="drop-zone" class="empty-state">
         <div class="drop-icon">♫</div>

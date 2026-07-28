@@ -45,6 +45,7 @@ covers:
 - stable track identity and indexes after reorder/removal;
 - selection bounds, drag deltas, and virtual row ranges;
 - filename extension preservation;
+- case-insensitive literal find across the maximum-sized virtualized session;
 - scalar, horizontal, and multi-row paste;
 - selective revert against imported and latest-save baselines;
 - targeted cell invalidation;
@@ -93,7 +94,7 @@ single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
 The runner creates isolated MP3s in the operating system's temporary directory,
-starts the real Tauri binary, and currently verifies six journeys:
+starts the real Tauri binary, and currently verifies seven journeys:
 
 1. import, edit title/artist/album/filename, save, remove, and reopen;
 2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
@@ -101,8 +102,10 @@ starts the real Tauri binary, and currently verifies six journeys:
 3. edit, undo, redo, selectively revert through the toolbar, keyboard, and context
    menu, then reopen;
 4. reject an occupied filename without data loss, then save a correction;
-5. cancel and then confirm closing with unsaved changes; and
-6. batch edit, copy/paste, save, and reopen three tracks.
+5. cancel and then confirm closing with unsaved changes;
+6. batch edit, copy/paste, save, and reopen three tracks; and
+7. find and navigate track values across edits and sorting without replacing the
+   editing selection or jumping when the active match is changed.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context

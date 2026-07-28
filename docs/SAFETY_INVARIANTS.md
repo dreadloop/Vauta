@@ -42,6 +42,9 @@ and recovery helpers, and their Rust tests as one unit.
    existing.
 8. Removing a row never deletes its source file and warns before discarding dirty
    changes.
+9. Find results use stable track IDs and fields, search the in-memory session
+   rather than mounted rows, never replace the user's editing selection, and never
+   jump to a different result merely because an edit removed the current match.
 
 Pure state transitions belong in `track-state.js`, where they can be executed
 without Tauri or a DOM.
@@ -77,6 +80,8 @@ without Tauri or a DOM.
 7. The grid mounts only a windowed subset of large collections.
 8. Stale off-screen preview work is disposable; deliberate full-quality operations
    are not.
+9. Find query and match retention stay explicitly bounded and must not defeat grid
+   virtualization by mounting the complete session.
 
 ## Native lifecycle and security
 

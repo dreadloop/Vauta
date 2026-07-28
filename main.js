@@ -1,4 +1,4 @@
-import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells as markInvalidatedCells, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findTrackMatches, invalidateTrackCells as markInvalidatedCells, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -7,6 +7,7 @@ const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
 const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
+const findState = { open: false, query: "", matches: [], matchIds: new Set(), currentIndex: -1, anchor: null };
 const originalCoverLoadPromises = new Map();
 const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
@@ -54,6 +55,12 @@ const body = $("#track-grid tbody");
 const grid = $("#grid-wrap");
 const table = $("#track-grid");
 const contextMenu = $("#cell-context-menu");
+const findBar = $("#find-bar");
+const findQuery = $("#find-query");
+const findResults = $("#find-results");
+const findPrevious = $("#find-previous");
+const findNext = $("#find-next");
+let findReturnFocus = null;
 const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
 const copyContextAction = contextMenu.querySelector('[data-action="copy"]');
 const pasteContextAction = contextMenu.querySelector('[data-action="paste"]');
@@ -163,6 +170,7 @@ function compareTracks(left, right) {
 function applyCurrentSort() {
   state.tracks.sort(compareTracks);
   rebuildTrackIndexes();
+  refreshFindResults({ reveal: false });
 }
 function sortTracks(column) {
   state.sort = state.sort.column === column
@@ -267,6 +275,7 @@ function applyAction(action, forward) {
     else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
     rebuildTrackIndexes();
   }
+  refreshFindResults({ preserveViewport: true, reveal: false });
 }
 function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
@@ -525,6 +534,12 @@ function updateTrackCell(cell, track, row, key) {
   cell.tabIndex = 0;
   if (state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
+  const findId = `${track.id}:${key}`;
+  if (findState.open && findState.matchIds.has(findId)) cell.classList.add("find-match");
+  if (findState.open && currentFindMatchId() === findId) {
+    cell.classList.add("find-current");
+    cell.setAttribute("aria-current", "true");
+  } else cell.removeAttribute("aria-current");
   const embeddedCover = currentCoverKey(track) === embeddedArtworkKey;
   const displayCoverPath = embeddedCover ? (track.coverPreviewPath || track.coverPath) : track.coverPath;
   const value = key === "coverPath" ? `${currentCoverKey(track)}|${displayCoverPath || ""}|${track.coverPreviewState || "none"}` : displayValue(track, key);
@@ -644,6 +659,7 @@ function render() {
   }
   if (refreshRange) rebuildVisibleRows(range);
   else patchInvalidatedCells();
+  refreshFindHighlights();
   invalidatedCells.clear();
 }
 function refreshSelection() {
@@ -667,6 +683,149 @@ function revealRow(row) {
   grid.scrollTop = nextScrollTop;
   return true;
 }
+function findMatchId(match) {
+  return match ? `${match.trackId}:${match.key}` : null;
+}
+function currentFindMatch() {
+  return findState.matches[findState.currentIndex] || null;
+}
+function currentFindMatchId() {
+  return findMatchId(currentFindMatch());
+}
+function updateFindControls() {
+  const hasMatches = findState.matches.length > 0;
+  findPrevious.disabled = !hasMatches;
+  findNext.disabled = !hasMatches;
+  if (!findState.query) findResults.textContent = "Type to search";
+  else if (!hasMatches) findResults.textContent = "No matches";
+  else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} match${findState.matches.length === 1 ? "" : "es"}`;
+  else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
+}
+function refreshFindHighlights() {
+  const currentId = findState.open ? currentFindMatchId() : null;
+  renderedRowsByTrackId.forEach((rowElement, trackId) => {
+    rowElement.querySelectorAll("td.cell").forEach(cell => {
+      const id = `${trackId}:${cell.dataset.key}`;
+      const matching = findState.open && findState.matchIds.has(id);
+      const current = matching && id === currentId;
+      cell.classList.toggle("find-match", matching);
+      cell.classList.toggle("find-current", current);
+      if (current) cell.setAttribute("aria-current", "true");
+      else cell.removeAttribute("aria-current");
+    });
+  });
+}
+function positionCurrentFindMatch() {
+  const match = currentFindMatch();
+  const target = match ? targetForTrackId(match.trackId, match.key) : null;
+  return target ? revealRow(target.row) : false;
+}
+function revealCurrentFindMatch() {
+  if (positionCurrentFindMatch()) render();
+  else refreshFindHighlights();
+}
+function setCurrentFindMatch(index) {
+  findState.currentIndex = index;
+  const match = currentFindMatch();
+  if (match) findState.anchor = { ...match };
+}
+function refreshFindResults({ preserveViewport = false, reveal = findState.open } = {}) {
+  if (!findState.query) {
+    findState.matches = [];
+    findState.matchIds = new Set();
+    findState.currentIndex = -1;
+    findState.anchor = null;
+    updateFindControls();
+    refreshFindHighlights();
+    return;
+  }
+  const previousAnchor = currentFindMatch() || findState.anchor;
+  const previousIndex = findState.currentIndex;
+  findState.matches = findTrackMatches(state.tracks, findState.query);
+  findState.matchIds = new Set(findState.matches.map(findMatchId));
+  const previousId = findMatchId(previousAnchor);
+  const preservedIndex = previousId
+    ? findState.matches.findIndex(match => findMatchId(match) === previousId)
+    : -1;
+  if (preservedIndex >= 0) setCurrentFindMatch(preservedIndex);
+  else if (preserveViewport) {
+    findState.currentIndex = -1;
+    findState.anchor = previousAnchor ? { ...previousAnchor } : null;
+  } else setCurrentFindMatch(Math.min(Math.max(previousIndex, 0), findState.matches.length - 1));
+  updateFindControls();
+  if (reveal && findState.currentIndex >= 0) revealCurrentFindMatch();
+  else {
+    if (!preserveViewport && findState.open && findState.currentIndex >= 0) positionCurrentFindMatch();
+    refreshFindHighlights();
+  }
+}
+function moveFindMatch(offset) {
+  if (!findState.matches.length) return;
+  const nextIndex = findState.currentIndex >= 0
+    ? (findState.currentIndex + offset + findState.matches.length) % findState.matches.length
+    : findMatchIndexFromAnchor(findState.matches, findState.anchor, state.rowsByTrackId, offset);
+  setCurrentFindMatch(nextIndex);
+  updateFindControls();
+  revealCurrentFindMatch();
+}
+function openFind() {
+  if (document.querySelector(".modal:not(.hidden)")) return;
+  if (!findState.open) {
+    findReturnFocus = document.activeElement;
+    findState.open = true;
+    document.body.classList.add("find-open");
+    findBar.classList.remove("hidden");
+    $("#find-action").setAttribute("aria-expanded", "true");
+    render();
+  }
+  findQuery.focus();
+  findQuery.select();
+}
+function closeFind() {
+  if (!findState.open) return;
+  findState.open = false;
+  document.body.classList.remove("find-open");
+  findBar.classList.add("hidden");
+  $("#find-action").setAttribute("aria-expanded", "false");
+  refreshFindHighlights();
+  render();
+  const returnFocus = findReturnFocus;
+  findReturnFocus = null;
+  if (returnFocus?.isConnected) returnFocus.focus();
+  else if (state.tracks.length) grid.focus();
+  else $("#find-action").focus();
+}
+$("#find-action").onclick = openFind;
+$("#close-find").onclick = closeFind;
+findPrevious.onclick = () => moveFindMatch(-1);
+findNext.onclick = () => moveFindMatch(1);
+findQuery.addEventListener("input", event => {
+  findState.query = event.target.value;
+  refreshFindResults();
+});
+findQuery.addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    event.stopPropagation();
+    moveFindMatch(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeFind();
+  }
+});
+findBar.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || event.target === findQuery) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeFind();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || event.defaultPrevented || !findState.open) return;
+  if (document.querySelector(".modal:not(.hidden)")) return;
+  event.preventDefault();
+  closeFind();
+});
 function scheduleVirtualRender() {
   if (virtualRenderFrame !== null) return;
   virtualRenderFrame = requestAnimationFrame(() => {
@@ -891,6 +1050,7 @@ function appendTracks(incoming) {
     state.tracks = merged.concat(state.tracks.slice(existingIndex), newTracks.slice(newIndex));
     rebuildTrackIndexes();
   }
+  refreshFindResults({ preserveViewport: true, reveal: false });
   return newTracks.length;
 }
 async function addPaths(paths) {
@@ -1172,6 +1332,7 @@ contextMenu.addEventListener("click", e => {
   }
 });
 const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+$("#find-action").title = `Find tracks (${shortcutModifier}F)`;
 contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutModifier}C`;
 contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
 contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutModifier}R`;
@@ -1617,6 +1778,11 @@ $("#close-save").onclick = async () => {
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey)) return;
   const key = event.key.toLowerCase();
+  if (key === "f") {
+    event.preventDefault();
+    openFind();
+    return;
+  }
   if (key === "r") {
     event.preventDefault();
     if (!document.querySelector(".modal:not(.hidden)") && !state.editing && !savingChanges && !revertingSelection) $("#revert-selected").click();
