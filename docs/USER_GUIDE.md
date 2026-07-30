@@ -37,6 +37,7 @@ platform's additive-selection modifier to extend a selection. Use:
 - **Tab** to move to the next cell;
 - **Delete** or **Backspace** to clear selected editable cells;
 - **Ctrl/Cmd+F** to find track values;
+- **Ctrl/Cmd+Shift+F** to find and replace track values;
 - **Ctrl/Cmd+A** to select all editable cells;
 - **Ctrl/Cmd+R** to revert selected cells to their latest saved values;
 - **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo; and
@@ -63,21 +64,40 @@ extension and does not support changing it.
 ### Find tracks
 
 Use **Find** or **Ctrl/Cmd+F** to search the complete current list by title,
-artist, album, or displayed filename. Matching is case-insensitive and literal;
-characters such as `.` or `*` are not treated as patterns. Cover art and hidden
-folder paths are not searched.
+artist, album, or displayed filename. The Find toolbar menu also opens **Find and
+Replace**, as does **Ctrl/Cmd+Shift+F**. Matching is literal; characters such as
+`.` or `*` are not treated as patterns. Matching is case-insensitive by default.
+Turn on **Match case** when capitalization must match exactly, and use the field
+menu to limit either operation to Title, Artist, Album, or Filename. Cover art and
+hidden folder paths are not searched.
 
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
 wraps at either end, and **Escape** closes the find bar. The result counter shows
 the current match and total. Finding highlights and reveals a cell without
-replacing an existing multi-cell selection. Results follow edits, sorting,
-incremental imports, undo/redo, and removal using each track's stable session
-identity.
+replacing an existing multi-cell selection. On a long list, the current result is
+centered vertically so it is not obscured by the status bar. Results follow edits,
+sorting, incremental imports, undo/redo, and removal using each track's stable
+session identity.
 
 If an edit makes the current cell stop matching, Vauta updates the match count but
 keeps that cell and the viewport in place. The counter shows the number of
 remaining matches without marking another one current. The next **Enter** or
 **Shift+Enter** resumes after or before the edited cell.
+
+Find and Replace works in matching fields rather than individual highlighted text
+occurrences. **Replace & next** replaces every non-overlapping occurrence in the
+current field and moves to the next matching field. **Replace all** replaces every
+occurrence in all matching fields within the chosen field scope without moving the
+viewport. Replacement text is inserted exactly as typed, including its
+capitalization, and may be empty. Filename replacement changes only the displayed
+stem and preserves the existing `.mp3` extension. The replacement field is
+cleared when Replace is hidden or the Find surface is closed.
+
+Each Replace action is one unsaved, undoable edit. If a prepared replacement is
+too large for Vauta's 32 MB replacement-Undo budget, Vauta applies nothing and
+asks whether to cancel or continue without Undo. Continuing clears the existing
+Undo and Redo history so later Undo commands cannot skip past the replacement.
+Files are still unchanged until **Save all** is used.
 
 ### Batch editing
 

@@ -70,18 +70,38 @@ plus overscan is mounted. Cell invalidation allows small edits to patch mounted
 rows without rebuilding the table.
 
 Find operates on the complete in-memory track session rather than mounted DOM
-rows. A case-insensitive literal query checks title, artist, album, and the
-displayed filename stem in grid order. Matches retain stable track IDs and field
-names, so sorting, incremental imports, edits, undo/redo, and removals can
-reconcile the current result without replacing the user's cell selection. Only
-mounted matching cells are decorated; navigation resolves the current stable ID
-through `rowsByTrackId` before scrolling the virtualized grid.
+rows. A literal query checks title, artist, album, and the displayed filename stem
+in grid order, with optional case-sensitive and single-field scopes. Matches
+retain stable track IDs and field names, so sorting, incremental imports, edits,
+undo/redo, and removals can reconcile the current result without replacing the
+user's cell selection. Only mounted matching cells are decorated; navigation
+resolves the current stable ID through `rowsByTrackId` before scrolling the
+virtualized grid.
 
 Mutation-driven refreshes do not navigate automatically. If an edit makes the
 current cell stop matching, its stable track ID and field remain as a detached
 navigation anchor while no remaining match is marked current. The next or previous
 command resumes after or before that anchor and only then scrolls to another
-result. Query changes and explicit navigation may reveal a match immediately.
+result. Query changes and explicit navigation center the current row within the
+available grid height when the list is tall enough; normal editing continues to
+use the minimum scroll needed to reveal a cell.
+
+Find and Replace plans complete stable-ID patches in `track-state.js` before
+mutating the session. It uses the same Unicode normalization as Find, replaces
+every non-overlapping occurrence within each matched field, inserts replacement
+text exactly as typed, and preserves filename extensions. Replace & next is one
+patch followed by explicit navigation; Replace all is one patch and does not move
+the viewport. Neither operation changes the user's cell selection, resorts the
+grid, or saves files.
+
+Hiding Replace or closing the Find surface clears the replacement input so stale
+replacement text is never carried into a later operation.
+
+Prepared replacement patches up to 32 MB are retained as one Undo action. A larger
+patch is not applied until the user explicitly accepts a non-undoable operation;
+that path clears both history stacks before applying the patch. This history
+barrier prevents a later Undo from acting on an older edit while leaving the
+replacement in place.
 
 ## Native command and event contract
 
@@ -238,4 +258,6 @@ build.
 | Clipboard text | 4 MB |
 | Parsed clipboard cells | 250,000 |
 | Find query length | 256 UTF-16 code units |
+| Replacement text length | 256 UTF-16 code units |
 | Retained find matches | 200,000 (4 fields × 50,000 tracks) |
+| Undoable replacement patch | 32 MB estimated retained patch data |

@@ -10,17 +10,24 @@
   <body>
     <header id="app-toolbar" class="toolbar" data-tauri-drag-region>
       <div class="toolbar-leading" data-tauri-drag-region>
-        <div class="brand" data-tauri-drag-region><img src="./app-icon.png" alt="" data-toolbar-priority="5" data-toolbar-mode="hide" data-tauri-drag-region /><span class="brand-name" data-toolbar-priority="1" data-toolbar-mode="hide" data-tauri-drag-region>Vauta</span></div>
+        <div class="brand" data-tauri-drag-region><img src="./app-icon.png" alt="" data-tauri-drag-region /><span class="brand-name" data-toolbar-priority="1" data-toolbar-mode="hide" data-tauri-drag-region>Vauta</span></div>
       </div>
       <div class="toolbar-actions" data-tauri-drag-region>
         <button id="open-directory"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg>Open…</button>
         <button id="save-all" disabled><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12.5L21 6.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2Zm2 0v6h9V3M7 21v-7h10v7" /></svg>Save all</button>
-        <button id="find-action" class="toolbar-compact" data-toolbar-priority="9" data-toolbar-mode="compact" title="Find tracks" aria-label="Find tracks" aria-controls="find-bar" aria-expanded="false" aria-keyshortcuts="Control+F Meta+F"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span class="button-label">Find</span></button>
-        <button id="undo-action" class="toolbar-compact" data-toolbar-priority="8" data-toolbar-mode="compact" disabled title="Undo last change" aria-label="Undo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7-5 5 5 5" /><path d="M5 12h8.5a5.5 5.5 0 0 1 5.5 5.5V19" /></svg><span class="button-label">Undo</span></button>
-        <button id="redo-action" class="toolbar-compact" data-toolbar-priority="8" data-toolbar-mode="compact" disabled title="Redo last change" aria-label="Redo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M19 12h-8.5A5.5 5.5 0 0 0 5 17.5V19" /></svg><span class="button-label">Redo</span></button>
-        <button id="revert-selected" class="toolbar-compact" data-toolbar-priority="6" data-toolbar-mode="compact" disabled title="Revert selected cells to their last saved values" aria-label="Revert selected cells to their last saved values"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span class="button-label">Revert</span></button>
-        <button id="copy-selected" class="toolbar-compact" data-toolbar-priority="7" data-toolbar-mode="compact" disabled title="Copy selected cells" aria-label="Copy selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-10A1.5 1.5 0 0 0 3 5.5v10A1.5 1.5 0 0 0 4.5 17H8" /></svg><span class="button-label">Copy</span></button>
-        <button id="paste-selected" class="toolbar-compact" data-toolbar-priority="7" data-toolbar-mode="compact" disabled title="Paste into selected cells" aria-label="Paste into selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7H9V5.5Z" /><path d="M8 6H6.5A1.5 1.5 0 0 0 5 7.5v12A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 17.5 6H16" /></svg><span class="button-label">Paste</span></button>
+        <div class="find-toolbar" data-toolbar-priority="8" data-toolbar-mode="compact">
+          <button id="find-action" class="find-toolbar-main" title="Find tracks" aria-label="Find tracks" aria-controls="find-bar" aria-expanded="false" aria-keyshortcuts="Control+F Meta+F"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span class="button-label">Find</span></button>
+          <button id="find-menu-action" class="find-toolbar-menu-action" type="button" title="Find options" aria-label="Find options" aria-controls="find-menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 6 5-6" /></svg></button>
+          <menu id="find-menu" class="toolbar-menu hidden" role="menu" aria-label="Find options">
+            <button type="button" role="menuitem" data-find-mode="find"><span>Find</span><kbd>Ctrl+F</kbd></button>
+            <button type="button" role="menuitem" data-find-mode="replace"><span>Find and Replace</span><kbd>Ctrl+⇧F</kbd></button>
+          </menu>
+        </div>
+        <button id="undo-action" class="toolbar-compact" data-toolbar-priority="7" data-toolbar-mode="compact" disabled title="Undo last change" aria-label="Undo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7-5 5 5 5" /><path d="M5 12h8.5a5.5 5.5 0 0 1 5.5 5.5V19" /></svg><span class="button-label">Undo</span></button>
+        <button id="redo-action" class="toolbar-compact" data-toolbar-priority="7" data-toolbar-mode="compact" disabled title="Redo last change" aria-label="Redo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M19 12h-8.5A5.5 5.5 0 0 0 5 17.5V19" /></svg><span class="button-label">Redo</span></button>
+        <button id="revert-selected" class="toolbar-compact" data-toolbar-priority="5" data-toolbar-mode="compact" disabled title="Revert selected cells to their last saved values" aria-label="Revert selected cells to their last saved values"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span class="button-label">Revert</span></button>
+        <button id="copy-selected" class="toolbar-compact" data-toolbar-priority="6" data-toolbar-mode="compact" disabled title="Copy selected cells" aria-label="Copy selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-10A1.5 1.5 0 0 0 3 5.5v10A1.5 1.5 0 0 0 4.5 17H8" /></svg><span class="button-label">Copy</span></button>
+        <button id="paste-selected" class="toolbar-compact" data-toolbar-priority="6" data-toolbar-mode="compact" disabled title="Paste into selected cells" aria-label="Paste into selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7H9V5.5Z" /><path d="M8 6H6.5A1.5 1.5 0 0 0 5 7.5v12A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 17.5 6H16" /></svg><span class="button-label">Paste</span></button>
         <button id="clear-tag" class="toolbar-compact" data-toolbar-priority="4" data-toolbar-mode="compact" disabled title="Clear selected metadata fields" aria-label="Clear selected metadata fields"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4-4c-1.1-1.1-1.1-2.9 0-4L13.5 2.5c1.1-1.1 2.9-1.1 4 0l4 4c1.1 1.1 1.1 2.9 0 4L12 20" /><path d="M7 21h13" /></svg><span class="button-label">Clear fields</span></button>
         <button id="remove-rows" class="toolbar-compact" data-toolbar-priority="3" data-toolbar-mode="compact" disabled title="Remove selected tracks from the list; files are not deleted" aria-label="Remove selected tracks from the list; files are not deleted"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></svg><span class="button-label">Remove from list</span></button>
         <button id="clean-list" class="toolbar-compact" data-toolbar-priority="2" data-toolbar-mode="compact" disabled title="Remove tracks without unsaved changes" aria-label="Remove tracks without unsaved changes"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.4 2.9 2.1 4.6 5 5-2.9.4-4.6 2.1-5 5-.4-2.9-2.1-4.6-5-5 2.9-.4 4.6-2.1 5-5Z" /><path d="M5 14c.2 1.7 1.3 2.8 3 3-1.7.2-2.8 1.3-3 3-.2-1.7-1.3-2.8-3-3 1.7-.2 2.8-1.3 3-3Z" /></svg><span class="button-label">Clean list</span></button>
@@ -28,12 +35,31 @@
       </div>
     </header>
     <section id="find-bar" class="find-bar hidden" role="search" aria-label="Find tracks">
-      <label for="find-query">Find</label>
-      <input id="find-query" type="search" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Title, artist, album, or filename" aria-controls="track-grid" aria-keyshortcuts="Control+F Meta+F" />
-      <span id="find-results" class="find-results" role="status" aria-live="polite">Type to search</span>
-      <button id="find-previous" class="find-navigation" type="button" disabled title="Previous match (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5" /></svg></button>
-      <button id="find-next" class="find-navigation" type="button" disabled title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
-      <button id="close-find" class="find-navigation" type="button" title="Close find (Escape)" aria-label="Close find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
+      <div class="find-content">
+        <div class="find-row">
+          <label for="find-query">Find</label>
+          <input id="find-query" type="search" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Title, artist, album, or filename" aria-controls="track-grid" aria-keyshortcuts="Control+F Meta+F" />
+          <select id="find-field" title="Choose fields to search" aria-label="Find in">
+            <option value="all">All fields</option>
+            <option value="title">Title</option>
+            <option value="artist">Artist</option>
+            <option value="album">Album</option>
+            <option value="filename">Filename</option>
+          </select>
+          <button id="find-match-case" class="find-option" type="button" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
+          <button id="toggle-replace" class="find-replace-toggle" type="button" title="Show Replace" aria-label="Show Replace" aria-controls="replace-row" aria-expanded="false">Replace</button>
+          <span id="find-results" class="find-results" role="status" aria-live="polite">Type to search</span>
+          <button id="find-previous" class="find-navigation" type="button" disabled title="Previous match (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5" /></svg></button>
+          <button id="find-next" class="find-navigation" type="button" disabled title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
+          <button id="close-find" class="find-navigation" type="button" title="Close find (Escape)" aria-label="Close find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
+        </div>
+        <div id="replace-row" class="find-row replace-row hidden">
+          <label for="replace-query">Replace</label>
+          <input id="replace-query" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Replacement text" aria-controls="track-grid" aria-keyshortcuts="Control+Shift+F Meta+Shift+F" />
+          <button id="replace-current" type="button" disabled title="Replace in this field and find the next field">Replace &amp; next</button>
+          <button id="replace-all" type="button" disabled>Replace all</button>
+        </div>
+      </div>
     </section>
     <main>
       <section id="drop-zone" class="empty-state">
@@ -76,6 +102,7 @@
     <div id="open-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card open-card"><h2>Open music</h2><p>Choose what you want to add. Folder imports scan all subfolders for MP3s.</p><button id="pick-files" class="primary">MP3 file(s)</button><button id="pick-folders">Folder(s)</button><button id="close-open-modal" class="quiet">Cancel</button></div></div>
     <div id="scan-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="scan-error-title"><div class="modal-card scan-error-card"><h2 id="scan-error-title">Some items could not be accessed</h2><p id="scan-error-summary"></p><ul id="scan-error-list" class="scan-error-list"></ul><button id="close-scan-errors" class="primary" type="button">OK</button></div></div>
     <div id="save-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-error-title"><div class="modal-card open-card"><h2 id="save-error-title">Some tracks could not be saved</h2><p>Successfully saved tracks were kept. The following files were left unchanged.</p><ul id="save-error-list" class="save-error-list"></ul><button id="close-save-errors" class="primary">OK</button></div></div>
+    <div id="replace-undo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="replace-undo-title" aria-describedby="replace-undo-warning"><div class="modal-card open-card"><h2 id="replace-undo-title">This replacement is too large to undo</h2><p id="replace-undo-warning">This replacement would exceed Vauta's Undo limit. You can narrow the search or continue without Undo. Continuing will also clear the current Undo and Redo history. Your files will not change until you choose Save all.</p><button id="cancel-replace-without-undo" class="primary" type="button">Cancel</button><button id="confirm-replace-without-undo" type="button">Replace without Undo</button></div></div>
     <div id="remove-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="remove-title"><div class="modal-card open-card"><h2 id="remove-title">Discard unsaved changes?</h2><p id="remove-warning">Removing this track will discard its unsaved changes.</p><button id="save-and-remove" class="primary">Save and remove</button><button id="confirm-remove">Remove anyway</button><button id="cancel-remove" class="quiet">Cancel</button></div></div>
     <div id="close-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="close-title"><div class="modal-card open-card"><h2 id="close-title">Save changes before closing?</h2><p>You have unsaved edits to your music tags.</p><button id="close-save" class="primary">Save and close</button><button id="close-discard">Close without saving</button><button id="close-cancel" class="quiet">Cancel</button></div></div>
     <script type="module" src="/main.js"></script>

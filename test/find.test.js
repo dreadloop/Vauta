@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findMatchIndexFromAnchor, findTrackMatches, maxFindQueryLength, searchableTrackFields } from "../track-state.js";
+import {
+  applyTrackChange,
+  centeredRowScrollTop,
+  findMatchIndexFromAnchor,
+  findReplaceAction,
+  findReplaceUndoBytes,
+  findTrackMatches,
+  maxFindReplaceUndoBytes,
+  maxFindQueryLength,
+  maxReplacementLength,
+  replaceLiteralText,
+  searchableTrackFields,
+} from "../track-state.js";
 
 function track(id, overrides = {}) {
   return {
@@ -14,6 +26,14 @@ function track(id, overrides = {}) {
     ...overrides,
   };
 }
+
+test("explicit Find navigation centers rows and clamps at short-list boundaries", () => {
+  assert.equal(centeredRowScrollTop(100, 50, 220, 44), 2_112);
+  assert.equal(centeredRowScrollTop(100, 0, 220, 44), 0);
+  assert.equal(centeredRowScrollTop(100, 99, 220, 44), 4_180);
+  assert.equal(centeredRowScrollTop(3, 1, 400, 44), 0);
+  assert.equal(centeredRowScrollTop(0, 0, 220, 44), 0);
+});
 
 test("find searches displayed text fields in grid order and returns stable identities", () => {
   const tracks = [
@@ -49,6 +69,143 @@ test("find uses Unicode-compatible case-insensitive literal matching", () => {
   assert.deepEqual(findTrackMatches(tracks, ".*"), [{ trackId: 3, key: "title" }]);
 });
 
+test("find supports explicit case and field scopes without changing its default", () => {
+  const tracks = [
+    track(1, { title: "Live Mix", artist: "live act", album: "LIVE", filename: "Live File.mp3" }),
+  ];
+
+  assert.deepEqual(findTrackMatches(tracks, "Live", { caseSensitive: true }), [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "filename" },
+  ]);
+  assert.deepEqual(findTrackMatches(tracks, "live", { field: "artist" }), [
+    { trackId: 1, key: "artist" },
+  ]);
+  assert.deepEqual(findTrackMatches(tracks, "live", { field: "coverPath" }), [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "artist" },
+    { trackId: 1, key: "album" },
+    { trackId: 1, key: "filename" },
+  ]);
+});
+
+test("literal replacement inserts exact text and replaces every non-overlapping occurrence", () => {
+  assert.deepEqual(replaceLiteralText("Live live LIVE", "live", "Studio"), {
+    value: "Studio Studio Studio",
+    replacements: 3,
+  });
+  assert.deepEqual(replaceLiteralText("Live live LIVE", "Live", "Studio", { caseSensitive: true }), {
+    value: "Studio live LIVE",
+    replacements: 1,
+  });
+  assert.deepEqual(replaceLiteralText("aaaa", "aa", "b"), {
+    value: "bb",
+    replacements: 2,
+  });
+  assert.deepEqual(replaceLiteralText("unchanged", "", "ignored"), {
+    value: "unchanged",
+    replacements: 0,
+  });
+});
+
+test("literal replacement follows Find's Unicode normalization while preserving unmatched text", () => {
+  assert.deepEqual(replaceLiteralText("Ｆｕｌｌｗｉｄｔｈ Straße", "fullwidth", "Narrow"), {
+    value: "Narrow Straße",
+    replacements: 1,
+  });
+  assert.deepEqual(replaceLiteralText("Cafe\u0301 mix", "CAFÉ", "Tea"), {
+    value: "Tea mix",
+    replacements: 1,
+  });
+});
+
+test("replacement text work is bounded", () => {
+  const replacement = "x".repeat(maxReplacementLength);
+  assert.equal(maxReplacementLength, 256);
+  assert.deepEqual(replaceLiteralText("needle", "needle", `${replacement}ignored`), {
+    value: replacement,
+    replacements: 1,
+  });
+});
+
+test("replacement Undo estimates are byte-bounded and account for Unicode", () => {
+  const action = {
+    type: "patch",
+    changes: [{ id: 1, before: { title: "😀" }, after: { title: "é" } }],
+  };
+
+  assert.equal(maxFindReplaceUndoBytes, 32 * 1024 * 1024);
+  assert.equal(findReplaceUndoBytes(action), 64);
+});
+
+test("find and replace plans stable, deduplicated, filename-safe patches without mutating tracks", () => {
+  const tracks = [
+    track(7, { title: "Live Live", album: "Live", filename: "Live Set.MP3" }),
+    track(12, { artist: "Live" }),
+  ];
+  const before = structuredClone(tracks);
+  const matches = findTrackMatches(tracks, "live");
+  const plan = findReplaceAction(tracks, [...matches, matches[0]], "live", "Studio");
+
+  assert.equal(plan.fieldCount, 4);
+  assert.equal(plan.trackCount, 2);
+  assert.equal(plan.replacementCount, 5);
+  assert.deepEqual(plan.action.changes, [
+    {
+      id: 7,
+      before: { title: "Live Live", album: "Live", filename: "Live Set.MP3" },
+      after: { title: "Studio Studio", album: "Studio", filename: "Studio Set.MP3" },
+    },
+    { id: 12, before: { artist: "Live" }, after: { artist: "Studio" } },
+  ]);
+  assert(plan.undoBytes > 0);
+  assert.equal(findReplaceUndoBytes(plan.action), plan.undoBytes);
+  assert.deepEqual(tracks, before);
+});
+
+test("find and replace omits vanished targets and no-op changes", () => {
+  const tracks = [track(1, { title: "Live" })];
+  const plan = findReplaceAction(
+    tracks,
+    [{ trackId: 99, key: "title" }, { trackId: 1, key: "coverPath" }],
+    "live",
+    "Studio",
+  );
+
+  assert.deepEqual(plan, {
+    action: { type: "patch", changes: [] },
+    fieldCount: 0,
+    trackCount: 0,
+    replacementCount: 0,
+    undoBytes: 0,
+  });
+});
+
+test("find and replace patches remain correct through undo against the saved baseline", () => {
+  const item = track(1, {
+    title: "Live",
+    savedValues: { title: "Live", artist: "", album: "", coverPath: "", filename: "" },
+    dirtyFields: {},
+    dirty: false,
+  });
+  const plan = findReplaceAction(
+    [item],
+    findTrackMatches([item], "live"),
+    "live",
+    "Studio",
+  );
+
+  applyTrackChange(item, plan.action.changes[0], true);
+  assert.equal(item.title, "Studio");
+  assert.deepEqual(item.dirtyFields, { title: true });
+  assert.equal(item.dirty, true);
+
+  applyTrackChange(item, plan.action.changes[0], false);
+  assert.equal(item.title, "Live");
+  assert.deepEqual(item.dirtyFields, {});
+  assert.equal(item.dirty, false);
+});
+
 test("find searches the displayed filename stem and excludes artwork paths", () => {
   const tracks = [
     track(1, { filename: "Visible Name.MP3", coverPath: "/tmp/hidden needle.jpg" }),
@@ -79,6 +236,28 @@ test("find scans the complete maximum-sized session rather than mounted DOM rows
   assert.deepEqual(findTrackMatches(tracks, "last track needle"), [
     { trackId: 49_999, key: "title" },
   ]);
+});
+
+test("replace all plans the complete maximum-sized session without mounting rows", () => {
+  const tracks = Array.from({ length: 50_000 }, (_, index) => (
+    track(index, { title: `Live track ${index}` })
+  ));
+  const matches = findTrackMatches(tracks, "live", { field: "title" });
+  const plan = findReplaceAction(tracks, matches, "live", "Studio");
+
+  assert.equal(plan.fieldCount, 50_000);
+  assert.equal(plan.trackCount, 50_000);
+  assert.equal(plan.action.changes.length, 50_000);
+  assert.deepEqual(plan.action.changes[0], {
+    id: 0,
+    before: { title: "Live track 0" },
+    after: { title: "Studio track 0" },
+  });
+  assert.deepEqual(plan.action.changes.at(-1), {
+    id: 49_999,
+    before: { title: "Live track 49999" },
+    after: { title: "Studio track 49999" },
+  });
 });
 
 test("find query work is explicitly bounded", () => {

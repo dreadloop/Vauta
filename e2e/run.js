@@ -115,7 +115,7 @@ await runJourney(
   { batchSize: 3 },
 );
 await runJourney(
-  "Vauta found and navigated virtualized track values without replacing the cell selection.",
+  "Vauta found, replaced, undid, saved, and reopened virtualized track values without replacing the cell selection.",
   runFind,
   { batchSize: 3 },
 );

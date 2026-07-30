@@ -1,15 +1,83 @@
 import assert from "node:assert/strict";
 
+import { readFixture } from "./mp3-fixture.js";
+
 const cell = (row, key) => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
 
-async function replaceQuery(browser, value) {
+async function setFindQuery(browser, value) {
   const input = await browser.waitForElement("#find-query");
   await browser.clear(input);
   await browser.sendKeys(input, value);
 }
 
-export async function runFind(browser) {
+async function setReplacement(browser, value) {
+  const input = await browser.waitForElement("#replace-query");
+  await browser.clear(input);
+  await browser.sendKeys(input, value);
+}
+
+async function setFindField(browser, field) {
+  const changed = await browser.executeSync(`
+    const select = document.querySelector("#find-field");
+    if (!select) return false;
+    select.value = arguments[0];
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  `, [field]);
+  assert.equal(changed, true);
+}
+
+async function reopenTracks(browser, paths) {
+  await browser.click("#clean-list");
+  await browser.waitForText("#track-count", "0 tracks");
+  const reopenError = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.event.emit("open-paths", arguments[0])
+      .then(() => done(null), error => done(String(error)));
+  `, [paths]);
+  assert.equal(reopenError, null);
   await browser.waitForText("#track-count", "3 tracks");
+}
+
+export async function runFind(browser, fixture) {
+  await browser.waitForText("#track-count", "3 tracks");
+  await browser.click("#find-menu-action");
+  assert.equal(await browser.attribute("#find-menu-action", "aria-expanded"), "true");
+  assert.match(await browser.text('#find-menu [data-find-mode="replace"] kbd'), /⇧F$/);
+  assert.equal(await browser.executeSync(`
+    const menu = document.querySelector("#find-menu");
+    const rect = menu.getBoundingClientRect();
+    const topmost = document.elementFromPoint(rect.left + (rect.width / 2), rect.bottom - 8);
+    return topmost?.closest("#find-menu") === menu;
+  `), true);
+  await browser.click('#find-menu [data-find-mode="replace"]');
+  assert.doesNotMatch(await browser.attribute("#replace-row", "class"), /\bhidden\b/);
+  const findLayout = await browser.executeSync(`
+    const find = document.querySelector("#find-query").getBoundingClientRect();
+    const replace = document.querySelector("#replace-query").getBoundingClientRect();
+    const content = document.querySelector(".find-content").getBoundingClientRect();
+    return {
+      findLeft: find.left,
+      findWidth: find.width,
+      replaceLeft: replace.left,
+      replaceWidth: replace.width,
+      contentCenter: content.left + (content.width / 2),
+      viewportCenter: innerWidth / 2,
+      viewportWidth: innerWidth,
+    };
+  `);
+  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(180, findLayout.viewportWidth * 0.276))) < 1);
+  assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
+  assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
+  assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);
+  await setReplacement(browser, "temporary");
+  await browser.click("#toggle-replace");
+  assert.match(await browser.attribute("#replace-row", "class"), /\bhidden\b/);
+  assert.equal(await browser.executeSync('return document.querySelector("#replace-query").value;'), "");
+  await browser.click("#toggle-replace");
+  await browser.pressEscape();
+  assert.equal(await browser.executeSync('return document.querySelector("#replace-query").value;'), "");
+
   await browser.click(cell(0, "artist"));
   assert.equal(await browser.attribute(cell(0, "artist"), "class"), "cell selected");
 
@@ -17,7 +85,12 @@ export async function runFind(browser) {
   await browser.waitForElement("#find-query");
   assert.equal(await browser.attribute("#find-action", "aria-expanded"), "true");
 
-  await replaceQuery(browser, "title");
+  await setFindQuery(browser, "title");
+  await browser.pressShortcut("a");
+  assert.deepEqual(await browser.executeSync(`
+    const input = document.querySelector("#find-query");
+    return [input.selectionStart, input.selectionEnd, input.value.length];
+  `), [0, 5, 5]);
   await browser.waitForText("#find-results", "1 of 3");
   assert.equal(await browser.text("td.cell.find-current"), "Original title");
   assert.match(await browser.attribute(cell(0, "artist"), "class"), /\bselected\b/);
@@ -32,7 +105,7 @@ export async function runFind(browser) {
   await browser.clear(editedMatch);
   await browser.sendKeys(editedMatch, "Renamed 2");
   await browser.pressEnter();
-  await browser.waitForText("#find-results", "2 matches");
+  await browser.waitForText("#find-results", "2 matching fields");
   assert.equal(await browser.executeSync("return document.querySelectorAll('td.cell.find-current').length;"), 0);
   assert.equal(await browser.text("td.cell.selected"), "Renamed 2");
 
@@ -53,7 +126,7 @@ export async function runFind(browser) {
   await browser.waitForText("#find-results", "1 of 2");
   assert.equal(await browser.text("td.cell.find-current"), "Original title");
 
-  await replaceQuery(browser, "Title 3");
+  await setFindQuery(browser, "Title 3");
   await browser.waitForText("#find-results", "1 of 1");
   assert.equal(await browser.text("td.cell.find-current"), "Title 3");
 
@@ -65,4 +138,83 @@ export async function runFind(browser) {
   assert.match(await browser.attribute("#find-bar", "class"), /\bhidden\b/);
   assert.equal(await browser.attribute("#find-action", "aria-expanded"), "false");
   assert.equal(await browser.executeSync("return document.querySelectorAll('td.cell.find-match').length;"), 0);
+
+  await browser.click(cell(0, "artist"));
+  const selectionBeforeReplace = await browser.executeSync(`
+    const selected = document.querySelector("td.cell.selected");
+    return selected ? selected.closest("tr").dataset.trackId + ":" + selected.dataset.key : null;
+  `);
+  await browser.pressShortcut("f", { shift: true });
+  assert.doesNotMatch(await browser.attribute("#replace-row", "class"), /\bhidden\b/);
+  assert.equal(await browser.attribute("#toggle-replace", "aria-expanded"), "true");
+
+  await setFindQuery(browser, "title");
+  await browser.waitForText("#find-results", "1 of 2");
+  await browser.click("#find-match-case");
+  assert.equal(await browser.attribute("#find-match-case", "aria-pressed"), "true");
+  await browser.waitForText("#find-results", "1 of 1");
+  assert.equal(await browser.text("td.cell.find-current"), "Original title");
+
+  await setReplacement(browser, "name");
+  await browser.click("#replace-current");
+  await browser.waitForText("#status", "Replaced text in 1 field across 1 track.");
+  await browser.waitForText("#find-results", "No matching fields");
+  assert.equal(await browser.text(cell(0, "title")), "Original name");
+
+  await browser.click("#find-match-case");
+  assert.equal(await browser.attribute("#find-match-case", "aria-pressed"), "false");
+  await browser.waitForText("#find-results", "1 of 1");
+  await setReplacement(browser, "Cut");
+  await browser.click("#replace-current");
+  await browser.waitForText("#status", "Replaced text in 1 field across 1 track.");
+  await browser.waitForText("#find-results", "No matching fields");
+  assert.equal(await browser.text(cell(2, "title")), "Cut 3");
+
+  await setFindField(browser, "artist");
+  await setFindQuery(browser, "artist");
+  await browser.waitForText("#find-results", "1 of 3");
+  await setReplacement(browser, "Performer");
+  await browser.waitForText("#replace-all", "Replace all (3)");
+  await browser.click("#replace-all");
+  await browser.waitForText("#status", "Replaced text in 3 fields across 3 tracks.");
+  const expectedArtists = ["Original Performer", "Performer 2", "Performer 3"];
+  for (let row = 0; row < 3; row += 1) await browser.waitForText(cell(row, "artist"), expectedArtists[row]);
+
+  const selectionAfterReplace = await browser.executeSync(`
+    const selected = document.querySelector("td.cell.selected");
+    return selected ? selected.closest("tr").dataset.trackId + ":" + selected.dataset.key : null;
+  `);
+  assert.equal(selectionAfterReplace, selectionBeforeReplace);
+
+  await browser.click("#undo-action");
+  await browser.waitForText(cell(0, "artist"), "Original artist");
+  await browser.waitForText(cell(1, "artist"), "Artist 2");
+  await browser.waitForText(cell(2, "artist"), "Artist 3");
+  await browser.click("#redo-action");
+  await browser.waitForText(cell(0, "artist"), "Original Performer");
+  await browser.waitForText(cell(1, "artist"), "Performer 2");
+  await browser.waitForText(cell(2, "artist"), "Performer 3");
+
+  await browser.pressEscape();
+  assert.equal(await browser.executeSync('return document.querySelector("#replace-query").value;'), "");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 3 tracks.");
+  const expectedTitles = ["Original name", "Renamed 2", "Cut 3"];
+  fixture.trackFixtures.forEach((track, index) => {
+    const saved = readFixture(track.path);
+    assert.equal(saved.tags.TIT2, expectedTitles[index]);
+    assert.equal(saved.tags.TPE1, expectedArtists[index]);
+    assert.equal(saved.audioHash, track.audioHash);
+  });
+
+  await reopenTracks(browser, fixture.fixturePaths);
+  const reopenedValues = [
+    { title: "Cut 3", artist: "Performer 3" },
+    { title: "Original name", artist: "Original Performer" },
+    { title: "Renamed 2", artist: "Performer 2" },
+  ];
+  for (let row = 0; row < 3; row += 1) {
+    assert.equal(await browser.text(cell(row, "title")), reopenedValues[row].title);
+    assert.equal(await browser.text(cell(row, "artist")), reopenedValues[row].artist);
+  }
 }

@@ -45,6 +45,12 @@ and recovery helpers, and their Rust tests as one unit.
 9. Find results use stable track IDs and fields, search the in-memory session
    rather than mounted rows, never replace the user's editing selection, and never
    jump to a different result merely because an edit removed the current match.
+10. Find and Replace must prepare a complete stable-ID patch before mutation,
+    preserve selection, move the viewport only for explicit navigation, insert
+    replacement case exactly as typed, and never partially apply Replace all.
+11. An undoable replacement is one patch. A replacement beyond the explicit Undo
+    budget requires confirmation and must clear both history stacks before it is
+    applied without Undo.
 
 Pure state transitions belong in `track-state.js`, where they can be executed
 without Tauri or a DOM.
@@ -82,6 +88,9 @@ without Tauri or a DOM.
    are not.
 9. Find query and match retention stay explicitly bounded and must not defeat grid
    virtualization by mounting the complete session.
+10. Replacement input and retained Undo data stay explicitly bounded. An
+    over-budget plan must not mutate state before the user confirms the
+    non-undoable operation.
 
 ## Native lifecycle and security
 

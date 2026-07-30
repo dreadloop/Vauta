@@ -4,6 +4,8 @@ export const embeddedArtworkKey = "embedded-artwork";
 export const maxClipboardTextBytes = 4 * 1024 * 1024;
 export const maxClipboardCells = 250_000;
 export const maxFindQueryLength = 256;
+export const maxReplacementLength = 256;
+export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
 
 export function toolbarLayoutIndex(availableWidth, requiredWidths) {
   if (!Number.isFinite(availableWidth) || !Array.isArray(requiredWidths) || requiredWidths.length === 0) return 0;
@@ -11,21 +13,172 @@ export function toolbarLayoutIndex(availableWidth, requiredWidths) {
   return firstFit === -1 ? requiredWidths.length - 1 : firstFit;
 }
 
-function normalizedFindText(value) {
-  return String(value ?? "").normalize("NFKC").toLocaleLowerCase();
+export function centeredRowScrollTop(totalRows, row, viewportHeight, rowHeight) {
+  if (
+    !Number.isFinite(totalRows)
+    || !Number.isFinite(row)
+    || !Number.isFinite(viewportHeight)
+    || !Number.isFinite(rowHeight)
+    || totalRows <= 0
+    || rowHeight <= 0
+  ) return 0;
+  const boundedRow = Math.min(Math.max(Math.trunc(row), 0), Math.max(0, Math.trunc(totalRows) - 1));
+  const visibleHeight = Math.max(rowHeight, viewportHeight);
+  const centered = (boundedRow * rowHeight) - ((visibleHeight - rowHeight) / 2);
+  return Math.max(0, Math.min(centered, Math.max(0, (totalRows * rowHeight) - visibleHeight)));
 }
 
-export function findTrackMatches(tracks, query) {
-  const normalizedQuery = normalizedFindText(query).slice(0, maxFindQueryLength);
+function normalizedFindText(value, caseSensitive = false) {
+  const normalized = String(value ?? "").normalize("NFKC");
+  return caseSensitive ? normalized : normalized.toLocaleLowerCase();
+}
+
+function findFields(field) {
+  return searchableTrackFields.includes(field) ? [field] : searchableTrackFields;
+}
+
+const graphemeSegmenter = typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+  : null;
+
+export function findTrackMatches(tracks, query, { caseSensitive = false, field = "all" } = {}) {
+  const normalizedQuery = normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength);
   if (!normalizedQuery) return [];
   const matches = [];
   for (const track of tracks) {
-    for (const key of searchableTrackFields) {
+    for (const key of findFields(field)) {
       const value = key === "filename" ? filenameStem(track.filename || "") : track[key];
-      if (normalizedFindText(value).includes(normalizedQuery)) matches.push({ trackId: track.id, key });
+      if (normalizedFindText(value, caseSensitive).includes(normalizedQuery)) matches.push({ trackId: track.id, key });
     }
   }
   return matches;
+}
+
+function textSegments(value) {
+  const source = String(value ?? "");
+  if (!graphemeSegmenter) {
+    const segments = [];
+    for (let index = 0; index < source.length;) {
+      const codePoint = source.codePointAt(index);
+      const segment = String.fromCodePoint(codePoint);
+      segments.push({ segment, index });
+      index += segment.length;
+    }
+    return segments;
+  }
+  return [...graphemeSegmenter.segment(source)];
+}
+
+function normalizedTextRanges(value, caseSensitive) {
+  const source = String(value ?? "");
+  const normalized = normalizedFindText(source, caseSensitive);
+  if (source.normalize("NFKC") === source && normalized.length === source.length) {
+    return {
+      normalized,
+      ranges: Array.from({ length: normalized.length }, (_, index) => ({ start: index, end: index + 1 })),
+    };
+  }
+  const segments = textSegments(source);
+  const ranges = [];
+  for (const { segment, index } of segments) {
+    const length = normalizedFindText(segment, caseSensitive).length;
+    for (let offset = 0; offset < length; offset += 1) {
+      ranges.push({ start: index, end: index + segment.length });
+    }
+  }
+  if (ranges.length === normalized.length) return { normalized, ranges };
+  // Context-sensitive casing can change a segment's normalized length. Rebuild
+  // the uncommon fallback from complete-prefix lengths so source boundaries
+  // remain exact without penalizing the normal linear path.
+  const prefixRanges = [];
+  let previousLength = 0;
+  for (const { segment, index } of segments) {
+    const end = index + segment.length;
+    const prefixLength = normalizedFindText(source.slice(0, end), caseSensitive).length;
+    for (let offset = previousLength; offset < prefixLength; offset += 1) {
+      prefixRanges.push({ start: index, end });
+    }
+    previousLength = prefixLength;
+  }
+  return { normalized, ranges: prefixRanges };
+}
+
+export function replaceLiteralText(value, query, replacement, { caseSensitive = false } = {}) {
+  const source = String(value ?? "");
+  const normalizedQuery = normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength);
+  if (!normalizedQuery) return { value: source, replacements: 0 };
+  const inserted = String(replacement ?? "").slice(0, maxReplacementLength);
+  const { normalized, ranges } = normalizedTextRanges(source, caseSensitive);
+  const spans = [];
+  for (let index = normalized.indexOf(normalizedQuery); index >= 0;) {
+    const first = ranges[index];
+    const last = ranges[index + normalizedQuery.length - 1];
+    if (!first || !last) break;
+    const span = { start: first.start, end: last.end };
+    const previous = spans.at(-1);
+    if (!previous || span.start >= previous.end) spans.push(span);
+    index = normalized.indexOf(normalizedQuery, index + normalizedQuery.length);
+  }
+  if (!spans.length) return { value: source, replacements: 0 };
+  let result = "";
+  let cursor = 0;
+  for (const span of spans) {
+    result += source.slice(cursor, span.start) + inserted;
+    cursor = span.end;
+  }
+  return { value: result + source.slice(cursor), replacements: spans.length };
+}
+
+export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false } = {}) {
+  const tracksById = new Map(tracks.map(track => [track.id, track]));
+  const pendingByTrackId = new Map();
+  const seen = new Set();
+  let replacements = 0;
+  for (const match of matches) {
+    const identity = `${match.trackId}:${match.key}`;
+    if (seen.has(identity) || !searchableTrackFields.includes(match.key)) continue;
+    seen.add(identity);
+    const track = tracksById.get(match.trackId);
+    if (!track) continue;
+    const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
+    const result = replaceLiteralText(source, query, replacement, { caseSensitive });
+    const nextValue = match.key === "filename" ? filenameForTrack(track, result.value) : result.value;
+    if (nextValue === track[match.key]) continue;
+    const pending = pendingByTrackId.get(track.id) || { track, values: {} };
+    pending.values[match.key] = nextValue;
+    pendingByTrackId.set(track.id, pending);
+    replacements += result.replacements;
+  }
+  const changes = [];
+  let fieldCount = 0;
+  for (const { track, values } of pendingByTrackId.values()) {
+    const change = createTrackChange(track, values);
+    if (!change) continue;
+    changes.push(change);
+    fieldCount += Object.keys(change.after).filter(key => searchableTrackFields.includes(key)).length;
+  }
+  const action = { type: "patch", changes };
+  return {
+    action,
+    fieldCount,
+    trackCount: changes.length,
+    replacementCount: replacements,
+    undoBytes: findReplaceUndoBytes(action),
+  };
+}
+
+export function findReplaceUndoBytes(action) {
+  if (action?.type !== "patch" || !Array.isArray(action.changes)) return 0;
+  return action.changes.reduce((total, change) => {
+    const values = [...Object.entries(change.before || {}), ...Object.entries(change.after || {})];
+    return total + 32 + values.reduce(
+      (bytes, [key, value]) => bytes
+        + utf8ByteLength(key, Number.POSITIVE_INFINITY)
+        + utf8ByteLength(String(value ?? ""), Number.POSITIVE_INFINITY)
+        + 8,
+      0,
+    );
+  }, 0);
 }
 
 export function findMatchIndexFromAnchor(matches, anchor, rowsByTrackId, direction) {
@@ -54,12 +207,12 @@ export function findMatchIndexFromAnchor(matches, anchor, rowsByTrackId, directi
   return 0;
 }
 
-function utf8ByteLength(value) {
+function utf8ByteLength(value, limit = maxClipboardTextBytes) {
   let bytes = 0;
   for (const character of value) {
     const codePoint = character.codePointAt(0);
     bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
-    if (bytes > maxClipboardTextBytes) break;
+    if (bytes > limit) break;
   }
   return bytes;
 }

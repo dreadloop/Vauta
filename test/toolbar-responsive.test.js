@@ -32,13 +32,16 @@ test("toolbar elements have a progressive collapse order with paired controls gr
     .map(match => Number(match[1]))
     .sort((left, right) => left - right);
 
-  assert.deepEqual(priorities, [1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9]);
+  assert.deepEqual(priorities, [1, 2, 3, 4, 5, 6, 6, 7, 7, 8]);
   assert.match(html, /class="brand-name" data-toolbar-priority="1" data-toolbar-mode="hide"/);
-  assert.match(html, /src="\.\/app-icon\.png"[^>]*data-toolbar-priority="5" data-toolbar-mode="hide"/);
-  assert.match(html, /id="copy-selected"[^>]*data-toolbar-priority="7"/);
-  assert.match(html, /id="paste-selected"[^>]*data-toolbar-priority="7"/);
-  assert.match(html, /id="undo-action"[^>]*data-toolbar-priority="8"/);
-  assert.match(html, /id="redo-action"[^>]*data-toolbar-priority="8"/);
+  assert.match(html, /src="\.\/app-icon\.png" alt="" data-tauri-drag-region/);
+  assert.doesNotMatch(html, /src="\.\/app-icon\.png"[^>]*data-toolbar-(?:priority|mode)/);
+  assert.match(html, /id="copy-selected"[^>]*data-toolbar-priority="6"/);
+  assert.match(html, /id="paste-selected"[^>]*data-toolbar-priority="6"/);
+  assert.match(html, /id="undo-action"[^>]*data-toolbar-priority="7"/);
+  assert.match(html, /id="redo-action"[^>]*data-toolbar-priority="7"/);
+  assert.match(html, /class="find-toolbar" data-toolbar-priority="8" data-toolbar-mode="compact"/);
+  assert.match(html, /id="find-action"[\s\S]+?id="find-menu-action"[\s\S]+?id="find-menu"/);
 });
 
 test("clean-list action supports the same compact presentation as other actions", () => {
@@ -68,9 +71,26 @@ test("toolbar controls cannot shrink, wrap, or collapse through one shared break
   assert.match(stylesheet, /\.toolbar-actions button \{[^}]*flex:none;[^}]*white-space:nowrap;/);
   assert.match(stylesheet, /\.toolbar-item-hidden \{ display:none !important; \}/);
   assert.match(stylesheet, /\.toolbar-item-compact \.button-label \{ display:none; \}/);
+  assert.match(stylesheet, /\.find-toolbar \{[^}]*display:flex;/);
   assert.doesNotMatch(stylesheet, /@media[\s\S]+?toolbar-compact/);
+});
+
+test("toolbar menus stack above the sticky spreadsheet header", () => {
+  assert.match(stylesheet, /\.toolbar \{[^}]*position:relative;[^}]*z-index:4;/);
+  assert.match(stylesheet, /\.toolbar-menu \{[^}]*position:absolute;[^}]*z-index:30;/);
+  assert.match(stylesheet, /th \{[^}]*position:sticky;[^}]*z-index:1;/);
+});
+
+test("Find and Replace use one centered, compact, aligned control group", () => {
+  assert.match(html, /id="find-bar"[\s\S]+?class="find-content"[\s\S]+?class="find-row"[\s\S]+?id="replace-row"/);
+  assert.match(stylesheet, /\.find-bar \{[^}]*padding:4px 16px;/);
+  assert.match(stylesheet, /\.find-content \{[^}]*width:max-content;[^}]*max-width:100%;[^}]*margin:0 auto;/);
+  assert.match(stylesheet, /\.find-bar label \{[^}]*width:56px;[^}]*text-align:left;/);
+  assert.match(stylesheet, /\.find-bar input \{[^}]*width:clamp\(180px, 27\.6vw, 336px\);[^}]*flex:none;/);
+  assert.doesNotMatch(stylesheet, /\.replace-row input \{/);
 });
 
 test("standalone brand icon keeps a full toolbar-icon size", () => {
   assert.match(stylesheet, /\.brand img \{[^}]*width:24px;[^}]*height:24px;[^}]*flex:none;/);
+  assert.doesNotMatch(html, /src="\.\/app-icon\.png"[^>]*toolbar-item-/);
 });

@@ -55,8 +55,12 @@ async function toolbarSnapshot(browser, width) {
           const rect = button.getBoundingClientRect();
           return rect.left >= toolbarRect.left && rect.right <= toolbarRect.right;
         }),
-        brandNameHidden: document.querySelector(".brand-name").classList.contains("toolbar-item-hidden"),
-        brandIconHidden: document.querySelector(".brand img").classList.contains("toolbar-item-hidden"),
+      brandNameHidden: document.querySelector(".brand-name").classList.contains("toolbar-item-hidden"),
+      brandIconHidden: document.querySelector(".brand img").classList.contains("toolbar-item-hidden"),
+      brandIconInToolbar: (() => {
+        const rect = document.querySelector(".brand img").getBoundingClientRect();
+        return rect.left >= toolbarRect.left && rect.right <= toolbarRect.right;
+      })(),
         cleanListCompact: document.querySelector("#clean-list").classList.contains("toolbar-item-compact")
       });
     };
@@ -74,6 +78,8 @@ export async function runResponsiveToolbar(browser) {
   for (const snapshot of snapshots) {
     assert(snapshot.oneRow, `toolbar buttons left their row at ${snapshot.width}px`);
     assert(snapshot.withinToolbar, `toolbar buttons overflowed at ${snapshot.width}px`);
+    assert(snapshot.brandIconInToolbar, `brand icon left the toolbar at ${snapshot.width}px`);
+    assert.equal(snapshot.brandIconHidden, false, `brand icon disappeared at ${snapshot.width}px`);
     assert.deepEqual(snapshot.partial, [], `paired toolbar controls split at ${snapshot.width}px`);
     assert.deepEqual(
       snapshot.collapsed,
@@ -95,7 +101,33 @@ export async function runResponsiveToolbar(browser) {
   const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
   assert.equal(defaultLayout?.collapsed.length, 0);
   assert.equal(defaultLayout?.brandNameHidden, false);
-  assert.equal(defaultLayout?.brandIconHidden, false);
   assert(snapshots.some(snapshot => snapshot.collapsed.length > 0 && snapshot.collapsed.length < 9));
   assert(snapshots.at(-1).cleanListCompact);
+
+  await browser.pressShortcut("f", { shift: true });
+  const findLayout = await browser.executeSync(`
+    const firstRow = document.querySelector("#find-bar .find-row");
+    const find = document.querySelector("#find-query").getBoundingClientRect();
+    const replace = document.querySelector("#replace-query").getBoundingClientRect();
+    const content = document.querySelector(".find-content").getBoundingClientRect();
+    return {
+      controlsInViewport: [...firstRow.children].every(control => {
+        const rect = control.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth;
+      }),
+      findLeft: find.left,
+      findWidth: find.width,
+      replaceLeft: replace.left,
+      replaceWidth: replace.width,
+      contentCenter: content.left + (content.width / 2),
+      viewportCenter: innerWidth / 2,
+      viewportWidth: innerWidth,
+    };
+  `);
+  assert(findLayout.controlsInViewport, "Find controls overflowed at the minimum window width");
+  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(180, findLayout.viewportWidth * 0.276))) < 1);
+  assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
+  assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
+  assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);
+  await browser.pressEscape();
 }

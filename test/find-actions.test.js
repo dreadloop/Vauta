@@ -8,23 +8,49 @@ const [html, source, styles] = await Promise.all([
   readFile(new URL("../styles.css", import.meta.url), "utf8"),
 ]);
 
-test("find exposes an accessible keyboard-operated search surface", () => {
+test("find and replace exposes an accessible keyboard-operated search surface", () => {
   assert.match(html, /id="find-action"[^>]*aria-controls="find-bar"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="find-menu-action"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="find-menu"[^>]*role="menu"[\s\S]+?data-find-mode="find"[\s\S]+?data-find-mode="replace"/);
+  assert.match(html, /data-find-mode="replace"[\s\S]+?<kbd>Ctrl\+⇧F<\/kbd>/);
   assert.match(html, /id="find-bar"[^>]*role="search"[^>]*aria-label="Find tracks"/);
   assert.match(html, /id="find-query"[^>]*maxlength="256"[^>]*aria-controls="track-grid"/);
+  assert.match(html, /id="find-field"[^>]*aria-label="Find in"[\s\S]+?<option value="filename">Filename<\/option>/);
+  assert.match(html, /id="find-match-case"[^>]*aria-label="Match case"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="replace-query"[^>]*maxlength="256"[^>]*aria-keyshortcuts="Control\+Shift\+F Meta\+Shift\+F"/);
+  assert.match(html, /id="replace-current"[^>]*disabled[^>]*>Replace &amp; next<\/button>/);
+  assert.match(html, /id="replace-all"[^>]*disabled[^>]*>Replace all<\/button>/);
   assert.match(html, /id="find-results"[^>]*role="status"[^>]*aria-live="polite"/);
-  assert.match(source, /if \(key === "f"\) \{\s+event\.preventDefault\(\);\s+openFind\(\)/);
+  assert.match(source, /if \(key === "f"\) \{\s+event\.preventDefault\(\);\s+openFind\(\{ replace: event\.shiftKey \}\)/);
+  assert.match(source, /event\.target\.closest\?\.\("input, textarea"\) && \["a", "c", "v", "x", "z"\]\.includes\(key\)/);
+  assert.match(source, /data-find-mode="replace"] kbd'\)\.textContent = `\$\{shortcutModifier\}⇧F`/);
   assert.match(source, /moveFindMatch\(event\.shiftKey \? -1 : 1\)/);
+  assert.match(source, /replaceQuery\.addEventListener\("keydown"[\s\S]+?replaceCurrent\.click\(\)/);
   assert.match(source, /event\.key === "Escape"/);
 });
 
 test("find searches track state and highlights virtualized cells by stable identity", () => {
-  assert.match(source, /findTrackMatches\(state\.tracks, findState\.query\)/);
+  assert.match(source, /findTrackMatches\(state\.tracks, findState\.query, \{\s+caseSensitive: findState\.caseSensitive,\s+field: findState\.field/);
   assert.match(source, /targetForTrackId\(match\.trackId, match\.key\)/);
+  assert.match(source, /centeredRowScrollTop\(state\.tracks\.length, row, contentHeight, ROW_HEIGHT\)/);
   assert.match(source, /renderedRowsByTrackId\.forEach/);
   assert.match(source, /findState\.matchIds\.has\(id\)/);
   assert.match(styles, /td\.cell\.find-current::before/);
   assert.doesNotMatch(source, /querySelectorAll\([^)]*\)\.filter\([^)]*textContent/);
+});
+
+test("replacement text is cleared whenever Replace is hidden or Find is closed", () => {
+  const replaceVisibility = source.slice(
+    source.indexOf("function setReplaceOpen"),
+    source.indexOf("function openFind"),
+  );
+  const closeFind = source.slice(
+    source.indexOf("function closeFind"),
+    source.indexOf("function closeFindMenu"),
+  );
+
+  assert.match(replaceVisibility, /if \(!open\) \{\s+findState\.replacement = "";\s+replaceQuery\.value = "";/);
+  assert.match(closeFind, /findState\.replaceOpen = false;\s+findState\.replacement = "";\s+replaceQuery\.value = "";/);
 });
 
 test("opening and navigating find do not replace the user's cell selection", () => {
@@ -37,4 +63,27 @@ test("track mutations detach a vanished current match without repositioning the 
   assert.match(applyAction, /refreshFindResults\(\{ preserveViewport: true, reveal: false \}\)/);
   assert.match(source, /else if \(preserveViewport\) \{\s+findState\.currentIndex = -1/);
   assert.match(source, /findMatchIndexFromAnchor\(findState\.matches, findState\.anchor, state\.rowsByTrackId, offset\)/);
+});
+
+test("replacement reuses atomic patch history and warns only beyond its undo budget", () => {
+  assert.match(source, /findReplaceAction\(state\.tracks, matches, findState\.query, findState\.replacement/);
+  assert.match(source, /plan\.undoBytes <= maxFindReplaceUndoBytes/);
+  assert.match(source, /applyAction\(plan\.action, true\);\s+if \(undoable\) record\(plan\.action\)/);
+  assert.match(source, /if \(!undoable\) clearHistory\(\)/);
+  assert.match(html, /id="replace-undo-modal"[^>]*aria-labelledby="replace-undo-title"[^>]*aria-describedby="replace-undo-warning"/);
+  assert.match(html, /id="cancel-replace-without-undo"[^>]*class="primary"/);
+  assert.match(html, /id="confirm-replace-without-undo"[^>]*>Replace without Undo<\/button>/);
+  assert.match(html, /Continuing will also clear the current Undo and Redo history/);
+  assert.match(source, /event\.target === replaceUndoModal[\s\S]+?cancel-replace-without-undo/);
+  assert.match(source, /event\.key !== "Escape" \|\| replaceUndoModal\.classList\.contains\("hidden"\)/);
+});
+
+test("replacement preserves Find's selection and viewport contracts", () => {
+  const replacementFunctions = source.slice(
+    source.indexOf("function replacementStatus"),
+    source.indexOf("function scheduleVirtualRender"),
+  );
+  assert.doesNotMatch(replacementFunctions, /clearSelection\(|state\.selected\s*=/);
+  assert.match(replacementFunctions, /if \(mode === "current"\) moveFindMatch\(1\)/);
+  assert.match(replacementFunctions, /replaceAll\.onclick = \(\) => requestReplacement\(\[\.\.\.findState\.matches\], "all"\)/);
 });

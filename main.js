@@ -1,4 +1,4 @@
-import { applyTrackChange, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findTrackMatches, invalidateTrackCells as markInvalidatedCells, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -7,7 +7,18 @@ const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
 const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
-const findState = { open: false, query: "", matches: [], matchIds: new Set(), currentIndex: -1, anchor: null };
+const findState = {
+  open: false,
+  replaceOpen: false,
+  query: "",
+  replacement: "",
+  field: "all",
+  caseSensitive: false,
+  matches: [],
+  matchIds: new Set(),
+  currentIndex: -1,
+  anchor: null,
+};
 const originalCoverLoadPromises = new Map();
 const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
@@ -52,6 +63,8 @@ const $ = (selector) => document.querySelector(selector);
 const toolbar = $("#app-toolbar");
 const toolbarLeading = toolbar.querySelector(".toolbar-leading");
 const toolbarActions = toolbar.querySelector(".toolbar-actions");
+const findMenuAction = $("#find-menu-action");
+const findMenu = $("#find-menu");
 const toolbarTargetGroups = [...toolbar.querySelectorAll("[data-toolbar-priority]")]
   .reduce((groups, target) => {
     const priority = Number(target.dataset.toolbarPriority);
@@ -119,7 +132,14 @@ const findQuery = $("#find-query");
 const findResults = $("#find-results");
 const findPrevious = $("#find-previous");
 const findNext = $("#find-next");
+const findField = $("#find-field");
+const findMatchCase = $("#find-match-case");
+const replaceQuery = $("#replace-query");
+const replaceCurrent = $("#replace-current");
+const replaceAll = $("#replace-all");
+const replaceUndoModal = $("#replace-undo-modal");
 let findReturnFocus = null;
+let pendingReplacement = null;
 const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
 const copyContextAction = contextMenu.querySelector('[data-action="copy"]');
 const pasteContextAction = contextMenu.querySelector('[data-action="paste"]');
@@ -332,6 +352,16 @@ function record(action) {
     for (const path of coverPathsInAction(discarded)) cleanupCandidates.add(path);
   }
   queueTempCoverCleanup(cleanupCandidates);
+}
+function clearHistory() {
+  const cleanupCandidates = new Set();
+  for (const action of [...state.undo, ...state.redo]) {
+    for (const path of coverPathsInAction(action)) cleanupCandidates.add(path);
+  }
+  state.undo = [];
+  state.redo = [];
+  queueTempCoverCleanup(cleanupCandidates);
+  updateHistoryControls();
 }
 function applyAction(action, forward) {
   if (action.type === "patch") {
@@ -575,6 +605,7 @@ function updateControls() {
   ["#save-all", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges || revertingSelection);
   updateHistoryControls();
   updateSelectionControls();
+  updateFindControls();
   $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
 }
 function createSpacerRow() {
@@ -756,6 +787,13 @@ function revealRow(row) {
   grid.scrollTop = nextScrollTop;
   return true;
 }
+function centerRow(row) {
+  const contentHeight = Math.max(ROW_HEIGHT, grid.clientHeight - HEADER_HEIGHT);
+  const nextScrollTop = centeredRowScrollTop(state.tracks.length, row, contentHeight, ROW_HEIGHT);
+  if (nextScrollTop === grid.scrollTop) return false;
+  grid.scrollTop = nextScrollTop;
+  return true;
+}
 function findMatchId(match) {
   return match ? `${match.trackId}:${match.key}` : null;
 }
@@ -769,9 +807,12 @@ function updateFindControls() {
   const hasMatches = findState.matches.length > 0;
   findPrevious.disabled = !hasMatches;
   findNext.disabled = !hasMatches;
+  replaceCurrent.disabled = savingChanges || revertingSelection || findState.currentIndex < 0;
+  replaceAll.disabled = savingChanges || revertingSelection || !hasMatches;
+  replaceAll.textContent = hasMatches ? `Replace all (${findState.matches.length})` : "Replace all";
   if (!findState.query) findResults.textContent = "Type to search";
-  else if (!hasMatches) findResults.textContent = "No matches";
-  else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} match${findState.matches.length === 1 ? "" : "es"}`;
+  else if (!hasMatches) findResults.textContent = "No matching fields";
+  else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} matching field${findState.matches.length === 1 ? "" : "s"}`;
   else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
 }
 function refreshFindHighlights() {
@@ -791,7 +832,7 @@ function refreshFindHighlights() {
 function positionCurrentFindMatch() {
   const match = currentFindMatch();
   const target = match ? targetForTrackId(match.trackId, match.key) : null;
-  return target ? revealRow(target.row) : false;
+  return target ? centerRow(target.row) : false;
 }
 function revealCurrentFindMatch() {
   if (positionCurrentFindMatch()) render();
@@ -814,7 +855,10 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
   }
   const previousAnchor = currentFindMatch() || findState.anchor;
   const previousIndex = findState.currentIndex;
-  findState.matches = findTrackMatches(state.tracks, findState.query);
+  findState.matches = findTrackMatches(state.tracks, findState.query, {
+    caseSensitive: findState.caseSensitive,
+    field: findState.field,
+  });
   findState.matchIds = new Set(findState.matches.map(findMatchId));
   const previousId = findMatchId(previousAnchor);
   const preservedIndex = previousId
@@ -841,23 +885,48 @@ function moveFindMatch(offset) {
   updateFindControls();
   revealCurrentFindMatch();
 }
-function openFind() {
+function setReplaceOpen(open, { focus = false } = {}) {
+  findState.replaceOpen = open;
+  if (!open) {
+    findState.replacement = "";
+    replaceQuery.value = "";
+  }
+  document.body.classList.toggle("find-replace-open", open);
+  $("#replace-row").classList.toggle("hidden", !open);
+  $("#toggle-replace").setAttribute("aria-expanded", String(open));
+  $("#toggle-replace").textContent = open ? "Hide Replace" : "Replace";
+  findBar.setAttribute("aria-label", open ? "Find and replace tracks" : "Find tracks");
+  if (focus) (open ? replaceQuery : findQuery).focus();
+  render();
+}
+function openFind({ replace = false, returnFocus = null } = {}) {
   if (document.querySelector(".modal:not(.hidden)")) return;
+  closeFindMenu();
   if (!findState.open) {
-    findReturnFocus = document.activeElement;
+    findReturnFocus = returnFocus || document.activeElement;
     findState.open = true;
     document.body.classList.add("find-open");
     findBar.classList.remove("hidden");
     $("#find-action").setAttribute("aria-expanded", "true");
     render();
   }
-  findQuery.focus();
-  findQuery.select();
+  setReplaceOpen(replace);
+  const focusTarget = replace && findState.query ? replaceQuery : findQuery;
+  focusTarget.focus();
+  focusTarget.select();
 }
 function closeFind() {
   if (!findState.open) return;
   findState.open = false;
+  findState.replaceOpen = false;
+  findState.replacement = "";
+  replaceQuery.value = "";
   document.body.classList.remove("find-open");
+  document.body.classList.remove("find-replace-open");
+  $("#replace-row").classList.add("hidden");
+  $("#toggle-replace").setAttribute("aria-expanded", "false");
+  $("#toggle-replace").textContent = "Replace";
+  findBar.setAttribute("aria-label", "Find tracks");
   findBar.classList.add("hidden");
   $("#find-action").setAttribute("aria-expanded", "false");
   refreshFindHighlights();
@@ -868,13 +937,78 @@ function closeFind() {
   else if (state.tracks.length) grid.focus();
   else $("#find-action").focus();
 }
-$("#find-action").onclick = openFind;
+function closeFindMenu({ returnFocus = false } = {}) {
+  if (findMenu.classList.contains("hidden")) return;
+  findMenu.classList.add("hidden");
+  findMenuAction.setAttribute("aria-expanded", "false");
+  if (returnFocus) findMenuAction.focus();
+}
+function openFindMenu() {
+  if (document.querySelector(".modal:not(.hidden)")) return;
+  findMenu.classList.remove("hidden");
+  findMenuAction.setAttribute("aria-expanded", "true");
+}
+function toggleFindMenu() {
+  if (findMenu.classList.contains("hidden")) openFindMenu();
+  else closeFindMenu({ returnFocus: true });
+}
+$("#find-action").onclick = () => openFind();
+findMenuAction.onclick = event => {
+  event.stopPropagation();
+  toggleFindMenu();
+};
+findMenuAction.addEventListener("keydown", event => {
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  openFindMenu();
+  const items = [...findMenu.querySelectorAll('[role="menuitem"]')];
+  (event.key === "ArrowDown" ? items[0] : items.at(-1))?.focus();
+});
+findMenu.addEventListener("keydown", event => {
+  const items = [...findMenu.querySelectorAll('[role="menuitem"]')];
+  const index = items.indexOf(document.activeElement);
+  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    const offset = event.key === "ArrowDown" ? 1 : -1;
+    items[(index + offset + items.length) % items.length]?.focus();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    closeFindMenu({ returnFocus: true });
+  }
+});
+findMenu.addEventListener("focusout", () => {
+  requestAnimationFrame(() => {
+    if (!document.activeElement?.closest(".find-toolbar")) closeFindMenu();
+  });
+});
+findMenu.querySelector('[data-find-mode="find"]').onclick = () => {
+  openFind({ returnFocus: findMenuAction });
+};
+findMenu.querySelector('[data-find-mode="replace"]').onclick = () => {
+  openFind({ replace: true, returnFocus: findMenuAction });
+};
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest(".find-toolbar")) closeFindMenu();
+});
 $("#close-find").onclick = closeFind;
+$("#toggle-replace").onclick = () => setReplaceOpen(!findState.replaceOpen, { focus: true });
 findPrevious.onclick = () => moveFindMatch(-1);
 findNext.onclick = () => moveFindMatch(1);
 findQuery.addEventListener("input", event => {
   findState.query = event.target.value;
   refreshFindResults();
+});
+findField.addEventListener("change", event => {
+  findState.field = event.target.value;
+  refreshFindResults();
+});
+findMatchCase.onclick = () => {
+  findState.caseSensitive = !findState.caseSensitive;
+  findMatchCase.setAttribute("aria-pressed", String(findState.caseSensitive));
+  refreshFindResults();
+};
+replaceQuery.addEventListener("input", event => {
+  findState.replacement = event.target.value;
 });
 findQuery.addEventListener("keydown", event => {
   if (event.key === "Enter") {
@@ -887,17 +1021,94 @@ findQuery.addEventListener("keydown", event => {
     closeFind();
   }
 });
+replaceQuery.addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    event.stopPropagation();
+    replaceCurrent.click();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeFind();
+  }
+});
 findBar.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || event.target === findQuery) return;
+  if (event.key !== "Escape" || [findQuery, replaceQuery].includes(event.target)) return;
   event.preventDefault();
   event.stopPropagation();
   closeFind();
 });
 document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !findMenu.classList.contains("hidden")) {
+    event.preventDefault();
+    closeFindMenu({ returnFocus: true });
+    return;
+  }
   if (event.key !== "Escape" || event.defaultPrevented || !findState.open) return;
   if (document.querySelector(".modal:not(.hidden)")) return;
   event.preventDefault();
   closeFind();
+});
+function replacementStatus(plan) {
+  const fields = `${plan.fieldCount} field${plan.fieldCount === 1 ? "" : "s"}`;
+  const tracks = `${plan.trackCount} track${plan.trackCount === 1 ? "" : "s"}`;
+  return `Replaced text in ${fields} across ${tracks}.`;
+}
+function applyReplacement(plan, mode, { undoable = true } = {}) {
+  if (!plan.fieldCount) {
+    if (mode === "current") moveFindMatch(1);
+    return status("The replacement would not change any matching fields.");
+  }
+  if (!undoable) clearHistory();
+  applyAction(plan.action, true);
+  if (undoable) record(plan.action);
+  render();
+  if (mode === "current") moveFindMatch(1);
+  updateControls();
+  status(replacementStatus(plan));
+}
+function requestReplacement(matches, mode) {
+  if (savingChanges || revertingSelection || !findState.query || !matches.length) return;
+  const plan = findReplaceAction(state.tracks, matches, findState.query, findState.replacement, {
+    caseSensitive: findState.caseSensitive,
+  });
+  if (!plan.fieldCount) {
+    if (mode === "current") moveFindMatch(1);
+    return status("The replacement would not change any matching fields.");
+  }
+  if (plan.undoBytes <= maxFindReplaceUndoBytes) {
+    applyReplacement(plan, mode);
+    return;
+  }
+  pendingReplacement = { plan, mode };
+  $("#replace-undo-warning").textContent =
+    `Replacing text in ${plan.fieldCount.toLocaleString()} fields would exceed Vauta's Undo limit. `
+    + "You can narrow the search or continue without Undo. Continuing will also clear the current "
+    + "Undo and Redo history. Your files will not change until you choose Save all.";
+  showModal(replaceUndoModal);
+}
+replaceCurrent.onclick = () => {
+  const match = currentFindMatch();
+  if (match) requestReplacement([match], "current");
+};
+replaceAll.onclick = () => requestReplacement([...findState.matches], "all");
+$("#cancel-replace-without-undo").onclick = () => {
+  pendingReplacement = null;
+  hideModal(replaceUndoModal);
+};
+$("#confirm-replace-without-undo").onclick = () => {
+  const pending = pendingReplacement;
+  pendingReplacement = null;
+  hideModal(replaceUndoModal);
+  if (pending) applyReplacement(pending.plan, pending.mode, { undoable: false });
+};
+replaceUndoModal.addEventListener("pointerdown", event => {
+  if (event.target === replaceUndoModal) $("#cancel-replace-without-undo").click();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || replaceUndoModal.classList.contains("hidden")) return;
+  event.preventDefault();
+  $("#cancel-replace-without-undo").click();
 });
 function scheduleVirtualRender() {
   if (virtualRenderFrame !== null) return;
@@ -1406,6 +1617,8 @@ contextMenu.addEventListener("click", e => {
 });
 const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 $("#find-action").title = `Find tracks (${shortcutModifier}F)`;
+findMenu.querySelector('[data-find-mode="find"] kbd').textContent = `${shortcutModifier}F`;
+findMenu.querySelector('[data-find-mode="replace"] kbd').textContent = `${shortcutModifier}⇧F`;
 contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutModifier}C`;
 contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
 contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutModifier}R`;
@@ -1853,9 +2066,10 @@ document.addEventListener("keydown", event => {
   const key = event.key.toLowerCase();
   if (key === "f") {
     event.preventDefault();
-    openFind();
+    openFind({ replace: event.shiftKey });
     return;
   }
+  if (event.target.closest?.("input, textarea") && ["a", "c", "v", "x", "z"].includes(key)) return;
   if (key === "r") {
     event.preventDefault();
     if (!document.querySelector(".modal:not(.hidden)") && !state.editing && !savingChanges && !revertingSelection) $("#revert-selected").click();

@@ -45,7 +45,8 @@ covers:
 - stable track identity and indexes after reorder/removal;
 - selection bounds, drag deltas, and virtual row ranges;
 - filename extension preservation;
-- case-insensitive literal find across the maximum-sized virtualized session;
+- case-sensitive and case-insensitive literal find and replace across the
+  maximum-sized virtualized session;
 - scalar, horizontal, and multi-row paste;
 - selective revert against imported and latest-save baselines;
 - targeted cell invalidation;
@@ -104,10 +105,11 @@ starts the real Tauri binary, and currently verifies eight journeys:
 4. reject an occupied filename without data loss, then save a correction;
 5. cancel and then confirm closing with unsaved changes;
 6. batch edit, copy/paste, save, and reopen three tracks;
-7. find and navigate track values across edits and sorting without replacing the
-   editing selection or jumping when the active match is changed; and
-8. progressively compact the toolbar across its supported window widths without
-   wrapping or losing actions.
+7. find, case-sensitive replace, centered compact fields, native text selection,
+   safe replacement clearing, Replace all, undo/redo, save, and reopen track
+   values without replacing the editing selection or jumping unexpectedly; and
+8. progressively compact the toolbar and Find surface across supported window
+   widths without wrapping, overflowing, losing actions, or hiding the app icon.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context

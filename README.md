@@ -12,7 +12,7 @@ Vauta edits:
 
 It can open individual MP3s, recursively scan folders, accept files opened by the
 operating system, and apply edits across multiple selected cells. Sorting,
-copy/paste, drag-and-drop, find, undo/redo, selective revert, light and dark
+copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light and dark
 themes, and cover previews are built in.
 
 Vauta does **not** identify songs, fetch metadata or artwork, play audio, organize a
