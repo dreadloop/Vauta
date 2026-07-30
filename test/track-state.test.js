@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -26,6 +26,17 @@ function markSaved(value) {
   value.dirty = false;
   value.coverChanged = false;
 }
+
+test("column sorting cycles ascending, descending, and original order", () => {
+  const ascending = nextSortState({ column: null, direction: 0 }, "title");
+  const descending = nextSortState(ascending, "title");
+  const originalOrder = nextSortState(descending, "title");
+
+  assert.deepEqual(ascending, { column: "title", direction: 1 });
+  assert.deepEqual(descending, { column: "title", direction: -1 });
+  assert.deepEqual(originalOrder, { column: null, direction: 0 });
+  assert.deepEqual(nextSortState(descending, "artist"), { column: "artist", direction: 1 });
+});
 
 test("persistent track targets follow a track when rows reorder", () => {
   const first = track({ id: 1 });

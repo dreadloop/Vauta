@@ -73,7 +73,16 @@
           <colgroup>
             <col data-column="row" /><col data-column="title" /><col data-column="artist" /><col data-column="album" /><col data-column="cover_path" /><col data-column="filename" />
           </colgroup>
-          <thead><tr><th class="row-number">#</th><th data-column="title">Title</th><th data-column="artist">Artist</th><th data-column="album">Album</th><th data-column="cover_path">Cover art</th><th data-column="filename">Filename</th></tr></thead>
+          <thead>
+            <tr>
+              <th class="row-number">#</th>
+              <th data-column="title"><button class="column-sort" type="button"><span class="column-sort-label">Title</span><svg class="sort-indicator" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 8 4-4 4 4" /></svg></button></th>
+              <th data-column="artist"><button class="column-sort" type="button"><span class="column-sort-label">Artist</span><svg class="sort-indicator" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 8 4-4 4 4" /></svg></button></th>
+              <th data-column="album"><button class="column-sort" type="button"><span class="column-sort-label">Album</span><svg class="sort-indicator" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 8 4-4 4 4" /></svg></button></th>
+              <th data-column="cover_path"><button class="column-sort" type="button"><span class="column-sort-label">Cover art</span><svg class="sort-indicator" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 8 4-4 4 4" /></svg></button></th>
+              <th data-column="filename"><button class="column-sort" type="button"><span class="column-sort-label">Filename</span><svg class="sort-indicator" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 8 4-4 4 4" /></svg></button></th>
+            </tr>
+          </thead>
           <tbody></tbody>
         </table>
       </section>

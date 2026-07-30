@@ -41,7 +41,10 @@ platform's additive-selection modifier to extend a selection. Use:
 - **Ctrl/Cmd+A** to select all editable cells;
 - **Ctrl/Cmd+R** to revert selected cells to their latest saved values;
 - **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo; and
-- a column heading to cycle ascending, descending, and original import order.
+- a column-heading button to cycle ascending, descending, and original import
+  order. Hovering over or focusing a sortable heading reveals its upward arrow.
+  The active heading is highlighted and shows the current direction; focus the
+  button and press **Enter** or **Space** to sort without a mouse.
 
 Undo, Redo, and Revert are also available from the toolbar. Their buttons are
 enabled only when the corresponding action is available. Revert is selective:

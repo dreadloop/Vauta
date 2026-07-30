@@ -1,4 +1,4 @@
-import { applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -228,10 +228,8 @@ function setupResizableColumns() {
       try { handle.setPointerCapture(event.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
       handle.classList.add("dragging");
       const startX = event.clientX, startWidth = columnWidths[column];
-      let dragged = false;
       const resize = move => {
         if (move.pointerId !== event.pointerId) return;
-        if (Math.abs(move.clientX - startX) >= 2) dragged = true;
         columnWidths[column] = Math.max(column === "cover_path" ? 72 : column === "row" ? 32 : 110, startWidth + move.clientX - startX);
         applyColumnWidths();
       };
@@ -240,9 +238,6 @@ function setupResizableColumns() {
         handle.classList.remove("dragging");
         localStorage.setItem("vauta-column-widths", JSON.stringify(columnWidths));
         window.removeEventListener("pointermove", resize); window.removeEventListener("pointerup", finish); window.removeEventListener("pointercancel", finish); window.removeEventListener("blur", finish);
-        // Suppress the click the browser synthesizes after a drag so it doesn't
-        // reach the sort listener on the th.
-        if (dragged) header.addEventListener("click", e => e.stopPropagation(), { capture: true, once: true });
       };
       window.addEventListener("pointermove", resize); window.addEventListener("pointerup", finish); window.addEventListener("pointercancel", finish); window.addEventListener("blur", finish, { once: true });
     });
@@ -266,18 +261,22 @@ function applyCurrentSort() {
   refreshFindResults({ reveal: false });
 }
 function sortTracks(column) {
-  state.sort = state.sort.column === column
-    ? { column, direction: state.sort.direction === 1 ? -1 : state.sort.direction === -1 ? 0 : 1 }
-    : { column, direction: 1 };
+  state.sort = nextSortState(state.sort, column);
   applyCurrentSort();
   clearSelection();
   document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
     const active = header.dataset.column === state.sort.column;
-    header.setAttribute("aria-sort", active ? (state.sort.direction === 1 ? "ascending" : state.sort.direction === -1 ? "descending" : "none") : "none");
+    if (active && state.sort.direction !== 0) {
+      header.setAttribute("aria-sort", state.sort.direction === 1 ? "ascending" : "descending");
+    } else {
+      header.removeAttribute("aria-sort");
+    }
   });
   render();
 }
-document.querySelectorAll("#track-grid th[data-column]").forEach(header => header.addEventListener("click", () => sortTracks(header.dataset.column)));
+document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
+  header.querySelector(".column-sort").addEventListener("click", () => sortTracks(header.dataset.column));
+});
 
 // Selection must survive reordering.  Rows are only a view concern; a track's
 // id is assigned once when it enters the list.

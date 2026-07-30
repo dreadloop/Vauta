@@ -106,8 +106,9 @@ starts the real Tauri binary, and currently verifies eight journeys:
 5. cancel and then confirm closing with unsaved changes;
 6. batch edit, copy/paste, save, and reopen three tracks;
 7. find, case-sensitive replace, centered compact fields, native text selection,
-   safe replacement clearing, Replace all, undo/redo, save, and reopen track
-   values without replacing the editing selection or jumping unexpectedly; and
+   accessible column sorting and direction indicators, safe replacement clearing,
+   Replace all, undo/redo, save, and reopen track values without replacing the
+   editing selection or jumping unexpectedly; and
 8. progressively compact the toolbar and Find surface across supported window
    widths without wrapping, overflowing, losing actions, or hiding the app icon.
 

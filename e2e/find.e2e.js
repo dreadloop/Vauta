@@ -130,7 +130,53 @@ export async function runFind(browser, fixture) {
   await browser.waitForText("#find-results", "1 of 1");
   assert.equal(await browser.text("td.cell.find-current"), "Title 3");
 
-  await browser.click('#track-grid th[data-column="title"]');
+  const titleHeader = '#track-grid th[data-column="title"]';
+  const titleSortButton = `${titleHeader} .column-sort`;
+  assert.equal(await browser.executeSync(`
+    const button = document.querySelector(arguments[0]);
+    button.focus();
+    return getComputedStyle(button.querySelector(".sort-indicator")).opacity;
+  `, ['#track-grid th[data-column="artist"] .column-sort']), "0.55");
+  await browser.click(titleSortButton);
+  assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");
+  const ascendingPresentation = await browser.executeSync(`
+    const header = document.querySelector(arguments[0]);
+    const inactive = document.querySelector(arguments[1]);
+    const indicator = header.querySelector(".sort-indicator");
+    return {
+      activeBackground: getComputedStyle(header).backgroundColor,
+      inactiveBackground: getComputedStyle(inactive).backgroundColor,
+      indicatorOpacity: getComputedStyle(indicator).opacity,
+      indicatorColor: getComputedStyle(indicator).color,
+      labelColor: getComputedStyle(header.querySelector(".column-sort-label")).color,
+    };
+  `, [titleHeader, '#track-grid th[data-column="artist"]']);
+  assert.notEqual(ascendingPresentation.activeBackground, ascendingPresentation.inactiveBackground);
+  assert.equal(ascendingPresentation.indicatorOpacity, "1");
+  assert.equal(ascendingPresentation.indicatorColor, ascendingPresentation.labelColor);
+
+  await browser.click(titleSortButton);
+  assert.equal(await browser.attribute(titleHeader, "aria-sort"), "descending");
+  assert.notEqual(await browser.executeSync(`
+    return getComputedStyle(document.querySelector(arguments[0])).transform;
+  `, [`${titleHeader} .sort-indicator`]), "none");
+
+  await browser.click(titleSortButton);
+  assert.equal(await browser.attribute(titleHeader, "aria-sort"), null);
+  const resetPresentation = await browser.executeSync(`
+    const header = document.querySelector(arguments[0]);
+    const inactive = document.querySelector(arguments[1]);
+    return {
+      background: getComputedStyle(header).backgroundColor,
+      inactiveBackground: getComputedStyle(inactive).backgroundColor,
+      indicatorOpacity: getComputedStyle(header.querySelector(".sort-indicator")).opacity,
+    };
+  `, [titleHeader, '#track-grid th[data-column="artist"]']);
+  assert.equal(resetPresentation.background, resetPresentation.inactiveBackground);
+  assert.equal(resetPresentation.indicatorOpacity, "0.55");
+
+  await browser.click(titleSortButton);
+  assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");
   await browser.waitForText("#find-results", "1 of 1");
   assert.equal(await browser.text("td.cell.find-current"), "Title 3");
 

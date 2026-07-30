@@ -13,6 +13,13 @@ export function toolbarLayoutIndex(availableWidth, requiredWidths) {
   return firstFit === -1 ? requiredWidths.length - 1 : firstFit;
 }
 
+export function nextSortState(current, column) {
+  if (!column) return { column: null, direction: 0 };
+  if (current?.column !== column || current.direction === 0) return { column, direction: 1 };
+  if (current.direction === 1) return { column, direction: -1 };
+  return { column: null, direction: 0 };
+}
+
 export function centeredRowScrollTop(totalRows, row, viewportHeight, rowHeight) {
   if (
     !Number.isFinite(totalRows)
