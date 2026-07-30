@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const backend = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 const cargo = await readFile(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
@@ -30,6 +31,19 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   assert.match(source, /openModal[\s\S]+?if \(isMacOS\)[\s\S]+?showModal\(openModal\)/);
   assert.match(source, /\$\("#pick-files-empty"\)\.onclick = selectFiles/);
   assert.match(source, /\$\("#pick-folders-empty"\)\.onclick = selectFolders/);
+});
+
+test("empty state gives one instruction and emphasizes every platform picker", () => {
+  const emptyState = html.match(/<section id="drop-zone"[\s\S]+?<\/section>/)?.[0] || "";
+
+  assert.match(emptyState, /<h1>Drop MP3 files or folders here, or open the file-picker\.<\/h1>/);
+  assert.doesNotMatch(emptyState, /<p>/);
+  assert.match(emptyState, /id="open-music-empty" class="primary empty-picker-button"/);
+  assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button"/);
+  assert.match(emptyState, /id="pick-folders-empty" class="empty-picker-button"/);
+  assert.doesNotMatch(emptyState, /id="pick-(?:files|folders)-empty" class="primary/);
+  assert.match(styles, /\.empty-picker-button \{[^}]*min-width:132px;[^}]*padding:10px 22px;[^}]*font-size:15px;[^}]*font-weight:700;/);
+  assert.match(styles, /#other-platform-empty-actions \.empty-picker-button \{ border-color:var\(--accent\); \}/);
 });
 
 test("native picker requests are guarded against overlapping dialogs", () => {
