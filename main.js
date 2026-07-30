@@ -1427,10 +1427,39 @@ document.addEventListener("keydown", event => {
 });
 
 const openModal = $("#open-modal");
-$("#open-directory").onclick = $("#open-directory-empty").onclick = () => showModal(openModal);
+const isMacOS = navigator.platform.startsWith("Mac");
+$("#macos-empty-actions").classList.toggle("hidden", !isMacOS);
+$("#other-platform-empty-actions").classList.toggle("hidden", isMacOS);
+let nativePickerOpen = false;
+async function selectImportPaths(command, failureMessage) {
+  if (nativePickerOpen) return;
+  nativePickerOpen = true;
+  try {
+    const paths = await invoke(command);
+    if (paths?.length) addPaths(paths);
+  } catch (error) {
+    status(`${failureMessage}: ${error}`);
+  } finally {
+    nativePickerOpen = false;
+  }
+}
+function selectFiles() {
+  return selectImportPaths("select_mp3_files", "Could not open file picker");
+}
+function selectFolders() {
+  return selectImportPaths("select_directories", "Could not open folder picker");
+}
+function openMusic() {
+  if (isMacOS) return selectImportPaths("select_music_paths", "Could not open music picker");
+  showModal(openModal);
+}
+$("#open-directory").onclick = openMusic;
+$("#open-music-empty").onclick = openMusic;
+$("#pick-files-empty").onclick = selectFiles;
+$("#pick-folders-empty").onclick = selectFolders;
 $("#close-open-modal").onclick = () => hideModal(openModal);
-$("#pick-files").onclick = async () => { hideModal(openModal); try { const paths = await invoke("select_mp3_files"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open MP3 picker: ${error}`); } };
-$("#pick-folders").onclick = async () => { hideModal(openModal); try { const paths = await invoke("select_directories"); if (paths?.length) addPaths(paths); } catch (error) { status(`Could not open folder picker: ${error}`); } };
+$("#pick-files").onclick = () => { hideModal(openModal); void selectFiles(); };
+$("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders(); };
 const darkMode = $("#dark-mode");
 darkMode.checked = document.documentElement.classList.contains("dark");
 darkMode.onchange = e => { document.documentElement.classList.toggle("dark", e.target.checked); localStorage.setItem("vauta-dark-mode", String(e.target.checked)); };
@@ -2076,7 +2105,7 @@ document.addEventListener("keydown", event => {
   }
   if (document.querySelector(".modal:not(.hidden)")) return;
   if ((savingChanges || revertingSelection) && ["s", "z", "a"].includes(key)) { event.preventDefault(); return; }
-  if (key === "o") { event.preventDefault(); showModal(openModal); }
+  if (key === "o") { event.preventDefault(); void openMusic(); }
   if (key === "s") { event.preventDefault(); $("#save-all").click(); }
   if (key === "z" && !state.editing) {
     event.preventDefault();

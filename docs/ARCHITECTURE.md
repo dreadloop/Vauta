@@ -112,6 +112,7 @@ JavaScript invokes these Rust commands:
 | `load_tracks_incrementally` | Enqueue file/folder paths for scanning and tag reads |
 | `load_track_cover_preview` | Lazily create/reuse a 96-pixel grid thumbnail |
 | `load_track_cover` | Lazily extract original embedded artwork for full-quality operations |
+| `select_music_paths` | On macOS, show one native picker that accepts MP3 files and folders |
 | `select_directories` / `select_mp3_files` | Show native open dialogs |
 | `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
 | `save_temp_image_from_bytes` | Accept pasted artwork over raw binary IPC |

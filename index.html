@@ -65,8 +65,9 @@
       <section id="drop-zone" class="empty-state">
         <div class="drop-icon">♫</div>
         <h1>Your local music, made tidy.</h1>
-        <p>Drop MP3 files or folders here, or open a directory.</p>
-        <div class="empty-actions"><button id="open-directory-empty" class="primary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg>Open…</button></div>
+        <p>Drop MP3 files or folders here, or choose them below.</p>
+        <div id="macos-empty-actions" class="empty-actions hidden"><button id="open-music-empty" class="primary"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg>Open…</button></div>
+        <div id="other-platform-empty-actions" class="empty-actions hidden"><button id="pick-files-empty" class="primary">File(s)</button><button id="pick-folders-empty">Folder(s)</button></div>
       </section>
       <section id="grid-wrap" class="grid-wrap hidden" tabindex="0">
         <table id="track-grid">
@@ -108,7 +109,7 @@
       </div>
     </div>
     <div id="progress-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card"><h2>Saving tags</h2><p id="progress-text">Preparing changes…</p><div class="progress"><i id="progress-bar"></i></div></div></div>
-    <div id="open-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card open-card"><h2>Open music</h2><p>Choose what you want to add. Folder imports scan all subfolders for MP3s.</p><button id="pick-files" class="primary">MP3 file(s)</button><button id="pick-folders">Folder(s)</button><button id="close-open-modal" class="quiet">Cancel</button></div></div>
+    <div id="open-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Open music"><div class="modal-card open-card open-picker-card"><button id="pick-files">File(s)</button><button id="pick-folders">Folder(s)</button><button id="close-open-modal" class="quiet">Cancel</button></div></div>
     <div id="scan-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="scan-error-title"><div class="modal-card scan-error-card"><h2 id="scan-error-title">Some items could not be accessed</h2><p id="scan-error-summary"></p><ul id="scan-error-list" class="scan-error-list"></ul><button id="close-scan-errors" class="primary" type="button">OK</button></div></div>
     <div id="save-error-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-error-title"><div class="modal-card open-card"><h2 id="save-error-title">Some tracks could not be saved</h2><p>Successfully saved tracks were kept. The following files were left unchanged.</p><ul id="save-error-list" class="save-error-list"></ul><button id="close-save-errors" class="primary">OK</button></div></div>
     <div id="replace-undo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="replace-undo-title" aria-describedby="replace-undo-warning"><div class="modal-card open-card"><h2 id="replace-undo-title">This replacement is too large to undo</h2><p id="replace-undo-warning">This replacement would exceed Vauta's Undo limit. You can narrow the search or continue without Undo. Continuing will also clear the current Undo and Redo history. Your files will not change until you choose Save all.</p><button id="cancel-replace-without-undo" class="primary" type="button">Cancel</button><button id="confirm-replace-without-undo" type="button">Replace without Undo</button></div></div>

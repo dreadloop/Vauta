@@ -12,8 +12,13 @@ discard them, or cancel.
 
 ## Open music
 
-Use **Open…** to choose one or more MP3 files or folders. Folder imports include
-MP3s in nested folders. You can also:
+On macOS, **Open…** and **Cmd+O** go directly to one native picker that accepts
+one or more MP3 files, folders, or a mixture of both. On Windows and Linux,
+**Open…** and **Ctrl+O** show a compact choice between files and folders. The
+empty screen provides those two choices directly. Folder imports include MP3s in
+nested folders.
+
+You can also:
 
 - drag MP3 files or folders into the window;
 - open an associated MP3 from Finder, Explorer, or a Linux desktop; or

@@ -1275,6 +1275,58 @@ fn select_mp3_files() -> Option<Vec<String>> {
         })
 }
 
+#[cfg(target_os = "macos")]
+fn select_music_paths_on_macos() -> Option<Vec<String>> {
+    use objc2::{rc::autoreleasepool, MainThreadMarker};
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSString};
+
+    autoreleasepool(|_| {
+        let show_panel = |mtm| {
+            let panel = NSOpenPanel::openPanel(mtm);
+            let extensions = [NSString::from_str("mp3")];
+            let allowed_types = NSArray::from_retained_slice(&extensions);
+
+            panel.setCanChooseFiles(true);
+            panel.setCanChooseDirectories(true);
+            panel.setAllowsMultipleSelection(true);
+            #[allow(deprecated)]
+            panel.setAllowedFileTypes(Some(&allowed_types));
+
+            if panel.runModal() != NSModalResponseOK {
+                return None;
+            }
+
+            Some(
+                panel
+                    .URLs()
+                    .into_iter()
+                    .filter_map(|url| url.path())
+                    .map(|path| path.to_string())
+                    .collect(),
+            )
+        };
+
+        if let Some(mtm) = MainThreadMarker::new() {
+            show_panel(mtm)
+        } else {
+            dispatch2::run_on_main(show_panel)
+        }
+    })
+}
+
+#[tauri::command]
+fn select_music_paths() -> Result<Option<Vec<String>>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(select_music_paths_on_macos())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("A combined file and folder picker is only available on macOS.".to_string())
+    }
+}
+
 #[tauri::command]
 fn select_cover_art() -> Result<Option<String>, String> {
     match FileDialog::new()
@@ -2069,6 +2121,7 @@ pub fn run() {
             load_track_cover_preview,
             select_directories,
             select_mp3_files,
+            select_music_paths,
             select_cover_art,
             copy_cover_art_to_clipboard,
             write_text_to_clipboard,
