@@ -1440,6 +1440,15 @@ fn take_pending_open_paths(state: tauri::State<'_, OpenPathState>) -> Vec<String
     std::mem::take(&mut *state.pending.lock().expect("open path state is poisoned"))
 }
 
+#[tauri::command]
+fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !matches!(window.label(), "main" | "filename-formatter") {
+        return Err("This window cannot be revealed by the frontend.".to_string());
+    }
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())
+}
+
 fn portable_text_key(value: &str) -> String {
     // Compatibility normalization catches canonically equivalent spellings and
     // width variants. Full Unicode case folding then catches multi-character
@@ -2163,17 +2172,6 @@ pub fn run() {
         .manage(ExitApproval::default())
         .manage(FileMutationCoordinator::default())
         .manage(FilenameRenamePlanStore::default())
-        .on_page_load(|webview, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                let window = webview.window();
-                if matches!(window.label(), "main" | "filename-formatter") {
-                    // Reveal the native window only after its initial document has
-                    // painted. This runs in Rust and does not depend on frontend ACLs.
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
-        })
         .on_menu_event(|app, event| {
             #[cfg(target_os = "macos")]
             if event.id() == "request-quit" {
@@ -2211,6 +2209,7 @@ pub fn run() {
             read_text_from_clipboard,
             paste_cover_art_from_clipboard,
             take_pending_open_paths,
+            reveal_window,
             save_temp_image_from_bytes,
             save_temp_image_from_path,
             remove_temp_cover_images,

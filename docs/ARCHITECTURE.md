@@ -19,8 +19,9 @@ index.html + styles.css       formatter.html + formatter.css
 
 There is no frontend build step or framework. Tauri packages the files listed in
 `src-tauri/tauri.conf.json` directly. `theme-init.js` runs before the stylesheet to
-apply the saved theme without a startup flash. `src-tauri/src/main.rs` only calls
-the library's `run()` entry point.
+apply the saved theme, then reveals the native window in the task after document
+load so the themed compositor frame is ready before startup becomes visible.
+`src-tauri/src/main.rs` only calls the library's `run()` entry point.
 
 ## Source map
 
@@ -29,7 +30,7 @@ the library's `run()` entry point.
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
-| `theme-init.js` | Pre-paint theme initialization |
+| `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
 | `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, and artwork-reference logic |
@@ -125,6 +126,7 @@ JavaScript invokes these Rust commands:
 | `paste_cover_art_from_clipboard` | Read native RGBA clipboard artwork, validate it, and persist a normalized temporary JPEG |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Mark the frontend ready and drain OS-opened paths |
+| `reveal_window` | Reveal the current Vauta window after its themed frame is ready |
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
 | `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |
@@ -275,7 +277,8 @@ the rename-started event.
 
 Production builds register a single-instance plugin first. Later launches forward
 supported MP3/folder arguments to the active window. The native window starts
-hidden and is revealed after page load to avoid an unstyled startup frame.
+hidden and the pre-paint theme initializer reveals it only in the task after
+document load, avoiding both an unstyled frame and a system-theme flash.
 It opens at 1240×720 logical pixels and can shrink to 760×480; the toolbar
 progressively compacts measured, prioritized groups across that range.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
