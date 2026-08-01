@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Automatic Filename Formatter</title>
+    <script src="/theme-init.js"></script>
+    <link rel="stylesheet" href="/formatter.css" />
+  </head>
+  <body>
+    <main id="formatter-app" inert>
+      <header class="page-header">
+        <div>
+          <h1>Automatic Filename Formatter</h1>
+          <p>Build filenames from existing MP3 tags without changing tags or audio.</p>
+        </div>
+        <div class="header-notes"><span id="experimental-badge" class="experimental-badge">Experimental</span><span class="irreversible-note">Cannot be undone in Vauta</span></div>
+      </header>
+
+      <section class="setup-grid" aria-label="Filename formatting setup">
+        <article class="card source-card">
+          <div class="card-heading">
+            <div><span class="step">1</span><h2>Choose music</h2></div>
+            <button id="clear-sources" class="link-button" type="button" disabled>Clear</button>
+          </div>
+          <div class="source-actions">
+            <button id="add-files" type="button">Add MP3 files…</button>
+            <button id="add-folders" type="button">Add folders…</button>
+            <button id="use-open-files" type="button">Use files open in Vauta</button>
+          </div>
+          <p id="source-summary" class="supporting" aria-live="polite">No files or folders selected.</p>
+          <p class="supporting">Open files use their tags currently saved on disk. Save pending tag edits in Vauta first if you want them included.</p>
+          <div id="drop-target" class="drop-target">You can also drop MP3 files or folders anywhere in this window.</div>
+        </article>
+
+        <article class="card scheme-card">
+          <div class="card-heading"><div><span class="step">2</span><h2>Build the scheme</h2></div></div>
+          <label for="filename-scheme">Filename scheme</label>
+          <input id="filename-scheme" value="{Artist} - {Title}" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="scheme-help" />
+          <p id="scheme-example" class="scheme-example">Example Artist - Example Title.mp3</p>
+          <div class="field-buttons" aria-label="Insert a tag field">
+            <span>Insert:</span>
+            <button type="button" data-field="Artist">Artist</button>
+            <button type="button" data-field="Title">Title</button>
+            <button type="button" data-field="Album">Album</button>
+          </div>
+          <p id="scheme-help" class="supporting">Every field used in the scheme must contain a value. Use doubled braces, <code>{{</code> or <code>}}</code>, for a literal brace.</p>
+        </article>
+      </section>
+
+      <section class="review-section" aria-labelledby="review-heading">
+        <div class="review-heading">
+          <div><span class="step">3</span><h2 id="review-heading">Review filenames</h2></div>
+          <button id="review-names" class="primary" type="button">Review names</button>
+        </div>
+        <div id="review-empty" class="review-empty">Choose music and review the scheme to see every proposed filename before changing files.</div>
+        <div id="review-content" class="review-content hidden">
+          <div class="review-tools">
+            <div class="filters" aria-label="Filter reviewed files">
+              <button type="button" data-filter="all" aria-pressed="true">All <span id="count-all">0</span></button>
+              <button type="button" data-filter="ready" aria-pressed="false"><span id="ready-label">Ready</span> <span id="count-ready">0</span></button>
+              <button type="button" data-filter="unchanged" aria-pressed="false">Unchanged <span id="count-unchanged">0</span></button>
+              <button type="button" data-filter="failed" aria-pressed="false">Problems <span id="count-failed">0</span></button>
+            </div>
+            <button id="copy-report" class="link-button" type="button">Copy problem report</button>
+          </div>
+          <div class="result-table" role="table" aria-label="Filename review">
+            <div class="result-header" role="row">
+              <span role="columnheader">Status</span><span role="columnheader">Current filename</span><span role="columnheader">New filename or explanation</span>
+            </div>
+            <div id="result-scroll" class="result-scroll" tabindex="0">
+              <div id="result-spacer" class="result-spacer"></div>
+              <div id="result-rows" class="result-rows"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="action-bar">
+        <div>
+          <strong id="action-summary">Nothing has been reviewed yet.</strong>
+          <span id="operation-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="footer-actions">
+          <button id="retry-problems" class="hidden" type="button">Retry problems</button>
+          <button id="rename-files" class="primary" type="button" disabled>Rename files</button>
+        </div>
+      </footer>
+    </main>
+
+    <div id="warning-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="warning-title" aria-describedby="warning-description">
+      <div class="modal-card">
+        <div class="warning-icon" aria-hidden="true">!</div>
+        <h2 id="warning-title">Filename changes cannot be undone</h2>
+        <p id="warning-description">This is an experimental feature. Automatic Filename Formatter renames files directly on disk, and Vauta cannot undo the operation. Review every proposed name and keep backups of irreplaceable music.</p>
+        <div class="modal-actions">
+          <button id="cancel-warning" type="button">Cancel</button>
+          <button id="accept-warning" class="primary" type="button" autofocus>Continue</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/formatter.js"></script>
+  </body>
+</html>

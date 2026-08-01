@@ -45,6 +45,8 @@ covers:
 - stable track identity and indexes after reorder/removal;
 - selection bounds, drag deltas, and virtual row ranges;
 - filename extension preservation;
+- scheme-field insertion and open-track path/baseline synchronization after an
+  external rename;
 - case-sensitive and case-insensitive literal find and replace across the
   maximum-sized virtualized session;
 - scalar, horizontal, and multi-row paste;
@@ -62,8 +64,8 @@ decisions that are difficult to execute outside a webview. They cover artwork IP
 and ownership, clipboard restrictions, close-during-save behavior, cover preview,
 stable edit targets, asset packaging, bounded imports and thumbnails, scan errors,
 native clipboard/file associations, guarded removal, background saves,
-single-instance ordering, startup paint, theme initialization, and test-only
-WebDriver isolation.
+single-instance ordering, startup paint, theme initialization, Automatic Filename
+Formatter packaging/menu/lifecycle contracts, and test-only WebDriver isolation.
 
 Some are source/configuration assertions. They protect architecture, not complete
 user behavior. Prefer an executable state or desktop test when practical; use a
@@ -71,7 +73,7 @@ source assertion only when the source structure itself is the contract.
 
 ### Rust behavior and filesystem safety
 
-Unit tests in `src-tauri/src/lib.rs` cover:
+Unit tests in `src-tauri/src/lib.rs` and `src-tauri/src/filename_formatter.rs` cover:
 
 - launch path filtering and import queue/session bounds;
 - deterministic scan failure retention;
@@ -81,8 +83,10 @@ Unit tests in `src-tauri/src/lib.rs` cover:
 - tagless and malformed-tag behavior;
 - preservation/replacement/removal of pictures and audio payloads;
 - per-track preparation and partial failures;
-- transaction abort semantics; and
-- crash recovery before installation, during installation, and after commit.
+- transaction abort semantics;
+- crash recovery before installation, during installation, and after commit;
+- filename-scheme parsing/sanitization, missing fields and conflicts; and
+- byte-preserving swap-safe rename installation and interrupted-rename recovery.
 
 Filesystem tests create unique temporary directories and small MP3-like fixtures.
 When adding one, assert both the ID3 result and unchanged audio bytes, and remove
@@ -95,7 +99,7 @@ single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
 The runner creates isolated MP3s in the operating system's temporary directory,
-starts the real Tauri binary, and currently verifies eight journeys:
+starts the real Tauri binary, and currently verifies nine journeys:
 
 1. import, edit title/artist/album/filename, save, remove, and reopen;
 2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
@@ -103,13 +107,16 @@ starts the real Tauri binary, and currently verifies eight journeys:
 3. edit, undo, redo, selectively revert through the toolbar, keyboard, and context
    menu, then reopen;
 4. reject an occupied filename without data loss, then save a correction;
-5. cancel and then confirm closing with unsaved changes;
-6. batch edit, copy/paste, save, and reopen three tracks;
-7. find, case-sensitive replace, centered compact fields, native text selection,
+5. open Automatic Filename Formatter, accept its warning, use the files open in
+   Vauta, review and apply the default tag scheme, verify unchanged tags/audio,
+   and confirm that the main grid follows the new path;
+6. cancel and then confirm closing with unsaved changes;
+7. batch edit, copy/paste, save, and reopen three tracks;
+8. find, case-sensitive replace, centered compact fields, native text selection,
    accessible column sorting and direction indicators, safe replacement clearing,
    Replace all, undo/redo, save, and reopen track values without replacing the
    editing selection or jumping unexpectedly; and
-8. progressively compact the toolbar and Find surface across supported window
+9. progressively compact the toolbar and Find surface across supported window
    widths without wrapping, overflowing, losing actions, or hiding the app icon.
 
 The batch-editing journey copies through the toolbar and pastes through the cell

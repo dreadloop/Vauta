@@ -15,6 +15,10 @@ operating system, and apply edits across multiple selected cells. Sorting,
 copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light and dark
 themes, and cover previews are built in.
 
+The separate, experimental Automatic Filename Formatter can rename an existing
+library from Title, Artist, and Album tags without loading those files into the
+editing grid or rewriting their tags.
+
 Vauta does **not** identify songs, fetch metadata or artwork, play audio, organize a
 library, sync to the cloud, or edit audio data. It has no accounts, analytics,
 telemetry, or network-backed product features.
@@ -77,6 +81,10 @@ batch back. A startup recovery pass resolves an interrupted transaction.
 Files that fail before the transaction begins—for example because of malformed
 ID3 data, an invalid filename, or unreadable artwork—are reported individually and
 excluded. Other successfully prepared files can still be committed together.
+
+Automatic filename formatting uses its own recoverable rename transaction. It
+moves eligible originals through unique sibling temporary names, which permits
+filename swaps and case-only changes without copying or rewriting MP3 contents.
 
 This design protects the original audio payload, but any tool that writes files can
 still encounter hardware, filesystem, or operating-system failures. Keep backups

@@ -24,6 +24,13 @@ use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
+mod filename_formatter;
+
+use filename_formatter::{
+    apply_filename_rename_plan, plan_filename_renames, provide_editor_paths, request_editor_paths,
+    FilenameRenamePlanStore,
+};
+
 #[cfg(target_os = "macos")]
 fn keep_traffic_lights_visible_when_zooming(window: &tauri::WebviewWindow) {
     use objc2::sel;
@@ -253,10 +260,18 @@ struct ExitApproval {
     approved: AtomicBool,
 }
 
+#[derive(Clone, Default)]
+struct FileMutationCoordinator {
+    inner: Arc<Mutex<()>>,
+    filename_rename_active: Arc<AtomicBool>,
+    exit_after_filename_rename: Arc<AtomicBool>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TrackInfo {
     path: String,
+    canonical_path: String,
     filename: String,
     title: String,
     artist: String,
@@ -883,6 +898,11 @@ fn cover_mime_type(path: &str) -> &'static str {
 }
 
 fn track_info(path: PathBuf) -> TrackInfo {
+    let canonical_path = path
+        .canonicalize()
+        .unwrap_or_else(|_| path.clone())
+        .to_string_lossy()
+        .to_string();
     let filename = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -899,6 +919,7 @@ fn track_info(path: PathBuf) -> TrackInfo {
     let has_artwork = supported_artwork(&tag).is_some();
     TrackInfo {
         path: path.to_string_lossy().to_string(),
+        canonical_path,
         filename,
         title: tag.title().unwrap_or_default().to_owned(),
         artist: tag.artist().unwrap_or_default().to_owned(),
@@ -2047,16 +2068,74 @@ async fn save_tracks(
     tracks: Vec<TrackSaveInfo>,
     job_id: String,
     app: tauri::AppHandle,
+    mutations: tauri::State<'_, FileMutationCoordinator>,
 ) -> Result<SaveResult, String> {
-    tauri::async_runtime::spawn_blocking(move || save_tracks_blocking(tracks, job_id, app))
-        .await
-        .map_err(|error| format!("Save worker failed: {error}"))
+    let mutations = mutations.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = mutations
+            .lock()
+            .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
+        Ok::<_, String>(save_tracks_blocking(tracks, job_id, app))
+    })
+    .await
+    .map_err(|error| format!("Save worker failed: {error}"))?
 }
 
 #[tauri::command]
-fn quit_application(app: tauri::AppHandle, exit_approval: tauri::State<'_, ExitApproval>) {
+async fn open_filename_formatter(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("filename-formatter") {
+        window.show().map_err(|error| error.to_string())?;
+        window.unminimize().map_err(|error| error.to_string())?;
+        window.set_focus().map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "filename-formatter",
+        tauri::WebviewUrl::App("formatter.html".into()),
+    )
+    .title("Automatic Filename Formatter")
+    .inner_size(940.0, 680.0)
+    .min_inner_size(800.0, 600.0)
+    .center()
+    .visible(false)
+    .build()
+    .map(|_| ())
+    .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))
+}
+
+#[tauri::command]
+fn close_filename_formatter(
+    app: tauri::AppHandle,
+    mutations: tauri::State<'_, FileMutationCoordinator>,
+) -> Result<(), String> {
+    if mutations.filename_rename_active.load(Ordering::Acquire) {
+        return Err("Wait for filename formatting to finish before closing this window.".to_string());
+    }
+    if let Some(window) = app.get_webview_window("filename-formatter") {
+        window
+            .destroy()
+            .map_err(|error| format!("Could not close Automatic Filename Formatter: {error}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_application(
+    app: tauri::AppHandle,
+    exit_approval: tauri::State<'_, ExitApproval>,
+    mutations: tauri::State<'_, FileMutationCoordinator>,
+) -> Result<(), String> {
+    if mutations.filename_rename_active.load(Ordering::Acquire) {
+        mutations
+            .exit_after_filename_rename
+            .store(true, Ordering::Release);
+        return Ok(());
+    }
     exit_approval.approved.store(true, Ordering::Release);
     app.exit(0);
+    Ok(())
 }
 
 pub fn run() {
@@ -2082,10 +2161,12 @@ pub fn run() {
         .manage(OpenPathState::default())
         .manage(ImportCoordinator::default())
         .manage(ExitApproval::default())
+        .manage(FileMutationCoordinator::default())
+        .manage(FilenameRenamePlanStore::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let window = webview.window();
-                if window.label() == "main" {
+                if matches!(window.label(), "main" | "filename-formatter") {
                     // Reveal the native window only after its initial document has
                     // painted. This runs in Rust and does not depend on frontend ACLs.
                     let _ = window.show();
@@ -2103,6 +2184,8 @@ pub fn run() {
             cleanup_stale_cover_dirs();
             let app_data_dir = app.path().app_data_dir()?;
             recover_save_transactions(&app_data_dir).map_err(std::io::Error::other)?;
+            filename_formatter::recover_filename_rename_transactions(&app_data_dir)
+                .map_err(std::io::Error::other)?;
             let args = std::env::args().collect::<Vec<_>>();
             let cwd = std::env::current_dir().unwrap_or_default();
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
@@ -2132,6 +2215,12 @@ pub fn run() {
             save_temp_image_from_path,
             remove_temp_cover_images,
             save_tracks,
+            open_filename_formatter,
+            close_filename_formatter,
+            plan_filename_renames,
+            apply_filename_rename_plan,
+            request_editor_paths,
+            provide_editor_paths,
             quit_application
         ])
         .build(tauri::generate_context!())
@@ -2457,6 +2546,7 @@ mod tests {
     fn accepts_mp3_extensions_without_regard_to_case() {
         assert!(valid_filename("Track.MP3"));
         assert!(valid_filename("Track.mP3"));
+        assert!(valid_filename("Singer's Song.mp3"));
     }
 
     #[test]

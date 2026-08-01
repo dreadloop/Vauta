@@ -7,6 +7,7 @@ import { runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
+import { runFilenameFormatter } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
@@ -104,6 +105,10 @@ await runJourney(
   "Vauta rejected an occupied filename without data loss, then saved a corrected filename.",
   runFilenameConflict,
   { withFilenameConflict: true },
+);
+await runJourney(
+  "Vauta renamed a file from tags in the formatter and kept the open editor track synchronized.",
+  runFilenameFormatter,
 );
 await runJourney(
   "Vauta prompted before closing, respected cancellation, and discarded only after confirmation.",

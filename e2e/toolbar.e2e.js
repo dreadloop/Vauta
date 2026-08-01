@@ -61,7 +61,8 @@ async function toolbarSnapshot(browser, width) {
         const rect = document.querySelector(".brand img").getBoundingClientRect();
         return rect.left >= toolbarRect.left && rect.right <= toolbarRect.right;
       })(),
-        cleanListCompact: document.querySelector("#clean-list").classList.contains("toolbar-item-compact")
+        cleanListCompact: document.querySelector("#clean-list").classList.contains("toolbar-item-compact"),
+        toolsCompact: document.querySelector(".tools-toolbar").classList.contains("toolbar-item-compact")
       });
     };
     requestAnimationFrame(captureWhenSettled);
@@ -99,9 +100,9 @@ export async function runResponsiveToolbar(browser) {
   assert(Math.abs(snapshots[0].glyphCenterY["revert-selected"] - 12) <= 1);
   assert(Math.abs(snapshots[0].glyphCenterY["clean-list"] - 12) <= 1);
   const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
-  assert.equal(defaultLayout?.collapsed.length, 0);
-  assert.equal(defaultLayout?.brandNameHidden, false);
-  assert(snapshots.some(snapshot => snapshot.collapsed.length > 0 && snapshot.collapsed.length < 9));
+  assert.deepEqual(defaultLayout?.collapsed, [1, 2]);
+  assert.equal(defaultLayout?.toolsCompact, false);
+  assert(snapshots.some(snapshot => snapshot.collapsed.length > 0 && snapshot.collapsed.length < 10));
   assert(snapshots.at(-1).cleanListCompact);
 
   await browser.pressShortcut("f", { shift: true });

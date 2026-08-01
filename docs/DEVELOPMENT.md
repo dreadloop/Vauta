@@ -54,6 +54,8 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`; the
 - Put pure, deterministic editing/state logic in `track-state.js` and export it for
   Node tests.
 - Keep DOM wiring, Tauri calls, and session orchestration in `main.js`.
+- Keep Automatic Filename Formatter DOM orchestration in `formatter.js`; shared
+  deterministic filename/session transitions still belong in `track-state.js`.
 - Put filesystem, native dialog, ID3, image, clipboard, lifecycle, and durable
   recovery behavior in Rust.
 - Do not duplicate filename, artwork, or save safety validation only in JavaScript.
@@ -89,6 +91,8 @@ Update all three together for a release.
 - Temporary staged and backup files use `.vauta-*` names beside their MP3.
 - Durable save journals live in the platform-specific Tauri application data
   directory under `save-transactions`.
+- Durable automatic-rename journals live alongside them under
+  `filename-rename-transactions`.
 - Session artwork lives under the operating system temp directory at
   `vauta_covers/<process-and-timestamp>/`.
 

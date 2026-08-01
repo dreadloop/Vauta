@@ -141,6 +141,22 @@ export class WebDriverClient {
     return this.request("POST", this.sessionPath("/window/rect"), { width, height });
   }
 
+  async currentWindowHandle() {
+    return this.request("GET", this.sessionPath("/window"));
+  }
+
+  async windowHandles() {
+    return this.request("GET", this.sessionPath("/window/handles"));
+  }
+
+  async switchToWindow(handle) {
+    return this.request("POST", this.sessionPath("/window"), { handle });
+  }
+
+  async closeWindow() {
+    return this.request("DELETE", this.sessionPath("/window"));
+  }
+
   async waitForText(selector, expected, timeout = 15_000) {
     await this.waitUntil(async () => {
       try {

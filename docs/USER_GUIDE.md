@@ -69,6 +69,37 @@ track represented by the selected cells.
 The filename cell displays only the stem. Vauta keeps the original `.mp3`
 extension and does not support changing it.
 
+## Automatic Filename Formatter
+
+Choose **Tools → Rename files from tags…** from Vauta's toolbar to open the
+separate **Automatic Filename Formatter** window. The initial warning explains
+that the feature is experimental and Vauta cannot undo the resulting disk rename.
+The formatter never changes ID3 tags or audio data.
+
+Add MP3 files, recursively scanned folders, dropped paths, or choose **Use files
+open in Vauta**. Open tracks remain usable in the editing grid: after a successful
+rename, Vauta updates their disk paths and latest saved filename baselines. An
+unsaved filename edit in the grid is preserved and remains dirty against the new
+on-disk filename. The formatter reads tags currently saved in each MP3, so save
+pending Artist, Title, or Album edits first if you want them used in the filename.
+
+The default scheme is `{Artist} - {Title}`. The Artist, Title, and Album buttons
+insert fields at the current cursor or replace selected scheme text. Literal text
+can appear between fields; use `{{` or `}}` for a literal brace. Every field used
+by the scheme must be non-empty for a file to be eligible.
+
+**Review names** reads tags off the UI thread and shows Ready, Unchanged, and
+Problem files before changing anything. Generated filenames remove control
+characters and `/ \ < > : " | ? *`, then trim surrounding whitespace and dots.
+Files remain unchanged when a required tag is empty, the generated name is empty,
+reserved, or too long, a portable filename conflict exists, the tags are
+unreadable, or the source changes after review.
+
+**Rename _n_ files** revalidates the reviewed files and commits the remaining
+eligible set as one recoverable transaction. The results list distinguishes
+renamed, already formatted, and failed files; problems can be filtered, copied as
+a report, and retried.
+
 ### Find tracks
 
 Use **Find** or **Ctrl/Cmd+F** to search the complete current list by title,
@@ -172,8 +203,8 @@ Unicode-normalized, case-folded comparisons. Filename swaps among files in the
 same save batch are supported.
 
 Closing with unsaved changes offers **Save and close**, **Close without saving**,
-and **Cancel**. A close request received during a save waits for the save to finish
-and surfaces any errors before asking again.
+and **Cancel**. A close request received during a save or automatic filename
+transaction waits for it to finish and surfaces any errors before asking again.
 
 ## List and appearance controls
 

@@ -1,0 +1,1413 @@
+use super::{
+    create_durable_file, create_transaction_marker, portable_path_key, remove_file_if_exists,
+    rename_without_replace, sync_directory, transaction_marker_path, transaction_path,
+    valid_filename, ExitApproval, FileMutationCoordinator, MAX_IMPORTED_TRACKS,
+};
+use id3::{no_tag_ok, Tag, TagLike};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tauri::{Emitter, Manager};
+use walkdir::WalkDir;
+
+const RENAME_TRANSACTION_DIR: &str = "filename-rename-transactions";
+const MAX_SCHEME_UTF16: usize = 256;
+const PLAN_PROGRESS_INTERVAL: usize = 128;
+
+static PLAN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Default)]
+pub(crate) struct FilenameRenamePlanStore {
+    plan: Arc<Mutex<Option<StoredRenamePlan>>>,
+}
+
+#[derive(Clone)]
+enum PatternPart {
+    Literal(String),
+    Field(TagField),
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum TagField {
+    Artist,
+    Title,
+    Album,
+}
+
+impl TagField {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Artist => "Artist",
+            Self::Title => "Title",
+            Self::Album => "Album",
+        }
+    }
+
+    fn value(self, tag: &Tag) -> &str {
+        match self {
+            Self::Artist => tag.artist().unwrap_or_default(),
+            Self::Title => tag.title().unwrap_or_default(),
+            Self::Album => tag.album().unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FileFingerprint {
+    length: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileFingerprint {
+    fn read(path: &Path) -> Result<Self, String> {
+        let metadata =
+            fs::metadata(path).map_err(|error| format!("Could not inspect the file: {error}"))?;
+        if !metadata.is_file() {
+            return Err("The selected path is not a file".to_string());
+        }
+        Ok(Self {
+            length: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+
+    fn still_matches(&self, path: &Path) -> bool {
+        Self::read(path)
+            .is_ok_and(|current| current.length == self.length && current.modified == self.modified)
+    }
+}
+
+#[derive(Clone)]
+struct PlannedRename {
+    preview_index: usize,
+    source: PathBuf,
+    target: PathBuf,
+    current_filename: String,
+    proposed_filename: String,
+    fingerprint: FileFingerprint,
+}
+
+struct StoredRenamePlan {
+    id: String,
+    renames: Vec<PlannedRename>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenamePreviewEntry {
+    source_path: String,
+    current_filename: String,
+    proposed_filename: Option<String>,
+    status: String,
+    reason: Option<String>,
+}
+
+impl RenamePreviewEntry {
+    fn failed(path: &Path, filename: String, reason: String) -> Self {
+        Self {
+            source_path: path.to_string_lossy().to_string(),
+            current_filename: filename,
+            proposed_filename: None,
+            status: "failed".to_string(),
+            reason: Some(reason),
+        }
+    }
+}
+
+struct RenameCandidate {
+    preview: RenamePreviewEntry,
+    planned: Option<PlannedRename>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilenameRenamePreview {
+    plan_id: String,
+    entries: Vec<RenamePreviewEntry>,
+    ready_count: usize,
+    unchanged_count: usize,
+    failed_count: usize,
+    limit_reached: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FilenameRenameProgress {
+    job_id: String,
+    completed: usize,
+    total: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilenameRenameMapping {
+    old_path: String,
+    new_path: String,
+    filename: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilenameRenameFailure {
+    preview_index: usize,
+    source_path: String,
+    current_filename: String,
+    proposed_filename: String,
+    error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilenameRenameResult {
+    renamed: Vec<FilenameRenameMapping>,
+    failed: Vec<FilenameRenameFailure>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorPathsRequest {
+    request_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorPathsResponse {
+    request_id: String,
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RenameJournalEntry {
+    original: PathBuf,
+    target: PathBuf,
+    temporary: PathBuf,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RenameJournal {
+    entries: Vec<RenameJournalEntry>,
+}
+
+struct PreparedRename {
+    planned: PlannedRename,
+    temporary: PathBuf,
+}
+
+struct ActiveRenameGuard(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for ActiveRenameGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
+    if scheme.trim().is_empty() {
+        return Err("Enter a filename scheme".to_string());
+    }
+    if scheme.encode_utf16().count() > MAX_SCHEME_UTF16 {
+        return Err(format!(
+            "The filename scheme must be {MAX_SCHEME_UTF16} characters or fewer"
+        ));
+    }
+
+    let bytes = scheme.as_bytes();
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    let mut index = 0;
+    let mut field_count = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' if bytes.get(index + 1) == Some(&b'{') => {
+                literal.push('{');
+                index += 2;
+            }
+            b'}' if bytes.get(index + 1) == Some(&b'}') => {
+                literal.push('}');
+                index += 2;
+            }
+            b'{' => {
+                if !literal.is_empty() {
+                    parts.push(PatternPart::Literal(std::mem::take(&mut literal)));
+                }
+                let remainder = &scheme[index + 1..];
+                let Some(relative_end) = remainder.find('}') else {
+                    return Err("The filename scheme contains an unmatched '{'".to_string());
+                };
+                let token = &remainder[..relative_end];
+                let field = match token {
+                    "Artist" => TagField::Artist,
+                    "Title" => TagField::Title,
+                    "Album" => TagField::Album,
+                    "" => return Err("Empty field braces are not supported".to_string()),
+                    _ => {
+                        return Err(format!(
+                            "Unknown field '{{{token}}}'. Use Artist, Title, or Album"
+                        ))
+                    }
+                };
+                parts.push(PatternPart::Field(field));
+                field_count += 1;
+                index += relative_end + 2;
+            }
+            b'}' => {
+                return Err("The filename scheme contains an unmatched '}'".to_string());
+            }
+            _ => {
+                let character = scheme[index..]
+                    .chars()
+                    .next()
+                    .expect("index remains on a UTF-8 boundary");
+                literal.push(character);
+                index += character.len_utf8();
+            }
+        }
+    }
+    if !literal.is_empty() {
+        parts.push(PatternPart::Literal(literal));
+    }
+    if field_count == 0 {
+        return Err("The filename scheme must include at least one tag field".to_string());
+    }
+    Ok(parts)
+}
+
+fn sanitize_generated_stem(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| {
+            *character > '\u{1f}'
+                && !matches!(
+                    character,
+                    '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+                )
+        })
+        .collect::<String>()
+        .trim_matches(|character: char| character.is_whitespace() || character == '.')
+        .to_string()
+}
+
+fn render_scheme(parts: &[PatternPart], tag: &Tag) -> Result<String, String> {
+    let mut missing = Vec::new();
+    let mut rendered = String::new();
+    for part in parts {
+        match part {
+            PatternPart::Literal(value) => rendered.push_str(value),
+            PatternPart::Field(field) => {
+                let value = field.value(tag);
+                if value.trim().is_empty() {
+                    if !missing.contains(field) {
+                        missing.push(*field);
+                    }
+                } else {
+                    rendered.push_str(value);
+                }
+            }
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "{} {} empty",
+            missing
+                .iter()
+                .map(|field| field.label())
+                .collect::<Vec<_>>()
+                .join(" and "),
+            if missing.len() == 1 { "is" } else { "are" }
+        ));
+    }
+    Ok(sanitize_generated_stem(&rendered))
+}
+
+fn filename_for_path(path: &Path) -> String {
+    path.file_name()
+        .and_then(|filename| filename.to_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn plan_one(path: PathBuf, parts: &[PatternPart], preview_index: usize) -> RenameCandidate {
+    let current_filename = filename_for_path(&path);
+    let fail = |reason| RenameCandidate {
+        preview: RenamePreviewEntry::failed(&path, current_filename.clone(), reason),
+        planned: None,
+    };
+    let extension = match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if extension.eq_ignore_ascii_case("mp3") => extension.to_string(),
+        _ => return fail("Only MP3 files can be renamed".to_string()),
+    };
+    let fingerprint = match FileFingerprint::read(&path) {
+        Ok(fingerprint) => fingerprint,
+        Err(error) => return fail(error),
+    };
+    let tag = match no_tag_ok(Tag::read_from_path(&path)) {
+        Ok(Some(tag)) => tag,
+        Ok(None) => Tag::new(),
+        Err(error) => return fail(format!("Could not read ID3 tags: {error}")),
+    };
+    let stem = match render_scheme(parts, &tag) {
+        Ok(stem) if !stem.is_empty() => stem,
+        Ok(_) => {
+            return fail(
+                "The generated filename is empty after removing unsupported characters".to_string(),
+            )
+        }
+        Err(error) => return fail(error),
+    };
+    let proposed_filename = format!("{stem}.{extension}");
+    if proposed_filename.len() > 255 || proposed_filename.encode_utf16().count() > 255 {
+        return fail("The generated filename is too long".to_string());
+    }
+    if !valid_filename(&proposed_filename) {
+        return fail("The generated filename is reserved or not portable".to_string());
+    }
+    let parent = match path.parent() {
+        Some(parent) => parent,
+        None => return fail("The file has no parent folder".to_string()),
+    };
+    let target = parent.join(&proposed_filename);
+    if proposed_filename == current_filename {
+        return RenameCandidate {
+            preview: RenamePreviewEntry {
+                source_path: path.to_string_lossy().to_string(),
+                current_filename,
+                proposed_filename: Some(proposed_filename),
+                status: "unchanged".to_string(),
+                reason: Some("Already formatted".to_string()),
+            },
+            planned: None,
+        };
+    }
+
+    RenameCandidate {
+        preview: RenamePreviewEntry {
+            source_path: path.to_string_lossy().to_string(),
+            current_filename: current_filename.clone(),
+            proposed_filename: Some(proposed_filename.clone()),
+            status: "ready".to_string(),
+            reason: None,
+        },
+        planned: Some(PlannedRename {
+            preview_index,
+            source: path,
+            target,
+            current_filename,
+            proposed_filename,
+            fingerprint,
+        }),
+    }
+}
+
+fn accept_music_path(
+    candidate: PathBuf,
+    paths: &mut Vec<PathBuf>,
+    failures: &mut Vec<RenamePreviewEntry>,
+    seen: &mut HashSet<String>,
+) -> bool {
+    if paths.len() >= MAX_IMPORTED_TRACKS {
+        return true;
+    }
+    let canonical = match candidate.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            failures.push(RenamePreviewEntry::failed(
+                &candidate,
+                filename_for_path(&candidate),
+                format!("Could not access the file: {error}"),
+            ));
+            return false;
+        }
+    };
+    if seen.insert(portable_path_key(&canonical)) {
+        paths.push(canonical);
+    }
+    paths.len() >= MAX_IMPORTED_TRACKS
+}
+
+fn collect_mp3_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewEntry>, bool) {
+    let mut paths = Vec::new();
+    let mut failures = Vec::new();
+    let mut seen = HashSet::new();
+    let mut limit_reached = false;
+
+    for input in inputs {
+        if limit_reached {
+            break;
+        }
+        let path = PathBuf::from(input);
+        if path.is_dir() {
+            for entry in WalkDir::new(&path).follow_links(false) {
+                if limit_reached {
+                    break;
+                }
+                match entry {
+                    Ok(entry) if entry.file_type().is_file() => {
+                        if entry
+                            .path()
+                            .extension()
+                            .and_then(|extension| extension.to_str())
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
+                        {
+                            limit_reached = accept_music_path(
+                                entry.into_path(),
+                                &mut paths,
+                                &mut failures,
+                                &mut seen,
+                            );
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        let error_path = error.path().unwrap_or(&path);
+                        failures.push(RenamePreviewEntry::failed(
+                            error_path,
+                            filename_for_path(error_path),
+                            format!("Could not scan this path: {error}"),
+                        ));
+                    }
+                }
+            }
+        } else if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
+        {
+            limit_reached = accept_music_path(path, &mut paths, &mut failures, &mut seen);
+        } else {
+            failures.push(RenamePreviewEntry::failed(
+                &path,
+                filename_for_path(&path),
+                "Only MP3 files and folders can be added".to_string(),
+            ));
+        }
+    }
+    (paths, failures, limit_reached)
+}
+
+fn mark_conflicts(candidates: &mut [RenameCandidate]) {
+    loop {
+        let planned = candidates
+            .iter()
+            .filter_map(|candidate| candidate.planned.as_ref())
+            .collect::<Vec<_>>();
+        let source_keys = planned
+            .iter()
+            .map(|rename| portable_path_key(&rename.source))
+            .collect::<HashSet<_>>();
+        let mut target_counts = HashMap::new();
+        for rename in &planned {
+            *target_counts
+                .entry(portable_path_key(&rename.target))
+                .or_insert(0usize) += 1;
+        }
+        let conflicts = planned
+            .iter()
+            .filter_map(|rename| {
+                let target_key = portable_path_key(&rename.target);
+                if target_counts[&target_key] > 1 {
+                    Some((
+                        rename.preview_index,
+                        "Another selected file generates the same filename".to_string(),
+                    ))
+                } else if target_key != portable_path_key(&rename.source)
+                    && rename.target.exists()
+                    && !source_keys.contains(&target_key)
+                {
+                    Some((
+                        rename.preview_index,
+                        format!(
+                            "A file named '{}' already exists in this folder",
+                            rename.proposed_filename
+                        ),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        if conflicts.is_empty() {
+            break;
+        }
+        for (preview_index, reason) in conflicts {
+            if let Some(candidate) = candidates.get_mut(preview_index) {
+                candidate.planned = None;
+                candidate.preview.status = "failed".to_string();
+                candidate.preview.reason = Some(reason);
+            }
+        }
+    }
+}
+
+fn next_plan_id() -> String {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let count = PLAN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{stamp}-{count}")
+}
+
+fn plan_filename_renames_blocking(
+    inputs: Vec<String>,
+    scheme: String,
+    job_id: String,
+    app: tauri::AppHandle,
+    store: &FilenameRenamePlanStore,
+) -> Result<FilenameRenamePreview, String> {
+    let parts = Arc::new(parse_scheme(&scheme)?);
+    let (paths, scan_failures, limit_reached) = collect_mp3_paths(inputs);
+    let total = paths.len();
+    let worker_count = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(1, 8)
+        .min(total.max(1));
+    let paths = Arc::new(paths);
+    let next = AtomicUsize::new(0);
+    let completed = AtomicUsize::new(0);
+    let results = Mutex::new(
+        std::iter::repeat_with(|| None)
+            .take(total)
+            .collect::<Vec<Option<RenameCandidate>>>(),
+    );
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let paths = paths.clone();
+            let parts = parts.clone();
+            let app = app.clone();
+            let job_id = job_id.clone();
+            let next = &next;
+            let completed = &completed;
+            let results = &results;
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(path) = paths.get(index) else { break };
+                let candidate = plan_one(path.clone(), &parts, index);
+                results.lock().expect("rename results are poisoned")[index] = Some(candidate);
+                let finished = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                if finished == total || finished.is_multiple_of(PLAN_PROGRESS_INTERVAL) {
+                    let _ = app.emit(
+                        "filename-rename-plan-progress",
+                        FilenameRenameProgress {
+                            job_id: job_id.clone(),
+                            completed: finished,
+                            total,
+                        },
+                    );
+                }
+            });
+        }
+    });
+
+    let mut candidates = results
+        .into_inner()
+        .map_err(|_| "Filename planning results are unavailable".to_string())?
+        .into_iter()
+        .map(|candidate| candidate.expect("every queued path receives a result"))
+        .collect::<Vec<_>>();
+    mark_conflicts(&mut candidates);
+    let plan_id = next_plan_id();
+    let renames = candidates
+        .iter()
+        .filter_map(|candidate| candidate.planned.clone())
+        .collect::<Vec<_>>();
+    let ready_count = renames.len();
+    let mut entries = candidates
+        .into_iter()
+        .map(|candidate| candidate.preview)
+        .collect::<Vec<_>>();
+    entries.extend(scan_failures);
+    let unchanged_count = entries
+        .iter()
+        .filter(|entry| entry.status == "unchanged")
+        .count();
+    let failed_count = entries
+        .iter()
+        .filter(|entry| entry.status == "failed")
+        .count();
+    *store
+        .plan
+        .lock()
+        .map_err(|_| "Rename plan store is unavailable")? = Some(StoredRenamePlan {
+        id: plan_id.clone(),
+        renames,
+    });
+    Ok(FilenameRenamePreview {
+        plan_id,
+        entries,
+        ready_count,
+        unchanged_count,
+        failed_count,
+        limit_reached,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn plan_filename_renames(
+    paths: Vec<String>,
+    scheme: String,
+    job_id: String,
+    app: tauri::AppHandle,
+    store: tauri::State<'_, FilenameRenamePlanStore>,
+) -> Result<FilenameRenamePreview, String> {
+    if paths.is_empty() {
+        return Err("Add files or folders before reviewing names".to_string());
+    }
+    if paths.len() > MAX_IMPORTED_TRACKS {
+        return Err(format!(
+            "At most {MAX_IMPORTED_TRACKS} source selections can be reviewed at once"
+        ));
+    }
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        plan_filename_renames_blocking(paths, scheme, job_id, app, &store)
+    })
+    .await
+    .map_err(|error| format!("Filename planning worker failed: {error}"))?
+}
+
+fn rename_directories(journal: &RenameJournal) -> Vec<PathBuf> {
+    let mut directories = journal
+        .entries
+        .iter()
+        .filter_map(|entry| entry.original.parent().map(Path::to_path_buf))
+        .collect::<Vec<_>>();
+    directories.sort();
+    directories.dedup();
+    directories
+}
+
+fn sync_rename_directories(journal: &RenameJournal) -> Result<(), String> {
+    let errors = rename_directories(journal)
+        .into_iter()
+        .filter_map(|directory| sync_directory(&directory).err())
+        .collect::<Vec<_>>();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn create_rename_journal(app_data_dir: &Path, journal: &RenameJournal) -> Result<PathBuf, String> {
+    let directory = app_data_dir.join(RENAME_TRANSACTION_DIR);
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create filename transaction directory: {error}"))?;
+    sync_directory(app_data_dir)?;
+    let path = transaction_path(&directory, ".journal")?;
+    let contents = serde_json::to_vec(journal)
+        .map_err(|error| format!("Could not serialize filename transaction: {error}"))?;
+    create_durable_file(&path, &contents)?;
+    Ok(path)
+}
+
+fn finish_rename_journal(journal_path: &Path) -> Result<(), String> {
+    remove_file_if_exists(journal_path)?;
+    if let Some(parent) = journal_path.parent() {
+        sync_directory(parent)?;
+    }
+    remove_file_if_exists(&transaction_marker_path(journal_path, "installing"))?;
+    remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
+    if let Some(parent) = journal_path.parent() {
+        sync_directory(parent)?;
+    }
+    Ok(())
+}
+
+fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> Result<(), String> {
+    let installing = transaction_marker_path(journal_path, "installing").exists();
+    let mut errors = Vec::new();
+    if installing {
+        for entry in &journal.entries {
+            if entry.temporary.exists() {
+                continue;
+            }
+            if entry.target.exists() {
+                if entry.original.exists() {
+                    errors.push(format!(
+                        "Could not recover '{}' because both its original and target paths exist",
+                        entry.original.display()
+                    ));
+                    continue;
+                }
+                if let Err(error) = rename_without_replace(&entry.target, &entry.temporary) {
+                    errors.push(format!(
+                        "Could not recover '{}' from '{}': {error}",
+                        entry.original.display(),
+                        entry.target.display()
+                    ));
+                }
+            } else if !entry.original.exists() {
+                errors.push(format!(
+                    "Could not recover '{}' because its original, temporary, and target paths are all missing",
+                    entry.original.display()
+                ));
+            }
+        }
+    }
+    if errors.is_empty() {
+        for entry in journal.entries.iter().rev() {
+            if !entry.temporary.exists() {
+                continue;
+            }
+            if entry.original.exists() {
+                errors.push(format!(
+                    "Could not restore '{}' because that path already exists",
+                    entry.original.display()
+                ));
+                continue;
+            }
+            if let Err(error) = rename_without_replace(&entry.temporary, &entry.original) {
+                errors.push(format!(
+                    "Could not restore '{}' from '{}': {error}",
+                    entry.original.display(),
+                    entry.temporary.display()
+                ));
+            }
+        }
+    }
+    if let Err(error) = sync_rename_directories(journal) {
+        errors.push(error);
+    }
+    if errors.is_empty() {
+        finish_rename_journal(journal_path)
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn cleanup_committed_rename(journal_path: &Path, journal: &RenameJournal) -> Result<(), String> {
+    let missing = journal
+        .entries
+        .iter()
+        .filter(|entry| !entry.target.exists())
+        .map(|entry| entry.target.display().to_string())
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(format!(
+            "Committed renamed files are missing: {}",
+            missing.join(", ")
+        ));
+    }
+    finish_rename_journal(journal_path)
+}
+
+pub(crate) fn recover_filename_rename_transactions(app_data_dir: &Path) -> Result<(), String> {
+    let directory = app_data_dir.join(RENAME_TRANSACTION_DIR);
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Could not inspect filename transactions: {error}")),
+    };
+    let mut journal_paths = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry)
+                if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|value| value == "journal") =>
+            {
+                journal_paths.push(entry.path());
+            }
+            Ok(_) => {}
+            Err(error) => errors.push(format!("Could not inspect a filename transaction: {error}")),
+        }
+    }
+    journal_paths.sort();
+    for journal_path in journal_paths {
+        let recovered = fs::read(&journal_path)
+            .map_err(|error| {
+                format!(
+                    "Could not read filename transaction '{}': {error}",
+                    journal_path.display()
+                )
+            })
+            .and_then(|contents| {
+                serde_json::from_slice::<RenameJournal>(&contents).map_err(|error| {
+                    format!(
+                        "Could not decode filename transaction '{}': {error}",
+                        journal_path.display()
+                    )
+                })
+            })
+            .and_then(|journal| {
+                if transaction_marker_path(&journal_path, "commit").exists() {
+                    cleanup_committed_rename(&journal_path, &journal)
+                } else {
+                    rollback_rename_transaction(&journal_path, &journal)
+                }
+            });
+        if let Err(error) = recovered {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn failure_for(rename: &PlannedRename, error: String) -> FilenameRenameFailure {
+    FilenameRenameFailure {
+        preview_index: rename.preview_index,
+        source_path: rename.source.to_string_lossy().to_string(),
+        current_filename: rename.current_filename.clone(),
+        proposed_filename: rename.proposed_filename.clone(),
+        error,
+    }
+}
+
+fn mark_apply_conflicts(
+    prepared: &mut Vec<PreparedRename>,
+    failed: &mut Vec<FilenameRenameFailure>,
+) {
+    loop {
+        let source_keys = prepared
+            .iter()
+            .map(|rename| portable_path_key(&rename.planned.source))
+            .collect::<HashSet<_>>();
+        let mut target_counts = HashMap::new();
+        for rename in prepared.iter() {
+            *target_counts
+                .entry(portable_path_key(&rename.planned.target))
+                .or_insert(0usize) += 1;
+        }
+        let conflicts = prepared
+            .iter()
+            .filter_map(|rename| {
+                let target_key = portable_path_key(&rename.planned.target);
+                if target_counts[&target_key] > 1 {
+                    Some((
+                        rename.planned.preview_index,
+                        "Another selected file now uses the same filename".to_string(),
+                    ))
+                } else if target_key != portable_path_key(&rename.planned.source)
+                    && rename.planned.target.exists()
+                    && !source_keys.contains(&target_key)
+                {
+                    Some((
+                        rename.planned.preview_index,
+                        format!(
+                            "A file named '{}' now exists in this folder",
+                            rename.planned.proposed_filename
+                        ),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        if conflicts.is_empty() {
+            break;
+        }
+        let indexes = conflicts
+            .iter()
+            .map(|(index, _)| *index)
+            .collect::<HashSet<_>>();
+        for (index, error) in conflicts {
+            if let Some(rename) = prepared
+                .iter()
+                .find(|rename| rename.planned.preview_index == index)
+            {
+                failed.push(failure_for(&rename.planned, error));
+            }
+        }
+        prepared.retain(|rename| !indexes.contains(&rename.planned.preview_index));
+    }
+}
+
+fn transaction_failure(
+    prepared: &[PreparedRename],
+    mut failed: Vec<FilenameRenameFailure>,
+    root_index: Option<usize>,
+    root_error: String,
+) -> FilenameRenameResult {
+    failed.extend(prepared.iter().map(|rename| {
+        let error = if root_index
+            .is_some_and(|index| index != rename.planned.preview_index)
+        {
+            format!(
+                "Not renamed because the filename transaction was rolled back after another file failed: {root_error}"
+            )
+        } else {
+            root_error.clone()
+        };
+        failure_for(&rename.planned, error)
+    }));
+    FilenameRenameResult {
+        renamed: Vec::new(),
+        failed,
+    }
+}
+
+fn abort_rename_transaction(journal_path: &Path, journal: &RenameJournal, error: String) -> String {
+    match rollback_rename_transaction(journal_path, journal) {
+        Ok(()) => error,
+        Err(rollback_error) => format!(
+            "{error}; rollback was incomplete: {rollback_error}. Vauta will retry recovery the next time it starts"
+        ),
+    }
+}
+
+fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> FilenameRenameResult {
+    let mut failed = Vec::new();
+    let mut prepared = Vec::new();
+    for rename in plan.renames {
+        if !rename.fingerprint.still_matches(&rename.source) {
+            failed.push(failure_for(
+                &rename,
+                "The file changed or moved since the preview".to_string(),
+            ));
+            continue;
+        }
+        let Some(parent) = rename.source.parent() else {
+            failed.push(failure_for(
+                &rename,
+                "The file has no parent folder".to_string(),
+            ));
+            continue;
+        };
+        match transaction_path(parent, ".rename") {
+            Ok(temporary) => prepared.push(PreparedRename {
+                planned: rename,
+                temporary,
+            }),
+            Err(error) => failed.push(failure_for(&rename, error)),
+        }
+    }
+    mark_apply_conflicts(&mut prepared, &mut failed);
+    if prepared.is_empty() {
+        return FilenameRenameResult {
+            renamed: Vec::new(),
+            failed,
+        };
+    }
+
+    let journal = RenameJournal {
+        entries: prepared
+            .iter()
+            .map(|rename| RenameJournalEntry {
+                original: rename.planned.source.clone(),
+                target: rename.planned.target.clone(),
+                temporary: rename.temporary.clone(),
+            })
+            .collect(),
+    };
+    let journal_path = match app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate application data: {error}"))
+        .and_then(|directory| create_rename_journal(&directory, &journal))
+    {
+        Ok(path) => path,
+        Err(error) => {
+            return transaction_failure(
+                &prepared,
+                failed,
+                None,
+                format!("Could not begin a recoverable filename transaction: {error}"),
+            )
+        }
+    };
+
+    for rename in &prepared {
+        if let Err(error) = rename_without_replace(&rename.planned.source, &rename.temporary) {
+            let root_error = abort_rename_transaction(
+                &journal_path,
+                &journal,
+                format!("Could not prepare the original file for renaming: {error}"),
+            );
+            return transaction_failure(
+                &prepared,
+                failed,
+                Some(rename.planned.preview_index),
+                root_error,
+            );
+        }
+    }
+    if let Err(error) = sync_rename_directories(&journal) {
+        let root_error = abort_rename_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not persist temporary filename changes: {error}"),
+        );
+        return transaction_failure(&prepared, failed, None, root_error);
+    }
+    if let Err(error) = create_transaction_marker(&journal_path, "installing") {
+        let root_error = abort_rename_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not persist the filename installation phase: {error}"),
+        );
+        return transaction_failure(&prepared, failed, None, root_error);
+    }
+    for rename in &prepared {
+        if let Err(error) = rename_without_replace(&rename.temporary, &rename.planned.target) {
+            let message = if error.kind() == ErrorKind::AlreadyExists {
+                format!(
+                    "A file named '{}' appeared before renaming could finish",
+                    rename.planned.proposed_filename
+                )
+            } else {
+                format!("Could not install the renamed file: {error}")
+            };
+            let root_error = abort_rename_transaction(&journal_path, &journal, message);
+            return transaction_failure(
+                &prepared,
+                failed,
+                Some(rename.planned.preview_index),
+                root_error,
+            );
+        }
+    }
+    if let Err(error) = sync_rename_directories(&journal) {
+        let root_error = abort_rename_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not persist renamed files: {error}"),
+        );
+        return transaction_failure(&prepared, failed, None, root_error);
+    }
+    if let Err(error) = create_transaction_marker(&journal_path, "commit") {
+        let root_error = abort_rename_transaction(
+            &journal_path,
+            &journal,
+            format!("Could not commit the filename transaction: {error}"),
+        );
+        return transaction_failure(&prepared, failed, None, root_error);
+    }
+    if let Err(error) = cleanup_committed_rename(&journal_path, &journal) {
+        eprintln!("Could not finish filename transaction cleanup: {error}");
+    }
+
+    FilenameRenameResult {
+        renamed: prepared
+            .iter()
+            .map(|rename| FilenameRenameMapping {
+                old_path: rename.planned.source.to_string_lossy().to_string(),
+                new_path: rename.planned.target.to_string_lossy().to_string(),
+                filename: rename.planned.proposed_filename.clone(),
+            })
+            .collect(),
+        failed,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn apply_filename_rename_plan(
+    plan_id: String,
+    app: tauri::AppHandle,
+    store: tauri::State<'_, FilenameRenamePlanStore>,
+    mutations: tauri::State<'_, FileMutationCoordinator>,
+) -> Result<FilenameRenameResult, String> {
+    let plan = {
+        let mut stored = store
+            .plan
+            .lock()
+            .map_err(|_| "Rename plan store is unavailable".to_string())?;
+        match stored.take() {
+            Some(plan) if plan.id == plan_id => plan,
+            Some(plan) => {
+                *stored = Some(plan);
+                return Err(
+                    "The filename preview is no longer current. Review the names again."
+                        .to_string(),
+                );
+            }
+            None => {
+                return Err(
+                    "The filename preview is no longer available. Review the names again."
+                        .to_string(),
+                )
+            }
+        }
+    };
+    if mutations
+        .filename_rename_active
+        .swap(true, Ordering::AcqRel)
+    {
+        return Err("Another filename transaction is already in progress".to_string());
+    }
+    let active = ActiveRenameGuard(mutations.filename_rename_active.clone());
+    let exit_after_rename = mutations.exit_after_filename_rename.clone();
+    let mutations = mutations.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = active;
+        let guard = mutations
+            .lock()
+            .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
+        let _ = app.emit("filename-rename-started", ());
+        let result = apply_plan_blocking(plan, &app);
+        let _ = app.emit("filename-rename-finished", result.clone());
+        drop(guard);
+        drop(active);
+        if exit_after_rename.swap(false, Ordering::AcqRel) {
+            app.state::<ExitApproval>()
+                .approved
+                .store(true, Ordering::Release);
+            app.exit(0);
+        }
+        Ok::<_, String>(result)
+    })
+    .await
+    .map_err(|error| format!("Filename rename worker failed: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) fn request_editor_paths(
+    request_id: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if request_id.len() > 128 {
+        return Err("The editor-path request ID is too long".to_string());
+    }
+    app.emit_to(
+        "main",
+        "formatter-paths-request",
+        EditorPathsRequest { request_id },
+    )
+    .map_err(|error| format!("Could not request files from the editor: {error}"))
+}
+
+#[tauri::command]
+pub(crate) fn provide_editor_paths(
+    request_id: String,
+    paths: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if request_id.len() > 128 || paths.len() > MAX_IMPORTED_TRACKS {
+        return Err("The editor returned an invalid file list".to_string());
+    }
+    app.emit_to(
+        "filename-formatter",
+        "editor-paths-response",
+        EditorPathsResponse { request_id, paths },
+    )
+    .map_err(|error| format!("Could not send files to the formatter: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use id3::{Tag, TagLike, Version};
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let count = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "vauta-filename-formatter-test-{}-{count}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tagged_mp3(path: &Path, artist: &str, title: &str, album: &str) -> Vec<u8> {
+        let audio = b"\xff\xfb\x90\x64formatter-audio-payload";
+        fs::write(path, audio).unwrap();
+        let mut tag = Tag::new();
+        tag.set_artist(artist);
+        tag.set_title(title);
+        tag.set_album(album);
+        tag.write_to_path(path, Version::Id3v24).unwrap();
+        fs::read(path).unwrap()
+    }
+
+    #[test]
+    fn parses_fields_and_escaped_braces() {
+        let parts = parse_scheme("{{{Artist}}} - {Title}").unwrap();
+        let mut tag = Tag::new();
+        tag.set_artist("Artist");
+        tag.set_title("Title");
+        assert_eq!(render_scheme(&parts, &tag).unwrap(), "{Artist} - Title");
+        assert!(parse_scheme("{Unknown}").is_err());
+        assert!(parse_scheme("literal only").is_err());
+    }
+
+    #[test]
+    fn generated_names_remove_unsafe_characters_and_preserve_apostrophes() {
+        assert_eq!(
+            sanitize_generated_stem("  AC/DC: Singer's \"Title?\".  "),
+            "ACDC Singer's Title"
+        );
+    }
+
+    #[test]
+    fn missing_fields_and_empty_sanitized_names_are_explained() {
+        let root = TempDir::new();
+        let missing = root.0.join("missing.mp3");
+        tagged_mp3(&missing, "", "Title", "Album");
+        let parts = parse_scheme("{Artist} - {Title}").unwrap();
+        let candidate = plan_one(missing, &parts, 0);
+        assert_eq!(candidate.preview.status, "failed");
+        assert_eq!(candidate.preview.reason.as_deref(), Some("Artist is empty"));
+
+        let empty = root.0.join("empty.mp3");
+        tagged_mp3(&empty, "", "???", "");
+        let title = parse_scheme("{Title}").unwrap();
+        let candidate = plan_one(empty, &title, 0);
+        assert!(candidate
+            .preview
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("empty after removing"));
+    }
+
+    #[test]
+    fn conflict_planning_rejects_duplicate_and_occupied_targets() {
+        let root = TempDir::new();
+        let first = root.0.join("first.mp3");
+        let second = root.0.join("second.mp3");
+        tagged_mp3(&first, "Same", "Name", "Album");
+        tagged_mp3(&second, "Same", "Name", "Album");
+        let parts = parse_scheme("{Artist} - {Title}").unwrap();
+        let mut candidates = vec![plan_one(first, &parts, 0), plan_one(second, &parts, 1)];
+        mark_conflicts(&mut candidates);
+        assert!(candidates
+            .iter()
+            .all(|candidate| candidate.planned.is_none()));
+        assert!(candidates.iter().all(|candidate| {
+            candidate.preview.reason.as_deref()
+                == Some("Another selected file generates the same filename")
+        }));
+    }
+
+    #[test]
+    fn rename_transaction_preserves_file_bytes_and_supports_swaps() {
+        let root = TempDir::new();
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&app_data).unwrap();
+        let a = root.0.join("A.mp3");
+        let b = root.0.join("B.mp3");
+        let bytes_a = tagged_mp3(&a, "B", "", "");
+        let bytes_b = tagged_mp3(&b, "A", "", "");
+        let journal = RenameJournal {
+            entries: vec![
+                RenameJournalEntry {
+                    original: a.clone(),
+                    target: b.clone(),
+                    temporary: root.0.join("a.rename"),
+                },
+                RenameJournalEntry {
+                    original: b.clone(),
+                    target: a.clone(),
+                    temporary: root.0.join("b.rename"),
+                },
+            ],
+        };
+        let journal_path = create_rename_journal(&app_data, &journal).unwrap();
+        for entry in &journal.entries {
+            rename_without_replace(&entry.original, &entry.temporary).unwrap();
+        }
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        for entry in &journal.entries {
+            rename_without_replace(&entry.temporary, &entry.target).unwrap();
+        }
+        create_transaction_marker(&journal_path, "commit").unwrap();
+        cleanup_committed_rename(&journal_path, &journal).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), bytes_b);
+        assert_eq!(fs::read(&b).unwrap(), bytes_a);
+    }
+
+    #[test]
+    fn startup_recovery_restores_an_interrupted_rename() {
+        let root = TempDir::new();
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&app_data).unwrap();
+        let original = root.0.join("Original.mp3");
+        let target = root.0.join("Target.mp3");
+        let bytes = tagged_mp3(&original, "Artist", "Title", "Album");
+        let temporary = root.0.join("temporary.rename");
+        let journal = RenameJournal {
+            entries: vec![RenameJournalEntry {
+                original: original.clone(),
+                target: target.clone(),
+                temporary: temporary.clone(),
+            }],
+        };
+        let journal_path = create_rename_journal(&app_data, &journal).unwrap();
+        rename_without_replace(&original, &temporary).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        rename_without_replace(&temporary, &target).unwrap();
+
+        recover_filename_rename_transactions(&app_data).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert!(!target.exists());
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn startup_recovery_finishes_an_interrupted_rollback() {
+        let root = TempDir::new();
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&app_data).unwrap();
+        let first = root.0.join("First.mp3");
+        let second = root.0.join("Second.mp3");
+        let first_target = root.0.join("First renamed.mp3");
+        let second_target = root.0.join("Second renamed.mp3");
+        let first_bytes = tagged_mp3(&first, "Artist", "First", "Album");
+        let second_bytes = tagged_mp3(&second, "Artist", "Second", "Album");
+        let journal = RenameJournal {
+            entries: vec![
+                RenameJournalEntry {
+                    original: first.clone(),
+                    target: first_target.clone(),
+                    temporary: root.0.join("first.rename"),
+                },
+                RenameJournalEntry {
+                    original: second.clone(),
+                    target: second_target.clone(),
+                    temporary: root.0.join("second.rename"),
+                },
+            ],
+        };
+        let journal_path = create_rename_journal(&app_data, &journal).unwrap();
+        for entry in &journal.entries {
+            rename_without_replace(&entry.original, &entry.temporary).unwrap();
+        }
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        for entry in &journal.entries {
+            rename_without_replace(&entry.temporary, &entry.target).unwrap();
+        }
+
+        // Simulate a crash after rollback restored one original but before the
+        // remaining target was moved back through its temporary path.
+        rename_without_replace(&first_target, &journal.entries[0].temporary).unwrap();
+        rename_without_replace(&journal.entries[0].temporary, &first).unwrap();
+
+        recover_filename_rename_transactions(&app_data).unwrap();
+        assert_eq!(fs::read(&first).unwrap(), first_bytes);
+        assert_eq!(fs::read(&second).unwrap(), second_bytes);
+        assert!(!first_target.exists());
+        assert!(!second_target.exists());
+        assert!(!journal_path.exists());
+    }
+}

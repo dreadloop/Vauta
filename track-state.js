@@ -6,6 +6,19 @@ export const maxClipboardCells = 250_000;
 export const maxFindQueryLength = 256;
 export const maxReplacementLength = 256;
 export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
+export const filenameSchemeFields = ["Artist", "Title", "Album"];
+
+export function insertFilenameSchemeField(scheme, selectionStart, selectionEnd, field) {
+  const value = String(scheme ?? "");
+  if (!filenameSchemeFields.includes(field)) return { value, selectionStart: Math.max(0, Number(selectionStart) || 0) };
+  const start = Math.max(0, Math.min(value.length, Number(selectionStart) || 0));
+  const end = Math.max(start, Math.min(value.length, Number(selectionEnd) || start));
+  const token = `{${field}}`;
+  return {
+    value: `${value.slice(0, start)}${token}${value.slice(end)}`,
+    selectionStart: start + token.length,
+  };
+}
 
 export function toolbarLayoutIndex(availableWidth, requiredWidths) {
   if (!Number.isFinite(availableWidth) || !Array.isArray(requiredWidths) || requiredWidths.length === 0) return 0;
@@ -505,6 +518,27 @@ export function savedValues(track) {
     key,
     key === "coverPath" ? currentCoverKey(track) : track[key] || "",
   ]));
+}
+
+export function applyFilenameRenameMappings(tracks, mappings) {
+  const byPath = new Map((mappings || []).flatMap(mapping => (
+    mapping?.oldPath && mapping?.newPath && mapping?.filename ? [[mapping.oldPath, mapping]] : []
+  )));
+  const updatedTrackIds = [];
+  for (const track of tracks || []) {
+    const mapping = byPath.get(track.canonicalPath || track.path) || byPath.get(track.path);
+    if (!mapping) continue;
+    const savedFilename = track.savedValues?.filename ?? track.filename ?? "";
+    const hasUnsavedFilename = (track.filename || "") !== savedFilename;
+    track.path = mapping.newPath;
+    track.canonicalPath = mapping.newPath;
+    track.originalFilename = mapping.filename;
+    track.savedValues = { ...(track.savedValues || savedValues(track)), filename: mapping.filename };
+    if (!hasUnsavedFilename) track.filename = mapping.filename;
+    Object.assign(track, trackPatch(track, { filename: track.filename }));
+    updatedTrackIds.push(track.id);
+  }
+  return updatedTrackIds;
 }
 
 export function trackPatch(track, values) {

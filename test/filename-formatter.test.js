@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("the Vauta toolbar Tools menu opens one Automatic Filename Formatter window", async () => {
+  const [html, source, rust] = await Promise.all([
+    readFile(path.join(projectRoot, "index.html"), "utf8"),
+    readFile(path.join(projectRoot, "main.js"), "utf8"),
+    readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8"),
+  ]);
+  assert.match(html, /id="tools-menu-action"[^>]*aria-label="Tools"[^>]*aria-haspopup="menu"/);
+  assert.match(html, /id="tools-menu"[^>]*role="menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?Rename files from tags…[\s\S]+?experimental-badge">Experimental/);
+  assert.match(html, /id="tools-menu-action"[\s\S]+?<svg class="button-icon"[\s\S]+?<rect x="3" y="6" width="18" height="14"/);
+  assert.match(source, /data-tool="filename-formatter"[\s\S]+?invoke\("open_filename_formatter"\)/);
+  assert.doesNotMatch(rust, /SubmenuBuilder::with_id\(app, "tools", "Tools"\)/);
+  assert.match(rust, /get_webview_window\("filename-formatter"\)[\s\S]+?window\.set_focus\(\)/);
+  assert.match(rust, /WebviewUrl::App\("formatter\.html"\.into\(\)\)/);
+  assert.match(rust, /\.title\("Automatic Filename Formatter"\)/);
+});
+
+test("the formatter warns before use and exposes the requested scheme builder and sources", async () => {
+  const html = await readFile(path.join(projectRoot, "formatter.html"), "utf8");
+  const source = await readFile(path.join(projectRoot, "formatter.js"), "utf8");
+  assert.match(html, /id="warning-modal"[^>]*role="dialog"[^>]*aria-modal="true"/);
+  assert.match(html, /Filename changes cannot be undone/);
+  assert.match(html, /id="experimental-badge"[^>]*>Experimental</);
+  assert.match(html, /id="warning-description">This is an experimental feature\./);
+  assert.match(html, /id="filename-scheme" value="\{Artist\} - \{Title\}"/);
+  for (const field of ["Artist", "Title", "Album"]) {
+    assert.match(html, new RegExp(`data-field="${field}"`));
+  }
+  assert.match(html, /id="use-open-files"[^>]*>Use files open in Vauta</);
+  assert.match(source, /invoke\("request_editor_paths"/);
+  assert.match(source, /invoke\("plan_filename_renames"/);
+  assert.match(source, /invoke\("apply_filename_rename_plan"/);
+});
+
+test("every formatter close route uses the guarded native close command", async () => {
+  const [source, rust] = await Promise.all([
+    readFile(path.join(projectRoot, "formatter.js"), "utf8"),
+    readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8"),
+  ]);
+  assert.match(source, /async function requestFormatterClose\(\)[\s\S]+?state\.applying[\s\S]+?invoke\("close_filename_formatter"\)/);
+  assert.match(source, /onCloseRequested\(event => \{[\s\S]+?event\.preventDefault\(\);[\s\S]+?requestFormatterClose\(\)/);
+  assert.match(source, /cancel-warning"\)\.onclick = \(\) => \{ void requestFormatterClose\(\); \}/);
+  assert.match(rust, /fn close_filename_formatter\([\s\S]+?filename_rename_active\.load\(Ordering::Acquire\)[\s\S]+?get_webview_window\("filename-formatter"\)[\s\S]+?\.destroy\(\)/);
+});
+
+test("open editor tracks synchronize after a committed external rename", async () => {
+  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
+  assert.match(source, /listen\("formatter-paths-request"[\s\S]+?state\.tracks\.map\(track => track\.path\)/);
+  assert.match(source, /listen\("filename-rename-started"[\s\S]+?filenameRenameInProgress = true/);
+  assert.match(source, /listen\("filename-rename-finished"[\s\S]+?applyFilenameRenameMappings/);
+  assert.match(source, /if \(filenameRenameInProgress\) \{[\s\S]+?Finishing filename changes before closing/);
+});
+
+test("the formatter window is packaged and receives only the existing narrow capability", async () => {
+  const config = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", "tauri.conf.json"), "utf8"));
+  const capability = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", "capabilities", "default.json"), "utf8"));
+  for (const asset of ["../formatter.html", "../formatter.js", "../formatter.css"]) {
+    assert(config.build.frontendDist.includes(asset), `${asset} is not packaged`);
+  }
+  assert(capability.windows.includes("filename-formatter"));
+  assert.deepEqual(capability.permissions, ["core:default", "core:window:allow-start-dragging", "core:window:allow-toggle-maximize"]);
+});

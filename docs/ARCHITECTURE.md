@@ -6,9 +6,9 @@ the final authority when this document and behavior disagree.
 ## System shape
 
 ```text
-index.html + styles.css
+index.html + styles.css       formatter.html + formatter.css
           |
-       main.js  <---->  track-state.js
+       main.js  <---->  track-state.js  <---->  formatter.js
           |
       Tauri IPC and events
           |
@@ -28,10 +28,13 @@ the library's `run()` entry point.
 | --- | --- |
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
+| `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `theme-init.js` | Pre-paint theme initialization |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
+| `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, and artwork-reference logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, ID3/artwork processing, transactional saves, and tests |
+| `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded tag reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
 | `src-tauri/tauri.*.conf.json` | Windows/Linux MP3 file associations |
 | `src-tauri/capabilities/default.json` | Narrow frontend permissions |
@@ -123,6 +126,11 @@ JavaScript invokes these Rust commands:
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Mark the frontend ready and drain OS-opened paths |
 | `save_tracks` | Run the blocking transactional save worker |
+| `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
+| `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |
+| `plan_filename_renames` | Scan selected sources, read tags, validate a scheme, and retain an opaque bounded rename plan |
+| `apply_filename_rename_plan` | Revalidate and apply the retained plan through a recoverable rename transaction |
+| `request_editor_paths` / `provide_editor_paths` | Hand the formatter a current snapshot of paths open in the editing grid |
 | `quit_application` | Authorize one native exit after frontend confirmation |
 
 Rust emits:
@@ -130,6 +138,11 @@ Rust emits:
 - `track-load-progress`: ordered track batches plus scan/load counters, completion,
   limit status, and bounded scan failures;
 - `track-save-progress`: installed/total counts for the current job;
+- `filename-rename-plan-progress`: completed/total tag reads for the active preview;
+- `formatter-paths-request` / `editor-paths-response`: request-correlated transfer
+  of files currently open in the grid;
+- `filename-rename-started` / `filename-rename-finished`: serialize main-window
+  file actions and update open tracks from committed old/new path mappings;
 - `open-paths`: paths received by the already-running single instance; and
 - `exit-requested`: a native quit that must pass through the unsaved-change flow.
 
@@ -221,6 +234,43 @@ remaining journals: committed transactions finish cleanup; uncommitted
 transactions restore originals. A cleanup error after commit is logged and retried
 at startup, but does not falsely report the already-durable save as failed.
 
+## Automatic filename formatting
+
+The formatter is presented as experimental in the Tools dropdown, its window,
+and its initial warning. It is a separate, single-instance webview window. Its
+review list is virtualized and does not enter `main.js`'s track session. A
+`{Artist} - {Title}` scheme is used by default; the native parser also supports
+`{Album}` and doubled literal braces. Schemes and retained inputs are bounded,
+and 1–8 native workers read tags off the UI thread. The native preview is
+authoritative: it strips the
+same forbidden filename characters, validates empty and reserved names, and
+resolves case/Unicode-normalized conflicts before storing an opaque in-process
+plan.
+
+Apply consumes that plan once, acquires the same process-wide file-mutation lock
+as `save_tracks`, and rechecks file length, modification time, and all destinations.
+Preflight failures are excluded. The remaining rename set is atomic and
+recoverable:
+
+1. A durable journal is written under `filename-rename-transactions` in app data.
+2. Every source is moved without overwrite to a unique sibling `.rename` path.
+3. Directories are flushed and the `installing` marker is persisted.
+4. Every temporary file is moved without overwrite to its target.
+5. Directories are flushed and the `commit` marker is persisted.
+6. Journal and markers are removed.
+
+This two-phase move supports swaps and case-only renames without rewriting or
+copying MP3 bytes. Any pre-commit failure rolls every prepared rename back;
+startup completes committed cleanup or restores uncommitted originals.
+
+Imported tracks carry a canonical path in addition to their display/save path.
+After commit, `main.js` applies native old/new canonical mappings. Clean filenames
+adopt the new disk name; an unsaved filename edit is preserved and recomputed as
+dirty against the new saved baseline. New main-window import actions and saves
+are blocked while the formatter is applying changes. Native exit authorization
+also defers an edge-case close request that arrives before the frontend receives
+the rename-started event.
+
 ## Native lifecycle and security
 
 Production builds register a single-instance plugin first. Later launches forward
@@ -228,6 +278,9 @@ supported MP3/folder arguments to the active window. The native window starts
 hidden and is revealed after page load to avoid an unstyled startup frame.
 It opens at 1240×720 logical pixels and can shrink to 760×480; the toolbar
 progressively compacts measured, prioritized groups across that range.
+The Vauta toolbar's Tools dropdown invokes the native command that creates or
+focuses one 940×680 Automatic Filename Formatter window. The secondary window
+uses the same CSP and narrowly extended window-label capability.
 
 All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. The Content Security Policy permits only packaged content,
@@ -262,3 +315,6 @@ build.
 | Replacement text length | 256 UTF-16 code units |
 | Retained find matches | 200,000 (4 fields × 50,000 tracks) |
 | Undoable replacement patch | 32 MB estimated retained patch data |
+| Filename scheme | 256 UTF-16 code units |
+| Filename formatter files | 50,000 |
+| Filename formatter tag-read workers | 1–8 |

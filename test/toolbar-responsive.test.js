@@ -8,7 +8,7 @@ const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const tauriConfig = JSON.parse(await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
 
-test("default window fits the fully expanded toolbar while preserving the compact minimum", () => {
+test("default and minimum window sizes remain stable as the toolbar compacts", () => {
   const windowConfig = tauriConfig.app.windows[0];
 
   assert.equal(windowConfig.width, 1240);
@@ -32,7 +32,7 @@ test("toolbar elements have a progressive collapse order with paired controls gr
     .map(match => Number(match[1]))
     .sort((left, right) => left - right);
 
-  assert.deepEqual(priorities, [1, 2, 3, 4, 5, 6, 6, 7, 7, 8]);
+  assert.deepEqual(priorities, [1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9]);
   assert.match(html, /class="brand-name" data-toolbar-priority="1" data-toolbar-mode="hide"/);
   assert.match(html, /src="\.\/app-icon\.png" alt="" data-tauri-drag-region/);
   assert.doesNotMatch(html, /src="\.\/app-icon\.png"[^>]*data-toolbar-(?:priority|mode)/);
@@ -42,6 +42,7 @@ test("toolbar elements have a progressive collapse order with paired controls gr
   assert.match(html, /id="redo-action"[^>]*data-toolbar-priority="7"/);
   assert.match(html, /class="find-toolbar" data-toolbar-priority="8" data-toolbar-mode="compact"/);
   assert.match(html, /id="find-action"[\s\S]+?id="find-menu-action"[\s\S]+?id="find-menu"/);
+  assert.match(html, /class="tools-toolbar toolbar-compact" data-toolbar-priority="9" data-toolbar-mode="compact"/);
 });
 
 test("clean-list action supports the same compact presentation as other actions", () => {
@@ -71,7 +72,7 @@ test("toolbar controls cannot shrink, wrap, or collapse through one shared break
   assert.match(stylesheet, /\.toolbar-actions button \{[^}]*flex:none;[^}]*white-space:nowrap;/);
   assert.match(stylesheet, /\.toolbar-item-hidden \{ display:none !important; \}/);
   assert.match(stylesheet, /\.toolbar-item-compact \.button-label \{ display:none; \}/);
-  assert.match(stylesheet, /\.find-toolbar \{[^}]*display:flex;/);
+  assert.match(stylesheet, /\.find-toolbar, \.tools-toolbar \{[^}]*display:flex;/);
   assert.doesNotMatch(stylesheet, /@media[\s\S]+?toolbar-compact/);
 });
 

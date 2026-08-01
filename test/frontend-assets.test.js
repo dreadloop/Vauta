@@ -10,7 +10,7 @@ const tauriRoot = path.join(projectRoot, "src-tauri");
 test("every local frontend module is included in Tauri's asset allowlist", async () => {
   const config = JSON.parse(await readFile(path.join(tauriRoot, "tauri.conf.json"), "utf8"));
   const frontendAssets = new Set(config.build.frontendDist.map(asset => path.resolve(tauriRoot, asset)));
-  const pending = [path.join(projectRoot, "main.js")];
+  const pending = [path.join(projectRoot, "main.js"), path.join(projectRoot, "formatter.js")];
   const visited = new Set();
 
   while (pending.length) {

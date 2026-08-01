@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -36,6 +36,53 @@ test("column sorting cycles ascending, descending, and original order", () => {
   assert.deepEqual(descending, { column: "title", direction: -1 });
   assert.deepEqual(originalOrder, { column: null, direction: 0 });
   assert.deepEqual(nextSortState(descending, "artist"), { column: "artist", direction: 1 });
+});
+
+test("filename scheme fields replace the selected range and leave the caret after the token", () => {
+  assert.deepEqual(insertFilenameSchemeField("Artist - Title", 0, 6, "Artist"), {
+    value: "{Artist} - Title",
+    selectionStart: 8,
+  });
+  assert.deepEqual(insertFilenameSchemeField("Name", 4, 4, "Title"), {
+    value: "Name{Title}",
+    selectionStart: 11,
+  });
+});
+
+test("external filename renames update clean open tracks and preserve unsaved filename edits", () => {
+  const clean = track({
+    id: 1,
+    path: "/music/Old.mp3",
+    canonicalPath: "/music/Old.mp3",
+    filename: "Old.mp3",
+  });
+  const edited = track({
+    id: 2,
+    path: "/music/Second.mp3",
+    canonicalPath: "/music/Second.mp3",
+    filename: "My pending name.mp3",
+    savedValues: {
+      title: "Original title",
+      artist: "Original artist",
+      album: "Original album",
+      coverPath: "/tmp/original-cover",
+      filename: "Second.mp3",
+    },
+    dirtyFields: { filename: true },
+    dirty: true,
+  });
+
+  assert.deepEqual(applyFilenameRenameMappings([clean, edited], [
+    { oldPath: "/music/Old.mp3", newPath: "/music/Artist - Title.mp3", filename: "Artist - Title.mp3" },
+    { oldPath: "/music/Second.mp3", newPath: "/music/Artist - Second.mp3", filename: "Artist - Second.mp3" },
+  ]), [1, 2]);
+  assert.equal(clean.path, "/music/Artist - Title.mp3");
+  assert.equal(clean.filename, "Artist - Title.mp3");
+  assert.equal(clean.dirty, false);
+  assert.equal(edited.path, "/music/Artist - Second.mp3");
+  assert.equal(edited.filename, "My pending name.mp3");
+  assert.equal(edited.savedValues.filename, "Artist - Second.mp3");
+  assert.deepEqual(edited.dirtyFields, { filename: true });
 });
 
 test("persistent track targets follow a track when rows reorder", () => {

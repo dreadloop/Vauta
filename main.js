@@ -1,4 +1,4 @@
-import { applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -46,6 +46,7 @@ let selectionPointerId = null;
 let selectionDragOrigin = null;
 let selectionPaintFrame = null;
 let activeCell = null;
+let filenameRenameInProgress = false;
 let selectionBoundsCache = null;
 let selectionBoundsCacheValid = false;
 let trackStructureVersion = 0;
@@ -63,6 +64,8 @@ const $ = (selector) => document.querySelector(selector);
 const toolbar = $("#app-toolbar");
 const toolbarLeading = toolbar.querySelector(".toolbar-leading");
 const toolbarActions = toolbar.querySelector(".toolbar-actions");
+const toolsMenuAction = $("#tools-menu-action");
+const toolsMenu = $("#tools-menu");
 const findMenuAction = $("#find-menu-action");
 const findMenu = $("#find-menu");
 const toolbarTargetGroups = [...toolbar.querySelectorAll("[data-toolbar-priority]")]
@@ -595,13 +598,16 @@ function undo() { const action = state.undo.pop(); if (!action) return status("N
 function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateHistoryControls() {
-  const blocked = savingChanges || revertingSelection || state.editing !== null;
+  const blocked = savingChanges || revertingSelection || filenameRenameInProgress || state.editing !== null;
   $("#undo-action").disabled = blocked || state.undo.length === 0;
   $("#redo-action").disabled = blocked || state.redo.length === 0;
 }
 function updateControls() {
   const hasTracks = state.tracks.length > 0;
-  ["#save-all", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges || revertingSelection);
+  ["#save-all", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress);
+  ["#open-directory", "#open-music-empty", "#pick-files-empty", "#pick-folders-empty"].forEach(id => {
+    $(id).disabled = filenameRenameInProgress;
+  });
   updateHistoryControls();
   updateSelectionControls();
   updateFindControls();
@@ -944,6 +950,7 @@ function closeFindMenu({ returnFocus = false } = {}) {
 }
 function openFindMenu() {
   if (document.querySelector(".modal:not(.hidden)")) return;
+  closeToolsMenu();
   findMenu.classList.remove("hidden");
   findMenuAction.setAttribute("aria-expanded", "true");
 }
@@ -988,6 +995,50 @@ findMenu.querySelector('[data-find-mode="replace"]').onclick = () => {
 };
 document.addEventListener("pointerdown", event => {
   if (!event.target.closest(".find-toolbar")) closeFindMenu();
+});
+function closeToolsMenu({ returnFocus = false } = {}) {
+  if (toolsMenu.classList.contains("hidden")) return;
+  toolsMenu.classList.add("hidden");
+  toolsMenuAction.setAttribute("aria-expanded", "false");
+  if (returnFocus) toolsMenuAction.focus();
+}
+function openToolsMenu() {
+  if (document.querySelector(".modal:not(.hidden)")) return;
+  closeFindMenu();
+  toolsMenu.classList.remove("hidden");
+  toolsMenuAction.setAttribute("aria-expanded", "true");
+}
+toolsMenuAction.onclick = event => {
+  event.stopPropagation();
+  if (toolsMenu.classList.contains("hidden")) openToolsMenu();
+  else closeToolsMenu({ returnFocus: true });
+};
+toolsMenuAction.addEventListener("keydown", event => {
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  openToolsMenu();
+  toolsMenu.querySelector('[role="menuitem"]')?.focus();
+});
+toolsMenu.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  closeToolsMenu({ returnFocus: true });
+});
+toolsMenu.addEventListener("focusout", () => {
+  requestAnimationFrame(() => {
+    if (!document.activeElement?.closest(".tools-toolbar")) closeToolsMenu();
+  });
+});
+toolsMenu.querySelector('[data-tool="filename-formatter"]').onclick = async () => {
+  closeToolsMenu();
+  try {
+    await invoke("open_filename_formatter");
+  } catch (error) {
+    status(`Could not open Automatic Filename Formatter: ${error}`);
+  }
+};
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest(".tools-toolbar")) closeToolsMenu();
 });
 $("#close-find").onclick = closeFind;
 $("#toggle-replace").onclick = () => setReplaceOpen(!findState.replaceOpen, { focus: true });
@@ -1433,6 +1484,7 @@ $("#other-platform-empty-actions").classList.toggle("hidden", isMacOS);
 let nativePickerOpen = false;
 async function selectImportPaths(command, failureMessage) {
   if (nativePickerOpen) return;
+  if (filenameRenameInProgress) return;
   nativePickerOpen = true;
   try {
     const paths = await invoke(command);
@@ -1783,7 +1835,7 @@ function continueQueuedClose() {
 $("#close-save-errors").onclick = () => { hideModal($("#save-error-modal")); continueQueuedClose(); };
 tauri.event.listen("track-save-progress", event => { const { jobId, completed, total } = event.payload; if (jobId !== activeSaveJob || !total) return; const percent = Math.round((completed / total) * 100); $("#progress-bar").style.width = `${percent}%`; $("#progress-text").textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`; });
 async function saveAll(tracksToSave = state.tracks) {
-  if (savingChanges || revertingSelection) return false;
+  if (savingChanges || revertingSelection || filenameRenameInProgress) return false;
   const changed = tracksToSave.filter(track => track.dirty);
   if (!changed.length) { status("There are no changes to save."); return true; }
   savingChanges = true;
@@ -2032,10 +2084,13 @@ $("#paste-selected").onclick = () => { void pasteSelection(); };
 $("#revert-selected").onclick = () => { void revertSelection(); };
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
-tauri.event.listen("open-paths", event => addPaths(event.payload));
+tauri.event.listen("open-paths", event => {
+  if (filenameRenameInProgress) return status("Finish renaming files before importing more music.");
+  addPaths(event.payload);
+});
 void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by the operating system", error));
 getCurrentWindow().onDragDropEvent(async event => {
-  if (event.payload.type !== "drop" || savingChanges || revertingSelection) return;
+  if (event.payload.type !== "drop" || savingChanges || revertingSelection || filenameRenameInProgress) return;
   try {
     const target = document.elementFromPoint(event.payload.position.x, event.payload.position.y)?.closest("td.cell");
     const image = event.payload.paths.find(path => /\.(png|jpe?g|webp)$/i.test(path));
@@ -2060,7 +2115,19 @@ getCurrentWindow().onDragDropEvent(async event => {
 document.addEventListener("dragover", e => e.preventDefault()); document.addEventListener("drop", e => { e.preventDefault(); });
 let closePromptOpen = false;
 const closeModal = $("#close-modal");
+async function quitApplication() {
+  try {
+    await invoke("quit_application");
+  } catch (error) {
+    status(`Could not close Vauta: ${error}`);
+  }
+}
 function requestAppClose() {
+  if (filenameRenameInProgress) {
+    closeRequestedAfterSave = true;
+    status("Finishing filename changes before closing…");
+    return;
+  }
   if (revertingSelection) {
     closeRequestedAfterSave = true;
     status("Finishing the current revert before closing…");
@@ -2072,7 +2139,7 @@ function requestAppClose() {
     return;
   }
   if (!state.tracks.some(track => track.dirty)) {
-    void invoke("quit_application");
+    void quitApplication();
     return;
   }
   if (closePromptOpen) return;
@@ -2080,14 +2147,14 @@ function requestAppClose() {
   showModal(closeModal);
 }
 $("#close-cancel").onclick = () => { closePromptOpen = false; hideModal(closeModal); };
-$("#close-discard").onclick = () => { closePromptOpen = false; hideModal(closeModal); void invoke("quit_application"); };
+$("#close-discard").onclick = () => { closePromptOpen = false; hideModal(closeModal); void quitApplication(); };
 $("#close-save").onclick = async () => {
   if (savingChanges) return;
   closePromptOpen = false;
   hideModal(closeModal);
   const saved = await saveAll();
   if (!saved) return;
-  void invoke("quit_application");
+  void quitApplication();
 };
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey)) return;
@@ -2126,3 +2193,31 @@ getCurrentWindow().onCloseRequested(async event => {
   requestAppClose();
 });
 tauri.event.listen("exit-requested", requestAppClose);
+tauri.event.listen("formatter-paths-request", event => {
+  const requestId = event.payload?.requestId;
+  if (!requestId) return;
+  void invoke("provide_editor_paths", {
+    requestId,
+    paths: state.tracks.map(track => track.path),
+  }).catch(error => console.error("Could not provide open files to the filename formatter", error));
+});
+tauri.event.listen("filename-rename-started", () => {
+  filenameRenameInProgress = true;
+  status("Renaming files from tags…");
+  updateControls();
+});
+tauri.event.listen("filename-rename-finished", event => {
+  const mappings = Array.isArray(event.payload?.renamed) ? event.payload.renamed : [];
+  const updated = applyFilenameRenameMappings(state.tracks, mappings);
+  updated.forEach(trackId => invalidateCells(trackId, ["filename"]));
+  if (updated.length) {
+    state.trackPaths = new Set(state.tracks.map(track => track.path));
+    refreshFindResults({ preserveViewport: true, reveal: false });
+  }
+  filenameRenameInProgress = false;
+  status(updated.length
+    ? `Updated ${updated.length} open track${updated.length === 1 ? "" : "s"} after filename formatting.`
+    : "Filename formatting finished.");
+  render();
+  continueQueuedClose();
+});

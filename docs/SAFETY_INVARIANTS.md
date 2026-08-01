@@ -26,6 +26,28 @@ when appropriate, and this document together.
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
 
+## Automatic filename formatting
+
+1. Reviewing a scheme never changes a file and retains at most 50,000 entries.
+2. Required fields are checked per file; one failure does not hide or invalidate
+   unrelated eligible files.
+3. Native scheme parsing, sanitization, length/reserved-name validation, and
+   portable conflict comparison are authoritative.
+4. A reviewed plan is opaque, bounded, single-use, and revalidates each source and
+   destination after acquiring the shared file-mutation lock.
+5. Filename formatting never rewrites ID3 tags or audio bytes.
+6. All prepared sources move to unique sibling temporary paths before any target
+   is installed, preserving swaps and case-only renames.
+7. Any failure after temporary moves begin rolls the prepared set back or retains
+   a durable journal for startup recovery. Unexpected destinations are never
+   overwritten.
+8. Open editor tracks adopt committed path mappings. A clean filename follows the
+   disk rename; an unsaved filename edit remains dirty against the new disk name.
+9. New main-window import actions and saves are blocked during an active rename;
+   file fingerprints and destinations are revalidated after the shared mutation
+   lock is acquired. Application exit is deferred natively, and the formatter
+   window itself cannot close during apply.
+
 ## Track identity and editing
 
 1. Track IDs are stable for the session; visible row numbers are not identities.
@@ -98,7 +120,7 @@ without Tauri or a DOM.
    secondary launches must not run startup cleanup.
 2. OS-opened paths received before frontend readiness are queued and drained once.
 3. Every unapproved exit route passes through the frontend's unsaved-change flow.
-4. Close requests during a save wait until the result is known.
+4. Close requests during a save or filename rename wait until the result is known.
 5. The normal app must never expose the end-to-end WebDriver server.
 6. New frontend assets must be added to Tauri's packaged asset list.
 7. New native capabilities, CSP sources, asset scopes, or IPC commands should be as
