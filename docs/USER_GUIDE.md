@@ -35,7 +35,8 @@ details…** displays up to 100 distinct paths from the most recent incomplete s
 ## Select and edit
 
 Click a cell to select it. Drag across cells to select a rectangle; hold the
-platform's additive-selection modifier to extend a selection. Use:
+platform's additive-selection modifier to extend a selection. Artwork is the
+first editable column, followed by Title, Artist, Album, and Filename. Use:
 
 - **Enter**, double-click, typing, or the context menu to edit a text cell;
 - arrow keys to move between cells;
@@ -51,10 +52,12 @@ platform's additive-selection modifier to extend a selection. Use:
   The active heading is highlighted and shows the current direction; focus the
   button and press **Enter** or **Space** to sort without a mouse.
 
-Undo, Redo, and Revert are also available from the toolbar. Their buttons are
-enabled only when the corresponding action is available. Revert is selective:
-it restores only the selected values that differ from their latest successful
-save. It is recorded as one action, so the entire revert can itself be undone.
+Undo and Redo remain at the right of the toolbar. When cells are selected, the
+center Find field is replaced by the contextual selection actions: Revert, Copy,
+Paste, Clear values, Remove tracks, and clear selection. Buttons are enabled only
+when the corresponding action is available. Revert restores only the selected
+values that differ from their latest successful save. It is recorded as one
+action, so the entire revert can itself be undone.
 
 Changes apply to the tracks identified when the action began, even if sorting or
 background imports change the visible row order.
@@ -136,12 +139,12 @@ Each Replace action is one unsaved, undoable edit. If a prepared replacement is
 too large for Vauta's 32 MB replacement-Undo budget, Vauta applies nothing and
 asks whether to cancel or continue without Undo. Continuing clears the existing
 Undo and Redo history so later Undo commands cannot skip past the replacement.
-Files are still unchanged until **Save all** is used.
+Files are still unchanged until the blue **Save** button is used.
 
 ### Batch editing
 
 Editing a text cell while several compatible cells are selected applies the value
-to the selection. **Clear fields** clears every selected editable field. In the
+to the selection. **Clear values** clears every selected editable field. In the
 context menu, this action is called **Clear value**, **Clear selected values**, or
 **Remove cover art**, according to the selection. Filename cells cannot be
 cleared.
@@ -186,10 +189,12 @@ change it, Vauta replaces all picture frames with one front-cover frame.
 
 ## Save and close
 
-**Save all** or **Ctrl/Cmd+S** writes only dirty tracks. A progress dialog tracks
-the installation phase. Preparation failures are shown per file. If a failure
-occurs after a multi-file installation starts, Vauta rolls that prepared batch
-back.
+The blue **Save** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label and
+the status bar show how many tracks have unsaved changes; changed cells also carry
+an amber dot. The button returns to **Save all** when the session is clean. A
+progress dialog tracks the installation phase. Preparation failures are shown per
+file. If a failure occurs after a multi-file installation starts, Vauta rolls that
+prepared batch back.
 
 Filename rules are deliberately portable. A filename must:
 
@@ -211,10 +216,11 @@ transaction waits for it to finish and surfaces any errors before asking again.
 - **Remove from list** removes selected tracks from the current list, never from
   disk. The context menu states the number of affected tracks when several rows
   are represented by the selection.
-- **Clean list** removes all tracks that have no unsaved changes.
+- **Tools → Clean list** removes all tracks that have no unsaved changes.
 - Drag column borders to resize them; widths are saved locally.
-- The theme switch and saved column widths live in the desktop webview's local
-  storage. Music metadata does not.
+- Open **Settings** from the gear at the right edge of the toolbar to switch dark
+  mode on or off. The saved theme and column widths live in the desktop webview's
+  local storage. Music metadata does not.
 
 ## Privacy
 

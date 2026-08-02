@@ -57,7 +57,7 @@ export async function runFilenameFormatter(browser, fixture) {
   await browser.switchToWindow(formatterHandle);
   await browser.waitForText("#warning-title", "Filename changes cannot be undone");
   assert.equal(await browser.text("#experimental-badge"), "Experimental");
-  assert.match(await browser.text("#warning-description"), /^This is an experimental feature\./);
+  assert.equal(await browser.text("#warning-description"), "Files are renamed on disk. Vauta cannot undo this.");
   await browser.click("#accept-warning");
 
   assert.equal(await browser.attribute("#filename-scheme", "value"), "{Artist} - {Title}");

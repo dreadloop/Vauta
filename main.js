@@ -1,4 +1,4 @@
-import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, toolbarLayoutIndex, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -62,67 +62,19 @@ let contextCell = null;
 let contextMenuReturnFocus = null;
 const $ = (selector) => document.querySelector(selector);
 const toolbar = $("#app-toolbar");
-const toolbarLeading = toolbar.querySelector(".toolbar-leading");
-const toolbarActions = toolbar.querySelector(".toolbar-actions");
 const toolsMenuAction = $("#tools-menu-action");
 const toolsMenu = $("#tools-menu");
 const findMenuAction = $("#find-menu-action");
 const findMenu = $("#find-menu");
-const toolbarTargetGroups = [...toolbar.querySelectorAll("[data-toolbar-priority]")]
-  .reduce((groups, target) => {
-    const priority = Number(target.dataset.toolbarPriority);
-    const group = groups.find(candidate => candidate.priority === priority);
-    if (group) group.targets.push(target);
-    else groups.push({ priority, targets: [target] });
-    return groups;
-  }, [])
-  .sort((left, right) => left.priority - right.priority);
-let toolbarRequiredWidths = [];
-let toolbarResizeFrame = null;
-const TOOLBAR_FIT_RESERVE = 1;
-
-function setToolbarTargetState(target, collapsed) {
-  const stateClass = target.dataset.toolbarMode === "compact" ? "toolbar-item-compact" : "toolbar-item-hidden";
-  target.classList.toggle(stateClass, collapsed);
-}
-function setToolbarLayout(index) {
-  toolbarTargetGroups.forEach((group, groupIndex) => {
-    group.targets.forEach(target => setToolbarTargetState(target, groupIndex < index));
-  });
-}
-function requiredToolbarWidth() {
-  const gap = Number.parseFloat(getComputedStyle(toolbar).columnGap) || 0;
-  return toolbarLeading.getBoundingClientRect().width + gap + toolbarActions.getBoundingClientRect().width;
-}
-function availableToolbarWidth() {
-  const style = getComputedStyle(toolbar);
-  return toolbar.clientWidth
-    - (Number.parseFloat(style.paddingLeft) || 0)
-    - (Number.parseFloat(style.paddingRight) || 0)
-    - TOOLBAR_FIT_RESERVE;
-}
-function applyToolbarLayout() {
-  setToolbarLayout(toolbarLayoutIndex(availableToolbarWidth(), toolbarRequiredWidths));
-}
-function measureToolbarLayouts() {
-  setToolbarLayout(0);
-  toolbarRequiredWidths = [requiredToolbarWidth()];
-  toolbarTargetGroups.forEach((group) => {
-    group.targets.forEach(target => setToolbarTargetState(target, true));
-    toolbarRequiredWidths.push(requiredToolbarWidth());
-  });
-  applyToolbarLayout();
-}
-function scheduleToolbarLayout() {
-  if (toolbarResizeFrame !== null) return;
-  toolbarResizeFrame = requestAnimationFrame(() => {
-    toolbarResizeFrame = null;
-    applyToolbarLayout();
-  });
-}
-measureToolbarLayouts();
-new ResizeObserver(scheduleToolbarLayout).observe(toolbar);
-document.fonts?.ready.then(measureToolbarLayouts);
+const findToolbar = toolbar.querySelector(".find-toolbar");
+const selectionToolbar = $("#selection-toolbar");
+const selectionCount = $("#selection-count");
+const settingsAction = $("#settings-action");
+const settingsPanel = $("#settings-panel");
+const darkMode = $("#dark-mode");
+const saveButton = $("#save-all");
+const saveLabel = $("#save-label");
+const dirtyCount = $("#dirty-count");
 
 const scanDetailsButton = $("#scan-details");
 let scanFailureReport = null;
@@ -151,8 +103,8 @@ const clearContextAction = contextMenu.querySelector('[data-action="clear"]');
 const removeContextAction = contextMenu.querySelector('[data-action="remove"]');
 const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]');
 const editable = editableTrackFields;
-const ROW_HEIGHT = 44;
-const HEADER_HEIGHT = 44;
+const ROW_HEIGHT = 52;
+const HEADER_HEIGHT = 36;
 const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
@@ -168,7 +120,9 @@ function statusWithScanFailures(text, count, failures) {
 }
 let modalReturnFocus = null;
 function showModal(modal) {
-  modalReturnFocus = document.activeElement;
+  const returnFocus = settingsPanel.contains(document.activeElement) ? settingsAction : document.activeElement;
+  closeSettingsPanel();
+  modalReturnFocus = returnFocus;
   modal.classList.remove("hidden");
   const focusTarget = modal.querySelector("button:not([disabled]), [href], input:not([disabled])");
   requestAnimationFrame(() => focusTarget?.focus());
@@ -189,7 +143,7 @@ document.addEventListener("keydown", event => {
   event.preventDefault(); focusable[next].focus();
 }, true);
 const assetUrl = (path) => path ? convertFileSrc(path) : "";
-const columnDefaults = { row: 48, title: 240, artist: 200, album: 200, cover_path: 72, filename: 255 };
+const columnDefaults = { row: 42, cover_path: 62, title: 240, artist: 200, album: 200, filename: 255 };
 function savedColumnWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem("vauta-column-widths") || "{}");
@@ -233,7 +187,7 @@ function setupResizableColumns() {
       const startX = event.clientX, startWidth = columnWidths[column];
       const resize = move => {
         if (move.pointerId !== event.pointerId) return;
-        columnWidths[column] = Math.max(column === "cover_path" ? 72 : column === "row" ? 32 : 110, startWidth + move.clientX - startX);
+        columnWidths[column] = Math.max(column === "cover_path" ? 62 : column === "row" ? 32 : 110, startWidth + move.clientX - startX);
         applyColumnWidths();
       };
       const finish = end => {
@@ -611,6 +565,13 @@ function updateControls() {
   updateHistoryControls();
   updateSelectionControls();
   updateFindControls();
+  const changedTracks = state.tracks.filter(track => track.dirty).length;
+  saveLabel.textContent = changedTracks ? `Save ${changedTracks}` : "Save all";
+  saveButton.setAttribute("aria-label", changedTracks
+    ? `Save ${changedTracks} changed track${changedTracks === 1 ? "" : "s"}`
+    : "Save all");
+  dirtyCount.textContent = `${changedTracks} unsaved track${changedTracks === 1 ? "" : "s"}`;
+  dirtyCount.classList.toggle("hidden", changedTracks === 0);
   $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
 }
 function createSpacerRow() {
@@ -660,7 +621,10 @@ function updateTrackCell(cell, track, row, key) {
     const placeholder = track.hasArtwork
       ? (track.coverPreviewState === "error" && !track.coverPath ? "Artwork unavailable" : "Loading artwork…")
       : "No artwork";
-    const content = displayCoverPath ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(displayCoverPath), loading: "lazy", decoding: "async" }) : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: placeholder });
+    const placeholderGlyph = placeholder === "No artwork" ? "♫" : placeholder === "Artwork unavailable" ? "!" : "…";
+    const content = displayCoverPath
+      ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(displayCoverPath), loading: "lazy", decoding: "async" })
+      : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: placeholderGlyph, title: placeholder, ariaLabel: placeholder });
     if (embeddedCover && track.coverPreviewPath && content instanceof HTMLImageElement) {
       content.addEventListener("load", () => { track.coverPreviewAssetFailures = 0; }, { once: true });
       content.addEventListener("error", () => {
@@ -1040,6 +1004,39 @@ toolsMenu.querySelector('[data-tool="filename-formatter"]').onclick = async () =
 document.addEventListener("pointerdown", event => {
   if (!event.target.closest(".tools-toolbar")) closeToolsMenu();
 });
+function closeSettingsPanel({ returnFocus = false } = {}) {
+  if (settingsPanel.classList.contains("hidden")) return;
+  settingsPanel.classList.add("hidden");
+  settingsAction.setAttribute("aria-expanded", "false");
+  if (returnFocus) settingsAction.focus();
+}
+function openSettingsPanel() {
+  if (document.querySelector(".modal:not(.hidden)")) return;
+  closeFindMenu();
+  closeToolsMenu();
+  settingsPanel.classList.remove("hidden");
+  settingsAction.setAttribute("aria-expanded", "true");
+  requestAnimationFrame(() => darkMode.focus());
+}
+settingsAction.onclick = event => {
+  event.stopPropagation();
+  if (settingsPanel.classList.contains("hidden")) openSettingsPanel();
+  else closeSettingsPanel({ returnFocus: true });
+};
+$("#close-settings").onclick = () => closeSettingsPanel({ returnFocus: true });
+settingsPanel.addEventListener("focusout", event => {
+  const nextFocus = event.relatedTarget;
+  if (nextFocus && !settingsPanel.contains(nextFocus) && nextFocus !== settingsAction) closeSettingsPanel();
+});
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest("#settings-action") && !settingsPanel.contains(event.target)) closeSettingsPanel();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || settingsPanel.classList.contains("hidden")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeSettingsPanel({ returnFocus: true });
+}, true);
 $("#close-find").onclick = closeFind;
 $("#toggle-replace").onclick = () => setReplaceOpen(!findState.replaceOpen, { focus: true });
 findPrevious.onclick = () => moveFindMatch(-1);
@@ -1512,9 +1509,19 @@ $("#pick-folders-empty").onclick = selectFolders;
 $("#close-open-modal").onclick = () => hideModal(openModal);
 $("#pick-files").onclick = () => { hideModal(openModal); void selectFiles(); };
 $("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders(); };
-const darkMode = $("#dark-mode");
 darkMode.checked = document.documentElement.classList.contains("dark");
-darkMode.onchange = e => { document.documentElement.classList.toggle("dark", e.target.checked); localStorage.setItem("vauta-dark-mode", String(e.target.checked)); };
+darkMode.onchange = event => {
+  document.documentElement.classList.add("theme-changing");
+  document.documentElement.classList.toggle("dark", event.target.checked);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.documentElement.classList.remove("theme-changing");
+  }));
+  try {
+    localStorage.setItem("vauta-dark-mode", String(event.target.checked));
+  } catch (error) {
+    console.warn("Could not save the appearance setting", error);
+  }
+};
 $("#app-toolbar").addEventListener("mousedown", event => {
   if (event.buttons !== 1 || event.target.closest("button, label, input")) return;
   event.preventDefault();
@@ -1800,6 +1807,7 @@ $("#remove-rows").onclick = () => {
   requestTrackRemoval(selectedRows().map(row => state.tracks[row]).filter(Boolean));
 };
 $("#clean-list").onclick = () => {
+  closeToolsMenu();
   if (savingChanges || revertingSelection) return;
   const cleanTracks = state.tracks.filter(track => !track.dirty);
   if (!cleanTracks.length) return status("Only tracks with unsaved changes remain in the list.");
@@ -1918,11 +1926,17 @@ function selectionClipboardKind() {
 }
 function updateSelectionControls() {
   const blocked = state.editing !== null || savingChanges || revertingSelection;
+  const selectedCount = state.selected.size;
+  const showSelectionTools = selectedCount > 0 && !findState.open;
   const copyEnabled = selectionClipboardKind() !== null;
-  const pasteEnabled = state.selected.size > 0 && !blocked;
+  const pasteEnabled = selectedCount > 0 && !blocked;
   const revertEnabled = revertableSelectionCount(state.selected, state.tracksById) > 0 && !blocked;
   const clearEnabled = [...state.selected].some(id => !id.endsWith(":filename")) && !blocked;
   const removeEnabled = selectedTargets().length > 0 && !blocked;
+  selectionCount.textContent = `${selectedCount} cell${selectedCount === 1 ? "" : "s"}`;
+  selectionToolbar.classList.toggle("hidden", !showSelectionTools);
+  findToolbar.classList.toggle("hidden", showSelectionTools);
+  if (showSelectionTools) closeFindMenu();
   $("#copy-selected").disabled = !copyEnabled;
   $("#paste-selected").disabled = !pasteEnabled;
   $("#revert-selected").disabled = !revertEnabled;
@@ -2082,6 +2096,7 @@ window.addEventListener("paste", e => {
 $("#copy-selected").onclick = () => { void copySelection(); };
 $("#paste-selected").onclick = () => { void pasteSelection(); };
 $("#revert-selected").onclick = () => { void revertSelection(); };
+$("#clear-selection-action").onclick = clearSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
 tauri.event.listen("open-paths", event => {
@@ -2090,7 +2105,9 @@ tauri.event.listen("open-paths", event => {
 });
 void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by the operating system", error));
 getCurrentWindow().onDragDropEvent(async event => {
-  if (event.payload.type !== "drop" || savingChanges || revertingSelection || filenameRenameInProgress) return;
+  const blocked = savingChanges || revertingSelection || filenameRenameInProgress;
+  document.body.classList.toggle("drop-active", event.payload.type === "over" && !blocked);
+  if (event.payload.type !== "drop" || blocked) return;
   try {
     const target = document.elementFromPoint(event.payload.position.x, event.payload.position.y)?.closest("td.cell");
     const image = event.payload.paths.find(path => /\.(png|jpe?g|webp)$/i.test(path));

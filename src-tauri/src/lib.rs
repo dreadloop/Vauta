@@ -1446,7 +1446,12 @@ fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
         return Err("This window cannot be revealed by the frontend.".to_string());
     }
     window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())
+    // Tao's macOS show path already uses makeKeyAndOrderFront. Calling
+    // set_focus immediately afterward repeats that native transition and can
+    // visibly adjust the window after it appears.
+    #[cfg(not(target_os = "macos"))]
+    window.set_focus().map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn portable_text_key(value: &str) -> String {

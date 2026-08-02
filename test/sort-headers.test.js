@@ -9,7 +9,7 @@ const stylesheet = await readFile(new URL("../styles.css", import.meta.url), "ut
 test("every sortable column uses a keyboard-operable button with a decorative direction indicator", () => {
   const sortableHeaders = [...html.matchAll(/<th data-column="([^"]+)">([\s\S]*?)<\/th>/g)];
 
-  assert.deepEqual(sortableHeaders.map(match => match[1]), ["title", "artist", "album", "cover_path", "filename"]);
+  assert.deepEqual(sortableHeaders.map(match => match[1]), ["cover_path", "title", "artist", "album", "filename"]);
   for (const [, , contents] of sortableHeaders) {
     assert.match(contents, /<button class="column-sort" type="button">/);
     assert.match(contents, /<svg class="sort-indicator"[^>]*aria-hidden="true">/);
@@ -24,11 +24,11 @@ test("sorting is activated by the header button and exposes only the active dire
 });
 
 test("sort indicators reserve space without appearing on inactive columns", () => {
-  assert.match(stylesheet, /\.sort-indicator \{[^}]*width:12px;[^}]*flex:none;[^}]*opacity:0;/);
-  assert.match(stylesheet, /th\[data-column\]:hover \.sort-indicator, th\[data-column\]:focus-within \.sort-indicator \{ opacity:\.55; \}/);
-  assert.match(stylesheet, /th\[aria-sort="ascending"\], th\[aria-sort="descending"\] \{ background:var\(--selected\); color:var\(--text\); box-shadow:inset 0 -2px 0 var\(--accent\); \}/);
-  assert.match(stylesheet, /th\[data-column\]\[aria-sort="ascending"\] \.sort-indicator, th\[data-column\]\[aria-sort="descending"\] \.sort-indicator \{ opacity:1; \}/);
+  assert.match(stylesheet, /\.sort-indicator \{[^}]*width:\s*12px;[^}]*flex:\s*none;[^}]*opacity:\s*0;/);
+  assert.match(stylesheet, /th\[data-column\]:hover \.sort-indicator,\s*th\[data-column\]:focus-within \.sort-indicator \{[^}]*opacity:\s*0\.55;/);
+  assert.match(stylesheet, /th\[aria-sort="ascending"\],\s*th\[aria-sort="descending"\] \{[^}]*background:\s*var\(--selected\);[^}]*color:\s*var\(--text\);[^}]*box-shadow:\s*inset 0 -2px 0 var\(--accent\);/);
+  assert.match(stylesheet, /th\[data-column\]\[aria-sort="ascending"\] \.sort-indicator,\s*th\[data-column\]\[aria-sort="descending"\] \.sort-indicator \{[^}]*opacity:\s*1;/);
   assert.doesNotMatch(stylesheet, /aria-sort[^}]+\.sort-indicator[^}]+color:/);
-  assert.match(stylesheet, /th\[aria-sort="descending"\] \.sort-indicator \{ transform:rotate\(180deg\); \}/);
-  assert.match(stylesheet, /\.column-sort:focus-visible \{ outline:2px solid var\(--accent\);/);
+  assert.match(stylesheet, /th\[aria-sort="descending"\] \.sort-indicator \{[^}]*transform:\s*rotate\(180deg\);/);
+  assert.match(stylesheet, /\.column-sort:focus-visible \{[^}]*outline:\s*2px solid var\(--accent\);/);
 });

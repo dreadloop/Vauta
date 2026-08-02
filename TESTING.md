@@ -65,7 +65,8 @@ and ownership, clipboard restrictions, close-during-save behavior, cover preview
 stable edit targets, asset packaging, bounded imports and thumbnails, scan errors,
 native clipboard/file associations, guarded removal, background saves,
 single-instance ordering, startup paint, theme initialization, Automatic Filename
-Formatter packaging/menu/lifecycle contracts, and test-only WebDriver isolation.
+Formatter packaging/menu/lifecycle contracts, the shared visual-system and
+responsive-toolbar structure, and test-only WebDriver isolation.
 
 Some are source/configuration assertions. They protect architecture, not complete
 user behavior. Prefer an executable state or desktop test when practical; use a
@@ -101,7 +102,8 @@ production binaries never register that server.
 The runner creates isolated MP3s in the operating system's temporary directory,
 starts the real Tauri binary, and currently verifies nine journeys:
 
-1. import, edit title/artist/album/filename, save, remove, and reopen;
+1. import, edit title/artist/album/filename, expose per-cell and session-level
+   unsaved indications, save, remove, and reopen;
 2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
    and reopen;
 3. edit, undo, redo, selectively revert through the toolbar, keyboard, and context
@@ -116,8 +118,9 @@ starts the real Tauri binary, and currently verifies nine journeys:
    accessible column sorting and direction indicators, safe replacement clearing,
    Replace all, undo/redo, save, and reopen track values without replacing the
    editing selection or jumping unexpectedly; and
-9. progressively compact the toolbar and Find surface across supported window
-   widths without wrapping, overflowing, losing actions, or hiding the app icon.
+9. keep the one-row toolbar, contextual selection actions, Settings panel, and
+   compact Find surface inside every supported window width without losing an
+   interaction point or hiding the app icon.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context

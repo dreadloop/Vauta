@@ -23,6 +23,12 @@ apply the saved theme, then reveals the native window in the task after document
 load so the themed compositor frame is ready before startup becomes visible.
 `src-tauri/src/main.rs` only calls the library's `run()` entry point.
 
+The editor and formatter remain separate documents, but their stylesheets share
+the same named light/dark color vocabulary, native typography, focus treatment,
+control geometry, and surface hierarchy. The editor shell uses intrinsic grid
+rows for the toolbar, optional Find surface, workspace, and status bar so visible
+controls do not depend on duplicated height calculations.
+
 ## Source map
 
 | Path | Responsibility |
@@ -49,7 +55,9 @@ load so the themed compositor frame is ready before startup becomes visible.
 not the current row, because sorting and incremental import can reorder rows.
 `tracksById` and `rowsByTrackId` are rebuilt when structure changes.
 
-The editable fields are `title`, `artist`, `album`, `coverPath`, and `filename`.
+The editable fields are ordered `coverPath`, `title`, `artist`, `album`, and
+`filename`. This is both the visible column order and the selection/clipboard
+coordinate system: artwork visually anchors each row before its descriptive tags.
 Each track keeps:
 
 - current values;
@@ -69,9 +77,9 @@ undoable action. Saved cover art is re-extracted from the track on disk with the
 bounded priority artwork queue, while its saved identity remains the dirty-state
 comparison key; this avoids depending on an expired temporary path.
 
-The table is virtualized at a fixed 44-pixel row height. Only the visible range
-plus overscan is mounted. Cell invalidation allows small edits to patch mounted
-rows without rebuilding the table.
+The table is virtualized at a fixed 52-pixel row height beneath a 36-pixel sticky
+header. Only the visible range plus overscan is mounted. Cell invalidation allows
+small edits to patch mounted rows without rebuilding the table.
 
 Find operates on the complete in-memory track session rather than mounted DOM
 rows. A literal query checks title, artist, album, and the displayed filename stem
@@ -278,9 +286,16 @@ the rename-started event.
 Production builds register a single-instance plugin first. Later launches forward
 supported MP3/folder arguments to the active window. The native window starts
 hidden and the pre-paint theme initializer reveals it only in the task after
-document load, avoiding both an unstyled frame and a system-theme flash.
+document load, avoiding both an unstyled frame and a system-theme flash. On
+macOS, this uses the window reveal's built-in key-window transition rather than
+following it with a second focus transition that could visibly adjust placement.
 It opens at 1240×720 logical pixels and can shrink to 760×480; the toolbar
-progressively compacts measured, prioritized groups across that range.
+is one fixed 48-pixel row with leading file controls, a contextual center, and
+persistent Tools/history/save/settings actions. Find occupies the center normally;
+selecting cells substitutes the complete selection action set, unless the transient
+Find surface is open. Narrow widths hide labels but not interaction points. The
+fixed settings action opens a non-modal appearance panel; the dark-mode value
+continues to use the pre-paint `vauta-dark-mode` storage contract.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

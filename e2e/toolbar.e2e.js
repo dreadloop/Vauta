@@ -15,57 +15,31 @@ async function toolbarSnapshot(browser, width) {
   await setCssViewportWidth(browser, width);
   return browser.executeAsync(`
     const done = arguments[arguments.length - 1];
-    let previousSignature = "";
-    let stableFrames = 0;
-    const captureWhenSettled = () => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       const toolbar = document.querySelector("#app-toolbar");
-      const targets = [...toolbar.querySelectorAll("[data-toolbar-priority]")]
-        .sort((left, right) => Number(left.dataset.toolbarPriority) - Number(right.dataset.toolbarPriority));
-      const collapsedState = target => target.classList.contains("toolbar-item-hidden") || target.classList.contains("toolbar-item-compact");
-      const signature = innerWidth + ":" + targets.map(target => Number(collapsedState(target))).join("");
-      stableFrames = signature === previousSignature ? stableFrames + 1 : 0;
-      previousSignature = signature;
-      if (stableFrames < 3) {
-        requestAnimationFrame(captureWhenSettled);
-        return;
-      }
       const toolbarRect = toolbar.getBoundingClientRect();
-      const buttons = [...toolbar.querySelectorAll(".toolbar-actions button")];
-      const priorities = [...new Set(targets.map(target => Number(target.dataset.toolbarPriority)))];
-      const groups = priorities.map(priority => targets.filter(target => Number(target.dataset.toolbarPriority) === priority));
-      const collapsed = priorities.filter((priority, index) => groups[index].every(collapsedState));
-      const partial = priorities.filter((priority, index) => {
-        const states = groups[index].map(collapsedState);
-        return states.some(Boolean) && !states.every(Boolean);
-      });
-      const glyphCenterY = Object.fromEntries(["revert-selected", "clean-list"].map(id => {
-        const box = document.querySelector("#" + id + " svg").getBBox();
-        return [id, box.y + box.height / 2];
-      }));
+      const statusRect = document.querySelector("body > footer").getBoundingClientRect();
+      const persistent = ["open-directory", "find-action", "find-menu-action", "tools-menu-action", "undo-action", "redo-action", "save-all", "settings-action"]
+        .map(id => document.querySelector("#" + id));
+      const inside = element => {
+        const rect = element.getBoundingClientRect();
+        return rect.left >= toolbarRect.left && rect.right <= toolbarRect.right
+          && rect.top >= toolbarRect.top && rect.bottom <= toolbarRect.bottom;
+      };
       done({
         width: innerWidth,
-        collapsed,
-        partial,
-        glyphCenterY,
-        oneRow: buttons.every(button => {
-          const rect = button.getBoundingClientRect();
-          return rect.top >= toolbarRect.top && rect.bottom <= toolbarRect.bottom;
-        }),
-        withinToolbar: buttons.every(button => {
-          const rect = button.getBoundingClientRect();
-          return rect.left >= toolbarRect.left && rect.right <= toolbarRect.right;
-        }),
-      brandNameHidden: document.querySelector(".brand-name").classList.contains("toolbar-item-hidden"),
-      brandIconHidden: document.querySelector(".brand img").classList.contains("toolbar-item-hidden"),
-      brandIconInToolbar: (() => {
-        const rect = document.querySelector(".brand img").getBoundingClientRect();
-        return rect.left >= toolbarRect.left && rect.right <= toolbarRect.right;
-      })(),
-        cleanListCompact: document.querySelector("#clean-list").classList.contains("toolbar-item-compact"),
-        toolsCompact: document.querySelector(".tools-toolbar").classList.contains("toolbar-item-compact")
+        height: toolbarRect.height,
+        persistentVisible: persistent.every(element => getComputedStyle(element).display !== "none" && inside(element)),
+        withinViewport: toolbarRect.left >= 0 && toolbarRect.right <= innerWidth,
+        statusBarInside: statusRect.left >= 0 && statusRect.right <= innerWidth
+          && statusRect.top >= toolbarRect.bottom && statusRect.bottom <= innerHeight,
+        findVisible: !document.querySelector(".find-toolbar").classList.contains("hidden"),
+        selectionHidden: document.querySelector("#selection-toolbar").classList.contains("hidden"),
+        brandIconVisible: getComputedStyle(document.querySelector(".brand img")).display !== "none",
+        compactLabels: getComputedStyle(document.querySelector(".brand-name")).display === "none"
+          && getComputedStyle(document.querySelector("#save-label")).display === "none",
       });
-    };
-    requestAnimationFrame(captureWhenSettled);
+    }));
   `);
 }
 
@@ -77,33 +51,105 @@ export async function runResponsiveToolbar(browser) {
   }
 
   for (const snapshot of snapshots) {
-    assert(snapshot.oneRow, `toolbar buttons left their row at ${snapshot.width}px`);
-    assert(snapshot.withinToolbar, `toolbar buttons overflowed at ${snapshot.width}px`);
-    assert(snapshot.brandIconInToolbar, `brand icon left the toolbar at ${snapshot.width}px`);
-    assert.equal(snapshot.brandIconHidden, false, `brand icon disappeared at ${snapshot.width}px`);
-    assert.deepEqual(snapshot.partial, [], `paired toolbar controls split at ${snapshot.width}px`);
-    assert.deepEqual(
-      snapshot.collapsed,
-      Array.from({ length: snapshot.collapsed.length }, (_, index) => index + 1),
-      `toolbar did not collapse in priority order at ${snapshot.width}px`,
-    );
+    assert.equal(snapshot.height, 48, `toolbar height changed at ${snapshot.width}px`);
+    assert(snapshot.persistentVisible, `a primary action left the toolbar at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.withinViewport, `toolbar buttons left the viewport at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.statusBarInside, `status bar left the window at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.findVisible, `Find disappeared at ${snapshot.width}px`);
+    assert(snapshot.selectionHidden, `selection tools appeared without a selection at ${snapshot.width}px`);
+    assert(snapshot.brandIconVisible, `brand icon disappeared at ${snapshot.width}px`);
   }
 
-  for (let index = 1; index < snapshots.length; index++) {
-    assert(
-      snapshots[index].collapsed.length >= snapshots[index - 1].collapsed.length,
-      `toolbar expanded an item while the window was shrinking: ${JSON.stringify(snapshots)}`,
-    );
-  }
-
-  assert.equal(snapshots[0].collapsed.length, 0, JSON.stringify(snapshots));
-  assert(Math.abs(snapshots[0].glyphCenterY["revert-selected"] - 12) <= 1);
-  assert(Math.abs(snapshots[0].glyphCenterY["clean-list"] - 12) <= 1);
   const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
-  assert.deepEqual(defaultLayout?.collapsed, [1, 2]);
-  assert.equal(defaultLayout?.toolsCompact, false);
-  assert(snapshots.some(snapshot => snapshot.collapsed.length > 0 && snapshot.collapsed.length < 10));
-  assert(snapshots.at(-1).cleanListCompact);
+  assert.equal(defaultLayout?.compactLabels, false);
+  assert.equal(snapshots.at(-1).compactLabels, true);
+
+  await browser.click('tbody td.cell[data-key="title"]');
+  const selectionLayout = await browser.executeSync(`
+    const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
+    const selection = document.querySelector("#selection-toolbar");
+    const actions = [...selection.querySelectorAll("button")];
+    return {
+      findHidden: document.querySelector(".find-toolbar").classList.contains("hidden"),
+      selectionVisible: !selection.classList.contains("hidden"),
+      count: document.querySelector("#selection-count").textContent,
+      actionsInside: actions.every(action => {
+        const rect = action.getBoundingClientRect();
+        return rect.left >= toolbar.left && rect.right <= toolbar.right
+          && rect.top >= toolbar.top && rect.bottom <= toolbar.bottom;
+      }),
+      enabled: Object.fromEntries(actions.map(action => [action.id, !action.disabled])),
+    };
+  `);
+  assert.equal(selectionLayout.findHidden, true);
+  assert.equal(selectionLayout.selectionVisible, true);
+  assert.equal(selectionLayout.count, "1 cell");
+  assert(selectionLayout.actionsInside, `selection actions overflowed: ${JSON.stringify(selectionLayout)}`);
+  assert.equal(selectionLayout.enabled["copy-selected"], true);
+  assert.equal(selectionLayout.enabled["clear-tag"], true);
+  assert.equal(selectionLayout.enabled["remove-rows"], true);
+  await browser.click("#clear-selection-action");
+  assert.equal(await browser.executeSync(`return document.querySelector(".find-toolbar").classList.contains("hidden");`), false);
+
+  await browser.click("#settings-action");
+  await browser.waitUntil(
+    async () => await browser.executeSync(`return document.activeElement?.id === "dark-mode";`),
+    2_000,
+    "Expected the dark-mode switch to receive focus when Settings opened",
+  );
+  const initialSettings = await browser.executeSync(`
+    const panel = document.querySelector("#settings-panel");
+    const rect = panel.getBoundingClientRect();
+    return {
+      expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
+      hidden: panel.classList.contains("hidden"),
+      focused: document.activeElement?.id,
+      darkMode: document.querySelector("#dark-mode").checked,
+      stored: localStorage.getItem("vauta-dark-mode"),
+      withinViewport: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+    };
+  `);
+  assert.equal(initialSettings.expanded, "true");
+  assert.equal(initialSettings.hidden, false);
+  assert.equal(initialSettings.focused, "dark-mode");
+  assert(initialSettings.withinViewport, "settings panel left the minimum-size viewport");
+
+  await browser.click(".settings-switch");
+  await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  `);
+  const toggledTheme = await browser.executeSync(`return {
+    checked: document.querySelector("#dark-mode").checked,
+    dark: document.documentElement.classList.contains("dark"),
+    stored: localStorage.getItem("vauta-dark-mode"),
+    panelHidden: document.querySelector("#settings-panel").classList.contains("hidden"),
+    expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
+  };`);
+  assert.equal(toggledTheme.checked, !initialSettings.darkMode);
+  assert.equal(toggledTheme.dark, !initialSettings.darkMode);
+  assert.equal(toggledTheme.stored, String(!initialSettings.darkMode));
+  assert.equal(toggledTheme.panelHidden, false);
+  assert.equal(toggledTheme.expanded, "true");
+
+  await browser.click(".settings-switch");
+  await browser.executeSync(`
+    if (arguments[0] === null) localStorage.removeItem("vauta-dark-mode");
+    else localStorage.setItem("vauta-dark-mode", arguments[0]);
+  `, [initialSettings.stored]);
+  await browser.pressEscape();
+  const dismissedSettings = await browser.executeSync(`return {
+    hidden: document.querySelector("#settings-panel").classList.contains("hidden"),
+    expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
+    focused: document.activeElement?.id,
+    darkMode: document.querySelector("#dark-mode").checked,
+    stored: localStorage.getItem("vauta-dark-mode"),
+  };`);
+  assert.equal(dismissedSettings.hidden, true);
+  assert.equal(dismissedSettings.expanded, "false");
+  assert.equal(dismissedSettings.focused, "settings-action");
+  assert.equal(dismissedSettings.darkMode, initialSettings.darkMode);
+  assert.equal(dismissedSettings.stored, initialSettings.stored);
 
   await browser.pressShortcut("f", { shift: true });
   const findLayout = await browser.executeSync(`

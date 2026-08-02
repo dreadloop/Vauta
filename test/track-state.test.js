@@ -260,7 +260,7 @@ test("selection bounds use persistent rows after tracks reorder", () => {
   assert.deepEqual(selectionBounds(selected, rowsByTrackId, editableTrackFields), {
     firstRow: 0,
     lastRow: 3,
-    firstColumn: 0,
+    firstColumn: 1,
     lastColumn: 4,
   });
   assert.equal(selectionBounds(new Set(), rowsByTrackId, editableTrackFields), null);
@@ -338,7 +338,7 @@ test("scalar paste applies to every selected editable cell and preserves filenam
   ]);
 });
 
-test("horizontal paste repeats across selected rows and skips the artwork column", () => {
+test("horizontal paste repeats across selected rows in the artwork-first field order", () => {
   const tracks = [
     track({ id: 1 }),
     track({ id: 2 }),
@@ -353,15 +353,33 @@ test("horizontal paste repeats across selected rows and skips the artwork column
     tracks,
     targets,
     editableTrackFields,
-    { firstRow: 0, lastRow: 2, firstColumn: 1, lastColumn: 3 },
-    [["Artist", "Album", "ignored artwork"]],
+    { firstRow: 0, lastRow: 2, firstColumn: 2, lastColumn: 4 },
+    [["Artist", "Album", "Renamed.mp3"]],
   );
 
   assert.deepEqual(updates, [
     { track: tracks[0], values: { artist: "Artist", dirty: true } },
     { track: tracks[0], values: { album: "Album", dirty: true } },
+    { track: tracks[0], values: { filename: "Renamed.mp3", dirty: true } },
     { track: tracks[2], values: { artist: "Artist", dirty: true } },
     { track: tracks[2], values: { album: "Album", dirty: true } },
+    { track: tracks[2], values: { filename: "Renamed.mp3", dirty: true } },
+  ]);
+});
+
+test("matrix paste consumes but never writes the leading artwork value", () => {
+  const tracks = [track({ id: 1 })];
+  const updates = pasteTrackUpdates(
+    tracks,
+    [{ row: 0, key: "coverPath" }],
+    editableTrackFields,
+    { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 2 },
+    [["ignored artwork", "Title", "Artist"]],
+  );
+
+  assert.deepEqual(updates, [
+    { track: tracks[0], values: { title: "Title", dirty: true } },
+    { track: tracks[0], values: { artist: "Artist", dirty: true } },
   ]);
 });
 
@@ -375,9 +393,9 @@ test("multi-row paste starts at the selection and stops at track and field bound
     tracks,
     [{ row: 1, key: "album" }],
     editableTrackFields,
-    { firstRow: 1, lastRow: 1, firstColumn: 2, lastColumn: 2 },
+    { firstRow: 1, lastRow: 1, firstColumn: 3, lastColumn: 3 },
     [
-      ["Album", "ignored artwork", "Renamed.mp3", "past field boundary"],
+      ["Album", "Renamed.mp3", "past field boundary"],
       ["past track boundary"],
     ],
   );

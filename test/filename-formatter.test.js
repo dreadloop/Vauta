@@ -28,7 +28,8 @@ test("the formatter warns before use and exposes the requested scheme builder an
   assert.match(html, /id="warning-modal"[^>]*role="dialog"[^>]*aria-modal="true"/);
   assert.match(html, /Filename changes cannot be undone/);
   assert.match(html, /id="experimental-badge"[^>]*>Experimental</);
-  assert.match(html, /id="warning-description">This is an experimental feature\./);
+  assert.match(html, /id="warning-description">Files are renamed on disk\. Vauta cannot undo this\.<\/p>/);
+  assert.doesNotMatch(html, /Build filenames from|Open files use their tags currently saved|Choose music and review the scheme|Nothing has been reviewed/);
   assert.match(html, /id="filename-scheme" value="\{Artist\} - \{Title\}"/);
   for (const field of ["Artist", "Title", "Album"]) {
     assert.match(html, new RegExp(`data-field="${field}"`));

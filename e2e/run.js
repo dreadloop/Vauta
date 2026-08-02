@@ -125,6 +125,6 @@ await runJourney(
   { batchSize: 3 },
 );
 await runJourney(
-  "Vauta progressively compacted its toolbar without wrapping or losing actions.",
+  "Vauta kept its compact toolbar and contextual actions usable at every supported width.",
   runResponsiveToolbar,
 );

@@ -10,9 +10,11 @@
   <body>
     <main id="formatter-app" inert>
       <header class="page-header">
-        <div>
-          <h1>Automatic Filename Formatter</h1>
-          <p>Build filenames from existing MP3 tags without changing tags or audio.</p>
+        <div class="page-brand">
+          <img src="./app-icon.png" alt="" />
+          <div>
+            <h1>Automatic Filename Formatter</h1>
+          </div>
         </div>
         <div class="header-notes"><span id="experimental-badge" class="experimental-badge">Experimental</span><span class="irreversible-note">Cannot be undone in Vauta</span></div>
       </header>
@@ -29,8 +31,8 @@
             <button id="use-open-files" type="button">Use files open in Vauta</button>
           </div>
           <p id="source-summary" class="supporting" aria-live="polite">No files or folders selected.</p>
-          <p class="supporting">Open files use their tags currently saved on disk. Save pending tag edits in Vauta first if you want them included.</p>
-          <div id="drop-target" class="drop-target">You can also drop MP3 files or folders anywhere in this window.</div>
+          <p class="supporting">Uses saved tags.</p>
+          <div id="drop-target" class="drop-target">Drop files or folders</div>
         </article>
 
         <article class="card scheme-card">
@@ -44,7 +46,7 @@
             <button type="button" data-field="Title">Title</button>
             <button type="button" data-field="Album">Album</button>
           </div>
-          <p id="scheme-help" class="supporting">Every field used in the scheme must contain a value. Use doubled braces, <code>{{</code> or <code>}}</code>, for a literal brace.</p>
+          <p id="scheme-help" class="supporting">All fields need values. Use <code>{{</code> or <code>}}</code> for literal braces.</p>
         </article>
       </section>
 
@@ -53,7 +55,7 @@
           <div><span class="step">3</span><h2 id="review-heading">Review filenames</h2></div>
           <button id="review-names" class="primary" type="button">Review names</button>
         </div>
-        <div id="review-empty" class="review-empty">Choose music and review the scheme to see every proposed filename before changing files.</div>
+        <div id="review-empty" class="review-empty">No preview yet.</div>
         <div id="review-content" class="review-content hidden">
           <div class="review-tools">
             <div class="filters" aria-label="Filter reviewed files">
@@ -78,7 +80,7 @@
 
       <footer class="action-bar">
         <div>
-          <strong id="action-summary">Nothing has been reviewed yet.</strong>
+          <strong id="action-summary">Not reviewed</strong>
           <span id="operation-status" role="status" aria-live="polite"></span>
         </div>
         <div class="footer-actions">
@@ -92,7 +94,7 @@
       <div class="modal-card">
         <div class="warning-icon" aria-hidden="true">!</div>
         <h2 id="warning-title">Filename changes cannot be undone</h2>
-        <p id="warning-description">This is an experimental feature. Automatic Filename Formatter renames files directly on disk, and Vauta cannot undo the operation. Review every proposed name and keep backups of irreplaceable music.</p>
+        <p id="warning-description">Files are renamed on disk. Vauta cannot undo this.</p>
         <div class="modal-actions">
           <button id="cancel-warning" type="button">Cancel</button>
           <button id="accept-warning" class="primary" type="button" autofocus>Continue</button>

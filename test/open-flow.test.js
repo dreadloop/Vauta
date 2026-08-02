@@ -33,17 +33,20 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   assert.match(source, /\$\("#pick-folders-empty"\)\.onclick = selectFolders/);
 });
 
-test("empty state gives one instruction and emphasizes every platform picker", () => {
+test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {
   const emptyState = html.match(/<section id="drop-zone"[\s\S]+?<\/section>/)?.[0] || "";
 
-  assert.match(emptyState, /<h1>Drop MP3 files or folders here, or open the file-picker\.<\/h1>/);
-  assert.doesNotMatch(emptyState, /<p>/);
+  assert.match(emptyState, /class="empty-mark"[\s\S]+?<img src="\.\/app-icon\.png" alt=""/);
+  assert.match(emptyState, /<h1>Drop MP3 files or folders here<\/h1>/);
+  assert.doesNotMatch(emptyState, /<p(?:\s|>)|empty-privacy|local workspace|Nothing is uploaded/);
   assert.match(emptyState, /id="open-music-empty" class="primary empty-picker-button"/);
   assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button"/);
   assert.match(emptyState, /id="pick-folders-empty" class="empty-picker-button"/);
   assert.doesNotMatch(emptyState, /id="pick-(?:files|folders)-empty" class="primary/);
-  assert.match(styles, /\.empty-picker-button \{[^}]*min-width:132px;[^}]*padding:10px 22px;[^}]*font-size:15px;[^}]*font-weight:700;/);
-  assert.match(styles, /#other-platform-empty-actions \.empty-picker-button \{ border-color:var\(--accent\); \}/);
+  assert.match(styles, /\.empty-picker-button \{[^}]*min-width:\s*132px;[^}]*padding:\s*10px 22px;[^}]*font-size:\s*14px;[^}]*font-weight:\s*700;/);
+  assert.match(styles, /#other-platform-empty-actions \.empty-picker-button \{[^}]*border-color:\s*var\(--accent\);/);
+  assert.match(styles, /\.drop-active \.empty-state \{[^}]*border-color:\s*var\(--accent\);/);
+  assert.match(source, /document\.body\.classList\.toggle\("drop-active", event\.payload\.type === "over" && !blocked\)/);
 });
 
 test("native picker requests are guarded against overlapping dialogs", () => {

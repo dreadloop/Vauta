@@ -29,8 +29,27 @@ export async function runGoldenPath(browser, fixture) {
   await editCell(browser, "album", "Golden album");
   await editCell(browser, "filename", "Renamed Track");
 
+  await browser.waitForText("#save-label", "Save 1");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  const unsavedPresentation = await browser.executeSync(`
+    return {
+      dirtyCells: document.querySelectorAll("td.cell.dirty").length,
+      dirtySummaryHidden: document.querySelector("#dirty-count").classList.contains("hidden"),
+      saveEnabled: !document.querySelector("#save-all").disabled,
+    };
+  `);
+  assert.deepEqual(unsavedPresentation, {
+    dirtyCells: 4,
+    dirtySummaryHidden: false,
+    saveEnabled: true,
+  });
+
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
+  await browser.waitForText("#save-label", "Save all");
+  assert.equal(await browser.executeSync(`
+    return document.querySelector("#dirty-count").classList.contains("hidden");
+  `), true);
 
   assert.equal(existsSync(originalPath), false);
   assert.equal(existsSync(savedPath), true);
@@ -40,6 +59,7 @@ export async function runGoldenPath(browser, fixture) {
   assert.equal(saved.tags.TALB, "Golden album");
   assert.equal(saved.audioHash, fixture.audioHash);
 
+  await browser.click("#tools-menu-action");
   await browser.click("#clean-list");
   await waitForTrackCount(browser, "0 tracks");
   const reopenError = await browser.executeAsync(`

@@ -1,4 +1,4 @@
-export const editableTrackFields = ["title", "artist", "album", "coverPath", "filename"];
+export const editableTrackFields = ["coverPath", "title", "artist", "album", "filename"];
 export const searchableTrackFields = ["title", "artist", "album", "filename"];
 export const embeddedArtworkKey = "embedded-artwork";
 export const maxClipboardTextBytes = 4 * 1024 * 1024;
@@ -18,12 +18,6 @@ export function insertFilenameSchemeField(scheme, selectionStart, selectionEnd, 
     value: `${value.slice(0, start)}${token}${value.slice(end)}`,
     selectionStart: start + token.length,
   };
-}
-
-export function toolbarLayoutIndex(availableWidth, requiredWidths) {
-  if (!Number.isFinite(availableWidth) || !Array.isArray(requiredWidths) || requiredWidths.length === 0) return 0;
-  const firstFit = requiredWidths.findIndex(width => Number.isFinite(width) && width <= availableWidth);
-  return firstFit === -1 ? requiredWidths.length - 1 : firstFit;
 }
 
 export function nextSortState(current, column) {

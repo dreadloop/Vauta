@@ -17,9 +17,9 @@ test("cover art can be previewed from its context menu at an 80% window fit", as
   assert.match(html, /id="cover-preview-modal"[\s\S]+?aria-label="Cover art preview"/);
   assert.match(frontend, /target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork/);
   assert.match(frontend, /track\.coverPath \|\| await ensureTrackCover\(track\)/);
-  assert.match(styles, /\.cover-preview-card \{[^}]*width:80vmin;[^}]*height:80vmin;/);
-  assert.match(styles, /\.cover-preview-image \{[^}]*object-fit:contain;/);
-  assert.match(styles, /\.cover-preview-close \{[^}]*top:8px;[^}]*left:8px;/);
+  assert.match(styles, /\.cover-preview-card \{[^}]*width:\s*80vmin;[^}]*height:\s*80vmin;/);
+  assert.match(styles, /\.cover-preview-image \{[^}]*object-fit:\s*contain;/);
+  assert.match(styles, /\.cover-preview-close \{[^}]*top:\s*8px;[^}]*left:\s*8px;/);
 });
 
 test("the cover preview closes from its button, backdrop, or Escape", async () => {
