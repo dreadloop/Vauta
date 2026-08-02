@@ -11,6 +11,8 @@ test("the saved theme is applied before the stylesheet can paint", async () => {
   const initializer = await readFile(path.join(projectRoot, "theme-init.js"), "utf8");
 
   assert(html.indexOf('src="/theme-init.js"') < html.indexOf('href="/styles.css"'));
+  assert.match(initializer, /localStorage\.getItem\("vauta-theme"\)/);
   assert.match(initializer, /localStorage\.getItem\("vauta-dark-mode"\)/);
+  assert.match(initializer, /matchMedia\("\(prefers-color-scheme: dark\)"\)/);
   assert.match(initializer, /document\.documentElement\.classList\.toggle\("dark", darkModeEnabled\)/);
 });

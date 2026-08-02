@@ -1016,7 +1016,10 @@ function openSettingsPanel() {
   closeToolsMenu();
   settingsPanel.classList.remove("hidden");
   settingsAction.setAttribute("aria-expanded", "true");
-  requestAnimationFrame(() => darkMode.focus());
+  requestAnimationFrame(() => {
+    const selected = darkMode.querySelector("input:checked") ?? darkMode.querySelector("input");
+    selected?.focus();
+  });
 }
 settingsAction.onclick = event => {
   event.stopPropagation();
@@ -1509,19 +1512,40 @@ $("#pick-folders-empty").onclick = selectFolders;
 $("#close-open-modal").onclick = () => hideModal(openModal);
 $("#pick-files").onclick = () => { hideModal(openModal); void selectFiles(); };
 $("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders(); };
-darkMode.checked = document.documentElement.classList.contains("dark");
-darkMode.onchange = event => {
+const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
+function storedTheme() {
+  try {
+    const stored = localStorage.getItem("vauta-theme");
+    if (stored === "auto" || stored === "light" || stored === "dark") return stored;
+    const legacy = localStorage.getItem("vauta-dark-mode");
+    if (legacy === "true") return "dark";
+    if (legacy === "false") return "light";
+  } catch {
+    // Fall through to the automatic theme when storage is unavailable.
+  }
+  return "auto";
+}
+function applyTheme(theme) {
+  document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "auto" && systemDarkTheme.matches));
+}
+darkMode.querySelector(`input[value="${storedTheme()}"]`).checked = true;
+darkMode.addEventListener("change", event => {
+  if (event.target.name !== "theme") return;
   document.documentElement.classList.add("theme-changing");
-  document.documentElement.classList.toggle("dark", event.target.checked);
+  applyTheme(event.target.value);
   requestAnimationFrame(() => requestAnimationFrame(() => {
     document.documentElement.classList.remove("theme-changing");
   }));
   try {
-    localStorage.setItem("vauta-dark-mode", String(event.target.checked));
+    localStorage.setItem("vauta-theme", event.target.value);
+    localStorage.removeItem("vauta-dark-mode");
   } catch (error) {
     console.warn("Could not save the appearance setting", error);
   }
-};
+});
+systemDarkTheme.addEventListener("change", () => {
+  if (darkMode.querySelector('input[value="auto"]:checked')) applyTheme("auto");
+});
 $("#app-toolbar").addEventListener("mousedown", event => {
   if (event.buttons !== 1 || event.target.closest("button, label, input")) return;
   event.preventDefault();

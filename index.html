@@ -55,9 +55,13 @@
       </div>
       <div class="settings-row">
         <div class="settings-copy">
-          <span id="dark-mode-label" class="settings-label">Dark mode</span>
+          <span id="dark-mode-label" class="settings-label">Theme</span>
         </div>
-        <label class="switch-label settings-switch" title="Dark mode"><input id="dark-mode" type="checkbox" role="switch" aria-labelledby="dark-mode-label" /><span class="switch" aria-hidden="true"></span></label>
+        <div id="dark-mode" class="theme-segmented" role="radiogroup" aria-labelledby="dark-mode-label">
+          <label class="theme-segment"><input type="radio" name="theme" value="auto" /><span>Auto</span></label>
+          <label class="theme-segment"><input type="radio" name="theme" value="light" /><span>Light</span></label>
+          <label class="theme-segment"><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
+        </div>
       </div>
     </div>
     <section id="find-bar" class="find-bar hidden" role="search" aria-label="Find tracks">

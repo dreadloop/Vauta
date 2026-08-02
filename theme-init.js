@@ -1,9 +1,18 @@
-let darkModeEnabled = true;
+let theme = "auto";
 try {
-  darkModeEnabled = localStorage.getItem("vauta-dark-mode") !== "false";
+  const stored = localStorage.getItem("vauta-theme");
+  if (stored === "auto" || stored === "light" || stored === "dark") theme = stored;
+  else {
+    // Migrate the legacy boolean setting; anything unrecognized stays automatic.
+    const legacy = localStorage.getItem("vauta-dark-mode");
+    if (legacy === "true") theme = "dark";
+    else if (legacy === "false") theme = "light";
+  }
 } catch {
-  // Keep Vauta's dark default if storage is unavailable during startup.
+  // Keep the automatic theme if storage is unavailable during startup.
 }
+const darkModeEnabled = theme === "dark"
+  || (theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
 document.documentElement.classList.toggle("dark", darkModeEnabled);
 
 // The native page-load callback can precede the first styled compositor frame.

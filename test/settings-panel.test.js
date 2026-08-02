@@ -8,11 +8,12 @@ const [html, source, stylesheet] = await Promise.all([
   readFile(new URL("../styles.css", import.meta.url), "utf8"),
 ]);
 
-test("the fixed toolbar settings entry opens an accessible dark-mode panel", () => {
+test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.match(html, /id="settings-action"[^>]*aria-label="Settings"[^>]*aria-controls="settings-panel"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(html, /id="settings-action"[^>]*data-toolbar-(?:priority|mode)/);
   assert.match(html, /id="settings-panel"[^>]*role="dialog"[^>]*aria-labelledby="settings-title"/);
-  assert.match(html, /id="dark-mode"[^>]*type="checkbox"[^>]*role="switch"[^>]*aria-labelledby="dark-mode-label"/);
+  assert.match(html, /id="dark-mode"[^>]*role="radiogroup"[^>]*aria-labelledby="dark-mode-label"/);
+  assert.match(html, /<input type="radio" name="theme" value="auto"[^>]*><span>Auto<\/span>[\s\S]+?<input type="radio" name="theme" value="light"[^>]*><span>Light<\/span>[\s\S]+?<input type="radio" name="theme" value="dark"[^>]*><span>Dark<\/span>/);
   assert.doesNotMatch(html, /dark-mode-description|Use a dark appearance/);
   const panelStyles = stylesheet.match(/\.settings-panel \{[^}]*\}/)?.[0] || "";
   assert.match(panelStyles, /position:\s*fixed;/);
@@ -23,13 +24,15 @@ test("the fixed toolbar settings entry opens an accessible dark-mode panel", () 
 });
 
 test("settings interaction manages focus, dismissal, and the existing theme contract", () => {
-  assert.match(source, /function openSettingsPanel\(\)[\s\S]+?settingsPanel\.classList\.remove\("hidden"\)[\s\S]+?settingsAction\.setAttribute\("aria-expanded", "true"\)[\s\S]+?darkMode\.focus\(\)/);
+  assert.match(source, /function openSettingsPanel\(\)[\s\S]+?settingsPanel\.classList\.remove\("hidden"\)[\s\S]+?settingsAction\.setAttribute\("aria-expanded", "true"\)[\s\S]+?darkMode\.querySelector\("input:checked"\)[\s\S]+?\.focus\(\)/);
   assert.match(source, /function closeSettingsPanel\([\s\S]+?settingsPanel\.classList\.add\("hidden"\)[\s\S]+?settingsAction\.setAttribute\("aria-expanded", "false"\)[\s\S]+?settingsAction\.focus\(\)/);
   assert.match(source, /event\.key !== "Escape" \|\| settingsPanel\.classList\.contains\("hidden"\)[\s\S]+?closeSettingsPanel\(\{ returnFocus: true \}\)/);
   assert.match(source, /!event\.target\.closest\("#settings-action"\) && !settingsPanel\.contains\(event\.target\)[\s\S]+?closeSettingsPanel\(\)/);
   assert.match(source, /settingsPanel\.addEventListener\("focusout", event => \{[\s\S]+?const nextFocus = event\.relatedTarget;[\s\S]+?if \(nextFocus && !settingsPanel\.contains\(nextFocus\) && nextFocus !== settingsAction\) closeSettingsPanel\(\)/);
-  assert.match(source, /classList\.add\("theme-changing"\)[\s\S]+?classList\.toggle\("dark", event\.target\.checked\)[\s\S]+?classList\.remove\("theme-changing"\)/);
-  assert.match(source, /document\.documentElement\.classList\.toggle\("dark", event\.target\.checked\)[\s\S]+?localStorage\.setItem\("vauta-dark-mode", String\(event\.target\.checked\)\)/);
+  assert.match(source, /classList\.add\("theme-changing"\)[\s\S]+?applyTheme\(event\.target\.value\)[\s\S]+?classList\.remove\("theme-changing"\)/);
+  assert.match(source, /localStorage\.setItem\("vauta-theme", event\.target\.value\)[\s\S]+?localStorage\.removeItem\("vauta-dark-mode"\)/);
+  assert.match(source, /matchMedia\("\(prefers-color-scheme: dark\)"\)[\s\S]+?addEventListener\("change", \(\) => \{[\s\S]+?applyTheme\("auto"\)/);
   assert.match(stylesheet, /html\.theme-changing \*[\s\S]+?transition:\s*none !important;/);
-  assert.match(stylesheet, /\.switch-label input:focus-visible \+ \.switch \{[^}]*outline:\s*2px solid var\(--accent\);/);
+  assert.match(stylesheet, /\.theme-segment input:checked \+ span \{[^}]*background:\s*var\(--accent\);/);
+  assert.match(stylesheet, /\.theme-segment input:focus-visible \+ span \{[^}]*outline:\s*2px solid var\(--accent\);/);
 });

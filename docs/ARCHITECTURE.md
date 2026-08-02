@@ -294,8 +294,10 @@ is one fixed 48-pixel row with leading file controls, a contextual center, and
 persistent Tools/history/save/settings actions. Find occupies the center normally;
 selecting cells substitutes the complete selection action set, unless the transient
 Find surface is open. Narrow widths hide labels but not interaction points. The
-fixed settings action opens a non-modal appearance panel; the dark-mode value
-continues to use the pre-paint `vauta-dark-mode` storage contract.
+fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
+theme selector uses the pre-paint `vauta-theme` storage contract, migrates the
+legacy boolean `vauta-dark-mode` key on the next choice, and tracks the
+operating system's appearance live while Auto is selected.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

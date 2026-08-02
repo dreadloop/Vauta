@@ -93,9 +93,9 @@ export async function runResponsiveToolbar(browser) {
 
   await browser.click("#settings-action");
   await browser.waitUntil(
-    async () => await browser.executeSync(`return document.activeElement?.id === "dark-mode";`),
+    async () => await browser.executeSync(`return document.activeElement?.name === "theme";`),
     2_000,
-    "Expected the dark-mode switch to receive focus when Settings opened",
+    "Expected the theme selector to receive focus when Settings opened",
   );
   const initialSettings = await browser.executeSync(`
     const panel = document.querySelector("#settings-panel");
@@ -103,53 +103,79 @@ export async function runResponsiveToolbar(browser) {
     return {
       expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
       hidden: panel.classList.contains("hidden"),
-      focused: document.activeElement?.id,
-      darkMode: document.querySelector("#dark-mode").checked,
-      stored: localStorage.getItem("vauta-dark-mode"),
+      focused: document.activeElement?.name,
+      theme: document.querySelector("#dark-mode input:checked")?.value,
+      stored: localStorage.getItem("vauta-theme"),
+      legacyStored: localStorage.getItem("vauta-dark-mode"),
       withinViewport: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
     };
   `);
   assert.equal(initialSettings.expanded, "true");
   assert.equal(initialSettings.hidden, false);
-  assert.equal(initialSettings.focused, "dark-mode");
+  assert.equal(initialSettings.focused, "theme");
   assert(initialSettings.withinViewport, "settings panel left the minimum-size viewport");
 
-  await browser.click(".settings-switch");
-  await browser.executeAsync(`
-    const done = arguments[arguments.length - 1];
-    requestAnimationFrame(() => requestAnimationFrame(done));
-  `);
-  const toggledTheme = await browser.executeSync(`return {
-    checked: document.querySelector("#dark-mode").checked,
-    dark: document.documentElement.classList.contains("dark"),
-    stored: localStorage.getItem("vauta-dark-mode"),
-    panelHidden: document.querySelector("#settings-panel").classList.contains("hidden"),
-    expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
-  };`);
-  assert.equal(toggledTheme.checked, !initialSettings.darkMode);
-  assert.equal(toggledTheme.dark, !initialSettings.darkMode);
-  assert.equal(toggledTheme.stored, String(!initialSettings.darkMode));
-  assert.equal(toggledTheme.panelHidden, false);
-  assert.equal(toggledTheme.expanded, "true");
+  async function chooseTheme(theme) {
+    await browser.executeSync(`
+      const input = [...document.querySelectorAll("#dark-mode input")].find(r => r.value === arguments[0]);
+      input.checked = true;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    `, [theme]);
+    await browser.executeAsync(`
+      const done = arguments[arguments.length - 1];
+      requestAnimationFrame(() => requestAnimationFrame(done));
+    `);
+    return browser.executeSync(`return {
+      value: document.querySelector("#dark-mode input:checked")?.value,
+      dark: document.documentElement.classList.contains("dark"),
+      systemDark: matchMedia("(prefers-color-scheme: dark)").matches,
+      stored: localStorage.getItem("vauta-theme"),
+      legacyStored: localStorage.getItem("vauta-dark-mode"),
+      panelHidden: document.querySelector("#settings-panel").classList.contains("hidden"),
+      expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
+    };`);
+  }
 
-  await browser.click(".settings-switch");
+  const lightTheme = await chooseTheme("light");
+  assert.equal(lightTheme.value, "light");
+  assert.equal(lightTheme.dark, false);
+  assert.equal(lightTheme.stored, "light");
+  assert.equal(lightTheme.legacyStored, null);
+  assert.equal(lightTheme.panelHidden, false);
+  assert.equal(lightTheme.expanded, "true");
+
+  const darkTheme = await chooseTheme("dark");
+  assert.equal(darkTheme.value, "dark");
+  assert.equal(darkTheme.dark, true);
+  assert.equal(darkTheme.stored, "dark");
+
+  const autoTheme = await chooseTheme("auto");
+  assert.equal(autoTheme.value, "auto");
+  assert.equal(autoTheme.dark, autoTheme.systemDark);
+  assert.equal(autoTheme.stored, "auto");
+
+  await chooseTheme(initialSettings.theme);
   await browser.executeSync(`
-    if (arguments[0] === null) localStorage.removeItem("vauta-dark-mode");
-    else localStorage.setItem("vauta-dark-mode", arguments[0]);
-  `, [initialSettings.stored]);
+    if (arguments[0] === null) localStorage.removeItem("vauta-theme");
+    else localStorage.setItem("vauta-theme", arguments[0]);
+    if (arguments[1] === null) localStorage.removeItem("vauta-dark-mode");
+    else localStorage.setItem("vauta-dark-mode", arguments[1]);
+  `, [initialSettings.stored, initialSettings.legacyStored]);
   await browser.pressEscape();
   const dismissedSettings = await browser.executeSync(`return {
     hidden: document.querySelector("#settings-panel").classList.contains("hidden"),
     expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
     focused: document.activeElement?.id,
-    darkMode: document.querySelector("#dark-mode").checked,
-    stored: localStorage.getItem("vauta-dark-mode"),
+    theme: document.querySelector("#dark-mode input:checked")?.value,
+    stored: localStorage.getItem("vauta-theme"),
+    legacyStored: localStorage.getItem("vauta-dark-mode"),
   };`);
   assert.equal(dismissedSettings.hidden, true);
   assert.equal(dismissedSettings.expanded, "false");
   assert.equal(dismissedSettings.focused, "settings-action");
-  assert.equal(dismissedSettings.darkMode, initialSettings.darkMode);
+  assert.equal(dismissedSettings.theme, initialSettings.theme);
   assert.equal(dismissedSettings.stored, initialSettings.stored);
+  assert.equal(dismissedSettings.legacyStored, initialSettings.legacyStored);
 
   await browser.pressShortcut("f", { shift: true });
   const findLayout = await browser.executeSync(`

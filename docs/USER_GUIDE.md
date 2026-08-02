@@ -218,9 +218,10 @@ transaction waits for it to finish and surfaces any errors before asking again.
   are represented by the selection.
 - **Tools → Clean list** removes all tracks that have no unsaved changes.
 - Drag column borders to resize them; widths are saved locally.
-- Open **Settings** from the gear at the right edge of the toolbar to switch dark
-  mode on or off. The saved theme and column widths live in the desktop webview's
-  local storage. Music metadata does not.
+- Open **Settings** from the gear at the right edge of the toolbar to choose the
+  **Auto**, **Light**, or **Dark** theme. Auto follows the operating system's
+  appearance as it changes. The saved theme and column widths live in the desktop
+  webview's local storage. Music metadata does not.
 
 ## Privacy
 
