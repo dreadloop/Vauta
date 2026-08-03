@@ -55,14 +55,31 @@ const graphemeSegmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
   : null;
 
-export function findTrackMatches(tracks, query, { caseSensitive = false, field = "all" } = {}) {
+export function findTrackMatches(tracks, query, { caseSensitive = false, field = "all" } = {}, searchIndex = null) {
   const normalizedQuery = normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength);
   if (!normalizedQuery) return [];
+  const fields = findFields(field);
+  // The search index caches the folded form of every searchable field, so
+  // repeated Find/Replace scans only run the NFKC + case-fold pass once per
+  // track. Case-sensitive matches must not reuse folded entries, so they
+  // recompute per field instead. Entries are invalidated by the caller when a
+  // searchable field mutates.
+  const useIndex = searchIndex && !caseSensitive;
   const matches = [];
   for (const track of tracks) {
-    for (const key of findFields(field)) {
-      const value = key === "filename" ? filenameStem(track.filename || "") : track[key];
-      if (normalizedFindText(value, caseSensitive).includes(normalizedQuery)) matches.push({ trackId: track.id, key });
+    let entry = useIndex ? searchIndex.get(track.id) : null;
+    if (useIndex && !entry) {
+      entry = {};
+      searchIndex.set(track.id, entry);
+    }
+    for (const key of fields) {
+      let normalized = entry ? entry[key] : undefined;
+      if (normalized === undefined) {
+        const value = key === "filename" ? filenameStem(track.filename || "") : track[key];
+        normalized = normalizedFindText(value, caseSensitive);
+        if (entry) entry[key] = normalized;
+      }
+      if (normalized.includes(normalizedQuery)) matches.push({ trackId: track.id, key });
     }
   }
   return matches;

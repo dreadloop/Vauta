@@ -90,6 +90,14 @@ user's cell selection. Only mounted matching cells are decorated; navigation
 resolves the current stable ID through `rowsByTrackId` before scrolling the
 virtualized grid.
 
+Find rescans only while its surface is open. Closed-state mutations set a dirty
+flag and the full scan runs once when Find is opened again, so editing, sorting,
+and incremental imports never pay for an invisible result. Folded search text is
+cached per track and field in a search index that is invalidated on every
+searchable field change, so repeated scans skip the NFKC + case-fold pass;
+case-sensitive queries bypass the cache. The index is bounded by the session
+track count.
+
 Mutation-driven refreshes do not navigate automatically. If an edit makes the
 current cell stop matching, its stable track ID and field remain as a detached
 navigation anchor while no remaining match is marked current. The next or previous
@@ -334,6 +342,7 @@ build.
 | Find query length | 256 UTF-16 code units |
 | Replacement text length | 256 UTF-16 code units |
 | Retained find matches | 200,000 (4 fields × 50,000 tracks) |
+| Folded find search index | 50,000 entries (one folded value per searchable field) |
 | Undoable replacement patch | 32 MB estimated retained patch data |
 | Filename scheme | 256 UTF-16 code units |
 | Filename formatter files | 50,000 |

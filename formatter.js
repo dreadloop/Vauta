@@ -230,7 +230,16 @@ function applyFilter(filter = state.filter) {
   renderRows();
 }
 
-$("#result-scroll").addEventListener("scroll", renderRows, { passive: true });
+let scrollRenderFrame = null;
+function scheduleScrollRender() {
+  if (scrollRenderFrame !== null) return;
+  scrollRenderFrame = requestAnimationFrame(() => {
+    scrollRenderFrame = null;
+    renderRows();
+  });
+}
+
+$("#result-scroll").addEventListener("scroll", scheduleScrollRender, { passive: true });
 new ResizeObserver(renderRows).observe($("#result-scroll"));
 document.querySelectorAll("[data-filter]").forEach(button => {
   button.addEventListener("click", () => applyFilter(button.dataset.filter));

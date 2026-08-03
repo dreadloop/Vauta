@@ -69,6 +69,42 @@ test("find uses Unicode-compatible case-insensitive literal matching", () => {
   assert.deepEqual(findTrackMatches(tracks, ".*"), [{ trackId: 3, key: "title" }]);
 });
 
+test("find search index caches folded text and stays correct across invalidations", () => {
+  const tracks = [
+    track(1, { title: "Needle title", artist: "NEEDLE act", filename: "Needle File.MP3" }),
+    track(2, { album: "other" }),
+  ];
+  const index = new Map();
+  const expected = [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "artist" },
+    { trackId: 1, key: "filename" },
+  ];
+
+  assert.deepEqual(findTrackMatches(tracks, "needle", {}, index), expected);
+  assert.deepEqual(findTrackMatches(tracks, "needle", {}, index), expected);
+  assert.ok(index.has(tracks[0].id));
+  assert.equal(index.get(tracks[0].id).title, "needle title");
+  assert.deepEqual(findTrackMatches(tracks, "needle", { field: "title" }, index), [
+    { trackId: 1, key: "title" },
+  ]);
+
+  assert.deepEqual(findTrackMatches(tracks, "needle", { caseSensitive: true }, index), []);
+  assert.deepEqual(findTrackMatches(tracks, "Needle", { caseSensitive: true }, index), [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "filename" },
+  ]);
+  assert.deepEqual(findTrackMatches(tracks, "NEEDLE", { caseSensitive: true }, index), [
+    { trackId: 1, key: "artist" },
+  ]);
+
+  tracks[0].artist = "changed";
+  index.delete(tracks[0].id);
+  assert.deepEqual(findTrackMatches(tracks, "changed", { field: "artist" }, index), [
+    { trackId: 1, key: "artist" },
+  ]);
+});
+
 test("find supports explicit case and field scopes without changing its default", () => {
   const tracks = [
     track(1, { title: "Live Mix", artist: "live act", album: "LIVE", filename: "Live File.mp3" }),

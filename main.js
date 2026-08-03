@@ -18,7 +18,11 @@ const findState = {
   matchIds: new Set(),
   currentIndex: -1,
   anchor: null,
+  resultsDirty: false,
 };
+// Folded searchable text per track, reused across Find/Replace scans. Bounded
+// by the session track count and invalidated on every searchable field change.
+const findSearchIndex = new Map();
 const originalCoverLoadPromises = new Map();
 const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
@@ -165,9 +169,12 @@ function rebuildTrackIndexes({ trackPaths = true } = {}) {
   trackStructureVersion += 1;
 }
 
+const columnElements = new Map(
+  Object.keys(columnDefaults).map(column => [column, document.querySelector(`col[data-column="${column}"]`)]),
+);
 function applyColumnWidths() {
   const table = $("#track-grid");
-  Object.entries(columnWidths).forEach(([column, width]) => table.querySelector(`col[data-column="${column}"]`).style.width = `${width}px`);
+  columnElements.forEach((element, column) => { element.style.width = `${columnWidths[column]}px`; });
   const minPx = Object.values(columnWidths).reduce((total, width) => total + width, 0);
   table.style.width = `max(${minPx}px, 100%)`;
 }
@@ -328,11 +335,15 @@ function applyAction(action, forward) {
         applyTrackChange(track, change, forward);
         invalidateCells(change.id, Object.keys(forward ? change.after : change.before));
       }
+      const changedKeys = Object.keys(forward ? change.after : change.before);
+      if (changedKeys.some(key => searchableTrackFields.includes(key))) findSearchIndex.delete(change.id);
     });
   }
   if (action.type === "remove") {
-    if (forward) state.tracks = state.tracks.filter(track => !action.removed.some(item => item.track.id === track.id));
-    else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
+    if (forward) {
+      state.tracks = state.tracks.filter(track => !action.removed.some(item => item.track.id === track.id));
+      action.removed.forEach(({ track }) => findSearchIndex.delete(track.id));
+    } else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
     rebuildTrackIndexes();
   }
   const touchesSearchableFields = action.type === "remove"
@@ -826,8 +837,15 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
     findState.matchIds = new Set();
     findState.currentIndex = -1;
     findState.anchor = null;
+    findState.resultsDirty = false;
     updateFindControls();
     refreshFindHighlights();
+    return;
+  }
+  // While Find is closed no results are visible and the membership set is
+  // rebuilt on open, so defer the full scan until the surface is opened again.
+  if (!findState.open) {
+    findState.resultsDirty = true;
     return;
   }
   const previousAnchor = currentFindMatch() || findState.anchor;
@@ -835,10 +853,9 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
   findState.matches = findTrackMatches(state.tracks, findState.query, {
     caseSensitive: findState.caseSensitive,
     field: findState.field,
-  });
-  // The membership set is only consumed while Find is open, so it is rebuilt
-  // lazily there (openFind) instead of on every closed-state mutation.
-  if (findState.open) findState.matchIds = new Set(findState.matches.map(findMatchId));
+  }, findSearchIndex);
+  findState.resultsDirty = false;
+  findState.matchIds = new Set(findState.matches.map(findMatchId));
   const previousId = findMatchId(previousAnchor);
   const preservedIndex = previousId
     ? findState.matches.findIndex(match => findMatchId(match) === previousId)
@@ -884,6 +901,7 @@ function openFind({ replace = false, returnFocus = null } = {}) {
   if (!findState.open) {
     findReturnFocus = returnFocus || document.activeElement;
     findState.open = true;
+    if (findState.resultsDirty) refreshFindResults({ preserveViewport: true, reveal: false });
     findState.matchIds = new Set(findState.matches.map(findMatchId));
     document.body.classList.add("find-open");
     findBar.classList.remove("hidden");
@@ -2285,7 +2303,10 @@ tauri.event.listen("filename-rename-started", () => {
 tauri.event.listen("filename-rename-finished", event => {
   const mappings = Array.isArray(event.payload?.renamed) ? event.payload.renamed : [];
   const updated = applyFilenameRenameMappings(state.tracks, mappings);
-  updated.forEach(trackId => invalidateCells(trackId, ["filename"]));
+  updated.forEach(trackId => {
+    invalidateCells(trackId, ["filename"]);
+    findSearchIndex.delete(trackId);
+  });
   if (updated.length) {
     state.trackPaths = new Set(state.tracks.map(track => track.path));
     refreshFindResults({ preserveViewport: true, reveal: false });
