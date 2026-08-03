@@ -605,14 +605,16 @@ function updateTrackCell(cell, track, row, key) {
   cell.dataset.row = row;
   cell.dataset.key = key;
   cell.tabIndex = 0;
-  if (state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
+  if (state.selected.size && state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
-  const findId = `${track.id}:${key}`;
-  if (findState.open && findState.matchIds.has(findId)) cell.classList.add("find-match");
-  if (findState.open && currentFindMatchId() === findId) {
-    cell.classList.add("find-current");
-    cell.setAttribute("aria-current", "true");
-  } else cell.removeAttribute("aria-current");
+  if (findState.open) {
+    const findId = `${track.id}:${key}`;
+    if (findState.matchIds.has(findId)) cell.classList.add("find-match");
+    if (currentFindMatchId() === findId) {
+      cell.classList.add("find-current");
+      cell.setAttribute("aria-current", "true");
+    } else cell.removeAttribute("aria-current");
+  }
   const embeddedCover = currentCoverKey(track) === embeddedArtworkKey;
   const displayCoverPath = embeddedCover ? (track.coverPreviewPath || track.coverPath) : track.coverPath;
   const value = key === "coverPath" ? `${currentCoverKey(track)}|${displayCoverPath || ""}|${track.coverPreviewState || "none"}` : displayValue(track, key);
@@ -787,7 +789,10 @@ function updateFindControls() {
   else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} matching field${findState.matches.length === 1 ? "" : "s"}`;
   else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
 }
-function refreshFindHighlights() {
+function refreshFindHighlights(clear = false) {
+  // While Find is closed no highlight classes exist; closeFind performs the
+  // single clearing pass, so closed-state renders can skip the traversal.
+  if (!findState.open && !clear) return;
   const currentId = findState.open ? currentFindMatchId() : null;
   renderedRowsByTrackId.forEach((rowElement, trackId) => {
     rowElement.querySelectorAll("td.cell").forEach(cell => {
@@ -831,7 +836,9 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
     caseSensitive: findState.caseSensitive,
     field: findState.field,
   });
-  findState.matchIds = new Set(findState.matches.map(findMatchId));
+  // The membership set is only consumed while Find is open, so it is rebuilt
+  // lazily there (openFind) instead of on every closed-state mutation.
+  if (findState.open) findState.matchIds = new Set(findState.matches.map(findMatchId));
   const previousId = findMatchId(previousAnchor);
   const preservedIndex = previousId
     ? findState.matches.findIndex(match => findMatchId(match) === previousId)
@@ -877,6 +884,7 @@ function openFind({ replace = false, returnFocus = null } = {}) {
   if (!findState.open) {
     findReturnFocus = returnFocus || document.activeElement;
     findState.open = true;
+    findState.matchIds = new Set(findState.matches.map(findMatchId));
     document.body.classList.add("find-open");
     findBar.classList.remove("hidden");
     $("#find-action").setAttribute("aria-expanded", "true");
@@ -901,7 +909,7 @@ function closeFind() {
   findBar.setAttribute("aria-label", "Find tracks");
   findBar.classList.add("hidden");
   $("#find-action").setAttribute("aria-expanded", "false");
-  refreshFindHighlights();
+  refreshFindHighlights(true);
   render();
   const returnFocus = findReturnFocus;
   findReturnFocus = null;
@@ -1124,6 +1132,7 @@ function requestReplacement(matches, mode) {
   if (savingChanges || revertingSelection || !findState.query || !matches.length) return;
   const plan = findReplaceAction(state.tracks, matches, findState.query, findState.replacement, {
     caseSensitive: findState.caseSensitive,
+    tracksById: state.tracksById,
   });
   if (!plan.fieldCount) {
     if (mode === "current") moveFindMatch(1);
@@ -1868,7 +1877,25 @@ function continueQueuedClose() {
   requestAppClose();
 }
 $("#close-save-errors").onclick = () => { hideModal($("#save-error-modal")); continueQueuedClose(); };
-tauri.event.listen("track-save-progress", event => { const { jobId, completed, total } = event.payload; if (jobId !== activeSaveJob || !total) return; const percent = Math.round((completed / total) * 100); $("#progress-bar").style.width = `${percent}%`; $("#progress-text").textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`; });
+const pendingSaveProgress = { jobId: null, completed: 0, total: 0 };
+let saveProgressFrame = null;
+function flushSaveProgress() {
+  saveProgressFrame = null;
+  const { jobId, completed, total } = pendingSaveProgress;
+  pendingSaveProgress.jobId = null;
+  if (jobId !== activeSaveJob || !total) return;
+  const percent = Math.round((completed / total) * 100);
+  $("#progress-bar").style.width = `${percent}%`;
+  $("#progress-text").textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
+}
+tauri.event.listen("track-save-progress", event => {
+  const { jobId, completed, total } = event.payload;
+  if (jobId !== activeSaveJob || !total) return;
+  pendingSaveProgress.jobId = jobId;
+  pendingSaveProgress.completed = completed;
+  pendingSaveProgress.total = total;
+  if (saveProgressFrame === null) saveProgressFrame = requestAnimationFrame(flushSaveProgress);
+});
 async function saveAll(tracksToSave = state.tracks) {
   if (savingChanges || revertingSelection || filenameRenameInProgress) return false;
   const changed = tracksToSave.filter(track => track.dirty);
@@ -1904,6 +1931,11 @@ async function saveAll(tracksToSave = state.tracks) {
     status(`Save failed: ${typeof error === "string" ? error : error?.message || error}`);
     return false;
   } finally {
+    if (saveProgressFrame !== null) {
+      cancelAnimationFrame(saveProgressFrame);
+      saveProgressFrame = null;
+    }
+    flushSaveProgress();
     activeSaveJob = null;
     savingChanges = false;
     hideModal($("#progress-modal"));

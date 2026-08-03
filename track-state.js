@@ -143,8 +143,8 @@ export function replaceLiteralText(value, query, replacement, { caseSensitive = 
   return { value: result + source.slice(cursor), replacements: spans.length };
 }
 
-export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false } = {}) {
-  const tracksById = new Map(tracks.map(track => [track.id, track]));
+export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false, tracksById = null } = {}) {
+  const trackIndex = tracksById ?? new Map(tracks.map(track => [track.id, track]));
   const pendingByTrackId = new Map();
   const seen = new Set();
   let replacements = 0;
@@ -152,7 +152,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     const identity = `${match.trackId}:${match.key}`;
     if (seen.has(identity) || !searchableTrackFields.includes(match.key)) continue;
     seen.add(identity);
-    const track = tracksById.get(match.trackId);
+    const track = trackIndex.get(match.trackId);
     if (!track) continue;
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
     const result = replaceLiteralText(source, query, replacement, { caseSensitive });

@@ -634,13 +634,17 @@ fn inspect_artwork(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
     Ok((format, width, height))
 }
 
-fn decode_artwork(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let (format, _, _) = inspect_artwork(bytes)?;
+fn decode_artwork_with_format(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage, String> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(artwork_decode_limits());
     reader
         .decode()
         .map_err(|error| format!("Could not read image: {error}"))
+}
+
+fn decode_artwork(bytes: &[u8]) -> Result<DynamicImage, String> {
+    let (format, _, _) = inspect_artwork(bytes)?;
+    decode_artwork_with_format(bytes, format)
 }
 
 fn artwork_bytes_from_ipc(body: &InvokeBody) -> Result<Vec<u8>, String> {
@@ -687,7 +691,7 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
     }
 
     let converted = (|| {
-        let image = decode_artwork(bytes)?;
+        let image = decode_artwork_with_format(bytes, format)?;
         let image = if needs_resize {
             image.thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION)
         } else {
@@ -808,7 +812,8 @@ fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
         return write_original_preview(data, key, extension);
     }
 
-    let image = decode_artwork(data)?.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION);
+    let image =
+        decode_artwork_with_format(data, format)?.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION);
     let path = content_addressed_preview_path(key, "jpg")?;
     if path.exists() {
         return Ok(path);
@@ -2028,6 +2033,9 @@ fn save_tracks_blocking(
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
 
+    const INSTALL_EMIT_INTERVAL: Duration = Duration::from_millis(100);
+    const INSTALL_EMIT_STRIDE: usize = 64;
+    let mut last_install_emit = Instant::now();
     for (installed, save) in prepared.iter().enumerate() {
         if let Err(error) = rename_without_replace(&save.staged, &save.target) {
             let message = if error.kind() == ErrorKind::AlreadyExists {
@@ -2047,14 +2055,21 @@ fn save_tracks_blocking(
                 root_error,
             );
         }
-        let _ = app.emit(
-            "track-save-progress",
-            SaveProgress {
-                job_id: job_id.clone(),
-                completed: installed + 1,
-                total: install_total,
-            },
-        );
+        let is_final_install = installed + 1 == install_total;
+        if is_final_install
+            || installed % INSTALL_EMIT_STRIDE == 0
+            || last_install_emit.elapsed() >= INSTALL_EMIT_INTERVAL
+        {
+            let _ = app.emit(
+                "track-save-progress",
+                SaveProgress {
+                    job_id: job_id.clone(),
+                    completed: installed + 1,
+                    total: install_total,
+                },
+            );
+            last_install_emit = Instant::now();
+        }
     }
     if let Err(error) = sync_transaction_directories(&journal) {
         let root_error = abort_save_transaction(

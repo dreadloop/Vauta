@@ -163,6 +163,21 @@ test("find and replace plans stable, deduplicated, filename-safe patches without
   assert.deepEqual(tracks, before);
 });
 
+test("find and replace caller-supplied tracksById is equivalent to the derived index", () => {
+  const tracks = [
+    track(7, { title: "Live Live", album: "Live", filename: "Live Set.MP3" }),
+    track(12, { artist: "Live" }),
+  ];
+  const matches = findTrackMatches(tracks, "live");
+  const tracksById = new Map(tracks.map(item => [item.id, item]));
+  const derived = findReplaceAction(tracks, [...matches], "live", "Studio");
+  const supplied = findReplaceAction(tracks, [...matches], "live", "Studio", { tracksById });
+
+  assert.deepEqual(supplied, derived);
+  assert.equal(supplied.action.changes.length, 2);
+  assert.equal(supplied.replacementCount, 5);
+});
+
 test("find and replace omits vanished targets and no-op changes", () => {
   const tracks = [track(1, { title: "Live" })];
   const plan = findReplaceAction(
