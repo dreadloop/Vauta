@@ -498,29 +498,29 @@ fn mark_conflicts(candidates: &mut [RenameCandidate]) {
         let planned = candidates
             .iter()
             .filter_map(|candidate| candidate.planned.as_ref())
+            .map(|rename| (rename, portable_path_key(&rename.source), portable_path_key(&rename.target)))
             .collect::<Vec<_>>();
         let source_keys = planned
             .iter()
-            .map(|rename| portable_path_key(&rename.source))
+            .map(|(_, source_key, _)| source_key.clone())
             .collect::<HashSet<_>>();
         let mut target_counts = HashMap::new();
-        for rename in &planned {
+        for (_, _, target_key) in &planned {
             *target_counts
-                .entry(portable_path_key(&rename.target))
+                .entry(target_key.clone())
                 .or_insert(0usize) += 1;
         }
         let conflicts = planned
             .iter()
-            .filter_map(|rename| {
-                let target_key = portable_path_key(&rename.target);
-                if target_counts[&target_key] > 1 {
+            .filter_map(|(rename, source_key, target_key)| {
+                if target_counts[target_key] > 1 {
                     Some((
                         rename.preview_index,
                         "Another selected file generates the same filename".to_string(),
                     ))
-                } else if target_key != portable_path_key(&rename.source)
+                } else if target_key != source_key
                     && rename.target.exists()
-                    && !source_keys.contains(&target_key)
+                    && !source_keys.contains(target_key)
                 {
                     Some((
                         rename.preview_index,
@@ -874,28 +874,35 @@ fn mark_apply_conflicts(
     failed: &mut Vec<FilenameRenameFailure>,
 ) {
     loop {
-        let source_keys = prepared
+        let keys: HashMap<usize, (String, String)> = prepared
             .iter()
-            .map(|rename| portable_path_key(&rename.planned.source))
+            .map(|rename| (
+                rename.planned.preview_index,
+                (portable_path_key(&rename.planned.source), portable_path_key(&rename.planned.target)),
+            ))
+            .collect();
+        let source_keys = keys
+            .values()
+            .map(|(source_key, _)| source_key.clone())
             .collect::<HashSet<_>>();
         let mut target_counts = HashMap::new();
-        for rename in prepared.iter() {
+        for (_, target_key) in keys.values() {
             *target_counts
-                .entry(portable_path_key(&rename.planned.target))
+                .entry(target_key.clone())
                 .or_insert(0usize) += 1;
         }
         let conflicts = prepared
             .iter()
             .filter_map(|rename| {
-                let target_key = portable_path_key(&rename.planned.target);
-                if target_counts[&target_key] > 1 {
+                let (source_key, target_key) = &keys[&rename.planned.preview_index];
+                if target_counts[target_key] > 1 {
                     Some((
                         rename.planned.preview_index,
                         "Another selected file now uses the same filename".to_string(),
                     ))
-                } else if target_key != portable_path_key(&rename.planned.source)
+                } else if target_key != source_key
                     && rename.planned.target.exists()
-                    && !source_keys.contains(&target_key)
+                    && !source_keys.contains(target_key)
                 {
                     Some((
                         rename.planned.preview_index,

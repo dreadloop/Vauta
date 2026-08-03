@@ -1894,29 +1894,33 @@ fn save_tracks_blocking(
     // failed rename can turn another rename into a collision with its unchanged
     // source file (for example, A -> B after B has failed to stage).
     loop {
-        let mut target_counts = std::collections::HashMap::new();
-        let source_paths: std::collections::HashSet<_> = prepared
+        let keys: std::collections::HashMap<usize, (String, String)> = prepared
             .iter()
-            .map(|save| portable_path_key(&save.original))
+            .map(|save| (save.index, (portable_path_key(&save.original), portable_path_key(&save.target))))
             .collect();
-        for save in &prepared {
+        let source_paths: std::collections::HashSet<_> = keys
+            .values()
+            .map(|(source_key, _)| source_key.clone())
+            .collect();
+        let mut target_counts = std::collections::HashMap::new();
+        for (_, target_key) in keys.values() {
             *target_counts
-                .entry(portable_path_key(&save.target))
+                .entry(target_key.clone())
                 .or_insert(0usize) += 1;
         }
 
         let conflicts: Vec<_> = prepared
             .iter()
             .filter_map(|save| {
-                let target_key = portable_path_key(&save.target);
-                if target_counts[&target_key] > 1 {
+                let (source_key, target_key) = &keys[&save.index];
+                if target_counts[target_key] > 1 {
                     Some((
                         save.index,
                         "Another pending change uses this filename".to_string(),
                     ))
-                } else if target_key != portable_path_key(&save.original)
+                } else if target_key != source_key
                     && save.target.exists()
-                    && !source_paths.contains(&target_key)
+                    && !source_paths.contains(target_key)
                 {
                     Some((
                         save.index,

@@ -65,6 +65,13 @@ test("track mutations detach a vanished current match without repositioning the 
   assert.match(source, /findMatchIndexFromAnchor\(findState\.matches, findState\.anchor, state\.rowsByTrackId, offset\)/);
 });
 
+test("track mutations re-run find only when a searchable field or the track set changes", () => {
+  assert.match(source, /import \{[^}]*searchableTrackFields[^}]*\} from "\.\/track-state\.js"/);
+  const applyAction = source.slice(source.indexOf("function applyAction"), source.indexOf("function stopEditing"));
+  assert.match(applyAction, /searchableTrackFields\.includes\(key\)/);
+  assert.match(applyAction, /if \(touchesSearchableFields\) refreshFindResults\(\{ preserveViewport: true, reveal: false \}\)/);
+});
+
 test("replacement reuses atomic patch history and warns only beyond its undo budget", () => {
   assert.match(source, /findReplaceAction\(state\.tracks, matches, findState\.query, findState\.replacement/);
   assert.match(source, /plan\.undoBytes <= maxFindReplaceUndoBytes/);

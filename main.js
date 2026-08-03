@@ -1,4 +1,4 @@
-import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, searchableTrackFields, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -158,9 +158,9 @@ function displayValue(track, key) { return key === "filename" ? filenameStem(tra
 
 function invalidateSelectionBounds() { selectionBoundsCacheValid = false; }
 function invalidateCells(trackId, fields = null) { markInvalidatedCells(invalidatedCells, trackId, fields); }
-function rebuildTrackIndexes() {
+function rebuildTrackIndexes({ trackPaths = true } = {}) {
   rebuildIndexes(state.tracks, state.tracksById, state.rowsByTrackId);
-  state.trackPaths = new Set(state.tracks.map(track => track.path));
+  if (trackPaths) state.trackPaths = new Set(state.tracks.map(track => track.path));
   invalidateSelectionBounds();
   trackStructureVersion += 1;
 }
@@ -202,13 +202,14 @@ function setupResizableColumns() {
 }
 setupResizableColumns();
 
+const trackCollator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 function compareTracks(left, right) {
   const { column, direction } = state.sort;
   if (!column || direction === 0) return left.originalIndex - right.originalIndex;
   const field = column === "cover_path" ? "coverPath" : column;
   const leftValue = field === "coverPath" ? (left.hasArtwork ? "artwork" : "") : (left[field] || "");
   const rightValue = field === "coverPath" ? (right.hasArtwork ? "artwork" : "") : (right[field] || "");
-  const compared = leftValue.localeCompare(rightValue, undefined, { sensitivity: "base", numeric: true });
+  const compared = trackCollator.compare(leftValue, rightValue);
   // Keep imports and equal values predictably ordered in both directions.
   return compared ? compared * direction : left.originalIndex - right.originalIndex;
 }
@@ -334,7 +335,9 @@ function applyAction(action, forward) {
     else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
     rebuildTrackIndexes();
   }
-  refreshFindResults({ preserveViewport: true, reveal: false });
+  const touchesSearchableFields = action.type === "remove"
+    || action.changes.some(change => Object.keys(forward ? change.after : change.before).some(key => searchableTrackFields.includes(key)));
+  if (touchesSearchableFields) refreshFindResults({ preserveViewport: true, reveal: false });
 }
 function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
@@ -1382,7 +1385,7 @@ function appendTracks(incoming) {
       else merged.push(newTracks[newIndex++]);
     }
     state.tracks = merged.concat(state.tracks.slice(existingIndex), newTracks.slice(newIndex));
-    rebuildTrackIndexes();
+    rebuildTrackIndexes({ trackPaths: false });
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
   return newTracks.length;

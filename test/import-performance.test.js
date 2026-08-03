@@ -50,3 +50,14 @@ test("background import arrivals preserve the user's active selection", async ()
   assert.doesNotMatch(handler, /cancelSelectionDrag\(\)/);
   assert.match(handler, /requestAnimationFrame\(flushLoadProgress\)/);
 });
+
+test("sorted incremental imports never rebuild the path dedupe set wholesale per batch", async () => {
+  const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
+  const appendTracks = frontend.slice(
+    frontend.indexOf("function appendTracks"),
+    frontend.indexOf("async function addPaths"),
+  );
+
+  assert.match(appendTracks, /rebuildTrackIndexes\(\{ trackPaths: false \}\)/);
+  assert.doesNotMatch(appendTracks, /new Set\(state\.tracks\.map/);
+});

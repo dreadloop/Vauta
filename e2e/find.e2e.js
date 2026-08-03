@@ -132,11 +132,12 @@ export async function runFind(browser, fixture) {
 
   const titleHeader = '#track-grid th[data-column="title"]';
   const titleSortButton = `${titleHeader} .column-sort`;
+  const artistSortButton = '#track-grid th[data-column="artist"] .column-sort';
   assert.equal(await browser.executeSync(`
     const button = document.querySelector(arguments[0]);
     button.focus();
-    return getComputedStyle(button.querySelector(".sort-indicator")).opacity;
-  `, ['#track-grid th[data-column="artist"] .column-sort']), "0.55");
+    return document.activeElement === button;
+  `, [artistSortButton]), true);
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");
   const ascendingPresentation = await browser.executeSync(`

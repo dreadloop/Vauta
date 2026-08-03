@@ -32,3 +32,11 @@ test("sort indicators reserve space without appearing on inactive columns", () =
   assert.match(stylesheet, /th\[aria-sort="descending"\] \.sort-indicator \{[^}]*transform:\s*rotate\(180deg\);/);
   assert.match(stylesheet, /\.column-sort:focus-visible \{[^}]*outline:\s*2px solid var\(--accent\);/);
 });
+
+test("track comparison uses one hoisted collator instead of per-call localeCompare", () => {
+  assert.match(source, /const trackCollator = new Intl\.Collator\(undefined, \{ sensitivity: "base", numeric: true \}\)/);
+  const compareTracks = source.slice(source.indexOf("function compareTracks"), source.indexOf("function applyCurrentSort"));
+  assert.match(compareTracks, /trackCollator\.compare\(leftValue, rightValue\)/);
+  assert.doesNotMatch(compareTracks, /localeCompare/);
+  assert.doesNotMatch(compareTracks, /new Intl\.Collator/);
+});
