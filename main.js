@@ -259,7 +259,10 @@ function sortTracks(column) {
   render();
 }
 document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
-  header.querySelector(".column-sort").addEventListener("click", () => sortTracks(header.dataset.column));
+  header.querySelector(".column-sort").addEventListener("click", (e) => {
+    sortTracks(header.dataset.column);
+    e.currentTarget.focus();
+  });
 });
 
 // Selection must survive reordering.  Rows are only a view concern; a track's
