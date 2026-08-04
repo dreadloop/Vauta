@@ -96,6 +96,7 @@ struct ThumbnailCacheEntry {
 #[derive(Default)]
 struct ThumbnailCache {
     entries: HashMap<String, ThumbnailCacheEntry>,
+    lru: BTreeMap<u64, String>,
     clock: u64,
 }
 
@@ -110,35 +111,57 @@ impl ThumbnailCache {
                 Err(_) => true,
             });
         if stale {
-            self.entries.remove(key);
+            if let Some(old) = self.entries.remove(key) {
+                self.lru.remove(&old.last_used);
+            }
         }
 
         self.clock = self.clock.wrapping_add(1);
         let last_used = self.clock;
-        let result = self
-            .entries
-            .entry(key.to_owned())
-            .and_modify(|entry| entry.last_used = last_used)
-            .or_insert_with(|| ThumbnailCacheEntry {
-                result: Arc::new(OnceLock::new()),
-                last_used,
-            })
-            .result
-            .clone();
+        let result = {
+            use std::collections::hash_map::Entry;
+            match self.entries.entry(key.to_owned()) {
+                Entry::Occupied(mut occupied) => {
+                    let old_last_used = occupied.get().last_used;
+                    let entry = occupied.get_mut();
+                    entry.last_used = last_used;
+                    if old_last_used != last_used {
+                        self.lru.remove(&old_last_used);
+                        self.lru.insert(last_used, key.to_owned());
+                    }
+                    entry.result.clone()
+                }
+                Entry::Vacant(vacant) => {
+                    let result = Arc::new(OnceLock::new());
+                    vacant.insert(ThumbnailCacheEntry {
+                        result: result.clone(),
+                        last_used,
+                    });
+                    self.lru.insert(last_used, key.to_owned());
+                    result
+                }
+            }
+        };
 
         let mut evicted = Vec::new();
         while self.entries.len() > MAX_THUMBNAIL_CACHE_ENTRIES {
-            let candidate = self
-                .entries
+            let evict_info: Option<(u64, String)> = self
+                .lru
                 .iter()
-                .filter(|(candidate, entry)| {
-                    candidate.as_str() != key
-                        && Arc::strong_count(&entry.result) == 1
-                        && entry.result.get().is_some()
-                })
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(candidate, _)| candidate.clone());
-            let Some(candidate) = candidate else { break };
+                .find_map(|(lu, k)| {
+                    if k == key {
+                        return None;
+                    }
+                    self.entries.get(k).and_then(|entry| {
+                        if Arc::strong_count(&entry.result) == 1 && entry.result.get().is_some() {
+                            Some((*lu, k.clone()))
+                        } else {
+                            None
+                        }
+                    })
+                });
+            let Some((lu, candidate)) = evict_info else { break };
+            self.lru.remove(&lu);
             if let Some(entry) = self.entries.remove(&candidate) {
                 if let Some(Ok(path)) = entry.result.get() {
                     evicted.push(path.clone());
@@ -1925,11 +1948,11 @@ fn save_tracks_blocking(
     // Remove only the tracks with filename conflicts. Repeat because removing a
     // failed rename can turn another rename into a collision with its unchanged
     // source file (for example, A -> B after B has failed to stage).
+    let mut keys: std::collections::HashMap<usize, (String, String)> = prepared
+        .iter()
+        .map(|save| (save.index, (portable_path_key(&save.original), portable_path_key(&save.target))))
+        .collect();
     loop {
-        let keys: std::collections::HashMap<usize, (String, String)> = prepared
-            .iter()
-            .map(|save| (save.index, (portable_path_key(&save.original), portable_path_key(&save.target))))
-            .collect();
         let source_paths: std::collections::HashSet<_> = keys
             .values()
             .map(|(source_key, _)| source_key.clone())
@@ -1987,6 +2010,9 @@ fn save_tracks_blocking(
                 true
             }
         });
+        for index in &conflict_indexes {
+            keys.remove(index);
+        }
     }
 
     if prepared.is_empty() {

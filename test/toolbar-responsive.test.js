@@ -48,7 +48,7 @@ test("secondary maintenance actions live in Tools while history and saving stay 
   assert.match(html, /class="history-actions"[\s\S]+?id="undo-action"[\s\S]+?id="redo-action"/);
   assert.match(html, /id="save-all" class="toolbar-save"/);
   assert.match(html, /id="settings-action" class="settings-action"/);
-  assert.match(source, /\$\("#clean-list"\)\.onclick = \(\) => \{\s*closeToolsMenu\(\);/);
+  assert.match(source, /cleanList\.onclick = \(\) => \{\s*closeToolsMenu\(\);/);
 });
 
 test("narrow windows compact labels without hiding interaction points", () => {

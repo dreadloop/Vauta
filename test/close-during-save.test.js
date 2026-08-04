@@ -15,7 +15,7 @@ test("close requests made during a save are handled after it finishes", async ()
   assert(saveFunction, "save function was not found");
   assert.match(closeHandler, /if \(savingChanges\) \{[\s\S]+?closeRequestedAfterSave = true;[\s\S]+?Finishing the current save before closing/);
   assert.match(saveFunction, /savingChanges = false;[\s\S]+?continueQueuedClose\(\);/);
-  assert.match(source, /function continueQueuedClose\(\) \{[\s\S]+?save-error-modal[\s\S]+?closeRequestedAfterSave = false;[\s\S]+?requestAppClose\(\);/);
+  assert.match(source, /function continueQueuedClose\(\) \{[\s\S]+?saveErrorModal\.classList[\s\S]+?closeRequestedAfterSave = false;[\s\S]+?requestAppClose\(\);/);
   assert.match(source, /close-save-errors[\s\S]+?continueQueuedClose\(\)/);
 });
 

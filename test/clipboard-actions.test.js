@@ -26,11 +26,11 @@ test("toolbar exposes state-aware undo and redo commands", async () => {
 
   assert.match(html, /id="undo-action"[^>]*disabled/);
   assert.match(html, /id="redo-action"[^>]*disabled/);
-  assert.match(source, /\$\("#undo-action"\)\.disabled = blocked \|\| state\.undo\.length === 0/);
-  assert.match(source, /\$\("#redo-action"\)\.disabled = blocked \|\| state\.redo\.length === 0/);
+  assert.match(source, /undoAction\.disabled = blocked \|\| state\.undo\.length === 0/);
+  assert.match(source, /redoAction\.disabled = blocked \|\| state\.redo\.length === 0/);
   assert.match(source, /\$\("#undo-action"\)\.onclick = undo/);
   assert.match(source, /\$\("#redo-action"\)\.onclick = redo/);
-  assert.match(source, /event\.shiftKey \? \$\("#redo-action"\)\.click\(\) : \$\("#undo-action"\)\.click\(\)/);
+  assert.match(source, /event\.shiftKey \? redoAction\.click\(\) : undoAction\.click\(\)/);
 });
 
 test("right-click preserves a selected range and stores a stable context target", async () => {

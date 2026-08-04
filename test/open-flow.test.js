@@ -29,8 +29,8 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
 
   assert.match(html, /id="other-platform-empty-actions" class="empty-actions hidden"[\s\S]+?id="pick-files-empty"[\s\S]+?id="pick-folders-empty"/);
   assert.match(source, /openModal[\s\S]+?if \(isMacOS\)[\s\S]+?showModal\(openModal\)/);
-  assert.match(source, /\$\("#pick-files-empty"\)\.onclick = selectFiles/);
-  assert.match(source, /\$\("#pick-folders-empty"\)\.onclick = selectFolders/);
+  assert.match(source, /pickFilesEmpty\.onclick = selectFiles/);
+  assert.match(source, /pickFoldersEmpty\.onclick = selectFolders/);
 });
 
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {

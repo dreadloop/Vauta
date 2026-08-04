@@ -83,6 +83,22 @@ const saveLabel = $("#save-label");
 const dirtyCount = $("#dirty-count");
 const dirtyCounter = createDirtyCounter();
 
+const undoAction = $("#undo-action");
+const redoAction = $("#redo-action");
+const cleanList = $("#clean-list");
+const openDirectory = $("#open-directory");
+const openMusicEmpty = $("#open-music-empty");
+const pickFilesEmpty = $("#pick-files-empty");
+const pickFoldersEmpty = $("#pick-folders-empty");
+const trackCount = $("#track-count");
+const dropZone = $("#drop-zone");
+const statusEl = $("#status");
+const progressModal = $("#progress-modal");
+const progressBar = $("#progress-bar");
+const progressText = $("#progress-text");
+const saveErrorModal = $("#save-error-modal");
+const removeModal = $("#remove-modal");
+
 const scanDetailsButton = $("#scan-details");
 let scanFailureReport = null;
 const body = $("#track-grid tbody");
@@ -116,7 +132,7 @@ const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
 const status = (text) => {
-  $("#status").textContent = text;
+  statusEl.textContent = text;
   scanFailureReport = null;
   scanDetailsButton.classList.add("hidden");
 };
@@ -573,15 +589,17 @@ function redo() { const action = state.redo.pop(); if (!action) return status("N
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateHistoryControls() {
   const blocked = savingChanges || revertingSelection || filenameRenameInProgress || state.editing !== null;
-  $("#undo-action").disabled = blocked || state.undo.length === 0;
-  $("#redo-action").disabled = blocked || state.redo.length === 0;
+  undoAction.disabled = blocked || state.undo.length === 0;
+  redoAction.disabled = blocked || state.redo.length === 0;
 }
 function updateControls() {
   const hasTracks = state.tracks.length > 0;
-  ["#save-all", "#clean-list"].forEach(id => $(id).disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress);
-  ["#open-directory", "#open-music-empty", "#pick-files-empty", "#pick-folders-empty"].forEach(id => {
-    $(id).disabled = filenameRenameInProgress;
-  });
+  saveButton.disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress;
+  cleanList.disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress;
+  openDirectory.disabled = filenameRenameInProgress;
+  openMusicEmpty.disabled = filenameRenameInProgress;
+  pickFilesEmpty.disabled = filenameRenameInProgress;
+  pickFoldersEmpty.disabled = filenameRenameInProgress;
   updateHistoryControls();
   updateSelectionControls();
   updateFindControls();
@@ -592,7 +610,7 @@ function updateControls() {
     : "Save all");
   dirtyCount.textContent = `${changedTracks} unsaved track${changedTracks === 1 ? "" : "s"}`;
   dirtyCount.classList.toggle("hidden", changedTracks === 0);
-  $("#track-count").textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
+  trackCount.textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
 }
 function createSpacerRow() {
   const row = document.createElement("tr");
@@ -730,7 +748,7 @@ function patchInvalidatedCells() {
 function render() {
   updateControls();
   const hasTracks = state.tracks.length > 0;
-  $("#drop-zone").classList.toggle("hidden", hasTracks);
+  dropZone.classList.toggle("hidden", hasTracks);
   grid.classList.toggle("hidden", !hasTracks);
   table.setAttribute("aria-rowcount", String(state.tracks.length + 1));
   if (!hasTracks) {
@@ -815,8 +833,10 @@ function refreshFindHighlights(clear = false) {
   if (!findState.open && !clear) return;
   const currentId = findState.open ? currentFindMatchId() : null;
   renderedRowsByTrackId.forEach((rowElement, trackId) => {
-    rowElement.querySelectorAll("td.cell").forEach(cell => {
-      const id = `${trackId}:${cell.dataset.key}`;
+    editable.forEach((key, column) => {
+      const cell = rowElement.cells[column + 1];
+      if (!cell) return;
+      const id = `${trackId}:${key}`;
       const matching = findState.open && findState.matchIds.has(id);
       const current = matching && id === currentId;
       cell.classList.toggle("find-match", matching);
@@ -1554,10 +1574,10 @@ function openMusic() {
   if (isMacOS) return selectImportPaths("select_music_paths", "Could not open music picker");
   showModal(openModal);
 }
-$("#open-directory").onclick = openMusic;
-$("#open-music-empty").onclick = openMusic;
-$("#pick-files-empty").onclick = selectFiles;
-$("#pick-folders-empty").onclick = selectFolders;
+openDirectory.onclick = openMusic;
+openMusicEmpty.onclick = openMusic;
+pickFilesEmpty.onclick = selectFiles;
+pickFoldersEmpty.onclick = selectFolders;
 $("#close-open-modal").onclick = () => hideModal(openModal);
 $("#pick-files").onclick = () => { hideModal(openModal); void selectFiles(); };
 $("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders(); };
@@ -1877,12 +1897,12 @@ function requestTrackRemoval(tracks) {
   $("#remove-warning").textContent = changed === 1
     ? "This track has unsaved changes. Removing it will discard them."
     : `${changed} tracks have unsaved changes. Removing them will discard those changes.`;
-  showModal($("#remove-modal"));
+  showModal(removeModal);
 }
 $("#remove-rows").onclick = () => {
   requestTrackRemoval(selectedRows().map(row => state.tracks[row]).filter(Boolean));
 };
-$("#clean-list").onclick = () => {
+cleanList.onclick = () => {
   closeToolsMenu();
   if (savingChanges || revertingSelection) return;
   const cleanTracks = state.tracks.filter(track => !track.dirty);
@@ -1890,33 +1910,33 @@ $("#clean-list").onclick = () => {
   removeTracks(cleanTracks);
   status(`Removed ${cleanTracks.length} unchanged track${cleanTracks.length === 1 ? "" : "s"} from the list.`);
 };
-$("#cancel-remove").onclick = () => { pendingRemovalTracks = null; hideModal($("#remove-modal")); };
+$("#cancel-remove").onclick = () => { pendingRemovalTracks = null; hideModal(removeModal); };
 $("#confirm-remove").onclick = () => {
   if (pendingRemovalTracks) removeTracks(pendingRemovalTracks);
   pendingRemovalTracks = null;
-  hideModal($("#remove-modal"));
+  hideModal(removeModal);
 };
 $("#save-and-remove").onclick = async () => {
   const tracks = pendingRemovalTracks;
   if (!tracks) return;
   pendingRemovalTracks = null;
-  hideModal($("#remove-modal"));
+  hideModal(removeModal);
   await saveAll(tracks);
   const retained = removeTracks(tracks, true);
   if (retained) status(`Removed ${tracks.length - retained} track${tracks.length - retained === 1 ? "" : "s"}; ${retained} could not be saved and remain in the list.`);
 };
-function showSaveErrors(failed) { const list = $("#save-error-list"); list.replaceChildren(...failed.map(({ filename, error }) => { const item = document.createElement("li"); item.textContent = `${filename}: ${error}`; return item; })); showModal($("#save-error-modal")); }
+function showSaveErrors(failed) { const list = $("#save-error-list"); list.replaceChildren(...failed.map(({ filename, error }) => { const item = document.createElement("li"); item.textContent = `${filename}: ${error}`; return item; })); showModal(saveErrorModal); }
 let savingChanges = false;
 let revertingSelection = false;
 let activeSaveJob = null;
 let closeRequestedAfterSave = false;
 function continueQueuedClose() {
   if (!closeRequestedAfterSave) return;
-  if (!$("#save-error-modal").classList.contains("hidden")) return status("Save finished with errors. Review them before closing.");
+  if (!saveErrorModal.classList.contains("hidden")) return status("Save finished with errors. Review them before closing.");
   closeRequestedAfterSave = false;
   requestAppClose();
 }
-$("#close-save-errors").onclick = () => { hideModal($("#save-error-modal")); continueQueuedClose(); };
+$("#close-save-errors").onclick = () => { hideModal(saveErrorModal); continueQueuedClose(); };
 const pendingSaveProgress = { jobId: null, completed: 0, total: 0 };
 let saveProgressFrame = null;
 function flushSaveProgress() {
@@ -1925,8 +1945,8 @@ function flushSaveProgress() {
   pendingSaveProgress.jobId = null;
   if (jobId !== activeSaveJob || !total) return;
   const percent = Math.round((completed / total) * 100);
-  $("#progress-bar").style.width = `${percent}%`;
-  $("#progress-text").textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
+  progressBar.style.width = `${percent}%`;
+  progressText.textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
 }
 tauri.event.listen("track-save-progress", event => {
   const { jobId, completed, total } = event.payload;
@@ -1943,9 +1963,9 @@ async function saveAll(tracksToSave = state.tracks) {
   savingChanges = true;
   updateControls();
   activeSaveJob = `${Date.now()}-${crypto.randomUUID()}`;
-  showModal($("#progress-modal"));
-  $("#progress-text").textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
-  $("#progress-bar").style.width = "0%";
+  showModal(progressModal);
+  progressText.textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
+  progressBar.style.width = "0%";
   try {
     const result = await invoke("save_tracks", { tracks: changed, jobId: activeSaveJob });
     if (!result || !Array.isArray(result.successful) || !Array.isArray(result.failed)) throw new Error("The save operation returned an invalid result.");
@@ -1979,12 +1999,12 @@ async function saveAll(tracksToSave = state.tracks) {
     flushSaveProgress();
     activeSaveJob = null;
     savingChanges = false;
-    hideModal($("#progress-modal"));
+    hideModal(progressModal);
     updateControls();
     continueQueuedClose();
   }
 }
-$("#save-all").onclick = () => { void saveAll(); };
+saveButton.onclick = () => { void saveAll(); };
 $("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges || revertingSelection) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { void clearCells([...state.selected]); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
 async function copyCoverToSystemClipboard(track) {
   let retainedPath = null;
@@ -2290,10 +2310,10 @@ document.addEventListener("keydown", event => {
   if (document.querySelector(".modal:not(.hidden)")) return;
   if ((savingChanges || revertingSelection) && ["s", "z", "a"].includes(key)) { event.preventDefault(); return; }
   if (key === "o") { event.preventDefault(); void openMusic(); }
-  if (key === "s") { event.preventDefault(); $("#save-all").click(); }
+  if (key === "s") { event.preventDefault(); saveButton.click(); }
   if (key === "z" && !state.editing) {
     event.preventDefault();
-    event.shiftKey ? $("#redo-action").click() : $("#undo-action").click();
+    event.shiftKey ? redoAction.click() : undoAction.click();
   }
   if (key === "a" && !state.editing) {
     event.preventDefault();
