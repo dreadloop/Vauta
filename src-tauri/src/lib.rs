@@ -1884,15 +1884,42 @@ fn save_tracks_blocking(
     let mut prepared = Vec::new();
 
     // Stage each file before moving its original. A failure here affects only that
-    // track; the remaining safely staged tracks can still be saved.
-    for (index, track) in tracks.iter().enumerate() {
-        match prepare_save(index, track) {
+    // track; the remaining safely staged tracks can still be saved. Staging is
+    // disk-bound and independent per track, so it runs on bounded worker threads;
+    // results stay index-ordered so the conflict resolution below can rely on
+    // deterministic ordering.
+    let worker_count = std::thread::available_parallelism()
+        .map(|parallelism| parallelism.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let staged: Vec<Option<Result<PreparedSave, SaveFailure>>> = {
+        let results = Mutex::new((0..tracks.len()).map(|_| None).collect::<Vec<_>>());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= tracks.len() {
+                            break;
+                        }
+                        let track = &tracks[index];
+                        let result = prepare_save(index, track).map_err(|error| SaveFailure {
+                            index,
+                            filename: track.filename.clone(),
+                            error,
+                        });
+                        results.lock().unwrap()[index] = Some(result);
+                    }
+                });
+            }
+        });
+        results.into_inner().unwrap()
+    };
+    for result in staged.into_iter().flatten() {
+        match result {
             Ok(save) => prepared.push(save),
-            Err(error) => failed.push(SaveFailure {
-                index,
-                filename: track.filename.clone(),
-                error,
-            }),
+            Err(failure) => failed.push(failure),
         }
     }
     // Remove only the tracks with filename conflicts. Repeat because removing a

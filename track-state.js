@@ -589,3 +589,20 @@ export function createTrackChange(track, values) {
 export function applyTrackChange(track, change, forward) {
   Object.assign(track, trackPatch(track, forward ? change.after : change.before));
 }
+
+export function createDirtyCounter() {
+  let version = 0;
+  let cachedVersion = -1;
+  let cachedCount = 0;
+  return {
+    bump() {
+      version += 1;
+    },
+    countOf(tracks) {
+      if (version === cachedVersion) return cachedCount;
+      cachedCount = tracks.filter(track => track.dirty).length;
+      cachedVersion = version;
+      return cachedCount;
+    },
+  };
+}

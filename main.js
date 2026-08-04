@@ -1,4 +1,4 @@
-import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, searchableTrackFields, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createDirtyCounter, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, searchableTrackFields, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -49,6 +49,7 @@ let selectionPointer = null;
 let selectionPointerId = null;
 let selectionDragOrigin = null;
 let selectionPaintFrame = null;
+let selectionControlsFrame = null;
 let activeCell = null;
 let filenameRenameInProgress = false;
 let selectionBoundsCache = null;
@@ -56,6 +57,7 @@ let selectionBoundsCacheValid = false;
 let trackStructureVersion = 0;
 let renderedStructureVersion = -1;
 let renderedRange = { start: 0, end: 0 };
+let cachedViewportHeight = null;
 let renderedRowsByIndex = new Map();
 let renderedRowsByTrackId = new Map();
 let virtualRenderFrame = null;
@@ -79,6 +81,7 @@ const darkMode = $("#dark-mode");
 const saveButton = $("#save-all");
 const saveLabel = $("#save-label");
 const dirtyCount = $("#dirty-count");
+const dirtyCounter = createDirtyCounter();
 
 const scanDetailsButton = $("#scan-details");
 let scanFailureReport = null;
@@ -349,6 +352,7 @@ function applyAction(action, forward) {
   const touchesSearchableFields = action.type === "remove"
     || action.changes.some(change => Object.keys(forward ? change.after : change.before).some(key => searchableTrackFields.includes(key)));
   if (touchesSearchableFields) refreshFindResults({ preserveViewport: true, reveal: false });
+  dirtyCounter.bump();
 }
 function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
@@ -579,7 +583,7 @@ function updateControls() {
   updateHistoryControls();
   updateSelectionControls();
   updateFindControls();
-  const changedTracks = state.tracks.filter(track => track.dirty).length;
+  const changedTracks = dirtyCounter.countOf(state.tracks);
   saveLabel.textContent = changedTracks ? `Save ${changedTracks}` : "Save all";
   saveButton.setAttribute("aria-label", changedTracks
     ? `Save ${changedTracks} changed track${changedTracks === 1 ? "" : "s"}`
@@ -671,11 +675,14 @@ function updateTrackRow(rowElement, track, row, fields = null) {
     if (column >= 0) updateTrackCell(rowElement.cells[column + 1], track, row, key);
   });
 }
+function viewportHeight() {
+  return cachedViewportHeight ?? grid.clientHeight;
+}
 function viewportRowCount() {
-  return Math.ceil(Math.max(ROW_HEIGHT, grid.clientHeight - HEADER_HEIGHT) / ROW_HEIGHT);
+  return Math.ceil(Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT) / ROW_HEIGHT);
 }
 function currentVisibleRange(overscan = 0) {
-  return visibleRowRange(state.tracks.length, grid.scrollTop, grid.clientHeight, ROW_HEIGHT, HEADER_HEIGHT, overscan);
+  return visibleRowRange(state.tracks.length, grid.scrollTop, viewportHeight(), ROW_HEIGHT, HEADER_HEIGHT, overscan);
 }
 function targetVisibleRange() {
   const visibleRows = viewportRowCount();
@@ -762,7 +769,7 @@ function refreshSelection() {
 }
 function cellAt(row, column) { return renderedRowsByIndex.get(row)?.cells[column + 1]; }
 function revealRow(row) {
-  const contentHeight = Math.max(ROW_HEIGHT, grid.clientHeight - HEADER_HEIGHT);
+  const contentHeight = Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT);
   const rowTop = row * ROW_HEIGHT;
   const rowBottom = rowTop + ROW_HEIGHT;
   let nextScrollTop = grid.scrollTop;
@@ -773,7 +780,7 @@ function revealRow(row) {
   return true;
 }
 function centerRow(row) {
-  const contentHeight = Math.max(ROW_HEIGHT, grid.clientHeight - HEADER_HEIGHT);
+  const contentHeight = Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT);
   const nextScrollTop = centeredRowScrollTop(state.tracks.length, row, contentHeight, ROW_HEIGHT);
   if (nextScrollTop === grid.scrollTop) return false;
   grid.scrollTop = nextScrollTop;
@@ -1213,7 +1220,7 @@ function handleVirtualScroll() {
   render();
 }
 grid.addEventListener("scroll", handleVirtualScroll, { passive: true });
-new ResizeObserver(scheduleVirtualRender).observe(grid);
+new ResizeObserver(() => { cachedViewportHeight = grid.clientHeight; scheduleVirtualRender(); }).observe(grid);
 function setRangeCell(row, column, selected) {
   const id = trackId(row, editable[column]);
   if (selected) state.selected.add(id); else state.selected.delete(id);
@@ -1231,7 +1238,14 @@ function paintSelectionRectangles(rectangles, selected) {
 function clearSelectionClasses() {
   body.querySelectorAll("td.cell.selected").forEach(cell => cell.classList.remove("selected"));
 }
-function selectRange(anchor, target, additive = false, reset = false) {
+function scheduleSelectionControlsRefresh() {
+  if (selectionControlsFrame !== null) return;
+  selectionControlsFrame = requestAnimationFrame(() => {
+    selectionControlsFrame = null;
+    updateSelectionControls();
+  });
+}
+function selectRange(anchor, target, additive = false, reset = false, deferControls = false) {
   const next = {
     firstRow: Math.min(anchor.row, target.row), lastRow: Math.max(anchor.row, target.row),
     firstColumn: Math.min(editable.indexOf(anchor.key), editable.indexOf(target.key)), lastColumn: Math.max(editable.indexOf(anchor.key), editable.indexOf(target.key)),
@@ -1247,7 +1261,8 @@ function selectRange(anchor, target, additive = false, reset = false) {
   if (!additive) paintSelectionRectangles(delta.removed, false);
   paintSelectionRectangles(delta.added, true);
   selectionRect = next;
-  updateSelectionControls();
+  if (deferControls) scheduleSelectionControlsRefresh();
+  else updateSelectionControls();
 }
 function selectCell(row, key, additive = false) {
   selectionRect = null;
@@ -1403,6 +1418,7 @@ function appendTracks(incoming) {
       state.rowsByTrackId.set(track.id, start + offset);
     });
     trackStructureVersion += 1;
+    dirtyCounter.bump();
   } else {
     newTracks.sort(compareTracks);
     const merged = [];
@@ -1413,6 +1429,7 @@ function appendTracks(incoming) {
     }
     state.tracks = merged.concat(state.tracks.slice(existingIndex), newTracks.slice(newIndex));
     rebuildTrackIndexes({ trackPaths: false });
+    dirtyCounter.bump();
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
   return newTracks.length;
@@ -1610,7 +1627,7 @@ function updateDragSelectionTarget(target) {
     if (movedFromAnchor) selectionDragMoved = true;
     else if (!selectionDragMoved) return;
   }
-  selectRange(selectionAnchor, target, selectionAdditiveDrag);
+  selectRange(selectionAnchor, target, selectionAdditiveDrag, false, true);
   activeCell = target;
 }
 function selectionScrollVelocity(position, start, end) {
@@ -1696,6 +1713,9 @@ function finishSelectionDrag(event) {
   if (selectionPointer && (event?.type === "pointerup" || event?.type === "mouseup")) selectionPointer = { x: event.clientX, y: event.clientY };
   flushSelectionPaint();
   if (selectionAdditiveDrag && !selectionDragMoved && selectionAnchor) toggleCell(selectionAnchor.row, selectionAnchor.key);
+  if (selectionControlsFrame !== null) cancelAnimationFrame(selectionControlsFrame);
+  selectionControlsFrame = null;
+  updateSelectionControls();
   cancelSelectionDrag();
 }
 window.addEventListener("pointerup", finishSelectionDrag);
@@ -1938,6 +1958,7 @@ async function saveAll(tracksToSave = state.tracks) {
       track.dirty = false;
       invalidateCells(track.id);
     });
+    if (result.successful.length) dirtyCounter.bump();
     if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => track.path));
     const saved = result.successful.length, failed = result.failed.length;
     status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} failed.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);
@@ -2309,6 +2330,7 @@ tauri.event.listen("filename-rename-finished", event => {
   });
   if (updated.length) {
     state.trackPaths = new Set(state.tracks.map(track => track.path));
+    dirtyCounter.bump();
     refreshFindResults({ preserveViewport: true, reveal: false });
   }
   filenameRenameInProgress = false;

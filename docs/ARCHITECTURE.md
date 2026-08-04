@@ -79,7 +79,12 @@ comparison key; this avoids depending on an expired temporary path.
 
 The table is virtualized at a fixed 52-pixel row height beneath a 36-pixel sticky
 header. Only the visible range plus overscan is mounted. Cell invalidation allows
-small edits to patch mounted rows without rebuilding the table.
+small edits to patch mounted rows without rebuilding the table. The viewport
+height is cached from the grid's `ResizeObserver` and shared by the scroll path,
+so a scroll event does not re-read layout metrics for every range calculation.
+The session-wide unsaved-track count is derived from current values and cached
+against a version counter that is bumped on every mutation, save success, and
+import, so per-frame renders do not rescan the full session.
 
 Find operates on the complete in-memory track session rather than mounted DOM
 rows. A literal query checks title, artist, album, and the displayed filename stem
@@ -231,6 +236,11 @@ For every submitted track, Rust:
 4. copies the original to a unique sibling `.staged` file;
 5. writes an ID3v2.4 tag to the staged copy; and
 6. flushes the staged file.
+
+Staging is disk-bound and independent per track, so preparation runs on bounded
+worker threads (`clamp(1, 8)`, like import), writing each track's result into its
+own indexed slot. Results are flattened in track order afterward, so failures and
+the conflict-resolution pass below keep deterministic ordering.
 
 A failure here excludes only that track. Target filenames are then checked using
 Unicode NFKC normalization plus full case folding. Duplicate targets and occupied

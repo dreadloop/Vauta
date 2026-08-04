@@ -49,11 +49,35 @@ test("the editor uses artwork-led rows with vertical spreadsheet lines restored"
 
 test("unsaved work remains visible at both cell and session scope", () => {
   assert.match(html, /id="dirty-count" class="dirty-count hidden">0 unsaved<\/span>/);
-  assert.match(source, /const changedTracks = state\.tracks\.filter\(track => track\.dirty\)\.length/);
+  assert.match(source, /const changedTracks = dirtyCounter\.countOf\(state\.tracks\)/);
   assert.match(source, /saveLabel\.textContent = changedTracks \? `Save \$\{changedTracks\}` : "Save all"/);
   assert.match(source, /dirtyCount\.textContent = `\$\{changedTracks\} unsaved track/);
   assert.match(stylesheet, /td\.cell\.dirty::after \{[^}]*width:\s*6px;[^}]*height:\s*6px;[^}]*border-radius:\s*50%;[^}]*background:\s*var\(--warn\);/);
   assert.doesNotMatch(stylesheet, /td\.cell\.dirty::after[^}]*border-top:\s*9px/);
+});
+
+test("every track-mutation choke point invalidates the cached dirty count", () => {
+  const applyAction = source.match(/function applyAction\(action, forward\) \{[\s\S]+?\n\}/)?.[0];
+  const removeRows = source.match(/function removeRowsUnchecked\(rows\) \{[\s\S]+?\n\}/)?.[0];
+  const appendTracks = source.match(/function appendTracks\(incoming\) \{[\s\S]+?\n\}/)?.[0];
+  const saveAll = source.match(/async function saveAll\([\s\S]+?\n\}/)?.[0];
+  const renameListener = source.match(/tauri\.event\.listen\("filename-rename-finished", event => \{[\s\S]+?\n\}\);/)?.[0];
+
+  assert(applyAction, "applyAction was not found");
+  assert(removeRows, "removeRowsUnchecked was not found");
+  assert(appendTracks, "appendTracks was not found");
+  assert(saveAll, "saveAll was not found");
+  assert(renameListener, "filename-rename-finished listener was not found");
+
+  assert.match(applyAction, /dirtyCounter\.bump\(\)/, "applyAction must invalidate the dirty count");
+  assert.match(applyAction, /applyTrackChange\(track, change, forward\)/, "patches must route through applyAction");
+  assert.match(removeRows, /applyAction\(action, true\)/, "removals must route through applyAction");
+
+  assert.match(appendTracks, /trackStructureVersion \+= 1;\s+dirtyCounter\.bump\(\)/, "non-sorted imports must invalidate the dirty count");
+  assert.match(appendTracks, /rebuildTrackIndexes\(\{ trackPaths: false \}\);\s+dirtyCounter\.bump\(\)/, "sorted imports must invalidate the dirty count");
+
+  assert.match(saveAll, /if \(result\.successful\.length\) dirtyCounter\.bump\(\)/, "save success must invalidate the dirty count");
+  assert.match(renameListener, /if \(updated\.length\) \{\s+state\.trackPaths = new Set\(state\.tracks\.map\(track => track\.path\)\);\s+dirtyCounter\.bump\(\)/, "filename renames must invalidate the dirty count");
 });
 
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {

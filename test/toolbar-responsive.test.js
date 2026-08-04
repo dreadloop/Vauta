@@ -36,6 +36,13 @@ test("Find yields the center region to a complete selection action set", () => {
   assert.match(source, /\$\("#clear-selection-action"\)\.onclick = clearSelection;/);
 });
 
+test("drag-select defers selection toolbar refreshes to one rAF and flushes on release", () => {
+  assert.match(source, /function scheduleSelectionControlsRefresh\(\) \{[\s\S]+?selectionControlsFrame = requestAnimationFrame\(\(\) => \{\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);\s+\}\);/);
+  assert.match(source, /selectRange\(selectionAnchor, target, selectionAdditiveDrag, false, true\);/);
+  assert.match(source, /if \(deferControls\) scheduleSelectionControlsRefresh\(\);\s+else updateSelectionControls\(\);/);
+  assert.match(source, /selectionControlsFrame !== null\) cancelAnimationFrame\(selectionControlsFrame\);\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);/);
+});
+
 test("secondary maintenance actions live in Tools while history and saving stay immediate", () => {
   assert.match(html, /id="tools-menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?id="clean-list"/);
   assert.match(html, /class="history-actions"[\s\S]+?id="undo-action"[\s\S]+?id="redo-action"/);
@@ -73,4 +80,12 @@ test("artwork leads the editable metadata hierarchy and anchors taller rows", ()
   assert.match(stylesheet, /td \{[^}]*height:\s*52px;/);
   assert.match(source, /const ROW_HEIGHT = 52;\s*const HEADER_HEIGHT = 36;/);
   assert.match(stylesheet, /\.cover \{[^}]*width:\s*36px;[^}]*height:\s*36px;/);
+});
+
+test("virtual scroll reuses a cached viewport height instead of re-reading layout per event", () => {
+  const visibleRangeFunction = source.match(/function currentVisibleRange\(overscan = 0\) \{\s+return visibleRowRange\(state\.tracks\.length, grid\.scrollTop, viewportHeight\(\), ROW_HEIGHT, HEADER_HEIGHT, overscan\);\s+\}/);
+  assert(visibleRangeFunction, "currentVisibleRange should read the cached viewport height");
+  assert.doesNotMatch(visibleRangeFunction[0], /grid\.clientHeight/);
+  assert.match(source, /function viewportHeight\(\) \{\s+return cachedViewportHeight \?\? grid\.clientHeight;\s+\}/);
+  assert.match(source, /new ResizeObserver\(\(\) => \{ cachedViewportHeight = grid\.clientHeight; scheduleVirtualRender\(\); \}\)\.observe\(grid\)/);
 });

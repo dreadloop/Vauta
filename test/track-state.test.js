@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, coverPathsInAction, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, coverPathsInAction, createDirtyCounter, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -627,4 +627,21 @@ test("loading a cached preview for embedded artwork does not change saved identi
   assert.equal(savedValues(value).coverPath, embeddedArtworkKey);
   assert.equal(value.dirty, false);
   assert.equal(value.coverChanged, false);
+});
+
+test("dirty counter caches the count until bumped", () => {
+  const counter = createDirtyCounter();
+  const clean = track({ id: 1 });
+  const edited = track({ id: 2, title: "Edited title", dirtyFields: { title: true }, dirty: true });
+
+  assert.equal(counter.countOf([clean, edited]), 1);
+  edited.dirty = false;
+  edited.dirtyFields = {};
+  assert.equal(counter.countOf([clean, edited]), 1, "unchanged count is served from cache");
+
+  counter.bump();
+  assert.equal(counter.countOf([clean, edited]), 0, "bump forces a recompute from current values");
+
+  clean.dirty = true;
+  assert.equal(counter.countOf([clean, edited]), 0, "no bump means the cache is still authoritative");
 });

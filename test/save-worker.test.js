@@ -25,3 +25,14 @@ test("save progress counts only tracks that reached installation", async () => {
   assert.match(saveWorker, /completed: installed \+ 1,[\s\S]+?total: install_total/);
   assert.doesNotMatch(saveWorker, /let total = tracks\.len\(\);/);
 });
+
+test("save staging runs on bounded worker threads while keeping result order", async () => {
+  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const saveWorker = source.match(/fn save_tracks_blocking\([\s\S]+?\n\}/)?.[0];
+
+  assert(saveWorker, "blocking save worker was not found");
+  assert.match(saveWorker, /std::thread::scope/);
+  assert.match(saveWorker, /std::thread::available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
+  assert.match(saveWorker, /\(0\.\.tracks\.len\(\)\)\.map\(\|_\| None\)\.collect::<Vec<_>>\(\)/);
+  assert.match(saveWorker, /results\.lock\(\)\.unwrap\(\)\[index\] = Some\(result\)/);
+});
