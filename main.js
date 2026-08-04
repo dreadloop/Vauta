@@ -565,6 +565,8 @@ function cancelSelectionDrag() {
   selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
   if (selectionPaintFrame !== null) cancelAnimationFrame(selectionPaintFrame);
   selectionPaintFrame = null;
+  if (selectionControlsFrame !== null) cancelAnimationFrame(selectionControlsFrame);
+  selectionControlsFrame = null;
 }
 function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
 function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
