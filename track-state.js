@@ -433,6 +433,13 @@ export function selectionBounds(selected, rowsByTrackId, fields) {
   return lastRow < 0 ? null : { firstRow, lastRow, firstColumn, lastColumn };
 }
 
+export function isFullRectangleSelection(selected, bounds, fields) {
+  if (!bounds || !selected.size) return false;
+  const rowCount = bounds.lastRow - bounds.firstRow + 1;
+  const colCount = bounds.lastColumn - bounds.firstColumn + 1;
+  return selected.size === rowCount * colCount;
+}
+
 function selectedTrackField(cellId, tracksById) {
   if (typeof cellId !== "string") return null;
   const separator = cellId.indexOf(":");
@@ -454,6 +461,37 @@ export function revertableSelectionCount(selected, tracksById) {
     if (target && trackFieldValue(target.track, target.key) !== (target.track.savedValues?.[target.key] || "")) count += 1;
   }
   return count;
+}
+
+export function selectionControlState(selected, tracksById, rowsByTrackId, fields, bounds, tracks) {
+  if (!bounds || !selected.size) return { clearable: false, revertable: false, removable: false };
+  if (isFullRectangleSelection(selected, bounds, fields)) {
+    const filenameCol = fields.indexOf("filename");
+    const clearable = !(bounds.firstColumn === bounds.lastColumn && bounds.firstColumn === filenameCol);
+    let revertable = false;
+    for (let row = bounds.firstRow; row <= bounds.lastRow; row++) {
+      const track = tracks[row];
+      if (!track || !track.dirty) continue;
+      const dirtyFields = track.dirtyFields || {};
+      for (let col = bounds.firstColumn; col <= bounds.lastColumn; col++) {
+        if (dirtyFields[fields[col]]) { revertable = true; break; }
+      }
+    }
+    return { clearable, revertable, removable: true };
+  }
+  let clearable = false, revertable = false, removable = false;
+  for (const cellId of selected) {
+    if (!clearable && !cellId.endsWith(":filename")) clearable = true;
+    const target = selectedTrackField(cellId, tracksById);
+    if (target) {
+      removable = true;
+      if (!revertable && trackFieldValue(target.track, target.key) !== (target.track.savedValues?.[target.key] || "")) {
+        revertable = true;
+      }
+    }
+    if (clearable && revertable && removable) break;
+  }
+  return { clearable, revertable, removable };
 }
 
 export function revertTrackUpdates(selected, tracksById, savedCoverPaths = new Map()) {

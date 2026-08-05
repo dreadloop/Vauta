@@ -1,4 +1,4 @@
-import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createDirtyCounter, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, searchableTrackFields, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createDirtyCounter, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, searchableTrackFields, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -54,6 +54,8 @@ let activeCell = null;
 let filenameRenameInProgress = false;
 let selectionBoundsCache = null;
 let selectionBoundsCacheValid = false;
+let selectionControlsCache = null;
+let selectionControlsCacheValid = false;
 let trackStructureVersion = 0;
 let renderedStructureVersion = -1;
 let renderedRange = { start: 0, end: 0 };
@@ -179,7 +181,7 @@ const columnWidths = { ...columnDefaults, ...savedColumnWidths() };
 
 function displayValue(track, key) { return key === "filename" ? filenameStem(track.filename) : track[key] || ""; }
 
-function invalidateSelectionBounds() { selectionBoundsCacheValid = false; }
+function invalidateSelectionBounds() { selectionBoundsCacheValid = false; selectionControlsCacheValid = false; }
 function invalidateCells(trackId, fields = null) { markInvalidatedCells(invalidatedCells, trackId, fields); }
 function rebuildTrackIndexes({ trackPaths = true } = {}) {
   rebuildIndexes(state.tracks, state.tracksById, state.rowsByTrackId);
@@ -372,6 +374,7 @@ function applyAction(action, forward) {
     || action.changes.some(change => Object.keys(forward ? change.after : change.before).some(key => searchableTrackFields.includes(key)));
   if (touchesSearchableFields) refreshFindResults({ preserveViewport: true, reveal: false });
   dirtyCounter.bump();
+  selectionControlsCacheValid = false;
 }
 function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
@@ -1444,6 +1447,7 @@ function appendTracks(incoming) {
     });
     trackStructureVersion += 1;
     dirtyCounter.bump();
+    selectionControlsCacheValid = false;
   } else {
     newTracks.sort(compareTracks);
     const merged = [];
@@ -1455,6 +1459,7 @@ function appendTracks(incoming) {
     state.tracks = merged.concat(state.tracks.slice(existingIndex), newTracks.slice(newIndex));
     rebuildTrackIndexes({ trackPaths: false });
     dirtyCounter.bump();
+    selectionControlsCacheValid = false;
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
   return newTracks.length;
@@ -1984,6 +1989,7 @@ async function saveAll(tracksToSave = state.tracks) {
       invalidateCells(track.id);
     });
     if (result.successful.length) dirtyCounter.bump();
+    if (result.successful.length) selectionControlsCacheValid = false;
     if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => track.path));
     const saved = result.successful.length, failed = result.failed.length;
     status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} failed.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);
@@ -2027,6 +2033,13 @@ function selectedCellBounds() {
   }
   return selectionBoundsCache;
 }
+function selectionControls() {
+  if (!selectionControlsCacheValid) {
+    selectionControlsCache = selectionControlState(state.selected, state.tracksById, state.rowsByTrackId, editable, selectionRect ?? selectedCellBounds(), state.tracks);
+    selectionControlsCacheValid = true;
+  }
+  return selectionControlsCache;
+}
 function selectedText() {
   const bounds = selectedCellBounds();
   if (!bounds) return "";
@@ -2053,9 +2066,10 @@ function updateSelectionControls() {
   const showSelectionTools = selectedCount > 0 && !findState.open;
   const copyEnabled = selectionClipboardKind() !== null;
   const pasteEnabled = selectedCount > 0 && !blocked;
-  const revertEnabled = revertableSelectionCount(state.selected, state.tracksById) > 0 && !blocked;
-  const clearEnabled = [...state.selected].some(id => !id.endsWith(":filename")) && !blocked;
-  const removeEnabled = selectedTargets().length > 0 && !blocked;
+  const controls = selectionControls();
+  const revertEnabled = controls.revertable && !blocked;
+  const clearEnabled = controls.clearable && !blocked;
+  const removeEnabled = controls.removable && !blocked;
   selectionCount.textContent = `${selectedCount} cell${selectedCount === 1 ? "" : "s"}`;
   selectionToolbar.classList.toggle("hidden", !showSelectionTools);
   findToolbar.classList.toggle("hidden", showSelectionTools);
@@ -2356,6 +2370,7 @@ tauri.event.listen("filename-rename-finished", event => {
   if (updated.length) {
     state.trackPaths = new Set(state.tracks.map(track => track.path));
     dirtyCounter.bump();
+    selectionControlsCacheValid = false;
     refreshFindResults({ preserveViewport: true, reveal: false });
   }
   filenameRenameInProgress = false;

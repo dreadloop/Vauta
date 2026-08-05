@@ -12,7 +12,7 @@ test("toolbar and context menu expose one state-aware revert command", async () 
 
   assert.match(html, /id="revert-selected"[^>]*disabled[^>]*title="Revert selected cells to their last saved values"/);
   assert.match(html, /data-action="revert"[^>]*disabled[\s\S]+?data-shortcut="revert"/);
-  assert.match(source, /const revertEnabled = revertableSelectionCount\(state\.selected, state\.tracksById\) > 0 && !blocked/);
+  assert.match(source, /const controls = selectionControls\(\);\s+const revertEnabled = controls\.revertable && !blocked;\s+const clearEnabled = controls\.clearable && !blocked;\s+const removeEnabled = controls\.removable && !blocked;/);
   assert.match(source, /\$\("#revert-selected"\)\.disabled = !revertEnabled/);
   assert.match(source, /revertContextAction\.disabled = !revertEnabled/);
   assert.match(source, /\$\("#revert-selected"\)\.onclick = \(\) => \{ void revertSelection\(\); \}/);

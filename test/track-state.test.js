@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, coverPathsInAction, createDirtyCounter, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, coverPathsInAction, createDirtyCounter, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -301,6 +301,112 @@ test("selection rectangle deltas handle changes at both column edges", () => {
     ],
     removed: [],
   });
+});
+
+test("isFullRectangleSelection detects complete rectangles vs sparse sets", () => {
+  const fields = editableTrackFields;
+  const rowsByTrackId = new Map([[1, 0], [2, 1]]);
+  const fullRect = new Set(["1:coverPath", "1:title", "1:artist", "1:album", "1:filename", "2:coverPath", "2:title", "2:artist", "2:album", "2:filename"]);
+  const bounds = selectionBounds(fullRect, rowsByTrackId, fields);
+  assert.equal(isFullRectangleSelection(fullRect, bounds, fields), true);
+
+  const sparse = new Set(["1:title", "2:album"]);
+  const sparseBounds = selectionBounds(sparse, rowsByTrackId, fields);
+  assert.equal(isFullRectangleSelection(sparse, sparseBounds, fields), false);
+
+  assert.equal(isFullRectangleSelection(new Set(), null, fields), false);
+  assert.equal(isFullRectangleSelection(new Set(), bounds, fields), false);
+});
+
+test("selectionControlState computes booleans via the rectangular fast path", () => {
+  const fields = editableTrackFields;
+  const cleanTrack = track({ id: 1, title: "A", artist: "B", album: "C", coverPath: "/tmp/a", filename: "a.mp3" });
+  const dirtyTrack = track({ id: 2, title: "X", savedValues: { title: "Old", artist: "B", album: "C", coverPath: "/tmp/a", filename: "a.mp3" }, dirtyFields: { title: true }, dirty: true });
+  const tracks = [cleanTrack, dirtyTrack];
+  const rowsByTrackId = new Map([[1, 0], [2, 1]]);
+  const tracksById = new Map([[1, cleanTrack], [2, dirtyTrack]]);
+
+  const boundsAll = { firstRow: 0, lastRow: 1, firstColumn: 0, lastColumn: 4 };
+  const fullAll = new Set(tracks.flatMap(t => fields.map(k => `${t.id}:${k}`)));
+  assert.deepEqual(selectionControlState(fullAll, tracksById, rowsByTrackId, fields, boundsAll, tracks), {
+    clearable: true, revertable: true, removable: true,
+  });
+
+  const boundsTextOnly = { firstRow: 0, lastRow: 1, firstColumn: 1, lastColumn: 3 };
+  const fullTextOnly = new Set([
+    "1:title", "1:artist", "1:album",
+    "2:title", "2:artist", "2:album",
+  ]);
+  assert.deepEqual(selectionControlState(fullTextOnly, tracksById, rowsByTrackId, fields, boundsTextOnly, tracks), {
+    clearable: true, revertable: true, removable: true,
+  });
+
+  const boundsFilenameOnly = { firstRow: 0, lastRow: 1, firstColumn: 4, lastColumn: 4 };
+  const fullFilenameOnly = new Set(["1:filename", "2:filename"]);
+  assert.deepEqual(selectionControlState(fullFilenameOnly, tracksById, rowsByTrackId, fields, boundsFilenameOnly, tracks), {
+    clearable: false, revertable: false, removable: true,
+  });
+
+  const boundsCleanOnly = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 4 };
+  const fullClean = new Set(["1:coverPath", "1:title", "1:artist", "1:album", "1:filename"]);
+  assert.deepEqual(selectionControlState(fullClean, tracksById, rowsByTrackId, fields, boundsCleanOnly, tracks), {
+    clearable: true, revertable: false, removable: true,
+  });
+});
+
+test("selectionControlState matches revertableSelectionCount for sparse selections", () => {
+  const fields = editableTrackFields;
+  const cleanTrack = track({ id: 1, title: "A", artist: "B", album: "C", coverPath: "/tmp/a", filename: "a.mp3" });
+  const dirtyTrack = track({ id: 2, title: "X", savedValues: { title: "Old", artist: "B", album: "C", coverPath: "/tmp/a", filename: "a.mp3" }, dirtyFields: { title: true }, dirty: true });
+  const tracks = [cleanTrack, dirtyTrack];
+  const rowsByTrackId = new Map([[1, 0], [2, 1]]);
+  const tracksById = new Map([[1, cleanTrack], [2, dirtyTrack]]);
+
+  const sparse = new Set(["1:title", "2:album", "2:filename"]);
+  const bounds = selectionBounds(sparse, rowsByTrackId, fields);
+  const controls = selectionControlState(sparse, tracksById, rowsByTrackId, fields, bounds, tracks);
+
+  const expectedRevertable = revertableSelectionCount(sparse, tracksById) > 0;
+  assert.equal(controls.revertable, expectedRevertable);
+  assert.equal(controls.clearable, true);
+  assert.equal(controls.removable, true);
+});
+
+test("selectionControlState returns all-false for empty selection and orphaned IDs", () => {
+  const fields = editableTrackFields;
+  const tracks = [track({ id: 1 })];
+  const rowsByTrackId = new Map([[1, 0]]);
+  const tracksById = new Map([[1, tracks[0]]]);
+
+  assert.deepEqual(selectionControlState(new Set(), tracksById, rowsByTrackId, fields, null, tracks), {
+    clearable: false, revertable: false, removable: false,
+  });
+
+  const orphaned = new Set(["99:title", "99:filename"]);
+  const bounds = selectionBounds(orphaned, rowsByTrackId, fields);
+  assert.equal(bounds, null);
+  assert.deepEqual(selectionControlState(orphaned, tracksById, rowsByTrackId, fields, bounds, tracks), {
+    clearable: false, revertable: false, removable: false,
+  });
+});
+
+test("selectionControlState reflects dirty state transitions so the caller must re-invalidate on mutation", () => {
+  const fields = editableTrackFields;
+  const dirtyTrack = track({
+    id: 1,
+    title: "Edited",
+    savedValues: { title: "Saved", artist: "B", album: "C", coverPath: "/tmp/a", filename: "a.mp3" },
+    dirtyFields: { title: true }, dirty: true,
+  });
+  const tracksById = new Map([[1, dirtyTrack]]);
+  const bounds = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 4 };
+  const selected = new Set(["1:coverPath", "1:title", "1:artist", "1:album", "1:filename"]);
+
+  assert.equal(selectionControlState(selected, tracksById, null, fields, bounds, [dirtyTrack]).revertable, true);
+
+  applyTrackChange(dirtyTrack, createTrackChange(dirtyTrack, { title: "Saved" }), true);
+  assert.equal(dirtyTrack.dirty, false);
+  assert.equal(selectionControlState(selected, tracksById, null, fields, bounds, [dirtyTrack]).revertable, false);
 });
 
 test("filename editing preserves the original extension without duplicating it", () => {
