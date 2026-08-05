@@ -328,8 +328,12 @@ function addCoverPaths(paths, value) {
   }
 }
 
+const coverPathsCache = new WeakMap();
+
 export function coverPathsInAction(action) {
-  const paths = new Set();
+  let paths = coverPathsCache.get(action);
+  if (paths) return paths;
+  paths = new Set();
   if (action?.type === "patch") {
     for (const change of action.changes || []) {
       addCoverPaths(paths, change.before);
@@ -338,6 +342,7 @@ export function coverPathsInAction(action) {
   } else if (action?.type === "remove") {
     for (const removed of action.removed || []) addCoverPaths(paths, removed.track);
   }
+  coverPathsCache.set(action, paths);
   return paths;
 }
 
