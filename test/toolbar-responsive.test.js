@@ -43,6 +43,13 @@ test("drag-select defers selection toolbar refreshes to one rAF and flushes on r
   assert.match(source, /selectionControlsFrame !== null\) cancelAnimationFrame\(selectionControlsFrame\);\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);/);
 });
 
+test("selection drag records the starting scroll offset and re-renders only after the grid scrolled", () => {
+  assert.match(source, /let selectionDragStartScrollTop = null;/);
+  assert.match(source, /selectionDragOrigin = \{ x: e\.clientX, y: e\.clientY \};\s+selectionDragStartScrollTop = grid\.scrollTop;/);
+  assert.match(source, /selectionDragOrigin = null;\s+selectionDragStartScrollTop = null;/);
+  assert.match(source, /const gridScrolled = grid\.scrollTop !== selectionDragStartScrollTop;\s+cancelSelectionDrag\(\);\s+if \(gridScrolled\) render\(\);/);
+});
+
 test("secondary maintenance actions live in Tools while history and saving stay immediate", () => {
   assert.match(html, /id="tools-menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?id="clean-list"/);
   assert.match(html, /class="history-actions"[\s\S]+?id="undo-action"[\s\S]+?id="redo-action"/);

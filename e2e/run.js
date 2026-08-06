@@ -11,6 +11,7 @@ import { runFilenameFormatter } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
+import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
@@ -127,4 +128,9 @@ await runJourney(
 await runJourney(
   "Vauta kept its compact toolbar and contextual actions usable at every supported width.",
   runResponsiveToolbar,
+);
+await runJourney(
+  "Vauta kept selection rows aligned to the cursor and clicks after drag auto-scrolling to the bottom of the list.",
+  runSelectionDrag,
+  { batchSize: 40 },
 );

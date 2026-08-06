@@ -48,6 +48,7 @@ let ignoreGridClick = false;
 let selectionPointer = null;
 let selectionPointerId = null;
 let selectionDragOrigin = null;
+let selectionDragStartScrollTop = null;
 let selectionPaintFrame = null;
 let selectionControlsFrame = null;
 let activeCell = null;
@@ -585,6 +586,7 @@ function clearSelection() { state.selected.clear(); invalidateSelectionBounds();
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
   selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
+  selectionDragStartScrollTop = null;
   if (selectionPaintFrame !== null) cancelAnimationFrame(selectionPaintFrame);
   selectionPaintFrame = null;
   if (selectionControlsFrame !== null) cancelAnimationFrame(selectionControlsFrame);
@@ -1726,6 +1728,7 @@ body.addEventListener("pointerdown", e => {
   else { selectionAnchor = target; selectRange(target, target, false, true); selectionDrag = true; }
   selectionPointerId = e.pointerId;
   selectionDragOrigin = { x: e.clientX, y: e.clientY };
+  selectionDragStartScrollTop = grid.scrollTop;
   ignoreGridClick = true; $("#grid-wrap").focus();
 });
 body.addEventListener("selectstart", e => { if (!state.editing && !e.target.closest("input")) e.preventDefault(); });
@@ -1748,8 +1751,9 @@ function finishSelectionDrag(event) {
   if (selectionControlsFrame !== null) cancelAnimationFrame(selectionControlsFrame);
   selectionControlsFrame = null;
   updateSelectionControls();
+  const gridScrolled = grid.scrollTop !== selectionDragStartScrollTop;
   cancelSelectionDrag();
-  render();
+  if (gridScrolled) render();
 }
 window.addEventListener("pointerup", finishSelectionDrag);
 window.addEventListener("pointercancel", finishSelectionDrag);

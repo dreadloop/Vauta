@@ -165,14 +165,15 @@ export async function runFind(browser, fixture) {
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), null);
   const resetPresentation = await browser.executeSync(`
-    const header = document.querySelector(arguments[0]);
-    const inactive = document.querySelector(arguments[1]);
+    document.querySelector(arguments[0]).focus();
+    const header = document.querySelector(arguments[1]);
+    const inactive = document.querySelector(arguments[2]);
     return {
       background: getComputedStyle(header).backgroundColor,
       inactiveBackground: getComputedStyle(inactive).backgroundColor,
       indicatorOpacity: getComputedStyle(header.querySelector(".sort-indicator")).opacity,
     };
-  `, [titleHeader, '#track-grid th[data-column="artist"]']);
+  `, [titleSortButton, titleHeader, '#track-grid th[data-column="artist"]']);
   assert.equal(resetPresentation.background, resetPresentation.inactiveBackground);
   assert.equal(resetPresentation.indicatorOpacity, "0.55");
 

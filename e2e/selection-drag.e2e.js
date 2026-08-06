@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+
+const dragAutoScrollScript = `
+  const done = arguments[arguments.length - 1];
+  (async () => {
+    try {
+      const grid = document.querySelector("#grid-wrap");
+      const table = document.querySelector("#track-grid");
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const totalRows = Number(table.getAttribute("aria-rowcount")) - 1;
+      const startCell = document.querySelector('tbody tr[data-row="0"] td.cell[data-key="title"]');
+      if (!startCell) throw new Error("row 0 was not rendered");
+      const startRect = startCell.getBoundingClientRect();
+      const gridRect = grid.getBoundingClientRect();
+      const pointerX = startRect.left + (startRect.width / 2);
+      const startY = startRect.top + (startRect.height / 2);
+      const dispatch = (target, type, buttons, clientY) => {
+        target.dispatchEvent(new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          button: buttons === 1 ? 0 : -1,
+          buttons,
+          clientX: pointerX,
+          clientY,
+        }));
+      };
+      dispatch(startCell, "pointerdown", 1, startY);
+      await frame();
+      const belowY = grid.getBoundingClientRect().bottom + 120;
+      for (let step = 1; step <= 10; step += 1) {
+        dispatch(window, "pointermove", 1, startY + (belowY - startY) * (step / 10));
+        await frame();
+      }
+      let lastScrollTop = grid.scrollTop;
+      let idleFrames = 0;
+      let frames = 0;
+      const maxScrollTop = grid.scrollHeight - grid.clientHeight;
+      while (frames++ < 900 && idleFrames < 8 && grid.scrollTop < maxScrollTop) {
+        dispatch(window, "pointermove", 1, belowY);
+        await frame();
+        if (grid.scrollTop === lastScrollTop) idleFrames += 1;
+        else { idleFrames = 0; lastScrollTop = grid.scrollTop; }
+      }
+      dispatch(window, "pointerup", 0, belowY);
+      await frame();
+      await frame();
+      const headerBottom = table.tHead.rows[0].cells[0].getBoundingClientRect().bottom;
+      const afterRect = grid.getBoundingClientRect();
+      const probeXCell = document.querySelector('tbody td.cell[data-key="title"]');
+      const probeX = probeXCell
+        ? probeXCell.getBoundingClientRect().left + (probeXCell.getBoundingClientRect().width / 2)
+        : afterRect.left + 100;
+      const probes = [];
+      for (const probeY of [headerBottom + 30, (headerBottom + afterRect.bottom) / 2, afterRect.bottom - 30]) {
+        const cell = document.elementFromPoint(probeX, probeY)?.closest("td.cell");
+        const row = cell ? Number(cell.closest("tr").dataset.row) : -1;
+        const expected = Math.max(0, Math.min(totalRows - 1, Math.floor((grid.scrollTop + probeY - headerBottom) / 52)));
+        probes.push({ probeY, row, expected, aligned: cell !== null && row === expected });
+      }
+      const selectedCells = [...document.querySelectorAll("td.cell.selected")];
+      const selectedRows = selectedCells.map(cell => Number(cell.closest("tr").dataset.row));
+      const bottomRowRendered = document.querySelector('tbody tr[data-row="' + (totalRows - 1) + '"]');
+      const dragResult = {
+        totalRows,
+        scrolled: grid.scrollTop > 0,
+        scrollTop: grid.scrollTop,
+        maxScrollTop,
+        reachedBottom: grid.scrollTop >= maxScrollTop - 1,
+        selectionCount: document.querySelector("#selection-count").textContent,
+        selectedCellsRendered: selectedCells.length,
+        maxSelectedRow: selectedRows.length ? Math.max(...selectedRows) : -1,
+        lastRowSelected: bottomRowRendered !== null
+          && [...bottomRowRendered.querySelectorAll("td.cell")].some(cell => cell.classList.contains("selected")),
+        probes,
+      };
+      const lastCell = bottomRowRendered ? bottomRowRendered.querySelector('td.cell[data-key="title"]') : null;
+      if (!lastCell) { done({ ...dragResult, click: null }); return; }
+      const clickRect = lastCell.getBoundingClientRect();
+      const clickX = clickRect.left + (clickRect.width / 2);
+      const clickY = clickRect.top + (clickRect.height / 2);
+      lastCell.dispatchEvent(new PointerEvent("pointerdown", {
+        bubbles: true, cancelable: true, pointerId: 2, pointerType: "mouse", button: 0, buttons: 1, clientX: clickX, clientY: clickY,
+      }));
+      window.dispatchEvent(new PointerEvent("pointerup", {
+        bubbles: true, cancelable: true, pointerId: 2, pointerType: "mouse", button: 0, buttons: 0, clientX: clickX, clientY: clickY,
+      }));
+      await frame();
+      const clickedCell = document.querySelector("td.cell.selected");
+      dragResult.click = clickedCell ? {
+        row: Number(clickedCell.closest("tr").dataset.row),
+        key: clickedCell.dataset.key,
+        count: document.querySelector("#selection-count").textContent,
+      } : null;
+      done(dragResult);
+    } catch (error) {
+      done({ error: String(error && (error.name + ": " + error.message) || error) });
+    }
+  })();
+`;
+
+export async function runSelectionDrag(browser) {
+  await browser.waitForText("#track-count", "40 tracks");
+  await browser.waitForElement('tbody tr[data-row="0"] td.cell[data-key="title"]');
+  await browser.executeSync('document.querySelector("#grid-wrap").scrollTop = 0;');
+  await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  `);
+
+  const drag = await browser.executeAsync(dragAutoScrollScript);
+  assert.equal(drag.error, undefined, drag.error ?? "drag script failed");
+  assert.equal(drag.totalRows, 40);
+  assert.equal(drag.scrolled, true, "dragging past the grid bottom should auto-scroll");
+  assert.equal(
+    drag.reachedBottom,
+    true,
+    `auto-scroll should reach the bottom (scrollTop ${drag.scrollTop} of ${drag.maxScrollTop})`,
+  );
+  assert.equal(drag.selectionCount, "40 cells", "drag auto-scroll should select the full column range");
+  assert(drag.selectedCellsRendered >= 2, `expected a multi-row selection, saw ${drag.selectedCellsRendered} rendered cells`);
+  assert.equal(drag.maxSelectedRow, 39, "the selection should extend to the last track");
+  assert.equal(drag.lastRowSelected, true, "the last track should be selected after the auto-scrolled drag");
+
+  for (const probe of drag.probes) {
+    assert.equal(
+      probe.aligned,
+      true,
+      `DOM row ${probe.row} did not match the scrollTop-derived row ${probe.expected} at clientY ${probe.probeY}; rows drifted from the cursor`,
+    );
+  }
+
+  assert(drag.click, "clicking a cell after the auto-scrolled drag did not resolve to a cell");
+  assert.equal(drag.click.row, 39, "click after the drag should land on the last row");
+  assert.equal(drag.click.key, "title");
+  assert.equal(drag.click.count, "1 cell", "click after the drag should select exactly one cell");
+}
