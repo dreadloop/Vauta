@@ -2039,6 +2039,26 @@ fn committed_save_result(prepared: &[PreparedSave], failed: Vec<SaveFailure>) ->
     }
 }
 
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_file())
+        .unwrap_or(false)
+}
+
+fn is_rename_only_save(tag: &Option<Tag>, track: &TrackSaveInfo) -> bool {
+    if track.cover_changed {
+        return false;
+    }
+    match tag {
+        Some(tag) => {
+            tag.title().unwrap_or_default() == track.title
+                && tag.artist().unwrap_or_default() == track.artist
+                && tag.album().unwrap_or_default() == track.album
+        }
+        None => track.title.is_empty() && track.artist.is_empty() && track.album.is_empty(),
+    }
+}
+
 fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
@@ -2049,12 +2069,39 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
         return Err("Changing a file extension is not supported".to_string());
     }
     let target = parent.join(&track.filename);
+    let staged = transaction_path(&parent, ".staged")?;
 
     // A tagless MP3 can safely receive a new ID3 tag. Other read errors, such as a
     // malformed tag or I/O failure, remain errors so we do not discard metadata.
-    let mut tag = no_tag_ok(Tag::read_from_path(&original))
-        .map_err(|error| format!("Could not read ID3 tags: {error}"))?
-        .unwrap_or_else(Tag::new);
+    let tag = no_tag_ok(Tag::read_from_path(&original))
+        .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+
+    // A rename-only save changes no metadata, so the staged replacement can be a
+    // hard link to the original instead of a copy whose tag is rewritten. The
+    // link is a sibling in the same directory, so the recoverable transaction
+    // below installs it exactly like a rewritten staged file, but without
+    // copying or rewriting any bytes. This makes bulk renames near-instant and
+    // preserves the existing tag version and artwork.
+    if is_rename_only_save(&tag, track) && is_regular_file(&original) {
+        // Filesystems without hard-link support (for example FAT or exFAT), or
+        // an I/O error creating the link, fall through to the standard
+        // copy-and-rewrite path so behavior matches the existing save.
+        if let Ok(()) = fs::hard_link(&original, &staged) {
+            if let Err(error) = fs::File::open(&staged).and_then(|file| file.sync_all()) {
+                let _ = fs::remove_file(&staged);
+                return Err(format!("Could not persist staged file: {error}"));
+            }
+            return Ok(PreparedSave {
+                index,
+                original,
+                target,
+                staged,
+                backup: transaction_path(&parent, ".backup")?,
+            });
+        }
+    }
+
+    let mut tag = tag.unwrap_or_else(Tag::new);
     let cover = if track.cover_changed {
         track
             .cover_path
@@ -2086,7 +2133,6 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
         }
     }
 
-    let staged = transaction_path(&parent, ".staged")?;
     fs::copy(&original, &staged).map_err(|error| format!("Could not stage file: {error}"))?;
     if let Err(error) = tag.write_to_path(&staged, Version::Id3v24) {
         let _ = fs::remove_file(&staged);
@@ -2553,21 +2599,19 @@ pub fn run() {
 mod tests {
     use super::{
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits,
-        cached_artwork_preview, committed_save_result, convert_clipboard_rgba_to_jpeg,
-        convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        inspect_artwork, is_jpeg, launch_open_paths,
-        original_image_from_tag, parsed_tag_from_cache, portable_path_key,
+        cached_artwork_preview, cleanup_committed_transaction, committed_save_result,
+        convert_clipboard_rgba_to_jpeg, convert_to_jpeg, create_save_journal,
+        create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg,
+        launch_open_paths, original_image_from_tag, parsed_tag_from_cache, portable_path_key,
         preserves_original_extension, prepare_save, read_artwork_file, record_scan_failure,
-        recover_save_transactions, remove_temp_cover_images,
-        rename_without_replace, supported_artwork, temp_jpeg_path,
+        recover_save_transactions, remove_temp_cover_images, rename_without_replace,
+        supported_artwork, sync_transaction_directories, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
-        validate_clipboard_text,
-        ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal,
-        SaveJournalEntry, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
-        MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_CLIPBOARD_TEXT_BYTES,
-        MAX_IMPORTED_TRACKS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
-        MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
+        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
+        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_PARSED_TAG_CACHE_BYTES,
+        MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
         MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
@@ -3118,6 +3162,273 @@ mod tests {
         assert!(error.contains("Could not read ID3 tags"), "{error}");
         assert_eq!(fs::read(&path).unwrap(), malformed);
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn preparing_save_links_the_original_for_a_filename_only_rename() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        write_tagged_mp3(&path, vec![front_cover(jpeg_bytes(24, 24))]);
+        let original_bytes = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+
+        assert_eq!(prepared.target, root.0.join("renamed.mp3"));
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert_eq!(fs::read(&prepared.staged).unwrap(), original_bytes);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.title(), Some("Original title"));
+        assert_eq!(staged_tag.artist(), Some("Original artist"));
+        assert_eq!(staged_tag.album(), Some("Original album"));
+        assert_eq!(staged_tag.pictures().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().ino(),
+                fs::metadata(&prepared.staged).unwrap().ino()
+            );
+        }
+    }
+
+    #[test]
+    fn preparing_save_preserves_the_tag_version_for_a_filename_only_rename() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = test_audio_payload();
+        fs::write(&path, &audio).unwrap();
+        let mut tag = Tag::new();
+        tag.set_title("Original title");
+        tag.set_artist("Original artist");
+        tag.set_album("Original album");
+        tag.write_to_path(&path, Version::Id3v23).unwrap();
+        let original_bytes = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+
+        assert_eq!(fs::read(&prepared.staged).unwrap(), original_bytes);
+        assert_eq!(&fs::read(&prepared.staged).unwrap()[3..6], &[3, 0, 0]);
+        assert_eq!(audio_payload(&prepared.staged), audio);
+    }
+
+    #[test]
+    fn preparing_save_keeps_a_tagless_filename_only_rename_tagless() {
+        let root = TestDirectory::new();
+        let path = root.0.join("tagless.mp3");
+        let audio = test_audio_payload();
+        fs::write(&path, &audio).unwrap();
+        let mut track = track_to_save(&root.0, "tagless.mp3");
+        track.filename = "renamed.mp3".to_string();
+
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+
+        assert_eq!(fs::read(&prepared.staged).unwrap(), audio);
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        assert_ne!(&fs::read(&prepared.staged).unwrap()[..3], b"ID3");
+    }
+
+    #[test]
+    fn preparing_save_rewrites_when_metadata_changed_even_with_a_rename() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let original_bytes = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Updated title".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert_ne!(fs::read(&prepared.staged).unwrap(), original_bytes);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.title(), Some("Updated title"));
+        assert_eq!(audio_payload(&prepared.staged), test_audio_payload());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preparing_save_falls_back_to_a_copy_for_a_symlinked_source() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let root = TestDirectory::new();
+        let real = root.0.join("real.mp3");
+        write_tagged_mp3(&real, Vec::new());
+        let original_bytes = fs::read(&real).unwrap();
+        let link = root.0.join("link.mp3");
+        symlink(&real, &link).unwrap();
+        let mut track = track_to_save(&root.0, "link.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        // The fast path must never link to a symlink node; the fallback stages a
+        // regular copy with a rewritten tag and leaves the source untouched.
+        let staged_type = fs::symlink_metadata(&prepared.staged).unwrap().file_type();
+        assert!(staged_type.is_file());
+        assert!(!staged_type.is_symlink());
+        assert_ne!(
+            fs::metadata(&real).unwrap().ino(),
+            fs::metadata(&prepared.staged).unwrap().ino()
+        );
+        assert_eq!(fs::read(&link).unwrap(), original_bytes);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.title(), Some("Original title"));
+    }
+
+    #[test]
+    fn rename_only_save_installs_through_the_existing_transaction() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let path = music.join("track.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let original_bytes = fs::read(&path).unwrap();
+        let mut track = track_to_save(&music, "track.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+        let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+
+        fs::rename(&prepared.original, &prepared.backup).unwrap();
+        sync_transaction_directories(&journal).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        rename_without_replace(&prepared.staged, &prepared.target).unwrap();
+        sync_transaction_directories(&journal).unwrap();
+        create_transaction_marker(&journal_path, "commit").unwrap();
+        cleanup_committed_transaction(&journal_path, &journal).unwrap();
+
+        assert!(!path.exists());
+        assert!(!prepared.backup.exists());
+        assert!(!prepared.staged.exists());
+        assert!(!journal_path.exists());
+        assert_eq!(fs::read(&prepared.target).unwrap(), original_bytes);
+        let target_tag = Tag::read_from_path(&prepared.target).unwrap();
+        assert_eq!(target_tag.title(), Some("Original title"));
+        assert_eq!(audio_payload(&prepared.target), test_audio_payload());
+    }
+
+    #[test]
+    fn recovers_a_crash_during_a_rename_only_backup() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let path = music.join("track.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let original_bytes = fs::read(&path).unwrap();
+        let mut track = track_to_save(&music, "track.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+        let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+
+        fs::rename(&prepared.original, &prepared.backup).unwrap();
+        recover_save_transactions(&app_data).unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert!(!prepared.backup.exists());
+        assert!(!prepared.staged.exists());
+        assert!(!prepared.target.exists());
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn finishes_a_committed_rename_only_save_crash() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let path = music.join("track.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let original_bytes = fs::read(&path).unwrap();
+        let mut track = track_to_save(&music, "track.mp3");
+        track.filename = "renamed.mp3".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+        let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+
+        fs::rename(&prepared.original, &prepared.backup).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        rename_without_replace(&prepared.staged, &prepared.target).unwrap();
+        create_transaction_marker(&journal_path, "commit").unwrap();
+        recover_save_transactions(&app_data).unwrap();
+
+        assert!(!path.exists());
+        assert!(!prepared.backup.exists());
+        assert!(!journal_path.exists());
+        assert_eq!(fs::read(&prepared.target).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn rename_only_saves_support_a_prepared_filename_swap() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        fs::create_dir_all(&music).unwrap();
+        let first_path = music.join("A.mp3");
+        let second_path = music.join("B.mp3");
+        let audio = test_audio_payload();
+        fs::write(&first_path, &audio).unwrap();
+        let mut tag_a = Tag::new();
+        tag_a.set_title("Title A");
+        tag_a.write_to_path(&first_path, Version::Id3v24).unwrap();
+        fs::write(&second_path, &audio).unwrap();
+        let mut tag_b = Tag::new();
+        tag_b.set_title("Title B");
+        tag_b.write_to_path(&second_path, Version::Id3v24).unwrap();
+        let first_bytes = fs::read(&first_path).unwrap();
+        let second_bytes = fs::read(&second_path).unwrap();
+        assert_ne!(first_bytes, second_bytes);
+        let mut first = track_to_save(&music, "A.mp3");
+        first.filename = "B.mp3".to_string();
+        first.title = "Title A".to_string();
+        let mut second = track_to_save(&music, "B.mp3");
+        second.filename = "A.mp3".to_string();
+        second.title = "Title B".to_string();
+        let first_save = prepare_save(0, &first).expect("rename-only save should be staged");
+        let second_save = prepare_save(1, &second).expect("rename-only save should be staged");
+
+        for save in [&first_save, &second_save] {
+            fs::rename(&save.original, &save.backup).unwrap();
+        }
+        rename_without_replace(&first_save.staged, &first_save.target).unwrap();
+        rename_without_replace(&second_save.staged, &second_save.target).unwrap();
+
+        assert_eq!(fs::read(&second_path).unwrap(), first_bytes);
+        assert_eq!(fs::read(&first_path).unwrap(), second_bytes);
+        assert_eq!(
+            Tag::read_from_path(&second_path).unwrap().title(),
+            Some("Title A")
+        );
+        assert_eq!(
+            Tag::read_from_path(&first_path).unwrap().title(),
+            Some("Title B")
+        );
+        assert!(first_save.backup.exists());
+        assert!(second_save.backup.exists());
     }
 
     #[test]

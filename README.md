@@ -78,6 +78,10 @@ staged replacements without overwriting an unexpected file, and only then marks
 the transaction committed. An installation failure rolls the entire prepared
 batch back. A startup recovery pass resolves an interrupted transaction.
 
+A filename-only rename skips the copy and tag rewrite: the staged file is a hard
+link to the original, so renaming a file does not touch its tag, artwork, or audio
+bytes. The original tag version is preserved instead of being normalized to ID3v2.4.
+
 Files that fail before the transaction begins—for example because of malformed
 ID3 data, an invalid filename, or unreadable artwork—are reported individually and
 excluded. Other successfully prepared files can still be committed together.

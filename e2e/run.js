@@ -90,7 +90,7 @@ async function runJourney(name, journey, fixtureOptions) {
 }
 
 await runJourney(
-  "Vauta imported, edited, saved, and reopened an isolated MP3 without changing its audio.",
+  "Vauta imported, edited, saved, reopened, then renamed an isolated MP3 without rewriting its bytes.",
   runGoldenPath,
 );
 await runJourney(

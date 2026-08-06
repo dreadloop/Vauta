@@ -22,6 +22,10 @@ when appropriate, and this document together.
 9. Filename validation and collision comparison must stay portable across
    case-insensitive and Unicode-normalizing filesystems.
 10. Filename swaps within one prepared batch must remain possible.
+11. A filename-only save (Title, Artist, Album, and artwork unchanged) may stage a
+    sibling hard link instead of a rewritten copy. It must preserve the original
+    bytes and tag version, apply only to regular files, and still pass through the
+    recoverable transaction, including swaps and interrupted-rename recovery.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
@@ -138,6 +142,9 @@ without Tauri or a DOM.
 - Add a Rust test using an isolated temporary directory.
 - Assert the ID3 result and unchanged audio payload.
 - Cover collision, rollback, or recovery behavior affected by the change.
+- For rename-only saves, assert the staged replacement shares the original inode
+  (or falls back to a copy on filesystems without hard links) and preserves the
+  existing tag version byte for byte.
 - Run `npm run test:rust`, `npm run lint:rust`, and the relevant desktop journey.
 
 ### Editing or selection changes

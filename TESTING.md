@@ -83,6 +83,8 @@ Unit tests in `src-tauri/src/lib.rs` and `src-tauri/src/filename_formatter.rs` c
 - artwork format, byte, dimension, resize, cache, and IPC constraints;
 - tagless and malformed-tag behavior;
 - preservation/replacement/removal of pictures and audio payloads;
+- the rename-only hard-link fast path, its copy/symlink fallbacks, and its
+  behavior through the transaction and interrupted-rename recovery;
 - per-track preparation and partial failures;
 - transaction abort semantics;
 - crash recovery before installation, during installation, and after commit;
@@ -103,7 +105,8 @@ The runner creates isolated MP3s in the operating system's temporary directory,
 starts the real Tauri binary, and currently verifies nine journeys:
 
 1. import, edit title/artist/album/filename, expose per-cell and session-level
-   unsaved indications, save, remove, and reopen;
+   unsaved indications, save, remove, reopen, then rename the filename only and
+   verify the renamed file is byte-for-byte identical to the saved file;
 2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
    and reopen;
 3. edit, undo, redo, selectively revert through the toolbar, keyboard, and context

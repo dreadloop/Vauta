@@ -245,6 +245,15 @@ For every submitted track, Rust:
 5. writes an ID3v2.4 tag to the staged copy; and
 6. flushes the staged file.
 
+When no metadata changes (Title, Artist, and Album all match the file on disk and
+artwork is untouched), the `.staged` file is instead a hard link to the original
+in the same directory: no bytes are copied or rewritten, so a filename-only rename
+is near-instant and preserves the existing tag version and embedded artwork. The
+recoverable transaction below then installs it exactly like a rewritten staged
+file. The fast path applies only to regular files; symlinked sources and
+filesystems without hard links (for example FAT or exFAT) fall back to the
+copy-and-rewrite path, which is byte-identical to the previous behavior.
+
 Staging is disk-bound and independent per track, so preparation runs on bounded
 worker threads (`clamp(1, 8)`, like import), writing each track's result into its
 own indexed slot. Results are flattened in track order afterward, so failures and

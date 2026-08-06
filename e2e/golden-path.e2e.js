@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { readFixture } from "./mp3-fixture.js";
@@ -74,4 +74,21 @@ export async function runGoldenPath(browser, fixture) {
   assert.equal(await browser.text('td.cell[data-key="artist"]'), "Golden artist");
   assert.equal(await browser.text('td.cell[data-key="album"]'), "Golden album");
   assert.equal(await browser.text('td.cell[data-key="filename"]'), "Renamed Track");
+
+  // A filename-only rename must move the file without rewriting or copying
+  // bytes: the renamed file is byte-for-byte identical to the saved file.
+  const renamedAgainPath = path.join(path.dirname(originalPath), "Renamed Again.mp3");
+  const beforeRenameBytes = readFileSync(savedPath);
+  await editCell(browser, "filename", "Renamed Again");
+  await browser.waitForText("#save-label", "Save 1");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(existsSync(savedPath), false);
+  assert.equal(existsSync(renamedAgainPath), true);
+  assert.deepEqual(readFileSync(renamedAgainPath), beforeRenameBytes);
+  const renamedAgain = readFixture(renamedAgainPath);
+  assert.equal(renamedAgain.tags.TIT2, "Golden title");
+  assert.equal(renamedAgain.tags.TPE1, "Golden artist");
+  assert.equal(renamedAgain.tags.TALB, "Golden album");
+  assert.equal(renamedAgain.audioHash, fixture.audioHash);
 }
