@@ -16,10 +16,11 @@ const findState = {
   caseSensitive: false,
   matches: [],
   matchIds: new Set(),
-  currentIndex: -1,
-  anchor: null,
-  resultsDirty: false,
-};
+   currentIndex: -1,
+   anchor: null,
+   resultsDirty: false,
+   findHighlightsDirty: false,
+ };
 // Folded searchable text per track, reused across Find/Replace scans. Bounded
 // by the session track count and invalidated on every searchable field change.
 const findSearchIndex = new Map();
@@ -785,7 +786,7 @@ function render() {
   }
   if (refreshRange) rebuildVisibleRows(range);
   else patchInvalidatedCells();
-  refreshFindHighlights();
+  if (findState.findHighlightsDirty) refreshFindHighlights();
   invalidatedCells.clear();
 }
 function refreshSelection() {
@@ -841,6 +842,7 @@ function refreshFindHighlights(clear = false) {
   // While Find is closed no highlight classes exist; closeFind performs the
   // single clearing pass, so closed-state renders can skip the traversal.
   if (!findState.open && !clear) return;
+  findState.findHighlightsDirty = false;
   const currentId = findState.open ? currentFindMatchId() : null;
   renderedRowsByTrackId.forEach((rowElement, trackId) => {
     editable.forEach((key, column) => {
@@ -867,10 +869,12 @@ function revealCurrentFindMatch() {
 }
 function setCurrentFindMatch(index) {
   findState.currentIndex = index;
+  findState.findHighlightsDirty = true;
   const match = currentFindMatch();
   if (match) findState.anchor = { ...match };
 }
 function refreshFindResults({ preserveViewport = false, reveal = findState.open } = {}) {
+  findState.findHighlightsDirty = true;
   if (!findState.query) {
     findState.matches = [];
     findState.matchIds = new Set();
@@ -940,6 +944,7 @@ function openFind({ replace = false, returnFocus = null } = {}) {
   if (!findState.open) {
     findReturnFocus = returnFocus || document.activeElement;
     findState.open = true;
+    findState.findHighlightsDirty = true;
     if (findState.resultsDirty) refreshFindResults({ preserveViewport: true, reveal: false });
     findState.matchIds = new Set(findState.matches.map(findMatchId));
     document.body.classList.add("find-open");
