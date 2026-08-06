@@ -195,10 +195,18 @@ details.
 
 ## Artwork pipeline
 
-Embedded artwork is not extracted during import. The first supported picture is
-identified as existing artwork; a thumbnail is requested only when its row is
+Embedded artwork is not extracted during import. The first supported
+picture is identified as existing artwork; a thumbnail is requested only when its row is
 visible. Identical image bytes share a SHA-256-addressed thumbnail. In-flight work
 is coalesced and the completed cache is capped at 512 least-recently-used entries.
+
+Parsed ID3 tags are cached for preview and full-quality extraction by path plus a
+length/modification-time fingerprint, so scrolling and repeated operations do not
+re-read and re-parse the full tag (including all embedded-art bytes) on every request.
+The parsed-tag cache is bounded in both entries and retained bytes, never caches
+errors or unfingerprintable paths, and is invalidated for every original and target
+path a save can rewrite on every exit path of the save transaction, so a later
+preview or extraction can never read data older than the latest save.
 
 The frontend allows four concurrent cover loads and 128 pending requests. Visible
 preview work is disposable; full extraction, copy, edit, and preview operations
@@ -342,6 +350,8 @@ build.
 | Concurrent frontend artwork loads | 4 |
 | Pending frontend artwork loads | 128 |
 | Thumbnail cache entries | 512 |
+| Parsed-tag cache entries | 512 |
+| Parsed-tag cache retained bytes | 128 MiB |
 | Thumbnail size | 96 px |
 | Artwork bytes | 32 MB |
 | Artwork pixels | 40,000,000 |

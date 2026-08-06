@@ -85,6 +85,7 @@ fn copy_cover_to_system_clipboard(app: &tauri::AppHandle, path: &str) -> Result<
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
+static PARSED_TAG_CACHE: OnceLock<Mutex<ParsedTagCache>> = OnceLock::new();
 
 type ThumbnailResult = Result<PathBuf, String>;
 
@@ -169,6 +170,112 @@ impl ThumbnailCache {
             }
         }
         (result, evicted)
+    }
+}
+
+struct ParsedTagCacheEntry {
+    length: u64,
+    modified: SystemTime,
+    tag: Arc<Tag>,
+    artwork_key: Option<String>,
+    retained_bytes: usize,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct ParsedTagCache {
+    entries: HashMap<String, ParsedTagCacheEntry>,
+    lru: BTreeMap<u64, String>,
+    clock: u64,
+    retained_bytes: usize,
+}
+
+impl ParsedTagCache {
+    fn lookup(
+        &mut self,
+        path: &str,
+        length: u64,
+        modified: SystemTime,
+    ) -> Option<(Arc<Tag>, Option<String>)> {
+        let stale = self.entries.get(path).is_some_and(|entry| {
+            entry.length != length || entry.modified != modified
+        });
+        if stale {
+            let old = self
+                .entries
+                .remove(path)
+                .expect("a stale parsed-tag entry must exist");
+            self.lru.remove(&old.last_used);
+            self.retained_bytes = self.retained_bytes.saturating_sub(old.retained_bytes);
+        }
+
+        let entry = self.entries.get_mut(path)?;
+        self.clock = self.clock.wrapping_add(1);
+        let last_used = self.clock;
+        let old_last_used = entry.last_used;
+        entry.last_used = last_used;
+        if old_last_used != last_used {
+            self.lru.remove(&old_last_used);
+            self.lru.insert(last_used, path.to_owned());
+        }
+        Some((entry.tag.clone(), entry.artwork_key.clone()))
+    }
+
+    fn insert(
+        &mut self,
+        path: String,
+        length: u64,
+        modified: SystemTime,
+        tag: Arc<Tag>,
+        artwork_key: Option<String>,
+        retained_bytes: usize,
+    ) {
+        if let Some(previous) = self.entries.remove(&path) {
+            self.lru.remove(&previous.last_used);
+            self.retained_bytes = self.retained_bytes.saturating_sub(previous.retained_bytes);
+        }
+        self.clock = self.clock.wrapping_add(1);
+        let last_used = self.clock;
+        self.entries.insert(
+            path.clone(),
+            ParsedTagCacheEntry {
+                length,
+                modified,
+                tag,
+                artwork_key,
+                retained_bytes,
+                last_used,
+            },
+        );
+        self.lru.insert(last_used, path.clone());
+        self.retained_bytes = self.retained_bytes.saturating_add(retained_bytes);
+        self.evict();
+    }
+
+    fn invalidate(&mut self, path: &str) {
+        if let Some(entry) = self.entries.remove(path) {
+            self.lru.remove(&entry.last_used);
+            self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
+        }
+    }
+
+    fn evict(&mut self) {
+        while self.entries.len() > MAX_PARSED_TAG_CACHE_ENTRIES
+            || self.retained_bytes > MAX_PARSED_TAG_CACHE_BYTES
+        {
+            let Some((last_used, key)) = self
+                .lru
+                .iter()
+                .next()
+                .map(|(last_used, key)| (*last_used, key.clone()))
+            else {
+                break;
+            };
+            self.lru.remove(&last_used);
+            if let Some(entry) = self.entries.remove(&key) {
+                self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
+            }
+        }
     }
 }
 
@@ -565,6 +672,8 @@ const JPEG_QUALITY: u8 = 88;
 const THUMBNAIL_DIMENSION: u32 = 96;
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
 const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
+const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512;
+const MAX_PARSED_TAG_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
 fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {
     if byte_length > MAX_ARTWORK_BYTES {
@@ -855,12 +964,16 @@ fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
     Ok(path)
 }
 
-fn cached_artwork_preview(tag: &Tag) -> Result<Option<String>, String> {
+fn cached_artwork_preview(tag: &Tag, cached_key: Option<&str>) -> Result<Option<String>, String> {
     let Some(picture) = supported_artwork(tag) else {
         return Ok(None);
     };
     validate_artwork_byte_length(picture.data.len())?;
-    let key = artwork_cache_key(&picture.data);
+    // The parsed-tag cache precomputes the content key so a repeat preview does
+    // not re-hash embedded art that can reach the artwork byte limit.
+    let key = cached_key
+        .map(str::to_owned)
+        .unwrap_or_else(|| artwork_cache_key(&picture.data));
     let cache = THUMBNAIL_CACHE.get_or_init(|| Mutex::new(ThumbnailCache::default()));
     let (result, evicted) = cache
         .lock()
@@ -961,12 +1074,94 @@ fn track_info(path: PathBuf) -> TrackInfo {
     }
 }
 
+fn read_parsed_tag(path: &str) -> Result<Tag, String> {
+    no_tag_ok(Tag::read_from_path(path))
+        .map_err(|error| format!("Could not read ID3 tags: {error}"))
+        .map(|tag| tag.unwrap_or_default())
+}
+
+fn cached_tag_artwork_key(tag: &Tag) -> Option<String> {
+    supported_artwork(tag).map(|picture| artwork_cache_key(&picture.data))
+}
+
+fn retained_tag_bytes(tag: &Tag) -> usize {
+    // A memory-bound approximation dominated by embedded picture bytes.
+    // Text fields stay bounded by their frame sizes and never reach artwork scale.
+    let pictures: usize = tag
+        .pictures()
+        .map(|picture| picture.data.len())
+        .sum();
+    let text = tag.title().unwrap_or_default().len()
+        + tag.artist().unwrap_or_default().len()
+        + tag.album().unwrap_or_default().len();
+    pictures + text + 512
+}
+
+fn parsed_tag_from_cache(path: &str) -> Result<(Arc<Tag>, Option<String>), String> {
+    // A path can disappear or change between requests, for example during a
+    // save's rename phase. Only a matching length plus modification-time
+    // fingerprint may reuse a parsed tag, and an unfingerprintable path is
+    // read through instead of cached so a transient state can never poison
+    // later reads.
+    let Some(metadata) = fs::metadata(path).ok().filter(|metadata| metadata.is_file()) else {
+        return Ok((Arc::new(read_parsed_tag(path)?), None));
+    };
+    let Some(modified) = metadata.modified().ok() else {
+        // Without a modification time the fingerprint cannot prove freshness,
+        // so read through rather than trust a potentially stale entry.
+        return Ok((Arc::new(read_parsed_tag(path)?), None));
+    };
+    let length = metadata.len();
+    let cache = PARSED_TAG_CACHE.get_or_init(|| Mutex::new(ParsedTagCache::default()));
+    let cached = {
+        let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+        cache.lookup(path, length, modified)
+    };
+    if let Some(cached) = cached {
+        return Ok(cached);
+    }
+
+    let tag = Arc::new(read_parsed_tag(path)?);
+    let artwork_key = cached_tag_artwork_key(&tag);
+    let retained_bytes = retained_tag_bytes(&tag);
+    let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+    cache.insert(
+        path.to_owned(),
+        length,
+        modified,
+        tag.clone(),
+        artwork_key.clone(),
+        retained_bytes,
+    );
+    Ok((tag, artwork_key))
+}
+
+fn invalidate_parsed_tag_cache(paths: &[PathBuf]) {
+    if let Some(cache) = PARSED_TAG_CACHE.get() {
+        let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+        for path in paths {
+            cache.invalidate(&path.to_string_lossy());
+        }
+    }
+}
+
+/// Armed before the transaction phase begins. On whichever exit path the save
+/// takes, the cache is invalidated for every original and target path it can
+/// rewrite, so a later preview or extraction never reads data older than the
+/// save.
+struct ParsedTagCacheInvalidator(Vec<PathBuf>);
+
+impl Drop for ParsedTagCacheInvalidator {
+    fn drop(&mut self) {
+        invalidate_parsed_tag_cache(&self.0);
+    }
+}
+
 #[tauri::command]
 async fn load_track_cover(path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let tag = no_tag_ok(Tag::read_from_path(path))
-            .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-        tag.as_ref().map(original_image_from_tag).unwrap_or(Ok(None))
+        let (tag, _) = parsed_tag_from_cache(&path)?;
+        original_image_from_tag(&tag)
     })
     .await
     .map_err(|error| format!("Artwork loading task failed: {error}"))?
@@ -975,9 +1170,8 @@ async fn load_track_cover(path: String) -> Result<Option<String>, String> {
 #[tauri::command]
 async fn load_track_cover_preview(path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let tag = no_tag_ok(Tag::read_from_path(path))
-            .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-        tag.as_ref().map(cached_artwork_preview).unwrap_or(Ok(None))
+        let (tag, artwork_key) = parsed_tag_from_cache(&path)?;
+        cached_artwork_preview(&tag, artwork_key.as_deref())
     })
     .await
     .map_err(|error| format!("Artwork preview task failed: {error}"))?
@@ -2053,6 +2247,18 @@ fn save_tracks_blocking(
         }
     };
 
+    // From this point the transaction can replace originals or install new
+    // targets. Every exit path must stop serving cached tags for those paths so
+    // a later preview or extraction can never read data older than this save.
+    let _invalidate_cached_tags = {
+        let mut paths = Vec::with_capacity(prepared.len() * 2);
+        for save in &prepared {
+            paths.push(save.original.clone());
+            paths.push(save.target.clone());
+        }
+        ParsedTagCacheInvalidator(paths)
+    };
+
     for save in &prepared {
         if let Err(error) = fs::rename(&save.original, &save.backup) {
             let root_error = abort_save_transaction(
@@ -2335,17 +2541,18 @@ mod tests {
         cached_artwork_preview, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
         inspect_artwork, is_jpeg, launch_open_paths,
-        original_image_from_tag, portable_path_key, preserves_original_extension,
-        prepare_save, read_artwork_file, record_scan_failure, recover_save_transactions,
-        remove_temp_cover_images,
-        rename_without_replace, temp_jpeg_path,
+        original_image_from_tag, parsed_tag_from_cache, portable_path_key,
+        preserves_original_extension, prepare_save, read_artwork_file, record_scan_failure,
+        recover_save_transactions, remove_temp_cover_images,
+        rename_without_replace, supported_artwork, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
         validate_clipboard_text,
-        ImportCoordinator, ImportRequest, PreparedSave, SaveFailure, SaveJournal,
+        ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal,
         SaveJournalEntry, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
         MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
         MAX_CLIPBOARD_TEXT_BYTES,
-        MAX_IMPORTED_TRACKS, MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
+        MAX_IMPORTED_TRACKS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
+        MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
         MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
@@ -2355,7 +2562,8 @@ mod tests {
         fs,
         io::Cursor,
         path::{Path, PathBuf},
-        sync::atomic::Ordering,
+        sync::{atomic::Ordering, Arc},
+        time::{Duration, UNIX_EPOCH},
     };
 
     struct TestDirectory(PathBuf);
@@ -2910,8 +3118,8 @@ mod tests {
             data,
         });
 
-        let first = PathBuf::from(cached_artwork_preview(&tag).unwrap().unwrap());
-        let second = PathBuf::from(cached_artwork_preview(&tag).unwrap().unwrap());
+        let first = PathBuf::from(cached_artwork_preview(&tag, None).unwrap().unwrap());
+        let second = PathBuf::from(cached_artwork_preview(&tag, None).unwrap().unwrap());
         let original = PathBuf::from(original_image_from_tag(&tag).unwrap().unwrap());
         let (width, height) = ImageReader::open(&first)
             .unwrap()
@@ -2951,6 +3159,182 @@ mod tests {
         assert_eq!(cache.entries.len(), MAX_THUMBNAIL_CACHE_ENTRIES);
         assert_eq!(evicted.len(), 1);
         assert!(evicted[0].ends_with("coalesced.jpg"));
+    }
+
+    #[test]
+    fn parsed_tag_cache_serves_repeated_lookups_from_memory() {
+        let mut cache = ParsedTagCache::default();
+        let tag = Arc::new(Tag::new());
+        cache.insert(
+            "/music/track.mp3".to_string(),
+            1234,
+            UNIX_EPOCH,
+            tag.clone(),
+            None,
+            512,
+        );
+
+        let (first, _) = cache
+            .lookup("/music/track.mp3", 1234, UNIX_EPOCH)
+            .expect("first lookup should hit");
+        let (second, _) = cache
+            .lookup("/music/track.mp3", 1234, UNIX_EPOCH)
+            .expect("second lookup should hit");
+
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn parsed_tag_cache_misses_and_removes_entries_on_a_fingerprint_change() {
+        let mut cache = ParsedTagCache::default();
+        cache.insert(
+            "/music/track.mp3".to_string(),
+            1234,
+            UNIX_EPOCH,
+            Arc::new(Tag::new()),
+            None,
+            512,
+        );
+
+        assert!(cache.lookup("/music/track.mp3", 1234, UNIX_EPOCH).is_some());
+        assert!(cache.lookup("/music/track.mp3", 1235, UNIX_EPOCH).is_none());
+        assert!(
+            cache
+                .lookup("/music/track.mp3", 1234, UNIX_EPOCH + Duration::from_secs(1))
+                .is_none(),
+            "the stale entry must be removed after a fingerprint mismatch"
+        );
+        assert!(cache.lookup("/music/track.mp3", 1234, UNIX_EPOCH).is_none());
+    }
+
+    #[test]
+    fn parsed_tag_cache_evicts_the_least_recently_used_entry() {
+        let mut cache = ParsedTagCache::default();
+        for index in 0..MAX_PARSED_TAG_CACHE_ENTRIES {
+            cache.insert(
+                format!("/music/track-{index}.mp3"),
+                1,
+                UNIX_EPOCH,
+                Arc::new(Tag::new()),
+                None,
+                512,
+            );
+        }
+        assert_eq!(cache.entries.len(), MAX_PARSED_TAG_CACHE_ENTRIES);
+
+        cache.insert(
+            "/music/one-too-many.mp3".to_string(),
+            1,
+            UNIX_EPOCH,
+            Arc::new(Tag::new()),
+            None,
+            512,
+        );
+
+        assert_eq!(cache.entries.len(), MAX_PARSED_TAG_CACHE_ENTRIES);
+        assert!(!cache.entries.contains_key("/music/track-0.mp3"));
+    }
+
+    #[test]
+    fn parsed_tag_cache_bounds_retained_bytes() {
+        let mut cache = ParsedTagCache::default();
+        let entry_bytes = MAX_PARSED_TAG_CACHE_BYTES / 2 + 1;
+
+        cache.insert(
+            "/music/first.mp3".to_string(),
+            1,
+            UNIX_EPOCH,
+            Arc::new(Tag::new()),
+            None,
+            entry_bytes,
+        );
+        cache.insert(
+            "/music/second.mp3".to_string(),
+            2,
+            UNIX_EPOCH,
+            Arc::new(Tag::new()),
+            None,
+            entry_bytes,
+        );
+
+        assert_eq!(cache.entries.len(), 1);
+        assert!(cache.retained_bytes <= MAX_PARSED_TAG_CACHE_BYTES);
+    }
+
+    #[test]
+    fn parsed_tag_cache_invalidate_forces_a_miss() {
+        let mut cache = ParsedTagCache::default();
+        cache.insert(
+            "/music/track.mp3".to_string(),
+            1,
+            UNIX_EPOCH,
+            Arc::new(Tag::new()),
+            None,
+            512,
+        );
+        assert!(cache.lookup("/music/track.mp3", 1, UNIX_EPOCH).is_some());
+
+        cache.invalidate("/music/track.mp3");
+
+        assert!(cache.lookup("/music/track.mp3", 1, UNIX_EPOCH).is_none());
+    }
+
+    #[test]
+    fn parsed_tag_cache_reuses_a_parsed_tag_for_the_same_file() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let cover = jpeg_bytes(24, 24);
+        write_tagged_mp3(&path, vec![front_cover(cover.clone())]);
+        let path_string = path.to_string_lossy().to_string();
+
+        let (first, first_key) = parsed_tag_from_cache(&path_string).unwrap();
+        let (second, second_key) = parsed_tag_from_cache(&path_string).unwrap();
+
+        assert_eq!(first.title(), second.title());
+        assert_eq!(supported_artwork(&first).unwrap().data, cover);
+        assert_eq!(first_key, Some(artwork_cache_key(&cover)));
+        assert_eq!(first_key, second_key);
+    }
+
+    #[test]
+    fn parsed_tag_cache_never_serves_stale_artwork_after_a_rewrite() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let original_cover = jpeg_bytes(24, 24);
+        let audio = write_tagged_mp3(&path, vec![front_cover(original_cover.clone())]);
+        let original_modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let path_string = path.to_string_lossy().to_string();
+
+        let (first, first_key) = parsed_tag_from_cache(&path_string).unwrap();
+        assert_eq!(supported_artwork(&first).unwrap().data, original_cover);
+        assert_eq!(first_key, Some(artwork_cache_key(&original_cover)));
+
+        // Simulate a committed save: the file at the same path now holds a
+        // different tag and a different fingerprint.
+        let replacement_cover = jpeg_bytes(32, 32);
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.remove_all_pictures();
+        tag.add_frame(front_cover(replacement_cover.clone()));
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(original_modified + Duration::from_secs(1))
+            .unwrap();
+
+        let (second, second_key) = parsed_tag_from_cache(&path_string).unwrap();
+        assert_eq!(supported_artwork(&second).unwrap().data, replacement_cover);
+        assert_eq!(second_key, Some(artwork_cache_key(&replacement_cover)));
+        assert_eq!(audio_payload(&path), audio);
+    }
+
+    #[test]
+    fn parsed_tag_cache_does_not_cache_a_missing_path() {
+        let root = TestDirectory::new();
+        let path = root.0.join("missing.mp3");
+
+        let error = parsed_tag_from_cache(&path.to_string_lossy()).unwrap_err();
+
+        assert!(error.contains("Could not read ID3 tags"), "{error}");
     }
 
     #[test]
