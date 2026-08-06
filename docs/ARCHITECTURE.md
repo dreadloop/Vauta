@@ -335,8 +335,12 @@ temporary Vauta cover files. The frontend capability grants only core defaults,
 window dragging, and maximize toggling.
 
 The `e2e` Cargo feature replaces the single-instance plugin with an embedded
-WebDriver server. It is never included in a normal development or production
-build.
+WebDriver server. It also registers `force_activate_window`, which activates the
+native window (makeKeyAndOrderFront plus activateIgnoringOtherApps). macOS may
+deny the launch-time activation of a programmatically spawned binary, leaving
+`:focus-within` styling dormant; journeys call `force_activate_window` before
+asserting focus-dependent presentation. Neither the command nor the feature is
+included in a normal development or production build.
 
 ## Runtime limits
 

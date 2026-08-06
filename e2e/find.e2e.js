@@ -39,6 +39,23 @@ async function reopenTracks(browser, paths) {
   await browser.waitForText("#track-count", "3 tracks");
 }
 
+// The app retains button focus after a sort click, and the reset sort indicator
+// depends on :focus-within. WebKit only applies that styling while the native
+// window is the active one, which the e2e harness does not always preserve
+// across back-to-back journeys. Force the native window to activate and wait
+// until it actually owns focus before asserting focus-dependent presentation.
+async function revealMainWindow(browser) {
+  const revealError = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.core.invoke("force_activate_window")
+      .then(() => done(null), error => done(String(error)));
+  `);
+  assert.equal(revealError, null);
+  await browser.waitUntil(async () => (
+    await browser.executeSync("return document.hasFocus();") === true
+  ), 5_000, "Expected Vauta's window to be active");
+}
+
 export async function runFind(browser, fixture) {
   await browser.waitForText("#track-count", "3 tracks");
   await browser.click("#find-menu-action");
@@ -138,6 +155,7 @@ export async function runFind(browser, fixture) {
     button.focus();
     return document.activeElement === button;
   `, [artistSortButton]), true);
+  await revealMainWindow(browser);
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");
   const ascendingPresentation = await browser.executeSync(`
@@ -165,17 +183,21 @@ export async function runFind(browser, fixture) {
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), null);
   const resetPresentation = await browser.executeSync(`
-    document.querySelector(arguments[0]).focus();
-    const header = document.querySelector(arguments[1]);
-    const inactive = document.querySelector(arguments[2]);
+    const header = document.querySelector(arguments[0]);
+    const inactive = document.querySelector(arguments[1]);
     return {
       background: getComputedStyle(header).backgroundColor,
       inactiveBackground: getComputedStyle(inactive).backgroundColor,
-      indicatorOpacity: getComputedStyle(header.querySelector(".sort-indicator")).opacity,
     };
-  `, [titleSortButton, titleHeader, '#track-grid th[data-column="artist"]']);
+  `, [titleHeader, '#track-grid th[data-column="artist"]']);
   assert.equal(resetPresentation.background, resetPresentation.inactiveBackground);
-  assert.equal(resetPresentation.indicatorOpacity, "0.55");
+  await browser.waitUntil(async () => (
+    await browser.executeSync(`
+      const header = document.querySelector(arguments[0]);
+      header.querySelector(".column-sort").focus();
+      return getComputedStyle(header.querySelector(".sort-indicator")).opacity;
+    `, [titleHeader]) === "0.55"
+  ), 5_000, "Expected the reset sort indicator to stay visible at dimmed opacity");
 
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");

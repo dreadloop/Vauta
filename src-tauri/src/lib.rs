@@ -1676,6 +1676,19 @@ fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "e2e")]
+#[tauri::command]
+fn force_activate_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.show().map_err(|error| error.to_string())?;
+    window.unminimize().map_err(|error| error.to_string())?;
+    // macOS may deny the launch-time activation of a programmatically spawned
+    // binary, which leaves :focus-within styling dormant in the test suite.
+    // set_focus performs makeKeyAndOrderFront plus activateIgnoringOtherApps,
+    // the same activation path tao uses at launch.
+    window.set_focus().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn portable_text_key(value: &str) -> String {
     // Compatibility normalization catches canonically equivalent spellings and
     // width variants. Full Unicode case folding then catches multi-character
@@ -2503,7 +2516,9 @@ pub fn run() {
             apply_filename_rename_plan,
             request_editor_paths,
             provide_editor_paths,
-            quit_application
+            quit_application,
+            #[cfg(feature = "e2e")]
+            force_activate_window
         ])
         .build(tauri::generate_context!())
         .map(|app| app.run(|app, event| {
