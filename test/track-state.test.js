@@ -536,6 +536,7 @@ test("selection rows are derived from scroll position and clamp beyond viewport 
   assert.equal(selectionRowAtPoint(100, 440, 900, 100, 320, 44, true), 14);
   assert.equal(selectionRowAtPoint(100, 440, 99, 100, 320, 44, false), -1);
   assert.equal(selectionRowAtPoint(0, 0, 100, 100, 320, 44, true), -1);
+  assert.equal(selectionRowAtPoint(100, 2200, 200, 100, 320, 44, true), 52);
 });
 
 test("visible row ranges include overscan and clamp at both ends", () => {

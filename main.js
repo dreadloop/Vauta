@@ -752,6 +752,8 @@ function patchInvalidatedCells() {
   });
 }
 function render() {
+  if (virtualRenderFrame !== null) cancelAnimationFrame(virtualRenderFrame);
+  virtualRenderFrame = null;
   updateControls();
   const hasTracks = state.tracks.length > 0;
   dropZone.classList.toggle("hidden", hasTracks);
@@ -1747,6 +1749,7 @@ function finishSelectionDrag(event) {
   selectionControlsFrame = null;
   updateSelectionControls();
   cancelSelectionDrag();
+  render();
 }
 window.addEventListener("pointerup", finishSelectionDrag);
 window.addEventListener("pointercancel", finishSelectionDrag);

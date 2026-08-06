@@ -781,6 +781,7 @@ main {
   height: 100%;
   outline: none;
   overflow: auto;
+  overflow-anchor: none;
   background: var(--surface-strong);
 }
 
@@ -789,6 +790,7 @@ table {
   min-width: 100%;
   border-spacing: 0;
   table-layout: fixed;
+  overflow-anchor: none;
   background: var(--surface-strong);
 }
 
