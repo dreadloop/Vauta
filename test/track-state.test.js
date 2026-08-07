@@ -85,6 +85,30 @@ test("external filename renames update clean open tracks and preserve unsaved fi
   assert.deepEqual(edited.dirtyFields, { filename: true });
 });
 
+test("external rename clears an unsaved filename that now matches the disk name", () => {
+  const pending = track({
+    id: 1,
+    path: "/music/Old.mp3",
+    canonicalPath: "/music/Old.mp3",
+    filename: "New disk name.mp3",
+    savedValues: {
+      title: "Original title",
+      artist: "Original artist",
+      album: "Original album",
+      coverPath: "/tmp/original-cover",
+      filename: "Old.mp3",
+    },
+    dirtyFields: { filename: true },
+    dirty: true,
+  });
+
+  assert.deepEqual(applyFilenameRenameMappings([pending], [
+    { oldPath: "/music/Old.mp3", newPath: "/music/New disk name.mp3", filename: "New disk name.mp3" },
+  ]), [1]);
+  assert.equal(pending.dirty, false);
+  assert.deepEqual(pending.dirtyFields, {});
+});
+
 test("persistent track targets follow a track when rows reorder", () => {
   const first = track({ id: 1 });
   const edited = track({ id: 2 });
@@ -751,4 +775,62 @@ test("dirty counter caches the count until bumped", () => {
 
   clean.dirty = true;
   assert.equal(counter.countOf([clean, edited]), 0, "no bump means the cache is still authoritative");
+});
+
+test("dirty counter matches a recompute across the full editing lifecycle", () => {
+  const counter = createDirtyCounter();
+  const one = track({ id: 1 });
+  const two = track({ id: 2 });
+  const three = track({ id: 3 });
+  let tracks = [one, two, three];
+  const assertMatchesRecompute = () => {
+    assert.equal(counter.countOf(tracks), tracks.filter(t => t.dirty).length, "counter must equal a recompute of current dirty tracks");
+  };
+
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 0);
+
+  const editOne = createTrackChange(one, { title: "Edited title" });
+  const editTwo = createTrackChange(two, { artist: "Edited artist" });
+  const editThree = createTrackChange(three, { album: "Edited album" });
+
+  applyTrackChange(one, editOne, true);
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 1);
+
+  applyTrackChange(two, editTwo, true);
+  applyTrackChange(three, editThree, true);
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 3);
+
+  applyTrackChange(one, editOne, false);
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 2);
+
+  applyTrackChange(one, editOne, true);
+  counter.bump();
+  assertMatchesRecompute();
+
+  tracks.forEach(t => { if (t.dirty) markSaved(t); });
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 0);
+
+  applyTrackChange(two, createTrackChange(two, { artist: "Edited again" }), true);
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 1);
+
+  tracks = tracks.filter(t => !t.dirty);
+  counter.bump();
+  assertMatchesRecompute();
+  assert.equal(counter.countOf(tracks), 0);
+
+  applyFilenameRenameMappings(tracks, []);
+  counter.bump();
+  assertMatchesRecompute();
 });
