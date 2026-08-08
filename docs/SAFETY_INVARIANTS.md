@@ -99,8 +99,9 @@ without Tauri or a DOM.
    serves only preview and full-quality extraction reads, is bounded in entries and
    comprehensive retained-frame bytes, never caches read errors, oversized entries,
    unmeasurable frame variants, or unfingerprintable paths, and is
-   invalidated for every path a save can rewrite so it never serves data older than
-   the latest successful save for that path.
+   invalidated for every path a save can rewrite. An in-flight miss must verify its
+   pre-read generation and post-read fingerprint before insertion so subsequent
+   reads cannot be served data older than the latest successful save for that path.
 10. Clipboard text and parsed cell counts are bounded before paste updates are
     constructed.
 11. Toolbar and context-menu clipboard reads snapshot stable track targets before

@@ -188,6 +188,7 @@ struct ParsedTagCache {
     lru: BTreeMap<u64, String>,
     clock: u64,
     retained_bytes: usize,
+    generation: u64,
 }
 
 impl ParsedTagCache {
@@ -256,6 +257,9 @@ impl ParsedTagCache {
     }
 
     fn invalidate(&mut self, path: &str) {
+        // Increment even when the path has no entry. A read that missed before
+        // this invalidation must not insert its older parse afterward.
+        self.generation = self.generation.wrapping_add(1);
         if let Some(entry) = self.entries.remove(path) {
             self.lru.remove(&entry.last_used);
             self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
@@ -1208,45 +1212,63 @@ fn parsed_tag_cache_entry_bytes(
     Some(bytes)
 }
 
-fn parsed_tag_from_cache(path: &str) -> Result<(Arc<Tag>, Option<String>), String> {
+fn file_fingerprint(path: &str) -> Option<(u64, SystemTime)> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    Some((metadata.len(), metadata.modified().ok()?))
+}
+
+fn parsed_tag_from_cache_with<F>(
+    path: &str,
+    cache: &Mutex<ParsedTagCache>,
+    read_tag: F,
+) -> Result<(Arc<Tag>, Option<String>), String>
+where
+    F: FnOnce(&str) -> Result<Tag, String>,
+{
     // A path can disappear or change between requests, for example during a
     // save's rename phase. Only a matching length plus modification-time
     // fingerprint may reuse a parsed tag, and an unfingerprintable path is
     // read through instead of cached so a transient state can never poison
     // later reads.
-    let Some(metadata) = fs::metadata(path).ok().filter(|metadata| metadata.is_file()) else {
-        return Ok((Arc::new(read_parsed_tag(path)?), None));
+    let Some((length, modified)) = file_fingerprint(path) else {
+        return Ok((Arc::new(read_tag(path)?), None));
     };
-    let Some(modified) = metadata.modified().ok() else {
-        // Without a modification time the fingerprint cannot prove freshness,
-        // so read through rather than trust a potentially stale entry.
-        return Ok((Arc::new(read_parsed_tag(path)?), None));
-    };
-    let length = metadata.len();
-    let cache = PARSED_TAG_CACHE.get_or_init(|| Mutex::new(ParsedTagCache::default()));
-    let cached = {
+    let (cached, generation) = {
         let mut cache = cache.lock().expect("parsed tag cache is poisoned");
-        cache.lookup(path, length, modified)
+        let generation = cache.generation;
+        (cache.lookup(path, length, modified), generation)
     };
     if let Some(cached) = cached {
         return Ok(cached);
     }
 
-    let tag = Arc::new(read_parsed_tag(path)?);
+    let tag = Arc::new(read_tag(path)?);
     let artwork_key = cached_tag_artwork_key(&tag);
     let retained_bytes = parsed_tag_cache_entry_bytes(path, &tag, artwork_key.as_deref());
     if let Some(retained_bytes) = retained_bytes {
-        let mut cache = cache.lock().expect("parsed tag cache is poisoned");
-        cache.insert(
-            path.to_owned(),
-            length,
-            modified,
-            tag.clone(),
-            artwork_key.clone(),
-            retained_bytes,
-        );
+        if file_fingerprint(path) == Some((length, modified)) {
+            let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+            if cache.generation == generation {
+                cache.insert(
+                    path.to_owned(),
+                    length,
+                    modified,
+                    tag.clone(),
+                    artwork_key.clone(),
+                    retained_bytes,
+                );
+            }
+        }
     }
     Ok((tag, artwork_key))
+}
+
+fn parsed_tag_from_cache(path: &str) -> Result<(Arc<Tag>, Option<String>), String> {
+    let cache = PARSED_TAG_CACHE.get_or_init(|| Mutex::new(ParsedTagCache::default()));
+    parsed_tag_from_cache_with(path, cache, read_parsed_tag)
 }
 
 fn invalidate_parsed_tag_cache(paths: &[PathBuf]) {
@@ -2728,8 +2750,9 @@ mod tests {
         cached_artwork_preview, cleanup_committed_transaction, committed_save_result,
         convert_clipboard_rgba_to_jpeg, convert_to_jpeg, create_save_journal,
         create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg,
-        launch_open_paths, original_image_from_tag, parsed_tag_from_cache, portable_path_key,
-        preserves_original_extension, prepare_save, read_artwork_file, record_scan_failure,
+        launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
+        parsed_tag_from_cache_with, portable_path_key, preserves_original_extension, prepare_save,
+        read_artwork_file, read_parsed_tag, record_scan_failure,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
         retained_tag_bytes,
         stage_rename_only_with, supported_artwork, sync_transaction_directories, temp_jpeg_path,
@@ -2748,10 +2771,10 @@ mod tests {
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use std::{
         collections::HashSet,
-        fs,
-        io::Cursor,
+        fs::{self, OpenOptions},
+        io::{Cursor, Write},
         path::{Path, PathBuf},
-        sync::{atomic::Ordering, Arc},
+        sync::{atomic::Ordering, Arc, Barrier, Mutex},
         time::{Duration, UNIX_EPOCH},
     };
 
@@ -3844,6 +3867,65 @@ mod tests {
         cache.invalidate("/music/track.mp3");
 
         assert!(cache.lookup("/music/track.mp3", 1, UNIX_EPOCH).is_none());
+    }
+
+    #[test]
+    fn parsed_tag_cache_does_not_reinsert_an_inflight_read_after_invalidation() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let replacement_path = root.0.join("replacement.mp3");
+        let original_cover = jpeg_bytes(24, 24);
+        let mut replacement_cover = original_cover.clone();
+        let changed_byte = replacement_cover.len() / 2;
+        replacement_cover[changed_byte] ^= 1;
+        write_tagged_mp3(&path, vec![front_cover(original_cover.clone())]);
+        write_tagged_mp3(&replacement_path, vec![front_cover(replacement_cover.clone())]);
+        let replacement_bytes = fs::read(&replacement_path).unwrap();
+        let original_metadata = fs::metadata(&path).unwrap();
+        let original_modified = original_metadata.modified().unwrap();
+        assert_eq!(replacement_bytes.len() as u64, original_metadata.len());
+
+        let cache = Mutex::new(ParsedTagCache::default());
+        let parsed = Barrier::new(2);
+        let resume = Barrier::new(2);
+        let path_string = path.to_string_lossy().to_string();
+        let stale_result = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                parsed_tag_from_cache_with(&path_string, &cache, |path| {
+                    let tag = read_parsed_tag(path)?;
+                    parsed.wait();
+                    resume.wait();
+                    Ok(tag)
+                })
+            });
+
+            parsed.wait();
+            let mut file = OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+            file.write_all(&replacement_bytes).unwrap();
+            file.sync_all().unwrap();
+            file.set_modified(original_modified).unwrap();
+            assert_eq!(fs::metadata(&path).unwrap().len(), original_metadata.len());
+            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), original_modified);
+            cache.lock().unwrap().invalidate(&path_string);
+            resume.wait();
+
+            worker.join().unwrap().unwrap()
+        });
+
+        assert_eq!(stale_result.1, Some(artwork_cache_key(&original_cover)));
+        assert!(!cache.lock().unwrap().entries.contains_key(&path_string));
+
+        let (replacement, replacement_key) =
+            parsed_tag_from_cache_with(&path_string, &cache, read_parsed_tag).unwrap();
+        let (cached, cached_key) =
+            parsed_tag_from_cache_with(&path_string, &cache, read_parsed_tag).unwrap();
+        assert_eq!(replacement_key, Some(artwork_cache_key(&replacement_cover)));
+        assert_eq!(cached_key, replacement_key);
+        assert!(Arc::ptr_eq(&replacement, &cached));
     }
 
     #[test]

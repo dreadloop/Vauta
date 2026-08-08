@@ -208,8 +208,11 @@ weight includes every owned frame string, byte buffer, collection, nested frame,
 and cache key; an entry that cannot be measured conservatively or exceeds the
 complete cache budget is read through without being cached. The cache never stores
 errors or unfingerprintable paths and is invalidated for every original and target
-path a save can rewrite on every exit path of the save transaction, so a later
-preview or extraction can never read data older than the latest save.
+path a save can rewrite on every exit path of the save transaction. Invalidation
+advances a cache generation, and a miss rechecks both that generation and the file
+fingerprint after parsing before insertion, so an in-flight older read cannot
+repopulate the cache after a save. A later preview or extraction therefore cannot
+read data older than the latest save.
 
 The frontend allows four concurrent cover loads and 128 pending requests. Visible
 preview work is disposable; full extraction, copy, edit, and preview operations
