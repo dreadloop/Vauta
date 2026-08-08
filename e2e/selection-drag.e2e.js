@@ -57,7 +57,15 @@ const dragAutoScrollScript = `
         const cell = document.elementFromPoint(probeX, probeY)?.closest("td.cell");
         const row = cell ? Number(cell.closest("tr").dataset.row) : -1;
         const expected = Math.max(0, Math.min(totalRows - 1, Math.floor((grid.scrollTop + probeY - headerBottom) / 52)));
-        probes.push({ probeY, row, expected, aligned: cell !== null && row === expected });
+        const cellRect = cell?.getBoundingClientRect();
+        probes.push({
+          probeY,
+          row,
+          expected,
+          cellTop: cellRect?.top,
+          cellBottom: cellRect?.bottom,
+          aligned: cell !== null && row === expected,
+        });
       }
       const selectedCells = [...document.querySelectorAll("td.cell.selected")];
       const selectedRows = selectedCells.map(cell => Number(cell.closest("tr").dataset.row));
@@ -127,7 +135,7 @@ export async function runSelectionDrag(browser) {
     assert.equal(
       probe.aligned,
       true,
-      `DOM row ${probe.row} did not match the scrollTop-derived row ${probe.expected} at clientY ${probe.probeY}; rows drifted from the cursor`,
+      `DOM row did not match the scrollTop-derived row; ${JSON.stringify({ probe, scrollTop: drag.scrollTop, maxScrollTop: drag.maxScrollTop })}`,
     );
   }
 

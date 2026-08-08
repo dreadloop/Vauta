@@ -6,6 +6,7 @@ const stylesheet = await readFile(new URL("../styles.css", import.meta.url), "ut
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const trackState = await readFile(new URL("../track-state.js", import.meta.url), "utf8");
+const rustSource = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 const tauriConfig = JSON.parse(await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
 
 test("default and minimum editor window sizes remain stable", () => {
@@ -15,11 +16,19 @@ test("default and minimum editor window sizes remain stable", () => {
   assert.equal(windowConfig.height, 720);
   assert.equal(windowConfig.minWidth, 760);
   assert.equal(windowConfig.minHeight, 480);
+  assert.equal(windowConfig.title, "Vauta");
+  assert.equal(windowConfig.decorations, true);
+  assert.equal(windowConfig.titleBarStyle, "Visible");
+  assert.equal(windowConfig.hiddenTitle, false);
+  assert.equal(windowConfig.trafficLightPosition, undefined);
+  assert.doesNotMatch(rustSource, /keep_traffic_lights_visible_when_zooming|performZoom:/);
 });
 
-test("the primary toolbar is a fixed compact row with three clear regions", () => {
+test("the primary toolbar is a fixed balanced row without duplicate window branding", () => {
   assert.match(html, /id="app-toolbar" class="toolbar"[\s\S]+?class="toolbar-leading"[\s\S]+?class="toolbar-center"[\s\S]+?class="toolbar-actions"/);
-  assert.match(stylesheet, /\.toolbar \{[^}]*height:\s*48px;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*auto minmax\(160px, 1fr\) auto;/);
+  assert.match(stylesheet, /\.toolbar \{[^}]*height:\s*48px;[^}]*padding:\s*0 12px;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\);/);
+  assert.doesNotMatch(html, /class="brand(?:\s|\")|class="brand-name(?:\s|\")/);
+  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon\.png"/);
   assert.doesNotMatch(html, /data-toolbar-(?:priority|mode)/);
   assert.doesNotMatch(source, /toolbarRequiredWidths|toolbarTargetGroups|scheduleToolbarLayout|toolbarLayoutIndex/);
   assert.doesNotMatch(trackState, /toolbarLayoutIndex/);
@@ -60,7 +69,7 @@ test("secondary maintenance actions live in Tools while history and saving stay 
 
 test("narrow windows compact labels without hiding interaction points", () => {
   assert.match(stylesheet, /@media \(max-width: 1100px\) \{[\s\S]+?\.selection-toolbar \.button-label \{\s*display:\s*none;/);
-  assert.match(stylesheet, /@media \(max-width: 940px\) \{[\s\S]+?\.brand-name,[\s\S]+?\.toolbar-save #save-label \{\s*display:\s*none;/);
+  assert.match(stylesheet, /@media \(max-width: 940px\) \{[\s\S]+?\.toolbar-open \.button-label,[\s\S]+?\.toolbar-save #save-label \{\s*display:\s*none;/);
   assert.doesNotMatch(stylesheet, /\.toolbar-item-hidden|\.toolbar-item-compact/);
   for (const id of ["open-directory", "find-action", "find-menu-action", "tools-menu-action", "undo-action", "redo-action", "save-all", "settings-action"]) {
     assert.match(html, new RegExp(`id="${id}"`));

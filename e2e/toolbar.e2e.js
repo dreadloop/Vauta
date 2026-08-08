@@ -18,6 +18,9 @@ async function toolbarSnapshot(browser, width) {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const toolbar = document.querySelector("#app-toolbar");
       const toolbarRect = toolbar.getBoundingClientRect();
+      const leadingRect = document.querySelector(".toolbar-leading").getBoundingClientRect();
+      const centerRect = document.querySelector(".toolbar-center").getBoundingClientRect();
+      const actionsRect = document.querySelector(".toolbar-actions").getBoundingClientRect();
       const statusRect = document.querySelector("body > footer").getBoundingClientRect();
       const persistent = ["open-directory", "find-action", "find-menu-action", "tools-menu-action", "undo-action", "redo-action", "save-all", "settings-action"]
         .map(id => document.querySelector("#" + id));
@@ -33,10 +36,11 @@ async function toolbarSnapshot(browser, width) {
         withinViewport: toolbarRect.left >= 0 && toolbarRect.right <= innerWidth,
         statusBarInside: statusRect.left >= 0 && statusRect.right <= innerWidth
           && statusRect.top >= toolbarRect.bottom && statusRect.bottom <= innerHeight,
+        centerOffset: Math.abs((centerRect.left + centerRect.width / 2) - innerWidth / 2),
+        groupsNonOverlapping: leadingRect.right <= centerRect.left && centerRect.right <= actionsRect.left,
         findVisible: !document.querySelector(".find-toolbar").classList.contains("hidden"),
         selectionHidden: document.querySelector("#selection-toolbar").classList.contains("hidden"),
-        brandIconVisible: getComputedStyle(document.querySelector(".brand img")).display !== "none",
-        compactLabels: getComputedStyle(document.querySelector(".brand-name")).display === "none"
+        compactLabels: getComputedStyle(document.querySelector(".toolbar-open .button-label")).display === "none"
           && getComputedStyle(document.querySelector("#save-label")).display === "none",
       });
     }));
@@ -55,9 +59,10 @@ export async function runResponsiveToolbar(browser) {
     assert(snapshot.persistentVisible, `a primary action left the toolbar at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.withinViewport, `toolbar buttons left the viewport at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.statusBarInside, `status bar left the window at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.centerOffset < 1, `center controls drifted from the window center at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.groupsNonOverlapping, `toolbar groups overlapped at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.findVisible, `Find disappeared at ${snapshot.width}px`);
     assert(snapshot.selectionHidden, `selection tools appeared without a selection at ${snapshot.width}px`);
-    assert(snapshot.brandIconVisible, `brand icon disappeared at ${snapshot.width}px`);
   }
 
   const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
@@ -67,12 +72,17 @@ export async function runResponsiveToolbar(browser) {
   await browser.click('tbody td.cell[data-key="title"]');
   const selectionLayout = await browser.executeSync(`
     const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
+    const leading = document.querySelector(".toolbar-leading").getBoundingClientRect();
+    const center = document.querySelector(".toolbar-center").getBoundingClientRect();
+    const trailing = document.querySelector(".toolbar-actions").getBoundingClientRect();
     const selection = document.querySelector("#selection-toolbar");
     const actions = [...selection.querySelectorAll("button")];
     return {
       findHidden: document.querySelector(".find-toolbar").classList.contains("hidden"),
       selectionVisible: !selection.classList.contains("hidden"),
       count: document.querySelector("#selection-count").textContent,
+      centerOffset: Math.abs((center.left + center.width / 2) - innerWidth / 2),
+      groupsNonOverlapping: leading.right <= center.left && center.right <= trailing.left,
       actionsInside: actions.every(action => {
         const rect = action.getBoundingClientRect();
         return rect.left >= toolbar.left && rect.right <= toolbar.right
@@ -84,6 +94,8 @@ export async function runResponsiveToolbar(browser) {
   assert.equal(selectionLayout.findHidden, true);
   assert.equal(selectionLayout.selectionVisible, true);
   assert.equal(selectionLayout.count, "1 cell");
+  assert(selectionLayout.centerOffset < 1, `selection controls drifted from the window center: ${JSON.stringify(selectionLayout)}`);
+  assert(selectionLayout.groupsNonOverlapping, `toolbar groups overlapped with selection controls: ${JSON.stringify(selectionLayout)}`);
   assert(selectionLayout.actionsInside, `selection actions overflowed: ${JSON.stringify(selectionLayout)}`);
   assert.equal(selectionLayout.enabled["copy-selected"], true);
   assert.equal(selectionLayout.enabled["clear-tag"], true);

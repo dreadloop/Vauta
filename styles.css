@@ -153,9 +153,9 @@ button[aria-pressed="true"] {
   min-width: 0;
   width: 100%;
   height: 48px;
-  padding: 0 12px 0 78px;
+  padding: 0 12px;
   display: grid;
-  grid-template-columns: auto minmax(160px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   border-bottom: 1px solid var(--line);
@@ -174,26 +174,8 @@ button[aria-pressed="true"] {
 .toolbar-leading {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.3px;
-  white-space: nowrap;
-}
-
-.brand img {
-  width: 25px;
-  height: 25px;
-  flex: none;
-  object-fit: contain;
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.18));
 }
 
 .toolbar-center {
@@ -815,9 +797,10 @@ td {
   padding: 8px 12px;
   overflow: hidden;
   border-right: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  border-bottom: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--line) 76%, transparent);
 }
 
 tbody tr:hover td:not(.selected) {
@@ -1334,7 +1317,6 @@ body > footer #track-count {
     gap: 7px;
   }
 
-  .brand-name,
   .toolbar-open .button-label,
   .tools-toolbar .button-label,
   .tools-toolbar .menu-chevron,

@@ -330,11 +330,13 @@ hidden and the pre-paint theme initializer reveals it only in the task after
 document load, avoiding both an unstyled frame and a system-theme flash. On
 macOS, this uses the window reveal's built-in key-window transition rather than
 following it with a second focus transition that could visibly adjust placement.
-It opens at 1240×720 logical pixels and can shrink to 760×480; the toolbar
-is one fixed 48-pixel row with leading file controls, a contextual center, and
-persistent Tools/history/save/settings actions. Find occupies the center normally;
-selecting cells substitutes the complete selection action set, unless the transient
-Find surface is open. Narrow widths hide labels but not interaction points. The
+It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main
+window uses the standard native title bar with the Vauta title and standard traffic-light
+behavior. Below it, the toolbar is one fixed 48-pixel row with equal flexible side
+regions: Open aligns left, Find or the contextual selection actions remain centered in
+the window, and persistent Tools/history/save/settings actions align right. Selecting
+cells substitutes the complete selection action set unless the transient Find surface
+is open. Narrow widths hide labels but not interaction points. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
 theme selector uses the pre-paint `vauta-theme` storage contract, migrates the
 legacy boolean `vauta-dark-mode` key on the next choice, and tracks the
@@ -347,7 +349,7 @@ All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. The Content Security Policy permits only packaged content,
 Tauri IPC, local asset images, and data images. Asset-protocol access is scoped to
 temporary Vauta cover files. The frontend capability grants only core defaults,
-window dragging, and maximize toggling.
+toolbar-region dragging and maximize toggling.
 
 The `e2e` Cargo feature replaces the single-instance plugin with an embedded
 WebDriver server. It also registers `force_activate_window`, which activates the

@@ -32,22 +32,6 @@ use filename_formatter::{
 };
 
 #[cfg(target_os = "macos")]
-fn keep_traffic_lights_visible_when_zooming(window: &tauri::WebviewWindow) {
-    use objc2::sel;
-    use objc2_app_kit::{NSWindow, NSWindowButton};
-
-    let _ = window.with_webview(|webview| unsafe {
-        let native_window: &NSWindow = &*webview.ns_window().cast();
-        if let Some(zoom_button) = native_window.standardWindowButton(NSWindowButton::ZoomButton) {
-            // Native fullscreen intentionally hides the title bar. Using the zoom
-            // action fills the available screen while keeping the traffic lights fixed.
-            zoom_button.setTarget(Some(native_window));
-            zoom_button.setAction(Some(sel!(performZoom:)));
-        }
-    });
-}
-
-#[cfg(target_os = "macos")]
 fn replace_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::MenuItem;
 
@@ -2702,9 +2686,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 replace_quit_menu(app.handle())?;
-                if let Some(window) = app.get_webview_window("main") {
-                    keep_traffic_lights_visible_when_zooming(&window);
-                }
             }
             Ok(())
         })

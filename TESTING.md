@@ -123,9 +123,9 @@ starts the real Tauri binary, and currently verifies ten journeys:
    accessible column sorting and direction indicators, safe replacement clearing,
    Replace all, undo/redo, save, and reopen track values without replacing the
    editing selection or jumping unexpectedly; and
-9. keep the one-row toolbar, contextual selection actions, Settings panel, and
-   compact Find surface inside every supported window width without losing an
-   interaction point or hiding the app icon; and
+9. keep the balanced one-row toolbar, geometrically centered Find/contextual actions,
+   Settings panel, and compact Find surface inside every supported window width
+   without overlapping or losing an interaction point; and
 10. keep drag-selected rows aligned with the cursor through bottom-edge
     auto-scrolling, then verify subsequent clicks hit the displayed row.
 
