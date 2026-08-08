@@ -203,8 +203,11 @@ is coalesced and the completed cache is capped at 512 least-recently-used entrie
 Parsed ID3 tags are cached for preview and full-quality extraction by path plus a
 length/modification-time fingerprint, so scrolling and repeated operations do not
 re-read and re-parse the full tag (including all embedded-art bytes) on every request.
-The parsed-tag cache is bounded in both entries and retained bytes, never caches
-errors or unfingerprintable paths, and is invalidated for every original and target
+The parsed-tag cache is bounded in both entries and retained bytes. Its retained
+weight includes every owned frame string, byte buffer, collection, nested frame,
+and cache key; an entry that cannot be measured conservatively or exceeds the
+complete cache budget is read through without being cached. The cache never stores
+errors or unfingerprintable paths and is invalidated for every original and target
 path a save can rewrite on every exit path of the save transaction, so a later
 preview or extraction can never read data older than the latest save.
 

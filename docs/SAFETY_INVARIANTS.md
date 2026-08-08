@@ -97,7 +97,8 @@ without Tauri or a DOM.
    growth is bounded.
 9. The parsed-tag cache keys by path plus a length/modification-time fingerprint,
    serves only preview and full-quality extraction reads, is bounded in entries and
-   retained bytes, never caches read errors or unfingerprintable paths, and is
+   comprehensive retained-frame bytes, never caches read errors, oversized entries,
+   unmeasurable frame variants, or unfingerprintable paths, and is
    invalidated for every path a save can rewrite so it never serves data older than
    the latest successful save for that path.
 10. Clipboard text and parsed cell counts are bounded before paste updates are

@@ -1,5 +1,5 @@
 use id3::{
-    frame::{Picture, PictureType},
+    frame::{Content, Frame, Picture, PictureType},
     no_tag_ok, Tag, TagLike, Version,
 };
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader, Limits};
@@ -233,6 +233,9 @@ impl ParsedTagCache {
         if let Some(previous) = self.entries.remove(&path) {
             self.lru.remove(&previous.last_used);
             self.retained_bytes = self.retained_bytes.saturating_sub(previous.retained_bytes);
+        }
+        if retained_bytes > MAX_PARSED_TAG_CACHE_BYTES {
+            return;
         }
         self.clock = self.clock.wrapping_add(1);
         let last_used = self.clock;
@@ -674,6 +677,7 @@ const THUMBNAIL_JPEG_QUALITY: u8 = 82;
 const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
 const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512;
 const MAX_PARSED_TAG_CACHE_BYTES: usize = 128 * 1024 * 1024;
+const PARSED_TAG_CACHE_ENTRY_OVERHEAD: usize = 512;
 
 fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {
     if byte_length > MAX_ARTWORK_BYTES {
@@ -1084,17 +1088,124 @@ fn cached_tag_artwork_key(tag: &Tag) -> Option<String> {
     supported_artwork(tag).map(|picture| artwork_cache_key(&picture.data))
 }
 
-fn retained_tag_bytes(tag: &Tag) -> usize {
-    // A memory-bound approximation dominated by embedded picture bytes.
-    // Text fields stay bounded by their frame sizes and never reach artwork scale.
-    let pictures: usize = tag
-        .pictures()
-        .map(|picture| picture.data.len())
-        .sum();
-    let text = tag.title().unwrap_or_default().len()
-        + tag.artist().unwrap_or_default().len()
-        + tag.album().unwrap_or_default().len();
-    pictures + text + 512
+fn add_retained_bytes(total: &mut usize, bytes: usize) -> Option<()> {
+    *total = total.checked_add(bytes)?;
+    Some(())
+}
+
+fn vector_allocation_bytes<T>(values: &Vec<T>) -> Option<usize> {
+    values.capacity().checked_mul(std::mem::size_of::<T>())
+}
+
+fn frame_vector_retained_bytes(frames: &Vec<Frame>) -> Option<usize> {
+    let mut bytes = vector_allocation_bytes(frames)?;
+    for frame in frames {
+        add_retained_bytes(&mut bytes, frame.id().len())?;
+        add_retained_bytes(&mut bytes, content_retained_bytes(frame.content())?)?;
+    }
+    Some(bytes)
+}
+
+fn content_retained_bytes(content: &Content) -> Option<usize> {
+    let mut bytes = 0;
+    match content {
+        Content::Text(value) | Content::Link(value) => {
+            add_retained_bytes(&mut bytes, value.capacity())?;
+        }
+        Content::ExtendedText(value) => {
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, value.value.capacity())?;
+        }
+        Content::ExtendedLink(value) => {
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, value.link.capacity())?;
+        }
+        Content::Comment(value) => {
+            add_retained_bytes(&mut bytes, value.lang.capacity())?;
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, value.text.capacity())?;
+        }
+        Content::Popularimeter(value) => {
+            add_retained_bytes(&mut bytes, value.user.capacity())?;
+        }
+        Content::Lyrics(value) => {
+            add_retained_bytes(&mut bytes, value.lang.capacity())?;
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, value.text.capacity())?;
+        }
+        Content::SynchronisedLyrics(value) => {
+            add_retained_bytes(&mut bytes, value.lang.capacity())?;
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, vector_allocation_bytes(&value.content)?)?;
+            for (_, text) in &value.content {
+                add_retained_bytes(&mut bytes, text.capacity())?;
+            }
+        }
+        Content::Picture(value) => {
+            add_retained_bytes(&mut bytes, value.mime_type.capacity())?;
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, value.data.capacity())?;
+        }
+        Content::EncapsulatedObject(value) => {
+            add_retained_bytes(&mut bytes, value.mime_type.capacity())?;
+            add_retained_bytes(&mut bytes, value.filename.capacity())?;
+            add_retained_bytes(&mut bytes, value.description.capacity())?;
+            add_retained_bytes(&mut bytes, value.data.capacity())?;
+        }
+        Content::Chapter(value) => {
+            add_retained_bytes(&mut bytes, value.element_id.capacity())?;
+            add_retained_bytes(&mut bytes, frame_vector_retained_bytes(&value.frames)?)?;
+        }
+        Content::MpegLocationLookupTable(value) => {
+            add_retained_bytes(&mut bytes, vector_allocation_bytes(&value.references)?)?;
+        }
+        Content::Private(value) => {
+            add_retained_bytes(&mut bytes, value.owner_identifier.capacity())?;
+            add_retained_bytes(&mut bytes, value.private_data.capacity())?;
+        }
+        Content::TableOfContents(value) => {
+            add_retained_bytes(&mut bytes, value.element_id.capacity())?;
+            add_retained_bytes(&mut bytes, vector_allocation_bytes(&value.elements)?)?;
+            for element in &value.elements {
+                add_retained_bytes(&mut bytes, element.capacity())?;
+            }
+            add_retained_bytes(&mut bytes, frame_vector_retained_bytes(&value.frames)?)?;
+        }
+        Content::UniqueFileIdentifier(value) => {
+            add_retained_bytes(&mut bytes, value.owner_identifier.capacity())?;
+            add_retained_bytes(&mut bytes, value.identifier.capacity())?;
+        }
+        Content::InvolvedPeopleList(value) => {
+            add_retained_bytes(&mut bytes, vector_allocation_bytes(&value.items)?)?;
+            for item in &value.items {
+                add_retained_bytes(&mut bytes, item.involvement.capacity())?;
+                add_retained_bytes(&mut bytes, item.involvee.capacity())?;
+            }
+        }
+        Content::Unknown(value) => {
+            add_retained_bytes(&mut bytes, value.data.capacity())?;
+        }
+        _ => return None,
+    }
+    Some(bytes)
+}
+
+fn retained_tag_bytes(tag: &Tag) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<Tag>();
+    add_retained_bytes(&mut bytes, frame_vector_retained_bytes(tag.frames_vec())?)?;
+    Some(bytes)
+}
+
+fn parsed_tag_cache_entry_bytes(
+    path: &str,
+    tag: &Tag,
+    artwork_key: Option<&str>,
+) -> Option<usize> {
+    let mut bytes = retained_tag_bytes(tag)?;
+    add_retained_bytes(&mut bytes, PARSED_TAG_CACHE_ENTRY_OVERHEAD)?;
+    add_retained_bytes(&mut bytes, path.len().checked_mul(2)?)?;
+    add_retained_bytes(&mut bytes, artwork_key.map_or(0, str::len))?;
+    Some(bytes)
 }
 
 fn parsed_tag_from_cache(path: &str) -> Result<(Arc<Tag>, Option<String>), String> {
@@ -1123,16 +1234,18 @@ fn parsed_tag_from_cache(path: &str) -> Result<(Arc<Tag>, Option<String>), Strin
 
     let tag = Arc::new(read_parsed_tag(path)?);
     let artwork_key = cached_tag_artwork_key(&tag);
-    let retained_bytes = retained_tag_bytes(&tag);
-    let mut cache = cache.lock().expect("parsed tag cache is poisoned");
-    cache.insert(
-        path.to_owned(),
-        length,
-        modified,
-        tag.clone(),
-        artwork_key.clone(),
-        retained_bytes,
-    );
+    let retained_bytes = parsed_tag_cache_entry_bytes(path, &tag, artwork_key.as_deref());
+    if let Some(retained_bytes) = retained_bytes {
+        let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+        cache.insert(
+            path.to_owned(),
+            length,
+            modified,
+            tag.clone(),
+            artwork_key.clone(),
+            retained_bytes,
+        );
+    }
     Ok((tag, artwork_key))
 }
 
@@ -2618,6 +2731,7 @@ mod tests {
         launch_open_paths, original_image_from_tag, parsed_tag_from_cache, portable_path_key,
         preserves_original_extension, prepare_save, read_artwork_file, record_scan_failure,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
+        retained_tag_bytes,
         stage_rename_only_with, supported_artwork, sync_transaction_directories, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
         validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
@@ -2627,7 +2741,10 @@ mod tests {
         MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
         MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
-    use id3::{frame::Picture, frame::PictureType, Tag, TagLike, Version};
+    use id3::{
+        frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
+        Frame, Tag, TagLike, Version,
+    };
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use std::{
         collections::HashSet,
@@ -3645,6 +3762,70 @@ mod tests {
 
         assert_eq!(cache.entries.len(), 1);
         assert!(cache.retained_bytes <= MAX_PARSED_TAG_CACHE_BYTES);
+    }
+
+    #[test]
+    fn parsed_tag_cache_rejects_an_individually_oversized_entry() {
+        let mut cache = ParsedTagCache::default();
+
+        cache.insert(
+            "/music/oversized.mp3".to_string(),
+            1,
+            UNIX_EPOCH,
+            Arc::new(Tag::new()),
+            None,
+            MAX_PARSED_TAG_CACHE_BYTES + 1,
+        );
+
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.retained_bytes, 0);
+    }
+
+    #[test]
+    fn parsed_tag_weight_counts_every_owned_frame_payload() {
+        const PAYLOAD_SIZE: usize = 1_048_576;
+        let mut tag = Tag::new();
+        tag.add_frame(ExtendedText {
+            description: "description".to_string(),
+            value: "x".repeat(PAYLOAD_SIZE),
+        });
+        tag.add_frame(Lyrics {
+            lang: "eng".to_string(),
+            description: "lyrics".to_string(),
+            text: "y".repeat(PAYLOAD_SIZE),
+        });
+        tag.add_frame(Private {
+            owner_identifier: "vauta.test".to_string(),
+            private_data: vec![1; PAYLOAD_SIZE],
+        });
+        tag.add_frame(Picture {
+            mime_type: "image/jpeg".to_string(),
+            picture_type: PictureType::CoverFront,
+            description: String::new(),
+            data: vec![2; PAYLOAD_SIZE],
+        });
+        tag.add_frame(Frame::with_content(
+            "XVAU",
+            Content::Unknown(Unknown {
+                data: vec![3; PAYLOAD_SIZE],
+                version: Version::Id3v24,
+            }),
+        ));
+        tag.add_frame(Chapter {
+            element_id: "chapter".to_string(),
+            start_time: 0,
+            end_time: 1,
+            start_offset: u32::MAX,
+            end_offset: u32::MAX,
+            frames: vec![Frame::with_content(
+                "TIT2",
+                Content::Text("z".repeat(PAYLOAD_SIZE)),
+            )],
+        });
+
+        let retained = retained_tag_bytes(&tag).expect("known frame types should be measurable");
+
+        assert!(retained >= PAYLOAD_SIZE * 6, "retained byte weight was {retained}");
     }
 
     #[test]
