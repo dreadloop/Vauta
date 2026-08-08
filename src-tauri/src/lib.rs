@@ -2059,6 +2059,22 @@ fn is_rename_only_save(tag: &Option<Tag>, track: &TrackSaveInfo) -> bool {
     }
 }
 
+fn stage_rename_only_with<F>(original: &Path, staged: &Path, hard_link: F) -> Result<(), String>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<()>,
+{
+    if is_regular_file(original) && hard_link(original, staged).is_ok() {
+        return fs::File::open(staged)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("Could not persist staged file: {error}"));
+    }
+
+    fs::copy(original, staged).map_err(|error| format!("Could not stage file: {error}"))?;
+    fs::File::open(staged)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| format!("Could not persist staged file: {error}"))
+}
+
 fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
@@ -2076,29 +2092,26 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     let tag = no_tag_ok(Tag::read_from_path(&original))
         .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
 
-    // A rename-only save changes no metadata, so the staged replacement can be a
-    // hard link to the original instead of a copy whose tag is rewritten. The
-    // link is a sibling in the same directory, so the recoverable transaction
-    // below installs it exactly like a rewritten staged file, but without
-    // copying or rewriting any bytes. This makes bulk renames near-instant and
-    // preserves the existing tag version and artwork.
-    if is_rename_only_save(&tag, track) && is_regular_file(&original) {
-        // Filesystems without hard-link support (for example FAT or exFAT), or
-        // an I/O error creating the link, fall through to the standard
-        // copy-and-rewrite path so behavior matches the existing save.
-        if let Ok(()) = fs::hard_link(&original, &staged) {
-            if let Err(error) = fs::File::open(&staged).and_then(|file| file.sync_all()) {
-                let _ = fs::remove_file(&staged);
-                return Err(format!("Could not persist staged file: {error}"));
-            }
-            return Ok(PreparedSave {
-                index,
-                original,
-                target,
-                staged,
-                backup: transaction_path(&parent, ".backup")?,
-            });
+    // A rename-only save changes no metadata. Prefer a sibling hard link for
+    // regular files, but preserve the exact source bytes with a normal copy when
+    // hard links are unavailable or the source is a symlink. Neither path may
+    // rewrite or normalize the ID3 tag.
+    if is_rename_only_save(&tag, track) {
+        if let Err(error) =
+            stage_rename_only_with(&original, &staged, |source, destination| {
+                fs::hard_link(source, destination)
+            })
+        {
+            let _ = fs::remove_file(&staged);
+            return Err(error);
         }
+        return Ok(PreparedSave {
+            index,
+            original,
+            target,
+            staged,
+            backup: transaction_path(&parent, ".backup")?,
+        });
     }
 
     let mut tag = tag.unwrap_or_else(Tag::new);
@@ -2605,7 +2618,7 @@ mod tests {
         launch_open_paths, original_image_from_tag, parsed_tag_from_cache, portable_path_key,
         preserves_original_extension, prepare_save, read_artwork_file, record_scan_failure,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
-        supported_artwork, sync_transaction_directories, temp_jpeg_path,
+        stage_rename_only_with, supported_artwork, sync_transaction_directories, temp_jpeg_path,
         transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
         validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
         SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
@@ -3238,6 +3251,52 @@ mod tests {
     }
 
     #[test]
+    fn rename_only_copy_fallback_preserves_id3v23_bytes() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let staged = root.0.join("staged.mp3");
+        fs::write(&path, test_audio_payload()).unwrap();
+        let mut tag = Tag::new();
+        tag.set_title("Original title");
+        tag.set_artist("Original artist");
+        tag.set_album("Original album");
+        tag.write_to_path(&path, Version::Id3v23).unwrap();
+        let original_bytes = fs::read(&path).unwrap();
+
+        stage_rename_only_with(&path, &staged, |_, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "hard links are unavailable",
+            ))
+        })
+        .expect("copy fallback should stage the file");
+
+        assert_eq!(fs::read(&staged).unwrap(), original_bytes);
+        assert_eq!(&fs::read(&staged).unwrap()[3..6], &[3, 0, 0]);
+        assert_eq!(audio_payload(&staged), test_audio_payload());
+    }
+
+    #[test]
+    fn rename_only_copy_fallback_keeps_a_tagless_file_tagless() {
+        let root = TestDirectory::new();
+        let path = root.0.join("tagless.mp3");
+        let staged = root.0.join("staged.mp3");
+        let audio = test_audio_payload();
+        fs::write(&path, &audio).unwrap();
+
+        stage_rename_only_with(&path, &staged, |_, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "hard links are unavailable",
+            ))
+        })
+        .expect("copy fallback should stage the file");
+
+        assert_eq!(fs::read(&staged).unwrap(), audio);
+        assert_ne!(&fs::read(&staged).unwrap()[..3], b"ID3");
+    }
+
+    #[test]
     fn preparing_save_rewrites_when_metadata_changed_even_with_a_rename() {
         let root = TestDirectory::new();
         let path = root.0.join("track.mp3");
@@ -3276,7 +3335,7 @@ mod tests {
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
         // The fast path must never link to a symlink node; the fallback stages a
-        // regular copy with a rewritten tag and leaves the source untouched.
+        // byte-identical regular copy and leaves the source untouched.
         let staged_type = fs::symlink_metadata(&prepared.staged).unwrap().file_type();
         assert!(staged_type.is_file());
         assert!(!staged_type.is_symlink());
@@ -3285,6 +3344,7 @@ mod tests {
             fs::metadata(&prepared.staged).unwrap().ino()
         );
         assert_eq!(fs::read(&link).unwrap(), original_bytes);
+        assert_eq!(fs::read(&prepared.staged).unwrap(), original_bytes);
         let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
         assert_eq!(staged_tag.title(), Some("Original title"));
     }

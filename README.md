@@ -71,16 +71,17 @@ npm run test:e2e
 
 ## File safety
 
-Saving is transactional. Vauta first copies every eligible source file to a sibling
-staging file and writes the new ID3v2.4 tag there. It validates filename conflicts,
+Saving is transactional. Vauta first prepares every eligible source file as a sibling
+staging file and writes changed metadata there. It validates filename conflicts,
 persists a recovery journal, moves the originals to temporary backups, installs all
 staged replacements without overwriting an unexpected file, and only then marks
 the transaction committed. An installation failure rolls the entire prepared
 batch back. A startup recovery pass resolves an interrupted transaction.
 
-A filename-only rename skips the copy and tag rewrite: the staged file is a hard
-link to the original, so renaming a file does not touch its tag, artwork, or audio
-bytes. The original tag version is preserved instead of being normalized to ID3v2.4.
+A filename-only rename skips the tag rewrite. The staged file is a hard link when
+the filesystem supports one and otherwise a byte-identical copy, so renaming a file
+does not touch its tag, artwork, or audio bytes. The original tag version is preserved
+instead of being normalized to ID3v2.4.
 
 Files that fail before the transaction begins—for example because of malformed
 ID3 data, an invalid filename, or unreadable artwork—are reported individually and

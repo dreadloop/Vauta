@@ -236,7 +236,7 @@ Only dirty tracks are sent to Rust. Saving has two failure domains.
 
 ### Per-track preparation
 
-For every submitted track, Rust:
+For every submitted track with metadata changes, Rust:
 
 1. validates a portable filename and unchanged extension;
 2. reads the existing tag (an absent tag is allowed; malformed data is not);
@@ -250,9 +250,9 @@ artwork is untouched), the `.staged` file is instead a hard link to the original
 in the same directory: no bytes are copied or rewritten, so a filename-only rename
 is near-instant and preserves the existing tag version and embedded artwork. The
 recoverable transaction below then installs it exactly like a rewritten staged
-file. The fast path applies only to regular files; symlinked sources and
-filesystems without hard links (for example FAT or exFAT) fall back to the
-copy-and-rewrite path, which is byte-identical to the previous behavior.
+file. The hard-link optimization applies only to regular files; symlinked sources
+and filesystems without hard links (for example FAT or exFAT) fall back to a
+byte-identical copy without rewriting the tag.
 
 Staging is disk-bound and independent per track, so preparation runs on bounded
 worker threads (`clamp(1, 8)`, like import), writing each track's result into its

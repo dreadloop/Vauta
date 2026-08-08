@@ -83,8 +83,9 @@ Unit tests in `src-tauri/src/lib.rs` and `src-tauri/src/filename_formatter.rs` c
 - artwork format, byte, dimension, resize, cache, and IPC constraints;
 - tagless and malformed-tag behavior;
 - preservation/replacement/removal of pictures and audio payloads;
-- the rename-only hard-link fast path, its copy/symlink fallbacks, and its
-  behavior through the transaction and interrupted-rename recovery;
+- the rename-only hard-link fast path, byte-preserving copy/symlink fallbacks,
+  tag-version preservation, and behavior through the transaction and
+  interrupted-rename recovery;
 - per-track preparation and partial failures;
 - transaction abort semantics;
 - crash recovery before installation, during installation, and after commit;
