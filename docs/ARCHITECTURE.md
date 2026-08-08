@@ -82,6 +82,12 @@ header. Only the visible range plus overscan is mounted. Cell invalidation allow
 small edits to patch mounted rows without rebuilding the table. The viewport
 height is cached from the grid's `ResizeObserver` and shared by the scroll path,
 so a scroll event does not re-read layout metrics for every range calculation.
+The same observer feeds a deterministic column layout: Artwork remains 62 pixels,
+the saved Row number, Title, Artist, and Album widths remain explicit, and Filename
+receives all residual viewport width down to a 110-pixel minimum. The table then
+grows beyond the viewport instead of redistributing another column, producing
+horizontal scrolling. Legacy saved Artwork and Filename widths are ignored because
+those columns are derived rather than user-controlled.
 The session-wide unsaved-track count is derived from current values and cached
 against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.

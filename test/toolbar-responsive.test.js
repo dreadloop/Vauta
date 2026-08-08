@@ -103,5 +103,5 @@ test("virtual scroll reuses a cached viewport height instead of re-reading layou
   assert(visibleRangeFunction, "currentVisibleRange should read the cached viewport height");
   assert.doesNotMatch(visibleRangeFunction[0], /grid\.clientHeight/);
   assert.match(source, /function viewportHeight\(\) \{\s+return cachedViewportHeight \?\? grid\.clientHeight;\s+\}/);
-  assert.match(source, /new ResizeObserver\(\(\) => \{ cachedViewportHeight = grid\.clientHeight; scheduleVirtualRender\(\); \}\)\.observe\(grid\)/);
+  assert.match(source, /new ResizeObserver\(\(\) => \{\s+cachedViewportHeight = grid\.clientHeight;\s+applyColumnWidths\(\);\s+scheduleVirtualRender\(\);\s+\}\)\.observe\(grid\)/);
 });

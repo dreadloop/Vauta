@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, coverPathsInAction, createDirtyCounter, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, columnLayout, coverPathsInAction, createDirtyCounter, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -26,6 +26,74 @@ function markSaved(value) {
   value.dirty = false;
   value.coverChanged = false;
 }
+
+test("column layout fixes artwork and gives residual viewport width to filename", () => {
+  const layout = columnLayout({ availableWidth: 1240 });
+
+  assert.deepEqual(layout.widths, {
+    row: 42,
+    cover_path: 62,
+    title: 240,
+    artist: 200,
+    album: 200,
+    filename: 496,
+  });
+  assert.equal(layout.tableWidth, 1240);
+});
+
+test("column layout changes only the adjusted column and filename while room remains", () => {
+  const before = columnLayout({ availableWidth: 1240 });
+  const after = columnLayout({ adjustableWidths: { title: 300 }, availableWidth: 1240 });
+
+  assert.equal(after.widths.title, 300);
+  assert.equal(after.widths.filename, before.widths.filename - 60);
+  for (const column of ["row", "cover_path", "artist", "album"]) {
+    assert.equal(after.widths[column], before.widths[column]);
+  }
+  assert.equal(after.tableWidth, 1240);
+});
+
+test("column layout holds filename at its minimum and grows the scrollable table", () => {
+  const exact = columnLayout({ availableWidth: 854 });
+  const overflow = columnLayout({ adjustableWidths: { album: 250 }, availableWidth: 854 });
+
+  assert.equal(exact.widths.filename, 110);
+  assert.equal(exact.tableWidth, 854);
+  assert.equal(overflow.widths.filename, 110);
+  assert.equal(overflow.widths.album, 250);
+  assert.equal(overflow.tableWidth, 904);
+});
+
+test("column layout uses defaults when hidden and clamps adjustable minima", () => {
+  const layout = columnLayout({
+    adjustableWidths: { row: 1, title: 90, artist: Number.NaN, album: 80 },
+    availableWidth: 0,
+  });
+
+  assert.deepEqual(layout.widths, {
+    row: 32,
+    cover_path: 62,
+    title: 110,
+    artist: 200,
+    album: 110,
+    filename: 255,
+  });
+  assert.equal(layout.tableWidth, 769);
+});
+
+test("saved column widths ignore derived and malformed legacy values", () => {
+  assert.deepEqual(sanitizeAdjustableColumnWidths({
+    row: 12,
+    cover_path: 900,
+    title: 280,
+    artist: "240",
+    album: Number.NaN,
+    filename: 900,
+    unknown: 300,
+  }), { row: 32, title: 280 });
+  assert.deepEqual(sanitizeAdjustableColumnWidths(null), {});
+  assert.deepEqual(sanitizeAdjustableColumnWidths([]), {});
+});
 
 test("column sorting cycles ascending, descending, and original order", () => {
   const ascending = nextSortState({ column: null, direction: 0 }, "title");

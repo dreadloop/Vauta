@@ -47,8 +47,48 @@ async function toolbarSnapshot(browser, width) {
   `);
 }
 
+async function settleLayout(browser) {
+  await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  `);
+}
+
+async function resetAdjustableColumnsToMinimum(browser) {
+  await browser.executeSync(`
+    for (const handle of document.querySelectorAll(".column-resizer")) {
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 71, clientX: 100 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 71, clientX: -10000 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 71, clientX: -10000 }));
+    }
+  `);
+  await settleLayout(browser);
+}
+
+async function columnSnapshot(browser) {
+  return browser.executeSync(`
+    const width = column => (column === "row"
+      ? document.querySelector("th.row-number")
+      : document.querySelector('th[data-column="' + column + '"]'))
+      .getBoundingClientRect().width;
+    const grid = document.querySelector("#grid-wrap");
+    const table = document.querySelector("#track-grid");
+    return {
+      widths: Object.fromEntries(["row", "cover_path", "title", "artist", "album", "filename"].map(column => [column, width(column)])),
+      tableWidth: table.getBoundingClientRect().width,
+      viewportWidth: grid.clientWidth,
+      windowWidth: innerWidth,
+      scrollWidth: grid.scrollWidth,
+      handles: [...document.querySelectorAll(".column-resizer")].map(handle => handle.dataset.column),
+      albumHandleRight: document.querySelector('.column-resizer[data-column="album"]').getBoundingClientRect().right,
+      stored: JSON.parse(localStorage.getItem("vauta-column-widths") || "{}"),
+    };
+  `);
+}
+
 export async function runResponsiveToolbar(browser) {
   await browser.waitForText("#track-count", "1 track");
+  const originalStoredWidths = await browser.executeSync(`return localStorage.getItem("vauta-column-widths");`);
   const snapshots = [];
   for (const width of [1400, 1300, 1240, 1180, 1120, 1040, 960, 880, 800, 760]) {
     snapshots.push(await toolbarSnapshot(browser, width));
@@ -215,4 +255,54 @@ export async function runResponsiveToolbar(browser) {
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
   assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);
   await browser.pressEscape();
+
+  await setCssViewportWidth(browser, 1240);
+  await resetAdjustableColumnsToMinimum(browser);
+  const wideColumns = await columnSnapshot(browser);
+  assert.deepEqual(wideColumns.handles, ["row", "title", "artist", "album"]);
+  assert.equal(wideColumns.widths.cover_path, 62);
+  assert.equal(wideColumns.widths.filename, wideColumns.viewportWidth - 424);
+  assert.equal(wideColumns.tableWidth, wideColumns.viewportWidth);
+  assert(wideColumns.albumHandleRight < wideColumns.windowWidth, "Album's resize handle should remain inside the window edge");
+
+  await browser.executeSync(`
+    const handle = document.querySelector('.column-resizer[data-column="title"]');
+    handle.focus();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+    handle.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight", shiftKey: true }));
+  `);
+  await settleLayout(browser);
+  const keyboardColumns = await columnSnapshot(browser);
+  assert.equal(keyboardColumns.widths.title, wideColumns.widths.title + 11);
+  assert.equal(keyboardColumns.widths.filename, wideColumns.widths.filename - 11);
+  for (const column of ["row", "cover_path", "artist", "album"]) {
+    assert.equal(keyboardColumns.widths[column], wideColumns.widths[column]);
+  }
+  assert.deepEqual(Object.keys(keyboardColumns.stored).sort(), ["album", "artist", "row", "title"]);
+
+  await setCssViewportWidth(browser, 760);
+  await resetAdjustableColumnsToMinimum(browser);
+  const narrowColumns = await columnSnapshot(browser);
+  assert.equal(narrowColumns.widths.filename, narrowColumns.viewportWidth - 424);
+  assert.equal(narrowColumns.tableWidth, narrowColumns.viewportWidth);
+
+  await browser.executeSync(`
+    const handle = document.querySelector('.column-resizer[data-column="album"]');
+    handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 72, clientX: 100 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 72, clientX: 500 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 72, clientX: 500 }));
+  `);
+  await settleLayout(browser);
+  const overflowColumns = await columnSnapshot(browser);
+  assert.equal(overflowColumns.widths.album, narrowColumns.widths.album + 400);
+  assert.equal(overflowColumns.widths.filename, 110);
+  for (const column of ["row", "cover_path", "title", "artist"]) {
+    assert.equal(overflowColumns.widths[column], narrowColumns.widths[column]);
+  }
+  assert(overflowColumns.scrollWidth > overflowColumns.viewportWidth, "the grid should scroll after Filename reaches its minimum");
+
+  await browser.executeSync(`
+    if (arguments[0] === null) localStorage.removeItem("vauta-column-widths");
+    else localStorage.setItem("vauta-column-widths", arguments[0]);
+  `, [originalStoredWidths]);
 }

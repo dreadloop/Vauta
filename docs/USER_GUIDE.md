@@ -223,7 +223,12 @@ transaction waits for it to finish and surfaces any errors before asking again.
   disk. The context menu states the number of affected tracks when several rows
   are represented by the selection.
 - **Tools → Clean list** removes all tracks that have no unsaved changes.
-- Drag column borders to resize them; widths are saved locally.
+- Artwork stays at the fixed preview width. Drag the borders after Row number,
+  Title, Artist, or Album to resize those columns; use Left/Right while a border
+  is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
+  Filename automatically takes the remaining room. It stops shrinking at its
+  minimum width, after which the grid scrolls horizontally. Adjustable widths
+  are saved locally.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the
   **Auto**, **Light**, or **Dark** theme. Auto follows the operating system's
   appearance as it changes. The saved theme and column widths live in the desktop

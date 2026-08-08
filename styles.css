@@ -938,6 +938,12 @@ th[data-column="cover_path"] .column-sort {
   background: color-mix(in srgb, var(--accent) 74%, transparent);
 }
 
+.column-resizer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 74%, transparent);
+}
+
 .load-error td.row-number {
   background: var(--warn-soft);
   color: var(--warn);

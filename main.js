@@ -1,4 +1,4 @@
-import { applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, coverPathsInAction, createDirtyCounter, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, savedValues, searchableTrackFields, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createDirtyCounter, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, searchableTrackFields, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -172,16 +172,18 @@ document.addEventListener("keydown", event => {
   event.preventDefault(); focusable[next].focus();
 }, true);
 const assetUrl = (path) => path ? convertFileSrc(path) : "";
-const columnDefaults = { row: 42, cover_path: 62, title: 240, artist: 200, album: 200, filename: 255 };
 function savedColumnWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem("vauta-column-widths") || "{}");
-    return Object.fromEntries(Object.entries(saved).filter(([column, width]) => column in columnDefaults && Number.isFinite(width) && width > 0));
+    return sanitizeAdjustableColumnWidths(saved);
   } catch {
     return {};
   }
 }
-const columnWidths = { ...columnDefaults, ...savedColumnWidths() };
+const adjustableColumnWidths = {
+  ...Object.fromEntries(adjustableColumnNames.map(column => [column, columnWidthDefaults[column]])),
+  ...savedColumnWidths(),
+};
 
 function displayValue(track, key) { return key === "filename" ? filenameStem(track.filename) : track[key] || ""; }
 
@@ -195,37 +197,62 @@ function rebuildTrackIndexes({ trackPaths = true } = {}) {
 }
 
 const columnElements = new Map(
-  Object.keys(columnDefaults).map(column => [column, document.querySelector(`col[data-column="${column}"]`)]),
+  Object.keys(columnWidthDefaults).map(column => [column, document.querySelector(`col[data-column="${column}"]`)]),
 );
+const columnResizers = new Map();
 function applyColumnWidths() {
-  const table = $("#track-grid");
-  columnElements.forEach((element, column) => { element.style.width = `${columnWidths[column]}px`; });
-  const minPx = Object.values(columnWidths).reduce((total, width) => total + width, 0);
-  table.style.width = `max(${minPx}px, 100%)`;
+  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth });
+  columnElements.forEach((element, column) => { element.style.width = `${layout.widths[column]}px`; });
+  table.style.width = `${layout.tableWidth}px`;
+  columnResizers.forEach((handle, column) => handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column])));
+}
+function persistColumnWidths() {
+  localStorage.setItem("vauta-column-widths", JSON.stringify(adjustableColumnWidths));
+}
+function resizeColumn(column, width, { persist = false } = {}) {
+  adjustableColumnWidths[column] = Math.max(columnWidthMinimums[column], width);
+  applyColumnWidths();
+  if (persist) persistColumnWidths();
 }
 function setupResizableColumns() {
   applyColumnWidths();
   const headers = [
     { header: document.querySelector("#track-grid th.row-number"), column: "row" },
-    ...Array.from(document.querySelectorAll("#track-grid th[data-column]")).map(header => ({ header, column: header.dataset.column })),
+    ...["title", "artist", "album"].map(column => ({ header: document.querySelector(`#track-grid th[data-column="${column}"]`), column })),
   ];
   headers.forEach(({ header, column }) => {
-    const handle = document.createElement("span"); handle.className = "column-resizer"; header.append(handle);
+    const label = column === "row" ? "Row number" : `${column[0].toUpperCase()}${column.slice(1)}`;
+    const handle = document.createElement("span");
+    handle.className = "column-resizer";
+    handle.dataset.column = column;
+    handle.tabIndex = 0;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-label", `Resize ${label} column`);
+    handle.setAttribute("aria-valuemin", String(columnWidthMinimums[column]));
+    handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column]));
+    header.append(handle);
+    columnResizers.set(column, handle);
+    handle.addEventListener("keydown", event => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault(); event.stopPropagation();
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      resizeColumn(column, adjustableColumnWidths[column] + direction * (event.shiftKey ? 1 : 10), { persist: true });
+    });
     handle.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       event.preventDefault(); event.stopPropagation();
       try { handle.setPointerCapture(event.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
       handle.classList.add("dragging");
-      const startX = event.clientX, startWidth = columnWidths[column];
+      const startX = event.clientX, startWidth = adjustableColumnWidths[column];
       const resize = move => {
         if (move.pointerId !== event.pointerId) return;
-        columnWidths[column] = Math.max(column === "cover_path" ? 62 : column === "row" ? 32 : 110, startWidth + move.clientX - startX);
-        applyColumnWidths();
+        resizeColumn(column, startWidth + move.clientX - startX);
       };
       const finish = end => {
         if (end?.pointerId !== undefined && end.pointerId !== event.pointerId) return;
         handle.classList.remove("dragging");
-        localStorage.setItem("vauta-column-widths", JSON.stringify(columnWidths));
+        persistColumnWidths();
         window.removeEventListener("pointermove", resize); window.removeEventListener("pointerup", finish); window.removeEventListener("pointercancel", finish); window.removeEventListener("blur", finish);
       };
       window.addEventListener("pointermove", resize); window.addEventListener("pointerup", finish); window.addEventListener("pointercancel", finish); window.addEventListener("blur", finish, { once: true });
@@ -1259,7 +1286,11 @@ function handleVirtualScroll() {
   render();
 }
 grid.addEventListener("scroll", handleVirtualScroll, { passive: true });
-new ResizeObserver(() => { cachedViewportHeight = grid.clientHeight; scheduleVirtualRender(); }).observe(grid);
+new ResizeObserver(() => {
+  cachedViewportHeight = grid.clientHeight;
+  applyColumnWidths();
+  scheduleVirtualRender();
+}).observe(grid);
 function setRangeCell(row, column, selected) {
   const id = trackId(row, editable[column]);
   if (selected) state.selected.add(id); else state.selected.delete(id);

@@ -7,6 +7,38 @@ export const maxFindQueryLength = 256;
 export const maxReplacementLength = 256;
 export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
 export const filenameSchemeFields = ["Artist", "Title", "Album"];
+export const adjustableColumnNames = ["row", "title", "artist", "album"];
+export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, title: 240, artist: 200, album: 200, filename: 255 });
+export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album: 110, filename: 110 });
+
+export function sanitizeAdjustableColumnWidths(saved) {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  return Object.fromEntries(adjustableColumnNames.flatMap(column => {
+    const width = saved[column];
+    return Number.isFinite(width) ? [[column, Math.max(columnWidthMinimums[column], width)]] : [];
+  }));
+}
+
+export function columnLayout({ adjustableWidths = {}, availableWidth = 0 } = {}) {
+  const widths = {
+    cover_path: columnWidthDefaults.cover_path,
+    filename: columnWidthDefaults.filename,
+  };
+  for (const column of adjustableColumnNames) {
+    const requested = adjustableWidths[column];
+    widths[column] = Number.isFinite(requested)
+      ? Math.max(columnWidthMinimums[column], requested)
+      : columnWidthDefaults[column];
+  }
+  const fixedWidth = widths.cover_path
+    + adjustableColumnNames.reduce((total, column) => total + widths[column], 0);
+  const fallbackWidth = fixedWidth + columnWidthDefaults.filename;
+  const viewportWidth = Number.isFinite(availableWidth) && availableWidth > 0
+    ? availableWidth
+    : fallbackWidth;
+  widths.filename = Math.max(columnWidthMinimums.filename, viewportWidth - fixedWidth);
+  return { widths, tableWidth: fixedWidth + widths.filename };
+}
 
 export function insertFilenameSchemeField(scheme, selectionStart, selectionEnd, field) {
   const value = String(scheme ?? "");
