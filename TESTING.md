@@ -104,7 +104,7 @@ single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
 The runner creates isolated MP3s in the operating system's temporary directory,
-starts the real Tauri binary, and currently verifies ten journeys:
+starts the real Tauri binary, and currently verifies eleven journeys:
 
 1. import, edit title/artist/album/filename, expose per-cell and session-level
    unsaved indications, save, remove, reopen, then rename the filename only and
@@ -125,9 +125,12 @@ starts the real Tauri binary, and currently verifies ten journeys:
    editing selection or jumping unexpectedly; and
 9. keep the balanced one-row toolbar, geometrically centered Find/contextual actions,
    Settings panel, and compact Find surface inside every supported window width
-   without overlapping or losing an interaction point; and
+   without overlapping or losing an interaction point;
 10. keep drag-selected rows aligned with the cursor through bottom-edge
-    auto-scrolling, then verify subsequent clicks hit the displayed row.
+    auto-scrolling, then verify subsequent clicks hit the displayed row; and
+11. import a mixed folder, report unsupported files and an unreadable-tag MP3 in
+    separate detail sections, restore focus after closing the report, and keep the
+    supported MP3 editable.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context

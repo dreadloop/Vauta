@@ -103,8 +103,10 @@ const progressText = $("#progress-text");
 const saveErrorModal = $("#save-error-modal");
 const removeModal = $("#remove-modal");
 
-const scanDetailsButton = $("#scan-details");
-let scanFailureReport = null;
+const importDetailsButton = $("#import-details");
+const MAX_IMPORT_ISSUE_DETAILS = 100;
+const emptyImportIssueCounts = () => ({ unsupported: 0, duplicate: 0, access: 0, tagRead: 0 });
+let importIssueReport = null;
 const body = $("#track-grid tbody");
 const grid = $("#grid-wrap");
 const table = $("#track-grid");
@@ -137,17 +139,17 @@ const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
 const status = (text) => {
   statusEl.textContent = text;
-  scanFailureReport = null;
-  scanDetailsButton.classList.add("hidden");
+  importIssueReport = null;
+  importDetailsButton.classList.add("hidden");
 };
-function statusWithScanFailures(text, count, failures) {
+function statusWithImportIssues(text, counts, issues) {
   status(text);
-  scanFailureReport = { count, failures: [...failures] };
-  scanDetailsButton.classList.remove("hidden");
+  importIssueReport = { counts: { ...counts }, issues: issues.slice(0, MAX_IMPORT_ISSUE_DETAILS) };
+  importDetailsButton.classList.remove("hidden");
 }
 let modalReturnFocus = null;
-function showModal(modal) {
-  const returnFocus = settingsPanel.contains(document.activeElement) ? settingsAction : document.activeElement;
+function showModal(modal, explicitReturnFocus = null) {
+  const returnFocus = explicitReturnFocus || (settingsPanel.contains(document.activeElement) ? settingsAction : document.activeElement);
   closeSettingsPanel();
   modalReturnFocus = returnFocus;
   modal.classList.remove("hidden");
@@ -1424,8 +1426,12 @@ async function pickCover(row) {
 }
 function appendTracks(incoming) {
   const newTracks = [];
+  const duplicateIssues = [];
   for (const track of incoming) {
-    if (state.trackPaths.has(track.path)) continue;
+    if (state.trackPaths.has(track.path)) {
+      duplicateIssues.push({ path: track.path, reason: "Already open in Vauta.", category: "duplicate" });
+      continue;
+    }
     if (state.tracks.length + newTracks.length >= MAX_SESSION_TRACKS) break;
     state.trackPaths.add(track.path);
     const next = {
@@ -1445,7 +1451,7 @@ function appendTracks(incoming) {
     next.savedValues = savedValues(next);
     newTracks.push(next);
   }
-  if (!newTracks.length) return 0;
+  if (!newTracks.length) return { addedTracks: newTracks, duplicateIssues };
   const sorting = state.sort.column && state.sort.direction !== 0;
   if (!sorting) {
     const start = state.tracks.length;
@@ -1471,12 +1477,12 @@ function appendTracks(incoming) {
     selectionControlsCacheValid = false;
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
-  return newTracks.length;
+  return { addedTracks: newTracks, duplicateIssues };
 }
 async function addPaths(paths) {
   if (!paths.length) return;
   const jobId = `${Date.now()}-${crypto.randomUUID()}`;
-  state.loadingJobs.set(jobId, { unreadable: 0 });
+  state.loadingJobs.set(jobId, { loaded: 0, issueCounts: emptyImportIssueCounts(), localIssues: [] });
   status("Scanning folders and reading MP3 tags…");
   try {
     const started = await invoke("load_tracks_incrementally", { paths, jobId });
@@ -1495,27 +1501,48 @@ function flushLoadProgress() {
     pendingLoadProgress.delete(progress.jobId);
     const job = state.loadingJobs.get(progress.jobId);
     if (!job) return;
-    job.unreadable += progress.tracks.filter(track => track.tagError).length;
-    added += appendTracks(progress.tracks);
+    const appended = appendTracks(progress.tracks);
+    job.loaded += appended.addedTracks.length;
+    added += appended.addedTracks.length;
+    for (const issue of appended.duplicateIssues) {
+      job.issueCounts.duplicate += 1;
+      if (job.localIssues.length < MAX_IMPORT_ISSUE_DETAILS) job.localIssues.push(issue);
+    }
+    for (const track of appended.addedTracks) {
+      if (!track.tagError) continue;
+      job.issueCounts.tagRead += 1;
+      if (job.localIssues.length < MAX_IMPORT_ISSUE_DETAILS) {
+        job.localIssues.push({ path: track.path, reason: track.tagError, category: "tagRead" });
+      }
+    }
     if (progress.finished) {
       state.loadingJobs.delete(progress.jobId);
-      const unreadable = job.unreadable;
-      const unreadableWarning = unreadable ? ` ${unreadable} file${unreadable === 1 ? " has" : "s have"} unreadable ID3 tags and cannot be saved.` : "";
-      const scanFailureWarning = progress.scanFailureCount ? ` ${progress.scanFailureCount} item${progress.scanFailureCount === 1 ? "" : "s"} could not be accessed.` : "";
+      const nativeCounts = { ...emptyImportIssueCounts(), ...progress.issueCounts };
+      const counts = {
+        unsupported: nativeCounts.unsupported,
+        duplicate: nativeCounts.duplicate + job.issueCounts.duplicate,
+        access: nativeCounts.access,
+        tagRead: job.issueCounts.tagRead,
+      };
+      const issues = [...progress.issues, ...job.localIssues].slice(0, MAX_IMPORT_ISSUE_DETAILS);
+      const notLoaded = counts.unsupported + counts.duplicate + counts.access;
+      const issueTotal = notLoaded + counts.tagRead;
+      const notLoadedWarning = notLoaded ? ` ${notLoaded} item${notLoaded === 1 ? " was" : "s were"} not loaded.` : "";
+      const tagWarning = counts.tagRead ? ` ${counts.tagRead} track${counts.tagRead === 1 ? "" : "s"} loaded with unreadable ID3 tags and cannot be saved.` : "";
       const finalStatus = progress.limitReached
-        ? `Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-track safety limit. ${state.tracks.length.toLocaleString()} tracks are available.${unreadableWarning}${scanFailureWarning}`
-        : `Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${unreadableWarning}${scanFailureWarning}`;
-      if (progress.scanFailureCount) {
-        statusWithScanFailures(finalStatus, progress.scanFailureCount, progress.scanFailures);
+        ? `Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-track safety limit. ${state.tracks.length.toLocaleString()} tracks are available.${notLoadedWarning}${tagWarning}`
+        : `Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${notLoadedWarning}${tagWarning}`;
+      if (issueTotal) {
+        statusWithImportIssues(finalStatus, counts, issues);
       } else {
         status(finalStatus);
       }
-    } else status(`Loaded ${progress.loaded} track${progress.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
+    } else status(`Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
   });
   if (added) render();
 }
 tauri.event.listen("track-load-progress", event => {
-  const { jobId, tracks, scanned, loaded, finished, limitReached = false, scanFailureCount = 0, scanFailures = [] } = event.payload;
+  const { jobId, tracks, scanned, loaded, finished, limitReached = false, issueCounts = emptyImportIssueCounts(), issues = [] } = event.payload;
   if (!state.loadingJobs.has(jobId)) return;
   const pending = pendingLoadProgress.get(jobId);
   if (pending) {
@@ -1524,43 +1551,64 @@ tauri.event.listen("track-load-progress", event => {
     pending.loaded = Math.max(pending.loaded, loaded);
     pending.finished ||= finished;
     pending.limitReached ||= limitReached;
-    pending.scanFailureCount = Math.max(pending.scanFailureCount, scanFailureCount);
-    if (scanFailures.length) pending.scanFailures = [...scanFailures];
-  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished, limitReached, scanFailureCount, scanFailures: [...scanFailures] });
+    pending.issueCounts = issueCounts;
+    if (issues.length) pending.issues = [...issues];
+  } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished, limitReached, issueCounts, issues: [...issues] });
   if (loadProgressFrame === null) loadProgressFrame = requestAnimationFrame(flushLoadProgress);
 });
 
-const scanErrorModal = $("#scan-error-modal");
-function closeScanErrors() {
-  hideModal(scanErrorModal);
-  $("#scan-error-list").replaceChildren();
+const importDetailsModal = $("#import-details-modal");
+function closeImportDetails() {
+  hideModal(importDetailsModal);
+  $("#not-loaded-list").replaceChildren();
+  $("#loaded-warning-list").replaceChildren();
 }
-scanDetailsButton.onclick = () => {
-  if (!scanFailureReport) return;
-  const { count, failures } = scanFailureReport;
-  const shown = failures.length;
-  $("#scan-error-summary").textContent = `Vauta encountered ${count} access error${count === 1 ? "" : "s"} during the most recent import.${shown < count ? ` Showing ${shown} distinct paths.` : ""}`;
-  $("#scan-error-list").replaceChildren(...failures.map(failure => {
+function importIssueListItem(issue) {
     const item = document.createElement("li");
     const path = document.createElement("span");
     const reason = document.createElement("span");
-    path.className = "scan-error-path";
-    reason.className = "scan-error-reason";
-    path.textContent = failure.path;
-    reason.textContent = failure.error;
+    path.className = "import-issue-path";
+    reason.className = "import-issue-reason";
+    path.textContent = issue.path;
+    reason.textContent = issue.reason;
     item.append(path, reason);
     return item;
-  }));
-  showModal(scanErrorModal);
+}
+importDetailsButton.onclick = () => {
+  if (!importIssueReport) return;
+  const { counts, issues } = importIssueReport;
+  const notLoadedCount = counts.unsupported + counts.duplicate + counts.access;
+  const total = notLoadedCount + counts.tagRead;
+  const shown = issues.length;
+  const summaryParts = [];
+  if (notLoadedCount) summaryParts.push(`${notLoadedCount} item${notLoadedCount === 1 ? " was" : "s were"} not loaded`);
+  if (counts.tagRead) summaryParts.push(`${counts.tagRead} track${counts.tagRead === 1 ? " was" : "s were"} loaded with warnings`);
+  const detailNote = shown === MAX_IMPORT_ISSUE_DETAILS && shown < total
+    ? ` Showing the first ${shown.toLocaleString()} distinct path-and-reason details.`
+    : shown < total ? ` Showing ${shown.toLocaleString()} distinct path-and-reason details.` : "";
+  $("#import-details-summary").textContent = `${summaryParts.join("; ")}.${detailNote}`;
+  const notLoadedIssues = issues.filter(issue => issue.category !== "tagRead");
+  const loadedWarningIssues = issues.filter(issue => issue.category === "tagRead");
+  $("#not-loaded-section").classList.toggle("hidden", !notLoadedCount);
+  $("#loaded-warning-section").classList.toggle("hidden", !counts.tagRead);
+  $("#not-loaded-title").textContent = `Not loaded (${notLoadedCount.toLocaleString()})`;
+  $("#loaded-warning-title").textContent = `Loaded with warnings (${counts.tagRead.toLocaleString()})`;
+  $("#not-loaded-list").replaceChildren(...notLoadedIssues.map(importIssueListItem));
+  $("#loaded-warning-list").replaceChildren(...loadedWarningIssues.map(importIssueListItem));
+  $("#not-loaded-list").classList.toggle("hidden", !notLoadedIssues.length);
+  $("#loaded-warning-list").classList.toggle("hidden", !loadedWarningIssues.length);
+  $("#not-loaded-omitted").classList.toggle("hidden", !notLoadedCount || notLoadedIssues.length > 0);
+  $("#loaded-warning-omitted").classList.toggle("hidden", !counts.tagRead || loadedWarningIssues.length > 0);
+  showModal(importDetailsModal, importDetailsButton);
 };
-$("#close-scan-errors").onclick = closeScanErrors;
-scanErrorModal.addEventListener("pointerdown", event => {
-  if (event.target === scanErrorModal) closeScanErrors();
+$("#close-import-details").onclick = closeImportDetails;
+importDetailsModal.addEventListener("pointerdown", event => {
+  if (event.target === importDetailsModal) closeImportDetails();
 });
 document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || scanErrorModal.classList.contains("hidden")) return;
+  if (event.key !== "Escape" || importDetailsModal.classList.contains("hidden")) return;
   event.preventDefault();
-  closeScanErrors();
+  closeImportDetails();
 });
 
 const openModal = $("#open-modal");

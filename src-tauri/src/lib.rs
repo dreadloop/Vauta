@@ -278,7 +278,7 @@ struct OpenPathState {
 
 const MAX_IMPORTED_TRACKS: usize = 50_000;
 const MAX_PENDING_IMPORT_REQUESTS: usize = 32;
-const MAX_SCAN_FAILURE_DETAILS: usize = 100;
+const MAX_IMPORT_ISSUE_DETAILS: usize = 100;
 
 #[derive(Default)]
 struct ImportQueueState {
@@ -438,9 +438,18 @@ struct SaveResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct FilesystemScanFailure {
+struct ImportIssue {
     path: String,
-    error: String,
+    reason: String,
+    category: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportIssueCounts {
+    unsupported: usize,
+    duplicate: usize,
+    access: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -452,8 +461,8 @@ struct TrackLoadProgress {
     loaded: usize,
     finished: bool,
     limit_reached: bool,
-    scan_failure_count: usize,
-    scan_failures: Vec<FilesystemScanFailure>,
+    issue_counts: ImportIssueCounts,
+    issues: Vec<ImportIssue>,
 }
 
 #[derive(Default)]
@@ -462,8 +471,8 @@ struct TrackLoadProgressUpdate {
     loaded: usize,
     finished: bool,
     limit_reached: bool,
-    scan_failure_count: usize,
-    scan_failures: Vec<FilesystemScanFailure>,
+    issue_counts: ImportIssueCounts,
+    issues: Vec<ImportIssue>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1306,28 +1315,43 @@ fn emit_load_progress(
             loaded: update.loaded,
             finished: update.finished,
             limit_reached: update.limit_reached,
-            scan_failure_count: update.scan_failure_count,
-            scan_failures: update.scan_failures,
+            issue_counts: update.issue_counts,
+            issues: update.issues,
         },
     );
 }
 
-fn record_scan_failure(
+fn record_import_issue(
     path: PathBuf,
-    error: String,
-    seen_paths: &mut HashSet<PathBuf>,
-    count: &mut usize,
-    details: &mut Vec<FilesystemScanFailure>,
+    reason: String,
+    category: &str,
+    seen_details: &mut HashSet<(PathBuf, String, String)>,
+    details: &mut Vec<ImportIssue>,
 ) {
-    *count += 1;
-    // Keep the complete error count, but bound both retained paths and details.
-    if details.len() >= MAX_SCAN_FAILURE_DETAILS || !seen_paths.insert(path.clone()) {
+    // Counts are maintained separately so the complete totals survive this detail cap.
+    let detail_key = (path.clone(), reason.clone(), category.to_owned());
+    if details.len() >= MAX_IMPORT_ISSUE_DETAILS || !seen_details.insert(detail_key) {
         return;
     }
-    details.push(FilesystemScanFailure {
+    details.push(ImportIssue {
         path: path.to_string_lossy().to_string(),
-        error,
+        reason,
+        category: category.to_owned(),
     });
+}
+
+fn unsupported_file_reason(path: &Path) -> String {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if !extension.is_empty() => format!(
+            "Unsupported file type (.{extension}); Vauta currently supports MP3 files only."
+        ),
+        _ => "Unsupported file type; Vauta currently supports MP3 files only.".to_string(),
+    }
+}
+
+fn is_supported_mp3(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
 }
 
 fn process_import_request(
@@ -1347,8 +1371,8 @@ fn process_import_request(
             scanned: usize,
             tracks: usize,
             limit_reached: bool,
-            scan_failure_count: usize,
-            scan_failures: Vec<FilesystemScanFailure>,
+            issue_counts: ImportIssueCounts,
+            issues: Vec<ImportIssue>,
         },
     }
 
@@ -1369,22 +1393,23 @@ fn process_import_request(
         scope.spawn(move || {
             let mut scanned = 0;
             let mut tracks = 0;
-            let mut queued_paths = HashSet::new();
+            let mut seen_candidates = HashSet::new();
             let mut limit_reached = false;
-            let mut scan_failure_paths = HashSet::new();
-            let mut scan_failure_count = 0;
-            let mut scan_failures = Vec::new();
+            let mut issue_details = HashSet::new();
+            let mut issue_counts = ImportIssueCounts::default();
+            let mut issues = Vec::new();
             'scan: for raw_path in paths {
                 let path = PathBuf::from(raw_path);
                 let metadata = match fs::metadata(&path) {
                     Ok(metadata) => metadata,
                     Err(error) => {
-                        record_scan_failure(
+                        issue_counts.access += 1;
+                        record_import_issue(
                             path,
                             error.to_string(),
-                            &mut scan_failure_paths,
-                            &mut scan_failure_count,
-                            &mut scan_failures,
+                            "access",
+                            &mut issue_details,
+                            &mut issues,
                         );
                         continue;
                     }
@@ -1412,22 +1437,38 @@ fn process_import_request(
                                 .io_error()
                                 .map(ToString::to_string)
                                 .unwrap_or_else(|| error.to_string());
-                            record_scan_failure(
+                            issue_counts.access += 1;
+                            record_import_issue(
                                 failure_path,
                                 reason,
-                                &mut scan_failure_paths,
-                                &mut scan_failure_count,
-                                &mut scan_failures,
+                                "access",
+                                &mut issue_details,
+                                &mut issues,
                             );
                             continue;
                         }
                     };
                     scanned += 1;
-                    if candidate
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
-                        && queued_paths.insert(candidate.clone())
-                    {
+                    let supported = is_supported_mp3(&candidate);
+                    if !seen_candidates.insert(candidate.clone()) {
+                        issue_counts.duplicate += 1;
+                        record_import_issue(
+                            candidate,
+                            "Already included in this import.".to_string(),
+                            "duplicate",
+                            &mut issue_details,
+                            &mut issues,
+                        );
+                    } else if !supported {
+                        issue_counts.unsupported += 1;
+                        record_import_issue(
+                            candidate.clone(),
+                            unsupported_file_reason(&candidate),
+                            "unsupported",
+                            &mut issue_details,
+                            &mut issues,
+                        );
+                    } else {
                         if !producer_coordinator.reserve_track(candidate.clone()) {
                             limit_reached = true;
                             break 'scan;
@@ -1455,8 +1496,8 @@ fn process_import_request(
                 scanned,
                 tracks,
                 limit_reached,
-                scan_failure_count,
-                scan_failures,
+                issue_counts,
+                issues,
             });
         });
 
@@ -1487,8 +1528,8 @@ fn process_import_request(
         let mut scanned = 0;
         let mut expected_tracks = None;
         let mut limit_reached = false;
-        let mut scan_failure_count = 0;
-        let mut scan_failures = Vec::new();
+        let mut issue_counts = ImportIssueCounts::default();
+        let mut issues = Vec::new();
         let mut progress_changed = false;
         let mut last_emit = Instant::now();
 
@@ -1517,14 +1558,16 @@ fn process_import_request(
                     scanned: count,
                     tracks,
                     limit_reached: reached,
-                    scan_failure_count: failures,
-                    scan_failures: failure_details,
+                    issue_counts: scan_counts,
+                    issues: scan_issues,
                 }) => {
                     scanned = scanned.max(count);
                     expected_tracks = Some(tracks);
                     limit_reached = reached;
-                    scan_failure_count = failures;
-                    scan_failures = failure_details;
+                    issue_counts.unsupported = scan_counts.unsupported;
+                    issue_counts.duplicate = scan_counts.duplicate;
+                    issue_counts.access = scan_counts.access;
+                    issues = scan_issues;
                     progress_changed = true;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -1576,8 +1619,8 @@ fn process_import_request(
                         loaded: emitted_tracks,
                         finished: true,
                         limit_reached,
-                        scan_failure_count,
-                        scan_failures,
+                        issue_counts,
+                        issues,
                     },
                 );
                 break;
@@ -2754,19 +2797,19 @@ mod tests {
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        inspect_artwork, is_jpeg, launch_open_paths, original_image_from_tag,
+        inspect_artwork, is_jpeg, is_supported_mp3, launch_open_paths, original_image_from_tag,
         parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
-        preserves_original_extension, read_artwork_file, read_parsed_tag, record_scan_failure,
+        preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
         retained_tag_bytes, stage_rename_only_with, supported_artwork,
         sync_transaction_directories, temp_jpeg_path, track_info, transaction_failure_result,
-        valid_filename, validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator,
-        ImportRequest, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
-        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
-        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        unsupported_file_reason, valid_filename, validate_artwork_byte_length,
+        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
+        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
         MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
-        MAX_SCAN_FAILURE_DETAILS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
-        THUMBNAIL_DIMENSION,
+        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -2983,32 +3026,47 @@ mod tests {
     }
 
     #[test]
-    fn filesystem_scan_failure_details_are_bounded_while_the_total_stays_accurate() {
-        let mut seen_paths = HashSet::new();
-        let mut count = 0;
+    fn import_issue_details_are_distinct_and_globally_bounded() {
+        let mut seen_details = HashSet::new();
         let mut details = Vec::new();
-        for index in 0..MAX_SCAN_FAILURE_DETAILS + 5 {
-            record_scan_failure(
+        for index in 0..MAX_IMPORT_ISSUE_DETAILS + 5 {
+            record_import_issue(
                 PathBuf::from(format!("/music/inaccessible-{index}")),
                 "Permission denied".to_string(),
-                &mut seen_paths,
-                &mut count,
+                "access",
+                &mut seen_details,
                 &mut details,
             );
         }
-        record_scan_failure(
+        record_import_issue(
             PathBuf::from("/music/inaccessible-0"),
             "Permission denied".to_string(),
-            &mut seen_paths,
-            &mut count,
+            "access",
+            &mut seen_details,
             &mut details,
         );
 
-        assert_eq!(count, MAX_SCAN_FAILURE_DETAILS + 6);
-        assert_eq!(details.len(), MAX_SCAN_FAILURE_DETAILS);
-        assert_eq!(seen_paths.len(), MAX_SCAN_FAILURE_DETAILS);
+        assert_eq!(details.len(), MAX_IMPORT_ISSUE_DETAILS);
+        assert_eq!(seen_details.len(), MAX_IMPORT_ISSUE_DETAILS);
         assert_eq!(details[0].path, "/music/inaccessible-0");
-        assert_eq!(details[0].error, "Permission denied");
+        assert_eq!(details[0].reason, "Permission denied");
+        assert_eq!(details[0].category, "access");
+    }
+
+    #[test]
+    fn import_file_type_classification_is_case_insensitive_and_explains_skips() {
+        assert!(is_supported_mp3(Path::new("/music/track.mp3")));
+        assert!(is_supported_mp3(Path::new("/music/track.MP3")));
+        assert!(!is_supported_mp3(Path::new("/music/track.m4a")));
+        assert!(!is_supported_mp3(Path::new("/music/README")));
+        assert_eq!(
+            unsupported_file_reason(Path::new("/music/track.wav")),
+            "Unsupported file type (.wav); Vauta currently supports MP3 files only."
+        );
+        assert_eq!(
+            unsupported_file_reason(Path::new("/music/README")),
+            "Unsupported file type; Vauta currently supports MP3 files only."
+        );
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {

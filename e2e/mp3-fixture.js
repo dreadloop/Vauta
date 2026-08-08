@@ -44,7 +44,7 @@ function audioHash(audio) {
   return createHash("sha256").update(audio).digest("hex");
 }
 
-export function createFixture({ withArtwork = false, withFilenameConflict = false, batchSize = 1 } = {}) {
+export function createFixture({ withArtwork = false, withFilenameConflict = false, withImportDetails = false, batchSize = 1 } = {}) {
   const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.mp3");
   const originalArtwork = withArtwork
@@ -117,6 +117,16 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     conflictAudioHash = audioHash(conflictAudio);
     writeFileSync(conflictPath, Buffer.concat([conflictHeader, conflictFrames, conflictAudio]));
   }
+  const malformedPath = path.join(directory, "Broken tags.mp3");
+  const unsupportedPaths = [
+    path.join(directory, "Unsupported audio.m4a"),
+    path.join(directory, "Unsupported audio.wav"),
+  ];
+  if (withImportDetails) {
+    writeFileSync(malformedPath, Buffer.from("ID3\x04\x00\x01\x00\x00\x00\x00invalid header flags", "binary"));
+    unsupportedPaths.forEach(unsupportedPath => writeFileSync(unsupportedPath, "e2e unsupported audio fixture"));
+    fixturePaths.splice(0, fixturePaths.length, directory);
+  }
   return {
     directory,
     fixturePath,
@@ -127,6 +137,8 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     audioHash: audioHash(audio),
     conflictAudioHash,
     originalArtworkHash: originalArtwork ? audioHash(originalArtwork) : null,
+    malformedPath,
+    unsupportedPaths,
   };
 }
 

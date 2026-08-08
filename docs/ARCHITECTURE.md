@@ -159,7 +159,7 @@ JavaScript invokes these Rust commands:
 Rust emits:
 
 - `track-load-progress`: ordered track batches plus scan/load counters, completion,
-  limit status, and bounded scan failures;
+  limit status, and categorized, bounded import issues;
 - `track-save-progress`: installed/total counts for the current job;
 - `filename-rename-plan-progress`: completed/total tag reads for the active preview;
 - `formatter-paths-request` / `editor-paths-response`: request-correlated transfer
@@ -179,8 +179,9 @@ and the coordinator reserves at most 50,000 unique MP3 paths for the process.
 Within a request:
 
 1. A producer recursively walks folders and accepts `.mp3`
-   case-insensitively.
-2. Duplicate candidates in that request are skipped.
+   case-insensitively. Other regular files are counted as unsupported rather than
+   silently discarded.
+2. Duplicate candidates in that request are skipped and reported.
 3. Between 1 and 8 tag-reading workers are used, based on available parallelism.
 4. Bounded channels and a bounded reorder window prevent unbounded work from
    accumulating.
@@ -189,9 +190,15 @@ Within a request:
    events again to animation frames.
 
 An absent ID3 tag becomes an empty editable tag. Any other ID3 read error is
-attached to the row and blocks saving it. Directory traversal continues after
-accessible errors, retaining the total failure count and at most 100 distinct
-details.
+attached to the row, blocks saving it, and appears as a loaded-with-warning import
+issue. Directory traversal continues after access errors. The final frontend
+summary counts only rows actually appended, so an MP3 already open in Vauta is a
+reported duplicate rather than another loaded track. Exact issue totals are kept
+for unsupported, duplicate, access, and tag-read categories, while the combined
+report retains at most 100 distinct path-and-reason details. Detailed native scan
+issues are sent only with the finished event so normal progress events stay light.
+Stopping at the session safety limit remains a separate condition because paths
+not visited after the stop cannot be classified.
 
 ## Artwork pipeline
 

@@ -114,7 +114,9 @@ without Tauri or a DOM.
    queues, retained failures, and session size.
 3. Parallel reads must emit tracks in deterministic scan order.
 4. One inaccessible path does not abort the accessible remainder of a folder.
-5. The full scan failure count is retained while detailed paths remain bounded.
+5. Import reporting retains exact unsupported, duplicate, access, and tag-read
+   totals while the combined path-and-reason details remain bounded. It must not
+   invent reasons for paths left unvisited after the session safety limit.
 6. Incremental arrivals must not clear selection or invalidate an active edit.
 7. The grid mounts only a windowed subset of large collections.
 8. Stale off-screen preview work is disposable; deliberate full-quality operations

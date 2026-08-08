@@ -1255,12 +1255,23 @@ body > footer #track-count {
   color: var(--muted);
 }
 
-.scan-error-card {
+.import-details-card {
   width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
 }
 
-.scan-error-list {
-  max-height: min(360px, 55vh);
+.import-details-card section + section {
+  margin-top: 14px;
+}
+
+.import-details-card h3 {
+  margin: 0 0 7px;
+  font-size: 12px;
+}
+
+.import-issue-list {
+  max-height: min(260px, 30vh);
   margin: 0 0 15px;
   padding: 0;
   overflow: auto;
@@ -1270,27 +1281,32 @@ body > footer #track-count {
   list-style: none;
 }
 
-.scan-error-list li {
+.import-issue-list li {
   padding: 10px 12px;
 }
 
-.scan-error-list li + li {
+.import-issue-list li + li {
   border-top: 1px solid var(--line);
 }
 
-.scan-error-path,
-.scan-error-reason {
+.import-issue-path,
+.import-issue-reason {
   display: block;
   overflow-wrap: anywhere;
 }
 
-.scan-error-path {
+.import-issue-path {
   color: var(--text);
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
-.scan-error-reason {
+.import-issue-reason {
   margin-top: 2px;
+  color: var(--muted);
+}
+
+.import-issues-omitted {
+  margin: 0 0 15px;
   color: var(--muted);
 }
 

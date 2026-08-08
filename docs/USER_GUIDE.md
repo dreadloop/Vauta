@@ -26,11 +26,17 @@ You can also:
 
 Repeated paths are ignored. Multiple import requests run in first-in, first-out
 order. While an import is running, the status bar reports scan and load progress.
+When an import finishes, its loaded count reflects new rows actually added to the
+grid, not files that were merely examined or were already open.
 
 An unreadable ID3 tag does not hide the file: Vauta adds the row, marks it as
 unreadable, and refuses to save it so existing metadata cannot be replaced with
-blank values. Inaccessible folders or files are counted separately; **Show
-details…** displays up to 100 distinct paths from the most recent incomplete scan.
+blank values. If any item was not loaded or an MP3 loaded with unreadable tags,
+**Show details…** opens a report for the most recent import. **Not loaded** lists
+unsupported file types, repeated inputs, files already open in Vauta, and
+inaccessible items with their reasons. **Loaded with warnings** lists unreadable
+MP3 rows. Totals remain exact, while at most the first 100 distinct path-and-reason
+details are retained.
 
 ## Select and edit
 

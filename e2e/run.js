@@ -10,6 +10,7 @@ import { runFilenameConflict } from "./filename-conflict.e2e.js";
 import { runFilenameFormatter } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
+import { runImportDetails } from "./import-details.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
@@ -133,4 +134,9 @@ await runJourney(
   "Vauta kept selection rows aligned to the cursor and clicks after drag auto-scrolling to the bottom of the list.",
   runSelectionDrag,
   { batchSize: 40 },
+);
+await runJourney(
+  "Vauta reported unsupported files and unreadable tags without blocking supported tracks.",
+  runImportDetails,
+  { withImportDetails: true },
 );
