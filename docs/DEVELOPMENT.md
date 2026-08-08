@@ -24,10 +24,11 @@ the lockfile.
 | `npm run dev` | Start the Tauri development app |
 | `npm run build` | Build platform distributables |
 | `npm test` | Run JavaScript and Rust tests |
-| `npm run check` | Run JavaScript tests, Rust tests, and strict Rust clippy |
+| `npm run check` | Check Rust formatting, then run JavaScript tests, Rust tests, and strict Rust clippy |
 | `npm run test:frontend` | Run Node tests |
 | `npm run test:frontend:coverage` | Run Node tests with coverage |
 | `npm run test:rust` | Run Rust tests |
+| `npm run format:rust` | Verify Rust formatting without rewriting files |
 | `npm run lint:rust` | Run clippy with warnings denied |
 | `npm run test:e2e` | Build the test-only desktop binary and run all journeys |
 

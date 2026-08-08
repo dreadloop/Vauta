@@ -14,6 +14,7 @@ npm run check
 It runs:
 
 ```sh
+npm run format:rust
 npm run test:frontend
 npm run test:rust
 npm run lint:rust
@@ -103,7 +104,7 @@ single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
 The runner creates isolated MP3s in the operating system's temporary directory,
-starts the real Tauri binary, and currently verifies nine journeys:
+starts the real Tauri binary, and currently verifies ten journeys:
 
 1. import, edit title/artist/album/filename, expose per-cell and session-level
    unsaved indications, save, remove, reopen, then rename the filename only and
@@ -124,7 +125,9 @@ starts the real Tauri binary, and currently verifies nine journeys:
    editing selection or jumping unexpectedly; and
 9. keep the one-row toolbar, contextual selection actions, Settings panel, and
    compact Find surface inside every supported window width without losing an
-   interaction point or hiding the app icon.
+   interaction point or hiding the app icon; and
+10. keep drag-selected rows aligned with the cursor through bottom-edge
+    auto-scrolling, then verify subsequent clicks hit the displayed row.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context

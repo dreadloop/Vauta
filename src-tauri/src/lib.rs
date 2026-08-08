@@ -146,22 +146,21 @@ impl ThumbnailCache {
 
         let mut evicted = Vec::new();
         while self.entries.len() > MAX_THUMBNAIL_CACHE_ENTRIES {
-            let evict_info: Option<(u64, String)> = self
-                .lru
-                .iter()
-                .find_map(|(lu, k)| {
-                    if k == key {
-                        return None;
+            let evict_info: Option<(u64, String)> = self.lru.iter().find_map(|(lu, k)| {
+                if k == key {
+                    return None;
+                }
+                self.entries.get(k).and_then(|entry| {
+                    if Arc::strong_count(&entry.result) == 1 && entry.result.get().is_some() {
+                        Some((*lu, k.clone()))
+                    } else {
+                        None
                     }
-                    self.entries.get(k).and_then(|entry| {
-                        if Arc::strong_count(&entry.result) == 1 && entry.result.get().is_some() {
-                            Some((*lu, k.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                });
-            let Some((lu, candidate)) = evict_info else { break };
+                })
+            });
+            let Some((lu, candidate)) = evict_info else {
+                break;
+            };
             self.lru.remove(&lu);
             if let Some(entry) = self.entries.remove(&candidate) {
                 if let Some(Ok(path)) = entry.result.get() {
@@ -198,9 +197,10 @@ impl ParsedTagCache {
         length: u64,
         modified: SystemTime,
     ) -> Option<(Arc<Tag>, Option<String>)> {
-        let stale = self.entries.get(path).is_some_and(|entry| {
-            entry.length != length || entry.modified != modified
-        });
+        let stale = self
+            .entries
+            .get(path)
+            .is_some_and(|entry| entry.length != length || entry.modified != modified);
         if stale {
             let old = self
                 .entries
@@ -894,11 +894,10 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
         if width > MAX_ARTWORK_DIMENSION || height > MAX_ARTWORK_DIMENSION {
             let image = image::RgbImage::from_raw(width, height, rgb)
                 .ok_or("Clipboard artwork contains an invalid RGB buffer")?;
-            encoder
-                .encode_image(
-                    &DynamicImage::ImageRgb8(image)
-                        .thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION),
-                )
+            encoder.encode_image(
+                &DynamicImage::ImageRgb8(image)
+                    .thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION),
+            )
         } else {
             encoder.encode(&rgb, width, height, image::ColorType::Rgb8.into())
         }
@@ -952,8 +951,8 @@ fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
         return write_original_preview(data, key, extension);
     }
 
-    let image =
-        decode_artwork_with_format(data, format)?.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION);
+    let image = decode_artwork_with_format(data, format)?
+        .thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION);
     let path = content_addressed_preview_path(key, "jpg")?;
     if path.exists() {
         return Ok(path);
@@ -1200,11 +1199,7 @@ fn retained_tag_bytes(tag: &Tag) -> Option<usize> {
     Some(bytes)
 }
 
-fn parsed_tag_cache_entry_bytes(
-    path: &str,
-    tag: &Tag,
-    artwork_key: Option<&str>,
-) -> Option<usize> {
+fn parsed_tag_cache_entry_bytes(path: &str, tag: &Tag, artwork_key: Option<&str>) -> Option<usize> {
     let mut bytes = retained_tag_bytes(tag)?;
     add_retained_bytes(&mut bytes, PARSED_TAG_CACHE_ENTRY_OVERHEAD)?;
     add_retained_bytes(&mut bytes, path.len().checked_mul(2)?)?;
@@ -1410,16 +1405,16 @@ fn process_import_request(
                         continue;
                     }
                 };
-                let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> = if metadata.is_dir() {
-                    Box::new(
-                        WalkDir::new(path.clone())
-                            .into_iter()
-                            .filter_map(|entry| match entry {
-                                Ok(entry) if entry.file_type().is_file() => Some(Ok(entry.into_path())),
-                                Ok(_) => None,
-                                Err(error) => Some(Err(error)),
-                            }),
-                    )
+                let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> = if metadata
+                    .is_dir()
+                {
+                    Box::new(WalkDir::new(path.clone()).into_iter().filter_map(
+                        |entry| match entry {
+                            Ok(entry) if entry.file_type().is_file() => Some(Ok(entry.into_path())),
+                            Ok(_) => None,
+                            Err(error) => Some(Err(error)),
+                        },
+                    ))
                 } else {
                     Box::new(std::iter::once(Ok(path.clone())))
                 };
@@ -1454,8 +1449,7 @@ fn process_import_request(
                             break 'scan;
                         }
                         let (completed, changed) = &*producer_progress;
-                        let mut completed =
-                            completed.lock().expect("import progress is poisoned");
+                        let mut completed = completed.lock().expect("import progress is poisoned");
                         while tracks >= *completed + reorder_window {
                             completed = changed
                                 .wait(completed)
@@ -1738,7 +1732,12 @@ fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
     let supported = path
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"));
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp"
+            )
+        });
     if !supported {
         return Err("Dropped cover art must be a PNG, JPEG, or WebP image".to_string());
     }
@@ -1942,15 +1941,25 @@ fn sync_transaction_directories(journal: &SaveJournal) -> Result<(), String> {
 }
 
 fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or("Transaction file has no parent directory")?;
+    let parent = path
+        .parent()
+        .ok_or("Transaction file has no parent directory")?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| format!("Could not create transaction file '{}': {error}", path.display()))?;
+        .map_err(|error| {
+            format!(
+                "Could not create transaction file '{}': {error}",
+                path.display()
+            )
+        })?;
     if let Err(error) = file.write_all(contents).and_then(|()| file.sync_all()) {
         let _ = fs::remove_file(path);
-        return Err(format!("Could not persist transaction file '{}': {error}", path.display()));
+        return Err(format!(
+            "Could not persist transaction file '{}': {error}",
+            path.display()
+        ));
     }
     sync_directory(parent)
 }
@@ -2088,7 +2097,10 @@ fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
         match entry {
             Ok(entry) => {
                 let path = entry.path();
-                if path.extension().is_some_and(|extension| extension == "journal") {
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "journal")
+                {
                     journal_paths.push(path);
                 }
             }
@@ -2100,11 +2112,17 @@ fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
     for journal_path in journal_paths {
         let recovered = fs::read(&journal_path)
             .map_err(|error| {
-                format!("Could not read save transaction '{}': {error}", journal_path.display())
+                format!(
+                    "Could not read save transaction '{}': {error}",
+                    journal_path.display()
+                )
             })
             .and_then(|contents| {
                 serde_json::from_slice::<SaveJournal>(&contents).map_err(|error| {
-                    format!("Could not decode save transaction '{}': {error}", journal_path.display())
+                    format!(
+                        "Could not decode save transaction '{}': {error}",
+                        journal_path.display()
+                    )
                 })
             })
             .and_then(|journal| {
@@ -2232,11 +2250,9 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     // hard links are unavailable or the source is a symlink. Neither path may
     // rewrite or normalize the ID3 tag.
     if is_rename_only_save(&tag, track) {
-        if let Err(error) =
-            stage_rename_only_with(&original, &staged, |source, destination| {
-                fs::hard_link(source, destination)
-            })
-        {
+        if let Err(error) = stage_rename_only_with(&original, &staged, |source, destination| {
+            fs::hard_link(source, destination)
+        }) {
             let _ = fs::remove_file(&staged);
             return Err(error);
         }
@@ -2321,20 +2337,18 @@ fn save_tracks_blocking(
         let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
-                scope.spawn(|| {
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        if index >= tracks.len() {
-                            break;
-                        }
-                        let track = &tracks[index];
-                        let result = prepare_save(index, track).map_err(|error| SaveFailure {
-                            index,
-                            filename: track.filename.clone(),
-                            error,
-                        });
-                        results.lock().unwrap()[index] = Some(result);
+                scope.spawn(|| loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= tracks.len() {
+                        break;
                     }
+                    let track = &tracks[index];
+                    let result = prepare_save(index, track).map_err(|error| SaveFailure {
+                        index,
+                        filename: track.filename.clone(),
+                        error,
+                    });
+                    results.lock().unwrap()[index] = Some(result);
                 });
             }
         });
@@ -2351,7 +2365,15 @@ fn save_tracks_blocking(
     // source file (for example, A -> B after B has failed to stage).
     let mut keys: std::collections::HashMap<usize, (String, String)> = prepared
         .iter()
-        .map(|save| (save.index, (portable_path_key(&save.original), portable_path_key(&save.target))))
+        .map(|save| {
+            (
+                save.index,
+                (
+                    portable_path_key(&save.original),
+                    portable_path_key(&save.target),
+                ),
+            )
+        })
         .collect();
     loop {
         let source_paths: std::collections::HashSet<_> = keys
@@ -2360,9 +2382,7 @@ fn save_tracks_blocking(
             .collect();
         let mut target_counts = std::collections::HashMap::new();
         for (_, target_key) in keys.values() {
-            *target_counts
-                .entry(target_key.clone())
-                .or_insert(0usize) += 1;
+            *target_counts.entry(target_key.clone()).or_insert(0usize) += 1;
         }
 
         let conflicts: Vec<_> = prepared
@@ -2610,7 +2630,9 @@ fn close_filename_formatter(
     mutations: tauri::State<'_, FileMutationCoordinator>,
 ) -> Result<(), String> {
     if mutations.filename_rename_active.load(Ordering::Acquire) {
-        return Err("Wait for filename formatting to finish before closing this window.".to_string());
+        return Err(
+            "Wait for filename formatting to finish before closing this window.".to_string(),
+        );
     }
     if let Some(window) = app.get_webview_window("filename-formatter") {
         window
@@ -2715,28 +2737,30 @@ pub fn run() {
             force_activate_window
         ])
         .build(tauri::generate_context!())
-        .map(|app| app.run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
-                let exit_approval = app.state::<ExitApproval>();
-                if exit_approval.approved.swap(false, Ordering::AcqRel) {
+        .map(|app| {
+            app.run(|app, event| {
+                if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                    let exit_approval = app.state::<ExitApproval>();
+                    if exit_approval.approved.swap(false, Ordering::AcqRel) {
+                        return;
+                    }
+                    // Cmd+Q can bypass the webview's close-request event. Intercept all
+                    // unapproved exits and let the frontend show its normal save prompt.
+                    api.prevent_exit();
+                    let _ = app.emit("exit-requested", ());
                     return;
                 }
-                // Cmd+Q can bypass the webview's close-request event. Intercept all
-                // unapproved exits and let the frontend show its normal save prompt.
-                api.prevent_exit();
-                let _ = app.emit("exit-requested", ());
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Opened { urls } = event {
-                let paths: Vec<String> = urls
-                    .into_iter()
-                    .filter_map(|url| url.to_file_path().ok())
-                    .map(|path| path.to_string_lossy().to_string())
-                    .collect();
-                forward_open_paths(app, paths);
-            }
-        }));
+                #[cfg(target_os = "macos")]
+                if let tauri::RunEvent::Opened { urls } = event {
+                    let paths: Vec<String> = urls
+                        .into_iter()
+                        .filter_map(|url| url.to_file_path().ok())
+                        .map(|path| path.to_string_lossy().to_string())
+                        .collect();
+                    forward_open_paths(app, paths);
+                }
+            })
+        });
     if let Some(path) = COVER_RUN_DIR.get() {
         let _ = fs::remove_dir_all(path);
     }
@@ -2746,23 +2770,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits,
-        cached_artwork_preview, cleanup_committed_transaction, committed_save_result,
-        convert_clipboard_rgba_to_jpeg, convert_to_jpeg, create_save_journal,
-        create_thumbnail, create_transaction_marker, inspect_artwork, is_jpeg,
-        launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
-        parsed_tag_from_cache_with, portable_path_key, preserves_original_extension, prepare_save,
-        read_artwork_file, read_parsed_tag, record_scan_failure,
+        artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
+        cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
+        convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
+        inspect_artwork, is_jpeg, launch_open_paths, original_image_from_tag,
+        parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
+        preserves_original_extension, read_artwork_file, read_parsed_tag, record_scan_failure,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
-        retained_tag_bytes,
-        stage_rename_only_with, supported_artwork, sync_transaction_directories, temp_jpeg_path,
-        transaction_failure_result, track_info, valid_filename, validate_artwork_byte_length,
-        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
-        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_PARSED_TAG_CACHE_BYTES,
-        MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS, MAX_SCAN_FAILURE_DETAILS,
-        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        retained_tag_bytes, stage_rename_only_with, supported_artwork,
+        sync_transaction_directories, temp_jpeg_path, track_info, transaction_failure_result,
+        valid_filename, validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator,
+        ImportRequest, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
+        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
+        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
+        MAX_SCAN_FAILURE_DETAILS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
+        THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -2914,46 +2937,34 @@ mod tests {
                 .to_string_lossy()
                 .to_string()
         ));
-        assert!(paths.contains(
-            &folder
-                .canonicalize()
-                .unwrap()
-                .to_string_lossy()
-                .to_string()
-        ));
+        assert!(paths.contains(&folder.canonicalize().unwrap().to_string_lossy().to_string()));
     }
 
     #[test]
     fn import_coordinator_runs_requests_one_at_a_time_in_fifo_order() {
         let coordinator = ImportCoordinator::default();
-        assert!(
-            coordinator
-                .enqueue(ImportRequest {
-                    paths: vec!["first".to_string()],
-                    job_id: "first".to_string(),
-                })
-                .unwrap()
-        );
-        assert!(
-            !coordinator
-                .enqueue(ImportRequest {
-                    paths: vec!["second".to_string()],
-                    job_id: "second".to_string(),
-                })
-                .unwrap()
-        );
+        assert!(coordinator
+            .enqueue(ImportRequest {
+                paths: vec!["first".to_string()],
+                job_id: "first".to_string(),
+            })
+            .unwrap());
+        assert!(!coordinator
+            .enqueue(ImportRequest {
+                paths: vec!["second".to_string()],
+                job_id: "second".to_string(),
+            })
+            .unwrap());
 
         assert_eq!(coordinator.next_request().unwrap().job_id, "first");
         assert_eq!(coordinator.next_request().unwrap().job_id, "second");
         assert!(coordinator.next_request().is_none());
-        assert!(
-            coordinator
-                .enqueue(ImportRequest {
-                    paths: vec!["third".to_string()],
-                    job_id: "third".to_string(),
-                })
-                .unwrap()
-        );
+        assert!(coordinator
+            .enqueue(ImportRequest {
+                paths: vec!["third".to_string()],
+                job_id: "third".to_string(),
+            })
+            .unwrap());
     }
 
     #[test]
@@ -3134,8 +3145,14 @@ mod tests {
 
     #[test]
     fn requires_the_original_extension_to_be_preserved() {
-        assert!(preserves_original_extension(Path::new("/music/Track.MP3"), "Renamed.MP3"));
-        assert!(!preserves_original_extension(Path::new("/music/Track.MP3"), "Renamed.mp3"));
+        assert!(preserves_original_extension(
+            Path::new("/music/Track.MP3"),
+            "Renamed.MP3"
+        ));
+        assert!(!preserves_original_extension(
+            Path::new("/music/Track.MP3"),
+            "Renamed.mp3"
+        ));
     }
 
     #[test]
@@ -3458,7 +3475,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn preparing_save_falls_back_to_a_copy_for_a_symlinked_source() {
-        use std::os::unix::fs::{MetadataExt, symlink};
+        use std::os::unix::fs::{symlink, MetadataExt};
 
         let root = TestDirectory::new();
         let real = root.0.join("real.mp3");
@@ -3726,7 +3743,11 @@ mod tests {
         assert!(cache.lookup("/music/track.mp3", 1235, UNIX_EPOCH).is_none());
         assert!(
             cache
-                .lookup("/music/track.mp3", 1234, UNIX_EPOCH + Duration::from_secs(1))
+                .lookup(
+                    "/music/track.mp3",
+                    1234,
+                    UNIX_EPOCH + Duration::from_secs(1)
+                )
                 .is_none(),
             "the stale entry must be removed after a fingerprint mismatch"
         );
@@ -3848,7 +3869,10 @@ mod tests {
 
         let retained = retained_tag_bytes(&tag).expect("known frame types should be measurable");
 
-        assert!(retained >= PAYLOAD_SIZE * 6, "retained byte weight was {retained}");
+        assert!(
+            retained >= PAYLOAD_SIZE * 6,
+            "retained byte weight was {retained}"
+        );
     }
 
     #[test]
@@ -3879,7 +3903,10 @@ mod tests {
         let changed_byte = replacement_cover.len() / 2;
         replacement_cover[changed_byte] ^= 1;
         write_tagged_mp3(&path, vec![front_cover(original_cover.clone())]);
-        write_tagged_mp3(&replacement_path, vec![front_cover(replacement_cover.clone())]);
+        write_tagged_mp3(
+            &replacement_path,
+            vec![front_cover(replacement_cover.clone())],
+        );
         let replacement_bytes = fs::read(&replacement_path).unwrap();
         let original_metadata = fs::metadata(&path).unwrap();
         let original_modified = original_metadata.modified().unwrap();
@@ -3909,7 +3936,10 @@ mod tests {
             file.sync_all().unwrap();
             file.set_modified(original_modified).unwrap();
             assert_eq!(fs::metadata(&path).unwrap().len(), original_metadata.len());
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), original_modified);
+            assert_eq!(
+                fs::metadata(&path).unwrap().modified().unwrap(),
+                original_modified
+            );
             cache.lock().unwrap().invalidate(&path_string);
             resume.wait();
 
@@ -4005,10 +4035,7 @@ mod tests {
     fn clipboard_rgba_is_validated_and_normalized_to_jpeg() {
         let path = convert_clipboard_rgba_to_jpeg(&[255; 4 * 2 * 3], 2, 3).unwrap();
         let bytes = fs::read(&path).unwrap();
-        let (width, height) = ImageReader::open(&path)
-            .unwrap()
-            .into_dimensions()
-            .unwrap();
+        let (width, height) = ImageReader::open(&path).unwrap().into_dimensions().unwrap();
 
         assert!(is_jpeg(&bytes));
         assert_eq!((width, height), (2, 3));
@@ -4067,14 +4094,8 @@ mod tests {
         let limits = artwork_decode_limits();
 
         assert_eq!(limits.max_alloc, Some(MAX_ARTWORK_DECODE_BYTES));
-        assert_eq!(
-            limits.max_image_width,
-            Some(MAX_ARTWORK_PIXELS as u32)
-        );
-        assert_eq!(
-            limits.max_image_height,
-            Some(MAX_ARTWORK_PIXELS as u32)
-        );
+        assert_eq!(limits.max_image_width, Some(MAX_ARTWORK_PIXELS as u32));
+        assert_eq!(limits.max_image_height, Some(MAX_ARTWORK_PIXELS as u32));
     }
 
     #[test]
@@ -4204,8 +4225,14 @@ mod tests {
         fs::rename(&journal.entries[0].original, &journal.entries[0].backup).unwrap();
         recover_save_transactions(&app_data).unwrap();
 
-        assert_eq!(fs::read_to_string(&journal.entries[0].original).unwrap(), "original A");
-        assert_eq!(fs::read_to_string(&journal.entries[1].original).unwrap(), "original B");
+        assert_eq!(
+            fs::read_to_string(&journal.entries[0].original).unwrap(),
+            "original A"
+        );
+        assert_eq!(
+            fs::read_to_string(&journal.entries[1].original).unwrap(),
+            "original B"
+        );
         assert!(!journal.entries[0].backup.exists());
         assert!(!journal.entries[0].staged.exists());
         assert!(!journal.entries[1].staged.exists());
@@ -4232,8 +4259,14 @@ mod tests {
 
         recover_save_transactions(&app_data).unwrap();
 
-        assert_eq!(fs::read_to_string(&journal.entries[0].original).unwrap(), "original A");
-        assert_eq!(fs::read_to_string(&journal.entries[1].original).unwrap(), "original B");
+        assert_eq!(
+            fs::read_to_string(&journal.entries[0].original).unwrap(),
+            "original A"
+        );
+        assert_eq!(
+            fs::read_to_string(&journal.entries[1].original).unwrap(),
+            "original B"
+        );
         assert!(!journal.entries[0].backup.exists());
         assert!(!journal.entries[1].backup.exists());
         assert!(!journal_path.exists());
@@ -4251,7 +4284,9 @@ mod tests {
             staged: music.join(".a.staged"),
             backup: music.join(".a.backup"),
         };
-        let journal = SaveJournal { entries: vec![entry] };
+        let journal = SaveJournal {
+            entries: vec![entry],
+        };
         write(&journal.entries[0].original, "original");
         write(&journal.entries[0].staged, "replacement");
         let journal_path = create_save_journal(&app_data, &journal).unwrap();
@@ -4262,7 +4297,10 @@ mod tests {
 
         recover_save_transactions(&app_data).unwrap();
 
-        assert_eq!(fs::read_to_string(&journal.entries[0].target).unwrap(), "replacement");
+        assert_eq!(
+            fs::read_to_string(&journal.entries[0].target).unwrap(),
+            "replacement"
+        );
         assert!(!journal.entries[0].backup.exists());
         assert!(!journal_path.exists());
     }
@@ -4279,7 +4317,9 @@ mod tests {
             staged: music.join(".a.staged"),
             backup: music.join(".a.backup"),
         };
-        let journal = SaveJournal { entries: vec![entry] };
+        let journal = SaveJournal {
+            entries: vec![entry],
+        };
         write(&journal.entries[0].original, "unexpected occupant");
         write(&journal.entries[0].backup, "original");
         write(&journal.entries[0].staged, "replacement");
@@ -4288,7 +4328,10 @@ mod tests {
         let error = recover_save_transactions(&app_data).unwrap_err();
 
         assert!(error.contains("already exists"));
-        assert_eq!(fs::read_to_string(&journal.entries[0].backup).unwrap(), "original");
+        assert_eq!(
+            fs::read_to_string(&journal.entries[0].backup).unwrap(),
+            "original"
+        );
         assert!(journal_path.exists());
     }
 }

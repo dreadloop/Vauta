@@ -497,7 +497,15 @@ fn mark_conflicts(candidates: &mut [RenameCandidate]) {
     let mut keys: HashMap<usize, (String, String)> = candidates
         .iter()
         .filter_map(|candidate| candidate.planned.as_ref())
-        .map(|rename| (rename.preview_index, (portable_path_key(&rename.source), portable_path_key(&rename.target))))
+        .map(|rename| {
+            (
+                rename.preview_index,
+                (
+                    portable_path_key(&rename.source),
+                    portable_path_key(&rename.target),
+                ),
+            )
+        })
         .collect();
     loop {
         let source_keys: HashSet<_> = keys
@@ -506,13 +514,16 @@ fn mark_conflicts(candidates: &mut [RenameCandidate]) {
             .collect();
         let mut target_counts = HashMap::new();
         for (_, target_key) in keys.values() {
-            *target_counts
-                .entry(target_key.clone())
-                .or_insert(0usize) += 1;
+            *target_counts.entry(target_key.clone()).or_insert(0usize) += 1;
         }
         let conflicts: Vec<_> = candidates
             .iter()
-            .filter_map(|candidate| candidate.planned.as_ref().map(|rename| (rename, &keys[&rename.preview_index])))
+            .filter_map(|candidate| {
+                candidate
+                    .planned
+                    .as_ref()
+                    .map(|rename| (rename, &keys[&rename.preview_index]))
+            })
             .filter_map(|(rename, (source_key, target_key))| {
                 if target_counts[target_key] > 1 {
                     Some((
@@ -877,10 +888,15 @@ fn mark_apply_conflicts(
 ) {
     let mut keys: HashMap<usize, (String, String)> = prepared
         .iter()
-        .map(|rename| (
-            rename.planned.preview_index,
-            (portable_path_key(&rename.planned.source), portable_path_key(&rename.planned.target)),
-        ))
+        .map(|rename| {
+            (
+                rename.planned.preview_index,
+                (
+                    portable_path_key(&rename.planned.source),
+                    portable_path_key(&rename.planned.target),
+                ),
+            )
+        })
         .collect();
     loop {
         let source_keys: HashSet<_> = keys
@@ -889,9 +905,7 @@ fn mark_apply_conflicts(
             .collect();
         let mut target_counts = HashMap::new();
         for (_, target_key) in keys.values() {
-            *target_counts
-                .entry(target_key.clone())
-                .or_insert(0usize) += 1;
+            *target_counts.entry(target_key.clone()).or_insert(0usize) += 1;
         }
         let conflicts: Vec<_> = prepared
             .iter()
@@ -921,10 +935,7 @@ fn mark_apply_conflicts(
         if conflicts.is_empty() {
             break;
         }
-        let indexes: HashSet<_> = conflicts
-            .iter()
-            .map(|(index, _)| *index)
-            .collect();
+        let indexes: HashSet<_> = conflicts.iter().map(|(index, _)| *index).collect();
         for (index, error) in conflicts {
             if let Some(rename) = prepared
                 .iter()
