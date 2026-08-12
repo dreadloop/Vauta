@@ -58,10 +58,11 @@ first editable column, followed by Title, Artist, Album, and Filename. Use:
   The active heading is highlighted and shows the current direction; focus the
   button and press **Enter** or **Space** to sort without a mouse.
 
-Undo and Redo remain at the right of the toolbar. When cells are selected, the
-center Find field is replaced by the contextual selection actions: Revert, Copy,
-Paste, Clear values, Remove tracks, and clear selection. Buttons are enabled only
-when the corresponding action is available. Revert restores only the selected
+The primary toolbar remains fixed: Open is at the left; Revert, Copy, Paste,
+Clear, Remove tracks, and clear selection remain in the center; and Undo, Redo,
+Find, Tools, Save, and Settings remain at the right. Selection actions stay
+visible even when no cells are selected and are enabled only when the corresponding action is
+available, and opening Find does not hide them. Revert restores only the selected
 values that differ from their latest successful save. It is recorded as one
 action, so the entire revert can itself be undone.
 
@@ -112,9 +113,10 @@ a report, and retried.
 ### Find tracks
 
 Use **Find** or **Ctrl/Cmd+F** to search the complete current list by title,
-artist, album, or displayed filename. The Find toolbar menu also opens **Find and
-Replace**, as does **Ctrl/Cmd+Shift+F**. Matching is literal; characters such as
-`.` or `*` are not treated as patterns. Matching is case-insensitive by default.
+artist, album, or displayed filename. The chevron beside Find opens Find or Find
+and Replace directly; **Ctrl/Cmd+Shift+F** also opens Replace. Matching is literal;
+characters such as `.` or `*` are not treated as patterns. Matching is
+case-insensitive by default.
 Turn on **Match case** when capitalization must match exactly, and use the field
 menu to limit either operation to Title, Artist, Album, or Filename. Cover art and
 hidden folder paths are not searched.
@@ -150,7 +152,7 @@ Files are still unchanged until the blue **Save** button is used.
 ### Batch editing
 
 Editing a text cell while several compatible cells are selected applies the value
-to the selection. **Clear values** clears every selected editable field. In the
+to the selection. **Clear** clears every selected editable field. In the
 context menu, this action is called **Clear value**, **Clear selected values**, or
 **Remove cover art**, according to the selection. Filename cells cannot be
 cleared.

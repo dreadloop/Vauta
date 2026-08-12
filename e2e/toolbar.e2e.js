@@ -22,7 +22,8 @@ async function toolbarSnapshot(browser, width) {
       const centerRect = document.querySelector(".toolbar-center").getBoundingClientRect();
       const actionsRect = document.querySelector(".toolbar-actions").getBoundingClientRect();
       const statusRect = document.querySelector("body > footer").getBoundingClientRect();
-      const persistent = ["open-directory", "find-action", "find-menu-action", "tools-menu-action", "undo-action", "redo-action", "save-all", "settings-action"]
+      const persistentIds = ["open-directory", "undo-action", "redo-action", "find-action", "find-menu-action", "tools-menu-action", "save-all", "settings-action"];
+      const persistent = persistentIds
         .map(id => document.querySelector("#" + id));
       const inside = element => {
         const rect = element.getBoundingClientRect();
@@ -36,10 +37,10 @@ async function toolbarSnapshot(browser, width) {
         withinViewport: toolbarRect.left >= 0 && toolbarRect.right <= innerWidth,
         statusBarInside: statusRect.left >= 0 && statusRect.right <= innerWidth
           && statusRect.top >= toolbarRect.bottom && statusRect.bottom <= innerHeight,
-        centerOffset: Math.abs((centerRect.left + centerRect.width / 2) - innerWidth / 2),
         groupsNonOverlapping: leadingRect.right <= centerRect.left && centerRect.right <= actionsRect.left,
-        findVisible: !document.querySelector(".find-toolbar").classList.contains("hidden"),
-        selectionHidden: document.querySelector("#selection-toolbar").classList.contains("hidden"),
+        commandOrder: persistentIds.map(id => document.querySelector("#" + id).getBoundingClientRect().left),
+        selectionVisible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),
+        selectionDisabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
         compactLabels: getComputedStyle(document.querySelector(".toolbar-open .button-label")).display === "none"
           && getComputedStyle(document.querySelector("#save-label")).display === "none",
       });
@@ -99,10 +100,10 @@ export async function runResponsiveToolbar(browser) {
     assert(snapshot.persistentVisible, `a primary action left the toolbar at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.withinViewport, `toolbar buttons left the viewport at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.statusBarInside, `status bar left the window at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
-    assert(snapshot.centerOffset < 1, `center controls drifted from the window center at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.groupsNonOverlapping, `toolbar groups overlapped at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
-    assert(snapshot.findVisible, `Find disappeared at ${snapshot.width}px`);
-    assert(snapshot.selectionHidden, `selection tools appeared without a selection at ${snapshot.width}px`);
+    assert(snapshot.commandOrder.every((left, index, order) => index === 0 || left >= order[index - 1]), `toolbar commands changed order at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.selectionVisible, `selection tools disappeared without a selection at ${snapshot.width}px`);
+    assert(snapshot.selectionDisabled, `a selection action was enabled without a selection at ${snapshot.width}px`);
   }
 
   const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
@@ -112,36 +113,40 @@ export async function runResponsiveToolbar(browser) {
   await browser.click('tbody td.cell[data-key="title"]');
   const selectionLayout = await browser.executeSync(`
     const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
-    const leading = document.querySelector(".toolbar-leading").getBoundingClientRect();
-    const center = document.querySelector(".toolbar-center").getBoundingClientRect();
-    const trailing = document.querySelector(".toolbar-actions").getBoundingClientRect();
     const selection = document.querySelector("#selection-toolbar");
+    const selectionRect = selection.getBoundingClientRect();
     const actions = [...selection.querySelectorAll("button")];
     return {
-      findHidden: document.querySelector(".find-toolbar").classList.contains("hidden"),
+      findVisible: getComputedStyle(document.querySelector("#find-action")).display !== "none",
       selectionVisible: !selection.classList.contains("hidden"),
       count: document.querySelector("#selection-count").textContent,
-      centerOffset: Math.abs((center.left + center.width / 2) - innerWidth / 2),
-      groupsNonOverlapping: leading.right <= center.left && center.right <= trailing.left,
+      stripInside: selectionRect.left >= toolbar.left && selectionRect.right <= toolbar.right
+        && selectionRect.top >= toolbar.top && selectionRect.bottom <= toolbar.bottom,
       actionsInside: actions.every(action => {
         const rect = action.getBoundingClientRect();
-        return rect.left >= toolbar.left && rect.right <= toolbar.right
-          && rect.top >= toolbar.top && rect.bottom <= toolbar.bottom;
+        return rect.left >= selectionRect.left && rect.right <= selectionRect.right
+          && rect.top >= selectionRect.top && rect.bottom <= selectionRect.bottom;
       }),
       enabled: Object.fromEntries(actions.map(action => [action.id, !action.disabled])),
     };
   `);
-  assert.equal(selectionLayout.findHidden, true);
+  assert.equal(selectionLayout.findVisible, true);
   assert.equal(selectionLayout.selectionVisible, true);
   assert.equal(selectionLayout.count, "1 cell");
-  assert(selectionLayout.centerOffset < 1, `selection controls drifted from the window center: ${JSON.stringify(selectionLayout)}`);
-  assert(selectionLayout.groupsNonOverlapping, `toolbar groups overlapped with selection controls: ${JSON.stringify(selectionLayout)}`);
+  assert(selectionLayout.stripInside, `selection actions left the primary toolbar: ${JSON.stringify(selectionLayout)}`);
   assert(selectionLayout.actionsInside, `selection actions overflowed: ${JSON.stringify(selectionLayout)}`);
   assert.equal(selectionLayout.enabled["copy-selected"], true);
   assert.equal(selectionLayout.enabled["clear-tag"], true);
   assert.equal(selectionLayout.enabled["remove-rows"], true);
   await browser.click("#clear-selection-action");
-  assert.equal(await browser.executeSync(`return document.querySelector(".find-toolbar").classList.contains("hidden");`), false);
+  const clearedSelection = await browser.executeSync(`return {
+    visible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),
+    count: document.querySelector("#selection-count").textContent,
+    disabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
+  };`);
+  assert.equal(clearedSelection.visible, true);
+  assert.equal(clearedSelection.count, "0 cells");
+  assert.equal(clearedSelection.disabled, true);
 
   await browser.click("#settings-action");
   await browser.waitUntil(
@@ -229,12 +234,18 @@ export async function runResponsiveToolbar(browser) {
   assert.equal(dismissedSettings.stored, initialSettings.stored);
   assert.equal(dismissedSettings.legacyStored, initialSettings.legacyStored);
 
+  await browser.click('tbody td.cell[data-key="title"]');
   await browser.pressShortcut("f", { shift: true });
   const findLayout = await browser.executeSync(`
     const firstRow = document.querySelector("#find-bar .find-row");
     const find = document.querySelector("#find-query").getBoundingClientRect();
     const replace = document.querySelector("#replace-query").getBoundingClientRect();
     const content = document.querySelector(".find-content").getBoundingClientRect();
+    const findBar = document.querySelector("#find-bar").getBoundingClientRect();
+    const selection = document.querySelector("#selection-toolbar");
+    const selectionRect = selection.getBoundingClientRect();
+    const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
+    const grid = document.querySelector("main").getBoundingClientRect();
     return {
       controlsInViewport: [...firstRow.children].every(control => {
         const rect = control.getBoundingClientRect();
@@ -247,6 +258,9 @@ export async function runResponsiveToolbar(browser) {
       contentCenter: content.left + (content.width / 2),
       viewportCenter: innerWidth / 2,
       viewportWidth: innerWidth,
+      selectionVisible: !selection.classList.contains("hidden"),
+      selectionInToolbar: selectionRect.top >= toolbar.top && selectionRect.bottom <= toolbar.bottom,
+      findAboveGrid: findBar.top >= toolbar.bottom && findBar.bottom <= grid.top,
     };
   `);
   assert(findLayout.controlsInViewport, "Find controls overflowed at the minimum window width");
@@ -254,7 +268,12 @@ export async function runResponsiveToolbar(browser) {
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
   assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);
+  assert.equal(findLayout.selectionVisible, true, "Find hid the current selection actions");
+  assert.equal(findLayout.selectionInToolbar, true, "selection actions left the primary toolbar");
+  assert.equal(findLayout.findAboveGrid, true, "Find did not open between the toolbar and grid");
   await browser.pressEscape();
+  assert.equal(await browser.executeSync(`return document.querySelector("#selection-toolbar").classList.contains("hidden");`), false);
+  await browser.click("#clear-selection-action");
 
   await setCssViewportWidth(browser, 1240);
   await resetAdjustableColumnsToMinimum(browser);

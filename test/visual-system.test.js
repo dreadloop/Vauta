@@ -30,6 +30,7 @@ test("the editor shell uses intrinsic rows and keeps one clearly emphasized save
   assert.match(stylesheet, /body \{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto auto minmax\(0, 1fr\) auto;/);
   assert.match(stylesheet, /\.toolbar \{[^}]*grid-row:\s*1;/);
   assert.match(stylesheet, /\.find-bar \{[^}]*grid-row:\s*2;/);
+  assert.doesNotMatch(stylesheet, /\.selection-toolbar \{[^}]*grid-row:/);
   assert.match(stylesheet, /main \{[^}]*grid-row:\s*3;/);
   assert.match(stylesheet, /body > footer \{[^}]*grid-row:\s*4;/);
   assert.doesNotMatch(stylesheet, /body\.find-(?:open|replace-open) main/);
@@ -81,7 +82,7 @@ test("every track-mutation choke point invalidates the cached dirty count", () =
 });
 
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {
-  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon\.png"/);
+  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon-large\.png"/);
   assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon\.png"[\s\S]+?Automatic Filename Formatter/);
   for (const css of [stylesheet, formatterStylesheet]) {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);

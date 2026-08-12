@@ -123,9 +123,10 @@ starts the real Tauri binary, and currently verifies eleven journeys:
    accessible column sorting and direction indicators, safe replacement clearing,
    Replace all, undo/redo, save, and reopen track values without replacing the
    editing selection or jumping unexpectedly; and
-9. keep the balanced one-row toolbar, geometrically centered Find/contextual actions,
-   Settings panel, and compact Find surface inside every supported window width
-   without overlapping or losing an interaction point;
+9. keep the fixed one-row toolbar, permanently visible centered selection actions, Find dropdown,
+   Settings panel, and compact Find surface inside every supported window width,
+   including when Find and selection actions are visible together, without
+   overlapping or losing an interaction point;
 10. keep drag-selected rows aligned with the cursor through bottom-edge
     auto-scrolling, then verify subsequent clicks hit the displayed row; and
 11. import a mixed folder, report unsupported files and an unreadable-tag MP3 in

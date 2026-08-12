@@ -13,35 +13,35 @@
         <button id="open-directory" class="toolbar-open"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg><span class="button-label">Open</span></button>
       </div>
       <div class="toolbar-center" data-tauri-drag-region>
+        <div id="selection-toolbar" class="selection-toolbar" role="toolbar" aria-label="Selection actions">
+          <strong id="selection-count">0 cells</strong>
+          <button id="revert-selected" disabled title="Revert selected cells to their last saved values" aria-label="Revert selected cells to their last saved values"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span class="button-label">Revert</span></button>
+          <button id="copy-selected" disabled title="Copy selected cells" aria-label="Copy selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-10A1.5 1.5 0 0 0 3 5.5v10A1.5 1.5 0 0 0 4.5 17H8" /></svg><span class="button-label">Copy</span></button>
+          <button id="paste-selected" disabled title="Paste into selected cells" aria-label="Paste into selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7H9V5.5Z" /><path d="M8 6H6.5A1.5 1.5 0 0 0 5 7.5v12A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 17.5 6H16" /></svg><span class="button-label">Paste</span></button>
+          <button id="clear-tag" disabled title="Clear selected metadata fields" aria-label="Clear selected metadata fields"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15 5 5 11-11-5-5L4 15Z" /><path d="m12 7 5 5M3 20h8" /></svg><span class="button-label">Clear</span></button>
+          <button id="remove-rows" disabled title="Remove selected tracks from the list; files are not deleted" aria-label="Remove selected tracks from the list; files are not deleted"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></svg><span class="button-label">Remove tracks</span></button>
+          <button id="clear-selection-action" class="clear-selection-action" type="button" disabled title="Clear selection" aria-label="Clear selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
+        </div>
+      </div>
+      <div class="toolbar-actions" data-tauri-drag-region>
+        <div class="history-actions" aria-label="Edit history">
+          <button id="undo-action" disabled title="Undo last change" aria-label="Undo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7-5 5 5 5" /><path d="M5 12h8.5a5.5 5.5 0 0 1 5.5 5.5V19" /></svg></button>
+          <button id="redo-action" disabled title="Redo last change" aria-label="Redo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M19 12h-8.5A5.5 5.5 0 0 0 5 17.5V19" /></svg></button>
+        </div>
         <div class="find-toolbar">
-          <button id="find-action" class="find-toolbar-main" title="Find tracks" aria-label="Find tracks" aria-controls="find-bar" aria-expanded="false" aria-keyshortcuts="Control+F Meta+F"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span class="button-label">Find in tracks</span></button>
+          <button id="find-action" class="find-toolbar-main" title="Find tracks" aria-label="Find tracks" aria-controls="find-bar" aria-expanded="false" aria-keyshortcuts="Control+F Meta+F"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span class="button-label">Find</span></button>
           <button id="find-menu-action" class="find-toolbar-menu-action" type="button" title="Find options" aria-label="Find options" aria-controls="find-menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 6 5-6" /></svg></button>
           <menu id="find-menu" class="toolbar-menu hidden" role="menu" aria-label="Find options">
             <button type="button" role="menuitem" data-find-mode="find"><span>Find</span><kbd>Ctrl+F</kbd></button>
             <button type="button" role="menuitem" data-find-mode="replace"><span>Find and Replace</span><kbd>Ctrl+⇧F</kbd></button>
           </menu>
         </div>
-        <div id="selection-toolbar" class="selection-toolbar hidden" aria-label="Selection actions">
-          <strong id="selection-count">0 cells</strong>
-          <button id="revert-selected" disabled title="Revert selected cells to their last saved values" aria-label="Revert selected cells to their last saved values"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span class="button-label">Revert</span></button>
-          <button id="copy-selected" disabled title="Copy selected cells" aria-label="Copy selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-10A1.5 1.5 0 0 0 3 5.5v10A1.5 1.5 0 0 0 4.5 17H8" /></svg><span class="button-label">Copy</span></button>
-          <button id="paste-selected" disabled title="Paste into selected cells" aria-label="Paste into selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7H9V5.5Z" /><path d="M8 6H6.5A1.5 1.5 0 0 0 5 7.5v12A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 17.5 6H16" /></svg><span class="button-label">Paste</span></button>
-          <button id="clear-tag" disabled title="Clear selected metadata fields" aria-label="Clear selected metadata fields"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4-4c-1.1-1.1-1.1-2.9 0-4L13.5 2.5c1.1-1.1 2.9-1.1 4 0l4 4c1.1 1.1 1.1 2.9 0 4L12 20" /><path d="M7 21h13" /></svg><span class="button-label">Clear values</span></button>
-          <button id="remove-rows" disabled title="Remove selected tracks from the list; files are not deleted" aria-label="Remove selected tracks from the list; files are not deleted"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></svg><span class="button-label">Remove tracks</span></button>
-          <button id="clear-selection-action" class="clear-selection-action" type="button" title="Clear selection" aria-label="Clear selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
-        </div>
-      </div>
-      <div class="toolbar-actions" data-tauri-drag-region>
         <div class="tools-toolbar">
           <button id="tools-menu-action" type="button" title="Tools" aria-label="Tools" aria-controls="tools-menu" aria-haspopup="menu" aria-expanded="false"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V4h6v2" /><rect x="3" y="6" width="18" height="14" rx="2" /><path d="M3 11h18M10 11v2h4v-2" /></svg><span class="button-label">Tools</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 6 5-6" /></svg></button>
           <menu id="tools-menu" class="toolbar-menu hidden" role="menu" aria-label="Tools">
-            <button type="button" role="menuitem" data-tool="filename-formatter"><span>Rename files from tags…</span><span class="experimental-badge">Experimental</span></button>
-            <button id="clean-list" type="button" role="menuitem" title="Remove unchanged tracks" aria-label="Remove unchanged tracks" disabled><span>Clean list</span></button>
+            <button type="button" role="menuitem" data-tool="filename-formatter"><span class="menu-command"><svg class="toolbar-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h9l4 4V20H5Z" /><path d="M14 3.5V8h4M8 12h5M8 16h3" /><path d="m17.5 12.5 1-2.5 1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1Z" /></svg><span>Rename files from tags…</span></span><span class="experimental-badge">Experimental</span></button>
+            <button id="clean-list" type="button" role="menuitem" title="Remove unchanged tracks" aria-label="Remove unchanged tracks" disabled><span class="menu-command"><svg class="toolbar-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10" /><path d="M9 3h6" /><path d="M8 12h8l2 9H6l2-9Z" /><path d="M9.5 15 9 21M14.5 15l.5 6M12 15v6" /></svg><span>Clean list</span></span></button>
           </menu>
-        </div>
-        <div class="history-actions" aria-label="Edit history">
-          <button id="undo-action" disabled title="Undo last change" aria-label="Undo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7-5 5 5 5" /><path d="M5 12h8.5a5.5 5.5 0 0 1 5.5 5.5V19" /></svg></button>
-          <button id="redo-action" disabled title="Redo last change" aria-label="Redo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M19 12h-8.5A5.5 5.5 0 0 0 5 17.5V19" /></svg></button>
         </div>
         <button id="save-all" class="toolbar-save" disabled><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12.5L21 6.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2Zm2 0v6h9V3M7 21v-7h10v7" /></svg><span id="save-label">Save all</span></button>
         <button id="settings-action" class="settings-action" type="button" title="Settings" aria-label="Settings" aria-controls="settings-panel" aria-haspopup="dialog" aria-expanded="false"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2.3V9.6h.1A1.7 1.7 0 0 0 4.1 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.56 3.7l.06.06A1.7 1.7 0 0 0 8.5 4.1a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1v-.1h4v.1A1.7 1.7 0 0 0 15 4.1a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.5a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.1v4h-.1A1.7 1.7 0 0 0 19.4 15Z" /></svg></button>
@@ -92,7 +92,7 @@
     </section>
     <main>
       <section id="drop-zone" class="empty-state">
-        <div class="empty-mark" aria-hidden="true"><img src="./app-icon.png" alt="" /></div>
+        <div class="empty-mark" aria-hidden="true"><img src="./app-icon-large.png" alt="" /></div>
         <h1>Drop MP3 files or folders here</h1>
         <div id="macos-empty-actions" class="empty-actions hidden"><button id="open-music-empty" class="primary empty-picker-button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg>Open music…</button></div>
         <div id="other-platform-empty-actions" class="empty-actions hidden"><button id="pick-files-empty" class="empty-picker-button">File(s)</button><button id="pick-folders-empty" class="empty-picker-button">Folder(s)</button></div>

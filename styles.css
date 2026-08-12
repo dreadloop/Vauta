@@ -155,7 +155,7 @@ button[aria-pressed="true"] {
   height: 48px;
   padding: 0 12px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
   gap: 10px;
   border-bottom: 1px solid var(--line);
@@ -242,26 +242,10 @@ button[aria-pressed="true"] {
   align-items: center;
 }
 
-.find-toolbar {
-  width: min(330px, 100%);
-}
-
 .find-toolbar-main {
-  min-width: 0;
-  flex: 1 !important;
-  justify-content: flex-start;
-  overflow: hidden;
-  border-color: var(--line-strong);
+  border-color: transparent;
   border-radius: 7px 0 0 7px;
-  background: var(--surface-strong);
-  color: var(--muted);
-  text-align: left;
-}
-
-.find-toolbar-main .button-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  background: transparent;
 }
 
 .find-toolbar-menu-action {
@@ -269,9 +253,9 @@ button[aria-pressed="true"] {
   align-self: stretch;
   margin-left: -1px;
   padding: 0;
+  border-color: transparent;
   border-radius: 0 7px 7px 0;
-  border-color: var(--line-strong);
-  background: var(--surface-strong);
+  background: transparent;
 }
 
 .find-toolbar-menu-action svg,
@@ -290,6 +274,8 @@ button[aria-pressed="true"] {
   margin-left: 3px;
 }
 
+.find-toolbar-main,
+.find-toolbar-menu-action,
 .tools-toolbar > button,
 .history-actions button,
 .settings-action {
@@ -297,6 +283,10 @@ button[aria-pressed="true"] {
   background: transparent;
 }
 
+.find-toolbar-main:hover:not(:disabled),
+.find-toolbar-main[aria-expanded="true"],
+.find-toolbar-menu-action:hover:not(:disabled),
+.find-toolbar-menu-action[aria-expanded="true"],
 .tools-toolbar > button:hover:not(:disabled),
 .tools-toolbar > button[aria-expanded="true"],
 .history-actions button:hover:not(:disabled),
@@ -331,18 +321,19 @@ button[aria-pressed="true"] {
   max-width: 100%;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 1px;
   padding: 2px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--selected) 76%, var(--surface));
+  background: var(--surface-muted);
 }
 
 .selection-toolbar strong {
   flex: none;
   padding: 0 8px;
-  color: var(--accent);
+  color: var(--muted);
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -356,9 +347,8 @@ button[aria-pressed="true"] {
 }
 
 .selection-toolbar button:hover:not(:disabled) {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--selected-strong) 78%, transparent);
-  box-shadow: none;
+  border-color: var(--line);
+  background: var(--surface-raised);
 }
 
 .selection-toolbar .button-icon {
@@ -370,9 +360,12 @@ button[aria-pressed="true"] {
 .selection-toolbar .clear-selection-action {
   width: 26px;
   padding: 0;
+  display: grid;
+  place-items: center;
 }
 
 .clear-selection-action svg {
+  display: block;
   width: 14px;
   height: 14px;
   fill: none;
@@ -421,6 +414,24 @@ button[aria-pressed="true"] {
   font-family: inherit;
   font-size: 10px;
   font-weight: 500;
+}
+
+.menu-command {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-menu-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .experimental-badge {
@@ -692,19 +703,15 @@ main {
 }
 
 .empty-mark {
-  width: 88px;
-  height: 88px;
+  width: 96px;
+  height: 96px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--surface-strong);
-  box-shadow: 0 14px 34px rgb(35 37 33 / 0.10), 0 3px 9px rgb(35 37 33 / 0.07);
 }
 
 .empty-mark img {
-  width: 64px;
-  height: 64px;
+  width: 96px;
+  height: 96px;
   object-fit: contain;
   filter: drop-shadow(0 3px 6px rgb(0 0 0 / 0.22));
 }
@@ -755,8 +762,7 @@ main {
 }
 
 .drop-active .empty-mark {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  box-shadow: 0 16px 38px color-mix(in srgb, var(--accent) 18%, transparent);
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--accent) 24%, transparent));
 }
 
 .grid-wrap {
@@ -1340,6 +1346,7 @@ body > footer #track-count {
   }
 
   .toolbar-open .button-label,
+  .find-toolbar-main .button-label,
   .tools-toolbar .button-label,
   .tools-toolbar .menu-chevron,
   .toolbar-save #save-label {
@@ -1347,6 +1354,7 @@ body > footer #track-count {
   }
 
   .toolbar-open,
+  .find-toolbar-main,
   .tools-toolbar > button,
   .toolbar-save {
     width: 30px;
@@ -1355,6 +1363,7 @@ body > footer #track-count {
   }
 
   .toolbar-open .button-icon,
+  .find-toolbar-main .button-icon,
   .tools-toolbar .button-icon,
   .toolbar-save .button-icon {
     margin-right: 0;

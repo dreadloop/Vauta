@@ -14,7 +14,7 @@ test("macOS Open uses one native picker for MP3 files and folders", () => {
   assert.match(source, /if \(key === "o"\) \{ event\.preventDefault\(\); void openMusic\(\); \}/);
 
   assert.match(backend, /fn select_music_paths_on_macos\(\)[\s\S]+?setCanChooseFiles\(true\)[\s\S]+?setCanChooseDirectories\(true\)[\s\S]+?setAllowsMultipleSelection\(true\)/);
-  assert.match(backend, /setAllowedFileTypes\(Some\(&allowed_types\)\)/);
+  assert.doesNotMatch(backend, /setAllowedFileTypes|setAllowedContentTypes/);
   assert.match(backend, /fn select_music_paths\(\) -> Result<Option<Vec<String>>, String>/);
   assert.match(cargo, /features = \[[^\]]*"NSOpenPanel"/);
 });
@@ -36,7 +36,7 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {
   const emptyState = html.match(/<section id="drop-zone"[\s\S]+?<\/section>/)?.[0] || "";
 
-  assert.match(emptyState, /class="empty-mark"[\s\S]+?<img src="\.\/app-icon\.png" alt=""/);
+  assert.match(emptyState, /class="empty-mark"[\s\S]+?<img src="\.\/app-icon-large\.png" alt=""/);
   assert.match(emptyState, /<h1>Drop MP3 files or folders here<\/h1>/);
   assert.doesNotMatch(emptyState, /<p(?:\s|>)|empty-privacy|local workspace|Nothing is uploaded/);
   assert.match(emptyState, /id="open-music-empty" class="primary empty-picker-button"/);

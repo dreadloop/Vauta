@@ -10,9 +10,9 @@ const [html, source, styles] = await Promise.all([
 
 test("find and replace exposes an accessible keyboard-operated search surface", () => {
   assert.match(html, /id="find-action"[^>]*aria-controls="find-bar"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="find-action"[^>]*class="find-toolbar-main"[^>]*aria-keyshortcuts="Control\+F Meta\+F"/);
   assert.match(html, /id="find-menu-action"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/);
   assert.match(html, /id="find-menu"[^>]*role="menu"[\s\S]+?data-find-mode="find"[\s\S]+?data-find-mode="replace"/);
-  assert.match(html, /data-find-mode="replace"[\s\S]+?<kbd>Ctrl\+⇧F<\/kbd>/);
   assert.match(html, /id="find-bar"[^>]*role="search"[^>]*aria-label="Find tracks"/);
   assert.match(html, /id="find-query"[^>]*maxlength="256"[^>]*aria-controls="track-grid"/);
   assert.match(html, /id="find-field"[^>]*aria-label="Find in"[\s\S]+?<option value="filename">Filename<\/option>/);

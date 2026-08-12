@@ -32,6 +32,6 @@ test("toolbar labels explain metadata clearing and non-file removal", async () =
 
   assert.match(html, /id="save-all"[^>]*class="toolbar-save"[^>]*disabled/);
   assert.doesNotMatch(html, /id="save-all"[^>]*class="primary"/);
-  assert.match(html, /id="clear-tag"[^>]*title="Clear selected metadata fields"[\s\S]+?Clear values/);
+  assert.match(html, /id="clear-tag"[^>]*title="Clear selected metadata fields"[\s\S]+?>Clear</);
   assert.match(html, /id="remove-rows"[^>]*title="Remove selected tracks from the list; files are not deleted"[\s\S]+?Remove tracks/);
 });

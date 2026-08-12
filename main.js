@@ -71,13 +71,10 @@ let pendingCellSelection = null;
 let contextCell = null;
 let contextMenuReturnFocus = null;
 const $ = (selector) => document.querySelector(selector);
-const toolbar = $("#app-toolbar");
 const toolsMenuAction = $("#tools-menu-action");
 const toolsMenu = $("#tools-menu");
 const findMenuAction = $("#find-menu-action");
 const findMenu = $("#find-menu");
-const findToolbar = toolbar.querySelector(".find-toolbar");
-const selectionToolbar = $("#selection-toolbar");
 const selectionCount = $("#selection-count");
 const settingsAction = $("#settings-action");
 const settingsPanel = $("#settings-panel");
@@ -2154,7 +2151,6 @@ function selectionClipboardKind() {
 function updateSelectionControls() {
   const blocked = state.editing !== null || savingChanges || revertingSelection;
   const selectedCount = state.selected.size;
-  const showSelectionTools = selectedCount > 0 && !findState.open;
   const copyEnabled = selectionClipboardKind() !== null;
   const pasteEnabled = selectedCount > 0 && !blocked;
   const controls = selectionControls();
@@ -2162,14 +2158,12 @@ function updateSelectionControls() {
   const clearEnabled = controls.clearable && !blocked;
   const removeEnabled = controls.removable && !blocked;
   selectionCount.textContent = `${selectedCount} cell${selectedCount === 1 ? "" : "s"}`;
-  selectionToolbar.classList.toggle("hidden", !showSelectionTools);
-  findToolbar.classList.toggle("hidden", showSelectionTools);
-  if (showSelectionTools) closeFindMenu();
   $("#copy-selected").disabled = !copyEnabled;
   $("#paste-selected").disabled = !pasteEnabled;
   $("#revert-selected").disabled = !revertEnabled;
   $("#clear-tag").disabled = !clearEnabled;
   $("#remove-rows").disabled = !removeEnabled;
+  $("#clear-selection-action").disabled = selectedCount === 0 || blocked;
   copyContextAction.disabled = !copyEnabled;
   pasteContextAction.disabled = !pasteEnabled;
   revertContextAction.disabled = !revertEnabled;

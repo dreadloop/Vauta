@@ -345,11 +345,11 @@ macOS, this uses the window reveal's built-in key-window transition rather than
 following it with a second focus transition that could visibly adjust placement.
 It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main
 window uses the standard native title bar with the Vauta title and standard traffic-light
-behavior. Below it, the toolbar is one fixed 48-pixel row with equal flexible side
-regions: Open aligns left, Find or the contextual selection actions remain centered in
-the window, and persistent Tools/history/save/settings actions align right. Selecting
-cells substitutes the complete selection action set unless the transient Find surface
-is open. Narrow widths hide labels but not interaction points. The
+behavior. Below it, the toolbar is one fixed 48-pixel row: Open aligns left,
+selection actions permanently occupy the flexible center, while history, Find,
+Tools, save, and settings actions align right. Find's chevron menu opens
+either Find or Find and Replace without displacing the selection controls. Narrow
+widths hide labels but not interaction points. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
 theme selector uses the pre-paint `vauta-theme` storage contract, migrates the
 legacy boolean `vauta-dark-mode` key on the next choice, and tracks the
@@ -357,6 +357,11 @@ operating system's appearance live while Auto is selected.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.
+
+The macOS combined Open panel deliberately leaves native file-type filtering
+unset so AppKit keeps directories selectable alongside files. Every returned path
+still passes through the existing bounded importer, which accepts MP3s and scans
+folders while classifying unsupported files.
 
 All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. The Content Security Policy permits only packaged content,

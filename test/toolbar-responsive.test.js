@@ -24,24 +24,25 @@ test("default and minimum editor window sizes remain stable", () => {
   assert.doesNotMatch(rustSource, /keep_traffic_lights_visible_when_zooming|performZoom:/);
 });
 
-test("the primary toolbar is a fixed balanced row without duplicate window branding", () => {
+test("the primary toolbar is a fixed command row without duplicate window branding", () => {
   assert.match(html, /id="app-toolbar" class="toolbar"[\s\S]+?class="toolbar-leading"[\s\S]+?class="toolbar-center"[\s\S]+?class="toolbar-actions"/);
-  assert.match(stylesheet, /\.toolbar \{[^}]*height:\s*48px;[^}]*padding:\s*0 12px;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\);/);
+  assert.match(stylesheet, /\.toolbar \{[^}]*height:\s*48px;[^}]*padding:\s*0 12px;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content;/);
   assert.doesNotMatch(html, /class="brand(?:\s|\")|class="brand-name(?:\s|\")/);
-  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon\.png"/);
+  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon-large\.png"/);
   assert.doesNotMatch(html, /data-toolbar-(?:priority|mode)/);
   assert.doesNotMatch(source, /toolbarRequiredWidths|toolbarTargetGroups|scheduleToolbarLayout|toolbarLayoutIndex/);
   assert.doesNotMatch(trackState, /toolbarLayoutIndex/);
 });
 
-test("Find yields the center region to a complete selection action set", () => {
-  assert.match(html, /class="toolbar-center"[\s\S]+?class="find-toolbar"[\s\S]+?id="selection-toolbar" class="selection-toolbar hidden"/);
+test("Find and the complete selection action set stay fixed in the primary toolbar", () => {
+  assert.match(html, /class="toolbar-center"[\s\S]+?id="selection-toolbar" class="selection-toolbar" role="toolbar"[\s\S]+?class="toolbar-actions"/);
+  assert.match(html, /class="toolbar-actions"[\s\S]+?id="undo-action"[\s\S]+?id="redo-action"[\s\S]+?id="find-action"[\s\S]+?id="tools-menu-action"[\s\S]+?id="save-all"[\s\S]+?id="settings-action"/);
   for (const id of ["selection-count", "revert-selected", "copy-selected", "paste-selected", "clear-tag", "remove-rows", "clear-selection-action"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
-  assert.match(source, /const showSelectionTools = selectedCount > 0 && !findState\.open;/);
-  assert.match(source, /selectionToolbar\.classList\.toggle\("hidden", !showSelectionTools\);/);
-  assert.match(source, /findToolbar\.classList\.toggle\("hidden", showSelectionTools\);/);
+  assert.doesNotMatch(source, /showSelectionTools|selectionToolbar\.classList\.toggle\("hidden"/);
+  assert.match(source, /\$\("#clear-selection-action"\)\.disabled = selectedCount === 0 \|\| blocked;/);
+  assert.doesNotMatch(source, /findToolbar\.classList\.toggle/);
   assert.match(source, /\$\("#clear-selection-action"\)\.onclick = clearSelection;/);
 });
 
@@ -60,7 +61,7 @@ test("selection drag records the starting scroll offset and re-renders only afte
 });
 
 test("secondary maintenance actions live in Tools while history and saving stay immediate", () => {
-  assert.match(html, /id="tools-menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?id="clean-list"/);
+  assert.match(html, /id="tools-menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?class="toolbar-menu-icon"[\s\S]+?id="clean-list"[\s\S]+?class="toolbar-menu-icon"/);
   assert.match(html, /class="history-actions"[\s\S]+?id="undo-action"[\s\S]+?id="redo-action"/);
   assert.match(html, /id="save-all" class="toolbar-save"/);
   assert.match(html, /id="settings-action" class="settings-action"/);

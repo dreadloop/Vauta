@@ -1678,19 +1678,13 @@ fn select_mp3_files() -> Option<Vec<String>> {
 fn select_music_paths_on_macos() -> Option<Vec<String>> {
     use objc2::{rc::autoreleasepool, MainThreadMarker};
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
-    use objc2_foundation::{NSArray, NSString};
-
     autoreleasepool(|_| {
         let show_panel = |mtm| {
             let panel = NSOpenPanel::openPanel(mtm);
-            let extensions = [NSString::from_str("mp3")];
-            let allowed_types = NSArray::from_retained_slice(&extensions);
 
             panel.setCanChooseFiles(true);
             panel.setCanChooseDirectories(true);
             panel.setAllowsMultipleSelection(true);
-            #[allow(deprecated)]
-            panel.setAllowedFileTypes(Some(&allowed_types));
 
             if panel.runModal() != NSModalResponseOK {
                 return None;
