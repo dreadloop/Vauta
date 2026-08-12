@@ -14,7 +14,7 @@ index.html + styles.css       formatter.html + formatter.css
           |
  src-tauri/src/lib.rs
           |
- dialogs | filesystem | ID3 | image codecs | clipboard | native lifecycle
+ dialogs | filesystem | MP3/M4A metadata | image codecs | clipboard | native lifecycle
 ```
 
 There is no frontend build step or framework. Tauri packages the files listed in
@@ -40,13 +40,14 @@ controls do not depend on duplicated height calculations.
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
 | `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, and artwork-reference logic |
-| `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, ID3/artwork processing, transactional saves, and tests |
-| `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded tag reads, filename planning, recoverable rename transaction, and recovery tests |
+| `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
+| `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3 and iTunes-style M4A metadata adapters |
+| `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
-| `src-tauri/tauri.*.conf.json` | Windows/Linux MP3 file associations |
+| `src-tauri/tauri.*.conf.json` | Windows/Linux MP3 and M4A file associations |
 | `src-tauri/capabilities/default.json` | Narrow frontend permissions |
 | `test/` | Fast JavaScript behavior and structural regression tests |
-| `e2e/` | Isolated real-desktop journeys and MP3 fixture tooling |
+| `e2e/` | Isolated real-desktop journeys and audio fixture tooling |
 
 ## Frontend state model
 
@@ -154,8 +155,8 @@ JavaScript invokes these Rust commands:
 | `load_tracks_incrementally` | Enqueue file/folder paths for scanning and tag reads |
 | `load_track_cover_preview` | Lazily create/reuse a 96-pixel grid thumbnail |
 | `load_track_cover` | Lazily extract original embedded artwork for full-quality operations |
-| `select_music_paths` | On macOS, show one native picker that accepts MP3 files and folders |
-| `select_directories` / `select_mp3_files` | Show native open dialogs |
+| `select_music_paths` | On macOS, show one native picker that accepts supported audio files and folders |
+| `select_directories` / `select_audio_files` | Show native open dialogs |
 | `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
 | `save_temp_image_from_bytes` | Accept pasted artwork over raw binary IPC |
 | `save_temp_image_from_path` | Validate a dropped image path and normalize it |
@@ -168,7 +169,7 @@ JavaScript invokes these Rust commands:
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
 | `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |
-| `plan_filename_renames` | Scan selected sources, read tags, validate a scheme, and retain an opaque bounded rename plan |
+| `plan_filename_renames` | Scan selected sources, read metadata, validate a scheme, and retain an opaque bounded rename plan |
 | `apply_filename_rename_plan` | Revalidate and apply the retained plan through a recoverable rename transaction |
 | `request_editor_paths` / `provide_editor_paths` | Hand the formatter a current snapshot of paths open in the editing grid |
 | `quit_application` | Authorize one native exit after frontend confirmation |
@@ -192,10 +193,10 @@ operation affecting another.
 ## Import pipeline
 
 Import requests share one FIFO queue. The queue holds at most 32 waiting requests,
-and the coordinator reserves at most 50,000 unique MP3 paths for the process.
+and the coordinator reserves at most 50,000 unique supported audio paths for the process.
 Within a request:
 
-1. A producer recursively walks folders and accepts `.mp3`
+1. A producer recursively walks folders and accepts `.mp3` and `.m4a`
    case-insensitively. Other regular files are counted as unsupported rather than
    silently discarded.
 2. Duplicate candidates in that request are skipped and reported.
@@ -206,10 +207,10 @@ Within a request:
 6. Rust emits at most every 100 ms or after a 512-track batch; JavaScript coalesces
    events again to animation frames.
 
-An absent ID3 tag becomes an empty editable tag. Any other ID3 read error is
+An absent ID3 tag becomes an empty editable tag. Any other ID3 or M4A metadata read error is
 attached to the row, blocks saving it, and appears as a loaded-with-warning import
 issue. Directory traversal continues after access errors. The final frontend
-summary counts only rows actually appended, so an MP3 already open in Vauta is a
+summary counts only rows actually appended, so an audio file already open in Vauta is a
 reported duplicate rather than another loaded track. Exact issue totals are kept
 for unsupported, duplicate, access, and tag-read categories, while the combined
 report retains at most 100 distinct path-and-reason details. Detailed native scan
@@ -224,9 +225,9 @@ picture is identified as existing artwork; a thumbnail is requested only when it
 visible. Identical image bytes share a SHA-256-addressed thumbnail. In-flight work
 is coalesced and the completed cache is capped at 512 least-recently-used entries.
 
-Parsed ID3 tags are cached for preview and full-quality extraction by path plus a
+Parsed format-specific metadata is cached for preview and full-quality extraction by path plus a
 length/modification-time fingerprint, so scrolling and repeated operations do not
-re-read and re-parse the full tag (including all embedded-art bytes) on every request.
+re-read and re-parse the full metadata (including all embedded-art bytes) on every request.
 The parsed-tag cache is bounded in both entries and retained bytes. Its retained
 weight includes every owned frame string, byte buffer, collection, nested frame,
 and cache key; an entry that cannot be measured conservatively or exceeds the
@@ -269,24 +270,32 @@ Only dirty tracks are sent to Rust. Saving has two failure domains.
 For every submitted track with metadata changes, Rust:
 
 1. validates a portable filename and unchanged extension;
-2. reads the existing tag (an absent tag is allowed; malformed data is not);
+2. reads the existing ID3 or M4A metadata (an absent MP3 tag is allowed; malformed data is not);
 3. applies Title, Artist, Album, the requested Apple Music fields, and—only when changed—artwork;
 4. copies the original to a unique sibling `.staged` file;
-5. writes an ID3v2.4 tag to the staged copy; and
+5. writes ID3v2.4 for MP3 or only the iTunes metadata-item list for M4A; and
 6. flushes the staged file.
 
 When no metadata changes (all supported fields match the file on disk and
 artwork is untouched), the `.staged` file is instead a hard link to the original
 in the same directory: no bytes are copied or rewritten, so a filename-only rename
-is near-instant and preserves the existing tag version and embedded artwork. The
+is near-instant and preserves the existing metadata bytes and embedded artwork. The
 recoverable transaction below then installs it exactly like a rewritten staged
 file. The hard-link optimization applies only to regular files; symlinked sources
 and filesystems without hard links (for example FAT or exFAT) fall back to a
-byte-identical copy without rewriting the tag.
+byte-identical copy without rewriting metadata.
 
-Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`. They are
+Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`, or M4A
+`aART`, genre, and `trkn` atoms. They are
 updated only when their requested value differs, so fields hidden by the Spotify
-layout remain byte-preserved. Track-number writes retain an existing total count.
+layout remain preserved. Track-number writes retain an existing total count; M4A
+track numbers are bounded to the format's 16-bit field.
+
+The M4A adapter reads iTunes-style metadata items and `covr` artwork through
+`mp4ameta`. Metadata saves write only that item list, leaving chapter atoms,
+unknown container data, and AAC/ALAC `mdat` payloads untouched. Untouched artwork
+is retained; an explicit artwork change replaces all `covr` images with at most
+one JPEG, PNG, or BMP image.
 
 Staging is disk-bound and independent per track, so preparation runs on bounded
 worker threads (`clamp(1, 8)`, like import), writing each track's result into its
@@ -320,7 +329,7 @@ and its initial warning. It is a separate, single-instance webview window. Its
 review list is virtualized and does not enter `main.js`'s track session. A
 `{Artist} - {Title}` scheme is used by default; the native parser also supports
 `{Album}` and doubled literal braces. Schemes and retained inputs are bounded,
-and 1–8 native workers read tags off the UI thread. The native preview is
+and 1–8 native workers read metadata off the UI thread. The native preview is
 authoritative: it strips the
 same forbidden filename characters, validates empty and reserved names, and
 resolves case/Unicode-normalized conflicts before storing an opaque in-process
@@ -339,7 +348,7 @@ recoverable:
 6. Journal and markers are removed.
 
 This two-phase move supports swaps and case-only renames without rewriting or
-copying MP3 bytes. Any pre-commit failure rolls every prepared rename back;
+copying audio bytes. Any pre-commit failure rolls every prepared rename back;
 startup completes committed cleanup or restores uncommitted originals.
 
 Imported tracks carry a canonical path in addition to their display/save path.
@@ -353,7 +362,7 @@ the rename-started event.
 ## Native lifecycle and security
 
 Production builds register a single-instance plugin first. Later launches forward
-supported MP3/folder arguments to the active window. The native window starts
+supported audio/folder arguments to the active window. The native window starts
 hidden and the pre-paint theme initializer reveals it only in the task after
 document load, avoiding both an unstyled frame and a system-theme flash. On
 macOS, this uses the window reveal's built-in key-window transition rather than
@@ -375,7 +384,7 @@ uses the same CSP and narrowly extended window-label capability.
 
 The macOS combined Open panel deliberately leaves native file-type filtering
 unset so AppKit keeps directories selectable alongside files. Every returned path
-still passes through the existing bounded importer, which accepts MP3s and scans
+still passes through the existing bounded importer, which accepts MP3 and M4A files and scans
 folders while classifying unsupported files.
 
 All close routes, including macOS Quit, are intercepted until the frontend

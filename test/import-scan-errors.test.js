@@ -15,7 +15,7 @@ test("folder scans classify unsupported, duplicate, and inaccessible items", () 
   assert.match(backend, /issue_counts\.access \+= 1/);
   assert.match(backend, /if !seen_candidates\.insert\(candidate\.clone\(\)\)[\s\S]+?issue_counts\.duplicate \+= 1[\s\S]+?else if !supported[\s\S]+?issue_counts\.unsupported \+= 1/);
   assert.match(backend, /"Already included in this import\."/);
-  assert.match(backend, /Vauta currently supports MP3 files only/);
+  assert.match(backend, /Vauta currently supports MP3 and M4A files only/);
   assert.match(backend, /issues: Vec<ImportIssue>/);
 });
 

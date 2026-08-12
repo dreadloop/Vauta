@@ -16,10 +16,11 @@ test("clipboard copying uses the cross-platform Tauri plugin", async () => {
   assert.doesNotMatch(rust, /Copying cover art is only supported on macOS/);
 });
 
-test("packaged Windows and Linux builds register MP3 file opening", async () => {
+test("packaged Windows and Linux builds register MP3 and M4A file opening", async () => {
   for (const platform of ["windows", "linux"]) {
     const config = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", `tauri.${platform}.conf.json`), "utf8"));
     assert(config.bundle.fileAssociations.some(association => association.ext.includes("mp3")), `${platform} MP3 association is missing`);
+    assert(config.bundle.fileAssociations.some(association => association.ext.includes("m4a") && association.mimeType === "audio/mp4"), `${platform} M4A association is missing`);
   }
 
   const rust = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");

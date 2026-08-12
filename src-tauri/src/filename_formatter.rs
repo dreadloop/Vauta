@@ -1,9 +1,9 @@
 use super::{
+    audio_metadata::{is_supported_audio, AudioMetadata},
     create_durable_file, create_transaction_marker, portable_path_key, remove_file_if_exists,
     rename_without_replace, sync_directory, transaction_marker_path, transaction_path,
     valid_filename, ExitApproval, FileMutationCoordinator, MAX_IMPORTED_TRACKS,
 };
-use id3::{no_tag_ok, Tag, TagLike};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -52,11 +52,11 @@ impl TagField {
         }
     }
 
-    fn value(self, tag: &Tag) -> &str {
+    fn value(self, metadata: &AudioMetadata) -> &str {
         match self {
-            Self::Artist => tag.artist().unwrap_or_default(),
-            Self::Title => tag.title().unwrap_or_default(),
-            Self::Album => tag.album().unwrap_or_default(),
+            Self::Artist => metadata.artist(),
+            Self::Title => metadata.title(),
+            Self::Album => metadata.album(),
         }
     }
 }
@@ -296,14 +296,14 @@ fn sanitize_generated_stem(value: &str) -> String {
         .to_string()
 }
 
-fn render_scheme(parts: &[PatternPart], tag: &Tag) -> Result<String, String> {
+fn render_scheme(parts: &[PatternPart], metadata: &AudioMetadata) -> Result<String, String> {
     let mut missing = Vec::new();
     let mut rendered = String::new();
     for part in parts {
         match part {
             PatternPart::Literal(value) => rendered.push_str(value),
             PatternPart::Field(field) => {
-                let value = field.value(tag);
+                let value = field.value(metadata);
                 if value.trim().is_empty() {
                     if !missing.contains(field) {
                         missing.push(*field);
@@ -342,19 +342,22 @@ fn plan_one(path: PathBuf, parts: &[PatternPart], preview_index: usize) -> Renam
         planned: None,
     };
     let extension = match path.extension().and_then(|extension| extension.to_str()) {
-        Some(extension) if extension.eq_ignore_ascii_case("mp3") => extension.to_string(),
-        _ => return fail("Only MP3 files can be renamed".to_string()),
+        Some(extension)
+            if extension.eq_ignore_ascii_case("mp3") || extension.eq_ignore_ascii_case("m4a") =>
+        {
+            extension.to_string()
+        }
+        _ => return fail("Only MP3 and M4A files can be renamed".to_string()),
     };
     let fingerprint = match FileFingerprint::read(&path) {
         Ok(fingerprint) => fingerprint,
         Err(error) => return fail(error),
     };
-    let tag = match no_tag_ok(Tag::read_from_path(&path)) {
-        Ok(Some(tag)) => tag,
-        Ok(None) => Tag::new(),
-        Err(error) => return fail(format!("Could not read ID3 tags: {error}")),
+    let metadata = match AudioMetadata::read_from_path(&path) {
+        Ok(metadata) => metadata,
+        Err(error) => return fail(error),
     };
-    let stem = match render_scheme(parts, &tag) {
+    let stem = match render_scheme(parts, &metadata) {
         Ok(stem) if !stem.is_empty() => stem,
         Ok(_) => {
             return fail(
@@ -433,7 +436,7 @@ fn accept_music_path(
     paths.len() >= MAX_IMPORTED_TRACKS
 }
 
-fn collect_mp3_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewEntry>, bool) {
+fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewEntry>, bool) {
     let mut paths = Vec::new();
     let mut failures = Vec::new();
     let mut seen = HashSet::new();
@@ -451,12 +454,7 @@ fn collect_mp3_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewEnt
                 }
                 match entry {
                     Ok(entry) if entry.file_type().is_file() => {
-                        if entry
-                            .path()
-                            .extension()
-                            .and_then(|extension| extension.to_str())
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
-                        {
+                        if is_supported_audio(entry.path()) {
                             limit_reached = accept_music_path(
                                 entry.into_path(),
                                 &mut paths,
@@ -476,17 +474,13 @@ fn collect_mp3_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewEnt
                     }
                 }
             }
-        } else if path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
-        {
+        } else if is_supported_audio(&path) {
             limit_reached = accept_music_path(path, &mut paths, &mut failures, &mut seen);
         } else {
             failures.push(RenamePreviewEntry::failed(
                 &path,
                 filename_for_path(&path),
-                "Only MP3 files and folders can be added".to_string(),
+                "Only MP3 and M4A files and folders can be added".to_string(),
             ));
         }
     }
@@ -577,7 +571,7 @@ fn plan_filename_renames_blocking(
     store: &FilenameRenamePlanStore,
 ) -> Result<FilenameRenamePreview, String> {
     let parts = Arc::new(parse_scheme(&scheme)?);
-    let (paths, scan_failures, limit_reached) = collect_mp3_paths(inputs);
+    let (paths, scan_failures, limit_reached) = collect_audio_paths(inputs);
     let total = paths.len();
     let worker_count = std::thread::available_parallelism()
         .map(|count| count.get())
@@ -1263,13 +1257,37 @@ mod tests {
         fs::read(path).unwrap()
     }
 
+    fn tagged_m4a(path: &Path) -> Vec<u8> {
+        let digits = include_str!("../test-fixtures/m4a/aac.m4a.hex")
+            .bytes()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect::<Vec<_>>();
+        let bytes = digits
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |byte: u8| match byte {
+                    b'0'..=b'9' => byte - b'0',
+                    b'a'..=b'f' => byte - b'a' + 10,
+                    _ => panic!("invalid fixture hex"),
+                };
+                digit(pair[0]) << 4 | digit(pair[1])
+            })
+            .collect::<Vec<_>>();
+        fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
     #[test]
     fn parses_fields_and_escaped_braces() {
         let parts = parse_scheme("{{{Artist}}} - {Title}").unwrap();
         let mut tag = Tag::new();
         tag.set_artist("Artist");
         tag.set_title("Title");
-        assert_eq!(render_scheme(&parts, &tag).unwrap(), "{Artist} - Title");
+        let metadata = AudioMetadata::Mp3(Some(tag));
+        assert_eq!(
+            render_scheme(&parts, &metadata).unwrap(),
+            "{Artist} - Title"
+        );
         assert!(parse_scheme("{Unknown}").is_err());
         assert!(parse_scheme("literal only").is_err());
     }
@@ -1321,6 +1339,24 @@ mod tests {
             candidate.preview.reason.as_deref()
                 == Some("Another selected file generates the same filename")
         }));
+    }
+
+    #[test]
+    fn m4a_planning_reads_metadata_and_preserves_the_extension() {
+        let root = TempDir::new();
+        let path = root.0.join("Original.M4A");
+        let original = tagged_m4a(&path);
+        let parts = parse_scheme("{Artist} - {Title}").unwrap();
+
+        let candidate = plan_one(path.clone(), &parts, 0);
+
+        assert_eq!(candidate.preview.status, "ready");
+        assert_eq!(
+            candidate.preview.proposed_filename.as_deref(),
+            Some("Original artist - Original title.M4A")
+        );
+        assert!(candidate.planned.is_some());
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]

@@ -16,6 +16,14 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>M4A audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSItemContentTypes</key>
+			<array><string>com.apple.m4a-audio</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Folder</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>

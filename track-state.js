@@ -795,6 +795,13 @@ export function savedValues(track) {
   ]));
 }
 
+export function canonicalPathAfterSiblingRename(canonicalPath, newPath) {
+  const newSeparator = Math.max(newPath.lastIndexOf("/"), newPath.lastIndexOf("\\"));
+  const canonicalSeparator = Math.max(canonicalPath.lastIndexOf("/"), canonicalPath.lastIndexOf("\\"));
+  if (newSeparator < 0 || canonicalSeparator < 0) return newPath;
+  return `${canonicalPath.slice(0, canonicalSeparator + 1)}${newPath.slice(newSeparator + 1)}`;
+}
+
 export function applyFilenameRenameMappings(tracks, mappings) {
   const byPath = new Map((mappings || []).flatMap(mapping => (
     mapping?.oldPath && mapping?.newPath && mapping?.filename ? [[mapping.oldPath, mapping]] : []

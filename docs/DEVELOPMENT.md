@@ -60,7 +60,7 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`; the
 - Keep DOM wiring, Tauri calls, and session orchestration in `main.js`.
 - Keep Automatic Filename Formatter DOM orchestration in `formatter.js`; shared
   deterministic filename/session transitions still belong in `track-state.js`.
-- Put filesystem, native dialog, ID3, image, clipboard, lifecycle, and durable
+- Put filesystem, native dialog, format-specific metadata, image, clipboard, lifecycle, and durable
   recovery behavior in Rust.
 - Do not duplicate filename, artwork, or save safety validation only in JavaScript.
   The native boundary must reject unsafe input independently.
@@ -92,7 +92,7 @@ Update all three together for a release.
 - Frontend errors are logged to the webview console and usually summarized in the
   status bar.
 - Save cleanup failures after commit are written to stderr and retried at startup.
-- Temporary staged and backup files use `.vauta-*` names beside their MP3.
+- Temporary staged and backup files use `.vauta-*` names beside their audio file.
 - Durable save journals live in the platform-specific Tauri application data
   directory under `save-transactions`.
 - Durable automatic-rename journals live alongside them under

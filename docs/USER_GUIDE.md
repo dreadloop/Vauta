@@ -2,40 +2,40 @@
 
 ## What Vauta changes
 
-Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # ID3 fields,
+Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # metadata,
 the file's name, and front cover artwork. It leaves the audio payload alone. Fields
 and filenames are changed on disk only when you save.
 
-Removing a row from Vauta does not delete the MP3. It only removes the track from
+Removing a row from Vauta does not delete the audio file. It only removes the track from
 the current list. If the row has unsaved edits, Vauta asks whether to save them,
 discard them, or cancel.
 
 ## Open music
 
 On macOS, **Open…** and **Cmd+O** go directly to one native picker that accepts
-one or more MP3 files, folders, or a mixture of both. On Windows and Linux,
+one or more MP3 or M4A files, folders, or a mixture of both. On Windows and Linux,
 **Open…** and **Ctrl+O** show a compact choice between files and folders. The
-empty screen provides those two choices directly. Folder imports include MP3s in
+empty screen provides those two choices directly. Folder imports include supported audio files in
 nested folders.
 
 You can also:
 
-- drag MP3 files or folders into the window;
-- open an associated MP3 from Finder, Explorer, or a Linux desktop; or
-- launch Vauta with MP3 files or folders as command-line arguments.
+- drag MP3 or M4A files or folders into the window;
+- open an associated MP3 or M4A from Finder, Explorer, or a Linux desktop; or
+- launch Vauta with MP3 or M4A files or folders as command-line arguments.
 
 Repeated paths are ignored. Multiple import requests run in first-in, first-out
 order. While an import is running, the status bar reports scan and load progress.
 When an import finishes, its loaded count reflects new rows actually added to the
 grid, not files that were merely examined or were already open.
 
-An unreadable ID3 tag does not hide the file: Vauta adds the row, marks it as
+Unreadable ID3 or M4A metadata does not hide the file: Vauta adds the row, marks it as
 unreadable, and refuses to save it so existing metadata cannot be replaced with
-blank values. If any item was not loaded or an MP3 loaded with unreadable tags,
+blank values. If any item was not loaded or an audio file loaded with unreadable metadata,
 **Show details…** opens a report for the most recent import. **Not loaded** lists
 unsupported file types, repeated inputs, files already open in Vauta, and
 inaccessible items with their reasons. **Loaded with warnings** lists unreadable
-MP3 rows. Totals remain exact, while at most the first 100 distinct path-and-reason
+audio rows. Totals remain exact, while at most the first 100 distinct path-and-reason
 details are retained.
 
 ## Select and edit
@@ -78,25 +78,26 @@ the preserved selection: reverting restores the selected fields from disk,
 clearing affects the selected fields, while removing from the list affects every
 track represented by the selected cells.
 
-The filename cell displays only the stem. Vauta keeps the original `.mp3`
-extension and does not support changing it.
+The filename cell displays only the stem. Vauta keeps the original `.mp3` or
+`.m4a` extension, including its capitalization, and does not support changing it.
 
-Track # is blank or a positive whole number. If an imported ID3 track frame also
+Track # is blank or a positive whole number. If imported track metadata also
 contains a total—for example `3/12`—the grid displays `3`; changing it preserves
-the existing `/12`, while clearing it removes the complete track-number frame.
+the existing total, while clearing it removes the track number. M4A track numbers
+are limited to 65,535 by the container format.
 
 ## Automatic Filename Formatter
 
 Choose **Tools → Rename files from tags…** from Vauta's toolbar to open the
 separate **Automatic Filename Formatter** window. The initial warning explains
 that the feature is experimental and Vauta cannot undo the resulting disk rename.
-The formatter never changes ID3 tags or audio data.
+The formatter never changes metadata or audio data.
 
-Add MP3 files, recursively scanned folders, dropped paths, or choose **Use files
+Add MP3 or M4A files, recursively scanned folders, dropped paths, or choose **Use files
 open in Vauta**. Open tracks remain usable in the editing grid: after a successful
 rename, Vauta updates their disk paths and latest saved filename baselines. An
 unsaved filename edit in the grid is preserved and remains dirty against the new
-on-disk filename. The formatter reads tags currently saved in each MP3, so save
+on-disk filename. The formatter reads metadata currently saved in each file, so save
 pending Artist, Title, or Album edits first if you want them used in the filename.
 
 The default scheme is `{Artist} - {Title}`. The Artist, Title, and Album buttons
@@ -104,7 +105,7 @@ insert fields at the current cursor or replace selected scheme text. Literal tex
 can appear between fields; use `{{` or `}}` for a literal brace. Every field used
 by the scheme must be non-empty for a file to be eligible.
 
-**Review names** reads tags off the UI thread and shows Ready, Unchanged, and
+**Review names** reads metadata off the UI thread and shows Ready, Unchanged, and
 Problem files before changing anything. Generated filenames remove control
 characters and `/ \ < > : " | ? *`, then trim surrounding whitespace and dots.
 Files remain unchanged when a required tag is empty, the generated name is empty,
@@ -146,7 +147,7 @@ current field and moves to the next matching field. **Replace all** replaces eve
 occurrence in all matching fields within the chosen field scope without moving the
 viewport. Replacement text is inserted exactly as typed, including its
 capitalization, and may be empty. Filename replacement changes only the displayed
-stem and preserves the existing `.mp3` extension. The replacement field is
+stem and preserves the existing audio extension. The replacement field is
 cleared when Replace is hidden or the Find surface is closed.
 
 Each Replace action is one unsaved, undoable edit. If a prepared replacement is
@@ -184,7 +185,7 @@ cover-art values return to the baseline established by the latest successful
 save; if a track has not been saved during this session, its imported values are
 the baseline. Saving therefore establishes a new value for future reverts.
 
-Saved cover art is restored from the MP3 on disk. Vauta does not depend on an old
+Saved cover art is restored from the audio file on disk. Vauta does not depend on an old
 temporary artwork file still being available.
 
 ## Cover artwork
@@ -196,10 +197,10 @@ Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 Right-click a cover cell to preview it. Select exactly one cover cell and use
 Copy or **Ctrl/Cmd+C** to copy its image to the system clipboard. Select one or
 more cover cells and use Paste or **Ctrl/Cmd+V** to paste clipboard artwork.
-Clearing a cover cell removes pictures from that MP3 when saved. If you never
+Clearing a cover cell removes embedded artwork from that file when saved. If you never
 change a track's artwork,
-all existing embedded picture frames are preserved byte-for-byte. If you do
-change it, Vauta replaces all picture frames with one front-cover frame.
+all existing embedded artwork is preserved. If you do change it, Vauta replaces
+all ID3 picture frames or M4A `covr` images with one front cover.
 
 ## Save and close
 
@@ -212,7 +213,7 @@ prepared batch back.
 
 Filename rules are deliberately portable. A filename must:
 
-- be a non-empty `.mp3` name no longer than 255 UTF-8 bytes or UTF-16 code units;
+- be a non-empty `.mp3` or `.m4a` name no longer than 255 UTF-8 bytes or UTF-16 code units;
 - have no leading/trailing whitespace, trailing space/dot, control character, or
   `/ \ < > : " | ? *`; and
 - not use a Windows device name such as `CON`, `AUX`, `COM1`, or `LPT1`.

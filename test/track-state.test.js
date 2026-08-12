@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, columnLayout, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -144,6 +144,20 @@ test("filename scheme fields replace the selected range and leave the caret afte
     value: "Name{Title}",
     selectionStart: 11,
   });
+});
+
+test("canonical sibling paths retain filesystem aliases across editor renames", () => {
+  assert.equal(
+    canonicalPathAfterSiblingRename(
+      "/private/var/folders/session/Old.m4a",
+      "/var/folders/session/New.m4a",
+    ),
+    "/private/var/folders/session/New.m4a",
+  );
+  assert.equal(
+    canonicalPathAfterSiblingRename("C:\\Music\\Old.M4A", "C:\\Music\\New.M4A"),
+    "C:\\Music\\New.M4A",
+  );
 });
 
 test("external filename renames update clean open tracks and preserve unsaved filename edits", () => {
@@ -623,6 +637,10 @@ test("filename editing preserves the original extension without duplicating it",
   assert.equal(filenameForTrack(value, "Renamed.mp3"), "Renamed.MP3");
   assert.equal(filenameForTrack(value, "Renamed.MP3"), "Renamed.MP3");
   assert.equal(filenameForTrack(track({ filename: "tagless" }), "Renamed"), "Renamed.mp3");
+  const m4a = track({ filename: "Original.M4A" });
+  assert.equal(filenameStem(m4a.filename), "Original");
+  assert.equal(filenameForTrack(m4a, "Renamed"), "Renamed.M4A");
+  assert.equal(filenameForTrack(m4a, "Renamed.m4a"), "Renamed.M4A");
 });
 
 test("scalar paste applies to every selected editable cell and preserves filename extensions", () => {

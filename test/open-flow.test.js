@@ -8,7 +8,7 @@ const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const backend = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 const cargo = await readFile(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
 
-test("macOS Open uses one native picker for MP3 files and folders", () => {
+test("macOS Open uses one native picker for supported audio files and folders", () => {
   assert.match(source, /const isMacOS = navigator\.platform\.startsWith\("Mac"\)/);
   assert.match(source, /if \(isMacOS\) return selectImportPaths\("select_music_paths"/);
   assert.match(source, /if \(key === "o"\) \{ event\.preventDefault\(\); void openMusic\(\); \}/);
@@ -31,13 +31,15 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   assert.match(source, /openModal[\s\S]+?if \(isMacOS\)[\s\S]+?showModal\(openModal\)/);
   assert.match(source, /pickFilesEmpty\.onclick = selectFiles/);
   assert.match(source, /pickFoldersEmpty\.onclick = selectFolders/);
+  assert.match(source, /selectImportPaths\("select_audio_files"/);
+  assert.match(backend, /fn select_audio_files\(\)[\s\S]+?\["mp3", "m4a"\]/);
 });
 
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {
   const emptyState = html.match(/<section id="drop-zone"[\s\S]+?<\/section>/)?.[0] || "";
 
   assert.match(emptyState, /class="empty-mark"[\s\S]+?<img src="\.\/app-icon-large\.png" alt=""/);
-  assert.match(emptyState, /<h1>Drop MP3 files or folders here<\/h1>/);
+  assert.match(emptyState, /<h1>Drop audio files or folders here<\/h1>/);
   assert.doesNotMatch(emptyState, /<p(?:\s|>)|empty-privacy|local workspace|Nothing is uploaded/);
   assert.match(emptyState, /id="open-music-empty" class="primary empty-picker-button"/);
   assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button"/);

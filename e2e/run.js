@@ -12,6 +12,8 @@ import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
 import { runMetadataLayouts } from "./metadata-layout.e2e.js";
+import { createM4aFixture } from "./m4a-fixture.js";
+import { runM4a } from "./m4a.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
@@ -59,8 +61,8 @@ async function stopApp(app) {
   if (app.exitCode === null) app.kill("SIGKILL");
 }
 
-async function runJourney(name, journey, fixtureOptions) {
-  const fixture = createFixture(fixtureOptions);
+async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture) {
+  const fixture = fixtureFactory(fixtureOptions);
   let app = null;
   let browser = null;
   let appOutput = "";
@@ -145,4 +147,10 @@ await runJourney(
   "Vauta switched metadata layouts, preserved hidden edits, and saved Apple Music tags without changing audio.",
   runMetadataLayouts,
   { withAppleMetadata: true },
+);
+await runJourney(
+  "Vauta edited, saved, reopened, renamed, and formatted an M4A without changing its media payload.",
+  runM4a,
+  undefined,
+  createM4aFixture,
 );

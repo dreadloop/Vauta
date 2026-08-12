@@ -35,6 +35,9 @@ test("the formatter warns before use and exposes the requested scheme builder an
     assert.match(html, new RegExp(`data-field="${field}"`));
   }
   assert.match(html, /id="use-open-files"[^>]*>Use files open in Vauta</);
+  assert.match(html, /id="add-files"[^>]*>Add audio files…</);
+  assert.match(html, /extension preserved/);
+  assert.match(source, /pickSources\("select_audio_files", "audio files"\)/);
   assert.match(source, /invoke\("request_editor_paths"/);
   assert.match(source, /invoke\("plan_filename_renames"/);
   assert.match(source, /invoke\("apply_filename_rename_plan"/);

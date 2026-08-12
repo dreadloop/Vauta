@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -785,7 +785,7 @@ function updateTrackRow(rowElement, track, row, fields = null) {
   rowElement.dataset.trackId = track.id;
   rowElement.dataset.row = row;
   rowElement.setAttribute("aria-rowindex", String(row + 2));
-  if (track.tagError) { rowElement.classList.add("load-error"); rowElement.title = `Unreadable ID3 tag: ${track.tagError}`; }
+  if (track.tagError) { rowElement.classList.add("load-error"); rowElement.title = `Unreadable metadata: ${track.tagError}`; }
   else { rowElement.classList.remove("load-error"); rowElement.removeAttribute("title"); }
   const rowNumber = rowElement.cells[0];
   rowNumber.className = "row-number";
@@ -1646,7 +1646,7 @@ async function addPaths(paths) {
   if (!paths.length) return;
   const jobId = `${Date.now()}-${crypto.randomUUID()}`;
   state.loadingJobs.set(jobId, { loaded: 0, issueCounts: emptyImportIssueCounts(), localIssues: [] });
-  status("Scanning folders and reading MP3 tags…");
+  status("Scanning folders and reading audio metadata…");
   try {
     const started = await invoke("load_tracks_incrementally", { paths, jobId });
     if (!started) status("Added files to the import queue.");
@@ -1691,7 +1691,7 @@ function flushLoadProgress() {
       const notLoaded = counts.unsupported + counts.duplicate + counts.access;
       const issueTotal = notLoaded + counts.tagRead;
       const notLoadedWarning = notLoaded ? ` ${notLoaded} item${notLoaded === 1 ? " was" : "s were"} not loaded.` : "";
-      const tagWarning = counts.tagRead ? ` ${counts.tagRead} track${counts.tagRead === 1 ? "" : "s"} loaded with unreadable ID3 tags and cannot be saved.` : "";
+      const tagWarning = counts.tagRead ? ` ${counts.tagRead} track${counts.tagRead === 1 ? "" : "s"} loaded with unreadable metadata and cannot be saved.` : "";
       const finalStatus = progress.limitReached
         ? `Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-track safety limit. ${state.tracks.length.toLocaleString()} tracks are available.${notLoadedWarning}${tagWarning}`
         : `Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${notLoadedWarning}${tagWarning}`;
@@ -1793,7 +1793,7 @@ async function selectImportPaths(command, failureMessage) {
   }
 }
 function selectFiles() {
-  return selectImportPaths("select_mp3_files", "Could not open file picker");
+  return selectImportPaths("select_audio_files", "Could not open file picker");
 }
 function selectFolders() {
   return selectImportPaths("select_directories", "Could not open folder picker");
@@ -2204,6 +2204,7 @@ async function saveAll(tracksToSave = state.tracks) {
       const track = changed[index];
       if (!track) return;
       track.path = path;
+      track.canonicalPath = canonicalPathAfterSiblingRename(track.canonicalPath || path, path);
       track.originalFilename = track.filename;
       track.savedValues = savedValues(track);
       track.dirtyFields = {};

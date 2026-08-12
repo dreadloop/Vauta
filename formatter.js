@@ -68,7 +68,7 @@ async function pickSources(command, description) {
   }
 }
 
-$("#add-files").onclick = () => { void pickSources("select_mp3_files", "MP3 files"); };
+$("#add-files").onclick = () => { void pickSources("select_audio_files", "audio files"); };
 $("#add-folders").onclick = () => { void pickSources("select_directories", "folders"); };
 $("#clear-sources").onclick = () => {
   if (state.planning || state.applying) return;
@@ -125,7 +125,7 @@ function updateSchemeExample() {
     .replaceAll("{Album}", "Example Album")
     .replaceAll("\u0000", "{")
     .replaceAll("\u0001", "}");
-  $("#scheme-example").textContent = `${example || "Example filename"}.mp3`;
+  $("#scheme-example").textContent = `${example || "Example filename"} (extension preserved)`;
 }
 schemeInput.addEventListener("input", () => {
   updateSchemeExample();
@@ -265,7 +265,7 @@ async function reviewNames() {
   if (state.planning || state.applying) return;
   state.activePlanJob = `${Date.now()}-${crypto.randomUUID()}`;
   setPlanning(true);
-  setStatus("Scanning folders and reading MP3 tags…");
+  setStatus("Scanning folders and reading audio metadata…");
   try {
     const preview = await invoke("plan_filename_renames", {
       paths: state.sources,

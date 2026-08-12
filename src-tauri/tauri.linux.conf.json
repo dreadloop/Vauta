@@ -7,6 +7,13 @@
         "description": "MP3 audio file",
         "role": "Editor",
         "mimeType": "audio/mpeg"
+      },
+      {
+        "ext": ["m4a"],
+        "name": "M4A audio",
+        "description": "M4A audio file",
+        "role": "Editor",
+        "mimeType": "audio/mp4"
       }
     ]
   }

@@ -7,14 +7,14 @@ when appropriate, and this document together.
 
 ## Files and saves
 
-1. Never write tag changes directly to the only copy of a user's MP3.
+1. Never write metadata changes directly to the only copy of a user's audio file.
 2. Never modify an original during per-track preparation.
 3. Never overwrite an unexpected destination file.
 4. A failure after batch installation begins must either roll back every prepared
    track or retain enough durable recovery state to retry on startup.
 5. A committed replacement must not be reported as failed only because cleanup
    failed.
-6. An absent ID3 tag is valid; an unreadable/malformed tag is not silently replaced.
+6. An absent ID3 tag is valid; unreadable or malformed ID3/M4A metadata is not silently replaced.
 7. Audio payload bytes must survive tag and artwork changes.
 8. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported
@@ -30,6 +30,10 @@ when appropriate, and this document together.
     fields, or history. Hidden dirty fields remain part of Save all.
 13. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
     validation is repeated natively, and changing its number preserves an existing total.
+14. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
+    container data, and every AAC/ALAC `mdat` payload byte remain unchanged.
+15. M4A accepts track numbers only through 65,535. Untouched `covr` images remain
+    intact; an explicit artwork change replaces them with at most one supported image.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
@@ -43,7 +47,7 @@ and recovery helpers, and their Rust tests as one unit.
    portable conflict comparison are authoritative.
 4. A reviewed plan is opaque, bounded, single-use, and revalidates each source and
    destination after acquiring the shared file-mutation lock.
-5. Filename formatting never rewrites ID3 tags or audio bytes.
+5. Filename formatting never rewrites ID3/M4A metadata or audio bytes.
 6. All prepared sources move to unique sibling temporary paths before any target
    is installed, preserving swaps and case-only renames.
 7. Any failure after temporary moves begin rolls the prepared set back or retains
@@ -148,11 +152,13 @@ without Tauri or a DOM.
 ### Save or filename changes
 
 - Add a Rust test using an isolated temporary directory.
-- Assert the ID3 result and unchanged audio payload.
+- Assert the format-specific metadata result and unchanged audio payload.
 - Cover collision, rollback, or recovery behavior affected by the change.
 - For rename-only saves, assert the staged replacement shares the original inode
   (or falls back to a copy on filesystems without hard links) and preserves the
   existing tag version byte for byte.
+- For M4A metadata saves, assert unchanged `mdat` payloads, chapters, and unrelated
+  metadata using isolated AAC and ALAC fixtures.
 - Run `npm run test:rust`, `npm run lint:rust`, and the relevant desktop journey.
 
 ### Editing or selection changes

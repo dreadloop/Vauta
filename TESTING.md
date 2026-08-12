@@ -79,7 +79,9 @@ source assertion only when the source structure itself is the contract.
 
 ### Rust behavior and filesystem safety
 
-Unit tests in `src-tauri/src/lib.rs` and `src-tauri/src/filename_formatter.rs` cover:
+Rust unit tests exercise `src-tauri/src/lib.rs`, the adapter in
+`src-tauri/src/audio_metadata.rs`, and `src-tauri/src/filename_formatter.rs`,
+covering:
 
 - launch path filtering and import queue/session bounds;
 - deterministic scan failure retention;
@@ -89,6 +91,8 @@ Unit tests in `src-tauri/src/lib.rs` and `src-tauri/src/filename_formatter.rs` c
 - tagless and malformed-tag behavior;
 - Album Artist, Genre, and Track # import/write/clear behavior, including retained track totals;
 - preservation/replacement/removal of pictures and audio payloads;
+- M4A AAC/ALAC metadata, `covr` artwork, track limits, unknown-item/chapter
+  preservation, and byte-identical `mdat` payloads;
 - the rename-only hard-link fast path, byte-preserving copy/symlink fallbacks,
   tag-version preservation, and behavior through the transaction and
   interrupted-rename recovery;
@@ -98,9 +102,10 @@ Unit tests in `src-tauri/src/lib.rs` and `src-tauri/src/filename_formatter.rs` c
 - filename-scheme parsing/sanitization, missing fields and conflicts; and
 - byte-preserving swap-safe rename installation and interrupted-rename recovery.
 
-Filesystem tests create unique temporary directories and small MP3-like fixtures.
-When adding one, assert both the ID3 result and unchanged audio bytes, and remove
-the directory at completion.
+Filesystem tests create unique temporary directories and isolated audio fixtures.
+MP3 fixtures are generated in tests; checked-in M4A fixtures are short synthetic
+AAC and ALAC tones stored as hexadecimal text. Assert both the format-specific
+metadata result and unchanged audio payload, and remove the directory at completion.
 
 ### Desktop end-to-end journeys
 
@@ -108,8 +113,8 @@ the directory at completion.
 single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
-The runner creates isolated MP3s in the operating system's temporary directory,
-starts the real Tauri binary, and currently verifies twelve journeys:
+The runner creates isolated MP3/M4A files in the operating system's temporary
+directory, starts the real Tauri binary, and currently verifies thirteen journeys:
 
 1. import, edit title/artist/album/filename, expose per-cell and session-level
    unsaved indications, save, remove, reopen, then rename the filename only and
@@ -138,7 +143,9 @@ starts the real Tauri binary, and currently verifies twelve journeys:
     separate detail sections, restore focus after closing the report, and keep the
     supported MP3 editable; and
 12. switch between Spotify and Apple Music layouts, preserve hidden dirty values,
-    save/reopen the three added fields, retain a track total, and preserve audio.
+    save/reopen the three added fields, retain a track total, and preserve audio; and
+13. import an M4A, edit metadata and artwork, save/reopen, verify its `mdat`,
+    perform a byte-identical filename-only rename, and rename it through the formatter.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context
@@ -158,7 +165,7 @@ belong in the faster layers.
 | --- | --- |
 | Pure edit/selection/dirty behavior | `track-state.test.js` |
 | DOM/Tauri wiring or configuration contract | Focused `test/*.test.js` |
-| ID3, filesystem, filename, artwork limits, transaction/recovery | Rust test |
+| Format-specific metadata, filesystem, filename, artwork limits, transaction/recovery | Rust test |
 | Complete user/native workflow | End-to-end journey plus focused lower-layer test |
 | Bug fix | Smallest test that fails for the original reason |
 
@@ -199,7 +206,7 @@ clipboard behavior, or file associations on every platform. Before a public
 release, check on each supported target:
 
 - install, launch, upgrade, and uninstall behavior;
-- opening an MP3 through the operating system and forwarding to an existing
+- opening an MP3 and an M4A through the operating system and forwarding to an existing
   instance;
 - file/folder and artwork dialogs;
 - text and image clipboard behavior;

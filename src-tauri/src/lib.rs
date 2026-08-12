@@ -1,6 +1,6 @@
 use id3::{
-    frame::{Content, Frame, Picture, PictureType},
-    no_tag_ok, Tag, TagLike, Version,
+    frame::{Content, Frame},
+    Tag, TagLike,
 };
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader, Limits};
 use rfd::FileDialog;
@@ -24,7 +24,10 @@ use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
+mod audio_metadata;
 mod filename_formatter;
+
+use audio_metadata::{is_supported_audio, AudioMetadata};
 
 use filename_formatter::{
     apply_filename_rename_plan, plan_filename_renames, provide_editor_paths, request_editor_paths,
@@ -159,7 +162,7 @@ impl ThumbnailCache {
 struct ParsedTagCacheEntry {
     length: u64,
     modified: SystemTime,
-    tag: Arc<Tag>,
+    tag: Arc<AudioMetadata>,
     artwork_key: Option<String>,
     retained_bytes: usize,
     last_used: u64,
@@ -180,7 +183,7 @@ impl ParsedTagCache {
         path: &str,
         length: u64,
         modified: SystemTime,
-    ) -> Option<(Arc<Tag>, Option<String>)> {
+    ) -> Option<(Arc<AudioMetadata>, Option<String>)> {
         let stale = self
             .entries
             .get(path)
@@ -211,7 +214,7 @@ impl ParsedTagCache {
         path: String,
         length: u64,
         modified: SystemTime,
-        tag: Arc<Tag>,
+        tag: Arc<AudioMetadata>,
         artwork_key: Option<String>,
         retained_bytes: usize,
     ) {
@@ -349,12 +352,7 @@ fn launch_open_paths(args: &[String], cwd: &Path) -> Vec<String> {
                 cwd.join(path)
             };
             let path = path.canonicalize().ok()?;
-            let supported = path.is_dir()
-                || (path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3")));
+            let supported = path.is_dir() || (path.is_file() && is_supported_audio(&path));
             supported.then(|| path.to_string_lossy().to_string())
         })
         .collect()
@@ -919,13 +917,6 @@ fn paste_cover_from_system_clipboard(app: &tauri::AppHandle) -> Result<String, S
     convert_clipboard_rgba_to_jpeg(image.rgba(), image.width(), image.height())
 }
 
-fn supported_artwork(tag: &Tag) -> Option<&Picture> {
-    tag.pictures()
-        .filter(|picture| picture.picture_type == PictureType::CoverFront)
-        .chain(tag.pictures())
-        .find(|picture| image_extension(&picture.data).is_some())
-}
-
 fn artwork_cache_key(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
@@ -970,16 +961,19 @@ fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
     Ok(path)
 }
 
-fn cached_artwork_preview(tag: &Tag, cached_key: Option<&str>) -> Result<Option<String>, String> {
-    let Some(picture) = supported_artwork(tag) else {
+fn cached_artwork_preview(
+    metadata: &AudioMetadata,
+    cached_key: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(data) = metadata.artwork() else {
         return Ok(None);
     };
-    validate_artwork_byte_length(picture.data.len())?;
+    validate_artwork_byte_length(data.len())?;
     // The parsed-tag cache precomputes the content key so a repeat preview does
     // not re-hash embedded art that can reach the artwork byte limit.
     let key = cached_key
         .map(str::to_owned)
-        .unwrap_or_else(|| artwork_cache_key(&picture.data));
+        .unwrap_or_else(|| artwork_cache_key(data));
     let cache = THUMBNAIL_CACHE.get_or_init(|| Mutex::new(ThumbnailCache::default()));
     let (result, evicted) = cache
         .lock()
@@ -989,23 +983,21 @@ fn cached_artwork_preview(tag: &Tag, cached_key: Option<&str>) -> Result<Option<
         let _ = remove_file_if_exists(&path);
     }
     let path = result
-        .get_or_init(|| create_thumbnail(&picture.data, &key))
+        .get_or_init(|| create_thumbnail(data, &key))
         .clone()?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
-fn original_image_from_tag(tag: &Tag) -> Result<Option<String>, String> {
+fn original_image_from_tag(metadata: &AudioMetadata) -> Result<Option<String>, String> {
     // Full-quality extraction never transforms embedded artwork. Only the
     // separate grid preview is resized; copy, undo, and save use these bytes.
-    let Some(picture) = supported_artwork(tag) else {
+    let Some(data) = metadata.artwork() else {
         return Ok(None);
     };
-    let (_, _, _) = inspect_artwork(&picture.data)?;
-    let extension =
-        image_extension(&picture.data).ok_or("Could not identify the artwork format")?;
+    let (_, _, _) = inspect_artwork(data)?;
+    let extension = image_extension(data).ok_or("Could not identify the artwork format")?;
     let path = temp_image_path(extension)?;
-    fs::write(&path, &picture.data)
-        .map_err(|error| format!("Could not extract cover art: {error}"))?;
+    fs::write(&path, data).map_err(|error| format!("Could not extract cover art: {error}"))?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
@@ -1055,26 +1047,43 @@ fn track_info(path: PathBuf) -> TrackInfo {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_owned();
-    let (tag, tag_error) = match no_tag_ok(Tag::read_from_path(&path)) {
-        Ok(Some(tag)) => (tag, None),
-        Ok(None) => (Tag::new(), None),
-        Err(error) => (
-            Tag::new(),
-            Some(format!("Could not read ID3 tags: {error}")),
-        ),
+    let (metadata, tag_error) = match AudioMetadata::read_from_path(&path) {
+        Ok(metadata) => (Some(metadata), None),
+        Err(error) => (None, Some(error)),
     };
-    let has_artwork = supported_artwork(&tag).is_some();
+    let has_artwork = metadata.as_ref().and_then(AudioMetadata::artwork).is_some();
     TrackInfo {
         path: path.to_string_lossy().to_string(),
         canonical_path,
         filename,
-        title: tag.title().unwrap_or_default().to_owned(),
-        artist: tag.artist().unwrap_or_default().to_owned(),
-        album_artist: tag.album_artist().unwrap_or_default().to_owned(),
-        album: tag.album().unwrap_or_default().to_owned(),
-        genre: tag.genre().unwrap_or_default().to_owned(),
-        track_number: tag
-            .track()
+        title: metadata
+            .as_ref()
+            .map(AudioMetadata::title)
+            .unwrap_or_default()
+            .to_owned(),
+        artist: metadata
+            .as_ref()
+            .map(AudioMetadata::artist)
+            .unwrap_or_default()
+            .to_owned(),
+        album_artist: metadata
+            .as_ref()
+            .map(AudioMetadata::album_artist)
+            .unwrap_or_default()
+            .to_owned(),
+        album: metadata
+            .as_ref()
+            .map(AudioMetadata::album)
+            .unwrap_or_default()
+            .to_owned(),
+        genre: metadata
+            .as_ref()
+            .map(AudioMetadata::genre)
+            .unwrap_or_default()
+            .to_owned(),
+        track_number: metadata
+            .as_ref()
+            .and_then(AudioMetadata::track_number)
             .map(|number| number.to_string())
             .unwrap_or_default(),
         // Embedded artwork is extracted only when its virtualized row becomes
@@ -1086,14 +1095,12 @@ fn track_info(path: PathBuf) -> TrackInfo {
     }
 }
 
-fn read_parsed_tag(path: &str) -> Result<Tag, String> {
-    no_tag_ok(Tag::read_from_path(path))
-        .map_err(|error| format!("Could not read ID3 tags: {error}"))
-        .map(|tag| tag.unwrap_or_default())
+fn read_parsed_tag(path: &str) -> Result<AudioMetadata, String> {
+    AudioMetadata::read_from_path(Path::new(path))
 }
 
-fn cached_tag_artwork_key(tag: &Tag) -> Option<String> {
-    supported_artwork(tag).map(|picture| artwork_cache_key(&picture.data))
+fn cached_tag_artwork_key(metadata: &AudioMetadata) -> Option<String> {
+    metadata.artwork().map(artwork_cache_key)
 }
 
 fn add_retained_bytes(total: &mut usize, bytes: usize) -> Option<()> {
@@ -1204,8 +1211,20 @@ fn retained_tag_bytes(tag: &Tag) -> Option<usize> {
     Some(bytes)
 }
 
-fn parsed_tag_cache_entry_bytes(path: &str, tag: &Tag, artwork_key: Option<&str>) -> Option<usize> {
-    let mut bytes = retained_tag_bytes(tag)?;
+fn retained_audio_metadata_bytes(metadata: &AudioMetadata) -> Option<usize> {
+    match metadata {
+        AudioMetadata::Mp3(Some(tag)) => retained_tag_bytes(tag),
+        AudioMetadata::Mp3(None) => Some(std::mem::size_of::<AudioMetadata>()),
+        AudioMetadata::M4a(_) => metadata.retained_payload_bytes(),
+    }
+}
+
+fn parsed_tag_cache_entry_bytes(
+    path: &str,
+    metadata: &AudioMetadata,
+    artwork_key: Option<&str>,
+) -> Option<usize> {
+    let mut bytes = retained_audio_metadata_bytes(metadata)?;
     add_retained_bytes(&mut bytes, PARSED_TAG_CACHE_ENTRY_OVERHEAD)?;
     add_retained_bytes(&mut bytes, path.len().checked_mul(2)?)?;
     add_retained_bytes(&mut bytes, artwork_key.map_or(0, str::len))?;
@@ -1224,9 +1243,9 @@ fn parsed_tag_from_cache_with<F>(
     path: &str,
     cache: &Mutex<ParsedTagCache>,
     read_tag: F,
-) -> Result<(Arc<Tag>, Option<String>), String>
+) -> Result<(Arc<AudioMetadata>, Option<String>), String>
 where
-    F: FnOnce(&str) -> Result<Tag, String>,
+    F: FnOnce(&str) -> Result<AudioMetadata, String>,
 {
     // A path can disappear or change between requests, for example during a
     // save's rename phase. Only a matching length plus modification-time
@@ -1266,7 +1285,7 @@ where
     Ok((tag, artwork_key))
 }
 
-fn parsed_tag_from_cache(path: &str) -> Result<(Arc<Tag>, Option<String>), String> {
+fn parsed_tag_from_cache(path: &str) -> Result<(Arc<AudioMetadata>, Option<String>), String> {
     let cache = PARSED_TAG_CACHE.get_or_init(|| Mutex::new(ParsedTagCache::default()));
     parsed_tag_from_cache_with(path, cache, read_parsed_tag)
 }
@@ -1355,15 +1374,10 @@ fn record_import_issue(
 fn unsupported_file_reason(path: &Path) -> String {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(extension) if !extension.is_empty() => format!(
-            "Unsupported file type (.{extension}); Vauta currently supports MP3 files only."
+            "Unsupported file type (.{extension}); Vauta currently supports MP3 and M4A files only."
         ),
-        _ => "Unsupported file type; Vauta currently supports MP3 files only.".to_string(),
+        _ => "Unsupported file type; Vauta currently supports MP3 and M4A files only.".to_string(),
     }
-}
-
-fn is_supported_mp3(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
 }
 
 fn process_import_request(
@@ -1461,7 +1475,7 @@ fn process_import_request(
                         }
                     };
                     scanned += 1;
-                    let supported = is_supported_mp3(&candidate);
+                    let supported = is_supported_audio(&candidate);
                     if !seen_candidates.insert(candidate.clone()) {
                         issue_counts.duplicate += 1;
                         record_import_issue(
@@ -1674,9 +1688,9 @@ fn select_directories() -> Option<Vec<String>> {
 }
 
 #[tauri::command]
-fn select_mp3_files() -> Option<Vec<String>> {
+fn select_audio_files() -> Option<Vec<String>> {
     FileDialog::new()
-        .add_filter("MP3 audio", &["mp3"])
+        .add_filter("Audio files", &["mp3", "m4a"])
         .pick_files()
         .map(|paths| {
             paths
@@ -1865,6 +1879,12 @@ fn portable_text_key(value: &str) -> String {
 }
 
 fn valid_filename(filename: &str) -> bool {
+    let supported_extension = Path::new(filename)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("mp3") || extension.eq_ignore_ascii_case("m4a")
+        });
     let stem = Path::new(filename)
         .file_stem()
         .and_then(|stem| stem.to_str());
@@ -1886,7 +1906,7 @@ fn valid_filename(filename: &str) -> bool {
         && filename.encode_utf16().count() <= 255
         && !filename.chars().any(|character| character <= '\u{1f}')
         && !filename.contains(['/', '\\', '<', '>', ':', '"', '|', '?', '*'])
-        && filename.to_ascii_lowercase().ends_with(".mp3")
+        && supported_extension
         && stem.is_some_and(|stem| !stem.is_empty() && stem == stem.trim_end_matches('.').trim())
         && !reserved.contains(&portable_stem.as_str())
 }
@@ -2249,31 +2269,19 @@ fn requested_track_number(value: &str) -> Result<Option<u32>, String> {
 }
 
 fn is_rename_only_save(
-    tag: &Option<Tag>,
+    metadata: &AudioMetadata,
     track: &TrackSaveInfo,
     track_number: Option<u32>,
 ) -> bool {
     if track.cover_changed {
         return false;
     }
-    match tag {
-        Some(tag) => {
-            tag.title().unwrap_or_default() == track.title
-                && tag.artist().unwrap_or_default() == track.artist
-                && tag.album_artist().unwrap_or_default() == track.album_artist
-                && tag.album().unwrap_or_default() == track.album
-                && tag.genre().unwrap_or_default() == track.genre
-                && tag.track() == track_number
-        }
-        None => {
-            track.title.is_empty()
-                && track.artist.is_empty()
-                && track.album_artist.is_empty()
-                && track.album.is_empty()
-                && track.genre.is_empty()
-                && track_number.is_none()
-        }
-    }
+    metadata.title() == track.title
+        && metadata.artist() == track.artist
+        && metadata.album_artist() == track.album_artist
+        && metadata.album() == track.album
+        && metadata.genre() == track.genre
+        && metadata.track_number() == track_number
 }
 
 fn stage_rename_only_with<F>(original: &Path, staged: &Path, hard_link: F) -> Result<(), String>
@@ -2305,16 +2313,15 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     let target = parent.join(&track.filename);
     let staged = transaction_path(&parent, ".staged")?;
 
-    // A tagless MP3 can safely receive a new ID3 tag. Other read errors, such as a
-    // malformed tag or I/O failure, remain errors so we do not discard metadata.
-    let tag = no_tag_ok(Tag::read_from_path(&original))
-        .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+    // A tagless MP3 can safely receive a new ID3 tag. Malformed MP3 or M4A
+    // metadata remains an error so Vauta never discards metadata it could not read.
+    let mut metadata = AudioMetadata::read_from_path(&original)?;
 
     // A rename-only save changes no metadata. Prefer a sibling hard link for
     // regular files, but preserve the exact source bytes with a normal copy when
     // hard links are unavailable or the source is a symlink. Neither path may
     // rewrite or normalize the ID3 tag.
-    if is_rename_only_save(&tag, track, track_number) {
+    if is_rename_only_save(&metadata, track, track_number) {
         if let Err(error) = stage_rename_only_with(&original, &staged, |source, destination| {
             fs::hard_link(source, destination)
         }) {
@@ -2330,7 +2337,6 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
         });
     }
 
-    let mut tag = tag.unwrap_or_else(Tag::new);
     let cover = if track.cover_changed {
         track
             .cover_path
@@ -2345,52 +2351,39 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
         None
     };
 
-    tag.set_title(track.title.clone());
-    tag.set_artist(track.artist.clone());
-    tag.set_album(track.album.clone());
-    if tag.album_artist().unwrap_or_default() != track.album_artist {
-        if track.album_artist.is_empty() {
-            tag.remove_album_artist();
-        } else {
-            tag.set_album_artist(track.album_artist.clone());
-        }
+    if metadata.title() != track.title {
+        metadata.set_title(&track.title);
     }
-    if tag.genre().unwrap_or_default() != track.genre {
-        if track.genre.is_empty() {
-            tag.remove_genre();
-        } else {
-            tag.set_genre(track.genre.clone());
-        }
+    if metadata.artist() != track.artist {
+        metadata.set_artist(&track.artist);
     }
-    if tag.track() != track_number {
-        if let Some(number) = track_number {
-            tag.set_track(number);
-        } else {
-            tag.remove_track();
-        }
+    if metadata.album() != track.album {
+        metadata.set_album(&track.album);
+    }
+    if metadata.album_artist() != track.album_artist {
+        metadata.set_album_artist(&track.album_artist);
+    }
+    if metadata.genre() != track.genre {
+        metadata.set_genre(&track.genre);
+    }
+    if metadata.track_number() != track_number {
+        metadata.set_track_number(track_number)?;
     }
     if track.cover_changed {
         // Vauta owns one cover-art slot. Preserve artwork unless the user changes it,
         // then replace all picture frames with the requested single front cover.
-        tag.remove_all_pictures();
-        if let Some((cover_path, data)) = cover {
-            tag.add_frame(Picture {
-                mime_type: cover_mime_type(&cover_path).to_string(),
-                picture_type: PictureType::CoverFront,
-                description: String::new(),
-                data,
-            });
-        }
+        let artwork = cover.map(|(cover_path, data)| (cover_mime_type(&cover_path), data));
+        metadata.replace_artwork(artwork)?;
     }
 
     fs::copy(&original, &staged).map_err(|error| format!("Could not stage file: {error}"))?;
-    if let Err(error) = tag.write_to_path(&staged, Version::Id3v24) {
+    if let Err(error) = metadata.write_to_path(&staged) {
         let _ = fs::remove_file(&staged);
-        return Err(format!("Could not write ID3 tags: {error}"));
+        return Err(error);
     }
     if let Err(error) = fs::File::open(&staged).and_then(|file| file.sync_all()) {
         let _ = fs::remove_file(&staged);
-        return Err(format!("Could not persist staged ID3 tags: {error}"));
+        return Err(format!("Could not persist staged metadata: {error}"));
     }
     Ok(PreparedSave {
         index,
@@ -2796,7 +2789,7 @@ pub fn run() {
             load_track_cover,
             load_track_cover_preview,
             select_directories,
-            select_mp3_files,
+            select_audio_files,
             select_music_paths,
             select_cover_art,
             copy_cover_art_to_clipboard,
@@ -2852,29 +2845,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::audio_metadata::{is_supported_audio, AudioMetadata};
     use super::{
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        inspect_artwork, is_jpeg, is_supported_mp3, launch_open_paths, original_image_from_tag,
+        inspect_artwork, is_jpeg, launch_open_paths, original_image_from_tag,
         parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
         preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
-        retained_tag_bytes, stage_rename_only_with, supported_artwork,
-        sync_transaction_directories, temp_jpeg_path, track_info, transaction_failure_result,
-        unsupported_file_reason, valid_filename, validate_artwork_byte_length,
-        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
-        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
-        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
-        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        retained_tag_bytes, stage_rename_only_with, sync_transaction_directories, temp_jpeg_path,
+        track_info, transaction_failure_result, unsupported_file_reason, valid_filename,
+        validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
+        ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache,
+        TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
+        MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
+        MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
+        THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
         Frame, Tag, TagLike, Version,
     };
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
+    use mp4ameta::{
+        Chapter as Mp4Chapter, Data as Mp4Data, FreeformIdent, Img as Mp4Image, Tag as Mp4Tag,
+    };
     use std::{
         collections::HashSet,
         fs::{self, OpenOptions},
@@ -2906,6 +2903,72 @@ mod tests {
 
     fn write(path: &Path, contents: &str) {
         fs::write(path, contents).expect("test file should be written");
+    }
+
+    fn empty_cached_metadata() -> Arc<AudioMetadata> {
+        Arc::new(AudioMetadata::Mp3(Some(Tag::new())))
+    }
+
+    fn decode_hex_fixture(contents: &str) -> Vec<u8> {
+        let digits = contents
+            .bytes()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect::<Vec<_>>();
+        assert_eq!(digits.len() % 2, 0);
+        digits
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |byte: u8| match byte {
+                    b'0'..=b'9' => byte - b'0',
+                    b'a'..=b'f' => byte - b'a' + 10,
+                    b'A'..=b'F' => byte - b'A' + 10,
+                    _ => panic!("invalid fixture hex"),
+                };
+                digit(pair[0]) << 4 | digit(pair[1])
+            })
+            .collect()
+    }
+
+    fn write_m4a_fixture(path: &Path, alac: bool) -> Vec<Vec<u8>> {
+        let fixture = if alac {
+            include_str!("../test-fixtures/m4a/alac.m4a.hex")
+        } else {
+            include_str!("../test-fixtures/m4a/aac.m4a.hex")
+        };
+        fs::write(path, decode_hex_fixture(fixture)).unwrap();
+        mdat_payloads(path)
+    }
+
+    fn mdat_payloads(path: &Path) -> Vec<Vec<u8>> {
+        let bytes = fs::read(path).unwrap();
+        let mut payloads = Vec::new();
+        let mut offset = 0usize;
+        while offset + 8 <= bytes.len() {
+            let short_size = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            let atom_type = &bytes[offset + 4..offset + 8];
+            let (size, header) = if short_size == 1 {
+                if offset + 16 > bytes.len() {
+                    break;
+                }
+                (
+                    u64::from_be_bytes(bytes[offset + 8..offset + 16].try_into().unwrap()) as usize,
+                    16,
+                )
+            } else if short_size == 0 {
+                (bytes.len() - offset, 8)
+            } else {
+                (short_size as usize, 8)
+            };
+            if size < header || offset + size > bytes.len() {
+                break;
+            }
+            if atom_type == b"mdat" {
+                payloads.push(bytes[offset + header..offset + size].to_vec());
+            }
+            offset += size;
+        }
+        assert!(!payloads.is_empty(), "fixture must contain an mdat atom");
+        payloads
     }
 
     fn test_audio_payload() -> Vec<u8> {
@@ -2997,15 +3060,17 @@ mod tests {
     }
 
     #[test]
-    fn launch_arguments_accept_mp3_files_and_folders() {
+    fn launch_arguments_accept_supported_audio_files_and_folders() {
         let root = TestDirectory::new();
         let folder = root.0.join("album");
         fs::create_dir(&folder).unwrap();
         write(&root.0.join("song.MP3"), "audio");
+        write(&root.0.join("lossless.M4A"), "audio");
         write(&root.0.join("notes.txt"), "notes");
         let args = vec![
             "vauta".to_string(),
             "song.MP3".to_string(),
+            "lossless.M4A".to_string(),
             "album".to_string(),
             "notes.txt".to_string(),
             "--ignored".to_string(),
@@ -3013,11 +3078,20 @@ mod tests {
 
         let paths = launch_open_paths(&args, &root.0);
 
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths.len(), 3);
         assert!(paths.contains(
             &root
                 .0
                 .join("song.MP3")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        ));
+        assert!(paths.contains(
+            &root
+                .0
+                .join("lossless.M4A")
                 .canonicalize()
                 .unwrap()
                 .to_string_lossy()
@@ -3117,17 +3191,19 @@ mod tests {
 
     #[test]
     fn import_file_type_classification_is_case_insensitive_and_explains_skips() {
-        assert!(is_supported_mp3(Path::new("/music/track.mp3")));
-        assert!(is_supported_mp3(Path::new("/music/track.MP3")));
-        assert!(!is_supported_mp3(Path::new("/music/track.m4a")));
-        assert!(!is_supported_mp3(Path::new("/music/README")));
+        assert!(is_supported_audio(Path::new("/music/track.mp3")));
+        assert!(is_supported_audio(Path::new("/music/track.MP3")));
+        assert!(is_supported_audio(Path::new("/music/track.m4a")));
+        assert!(is_supported_audio(Path::new("/music/track.M4A")));
+        assert!(!is_supported_audio(Path::new("/music/track.aac")));
+        assert!(!is_supported_audio(Path::new("/music/README")));
         assert_eq!(
             unsupported_file_reason(Path::new("/music/track.wav")),
-            "Unsupported file type (.wav); Vauta currently supports MP3 files only."
+            "Unsupported file type (.wav); Vauta currently supports MP3 and M4A files only."
         );
         assert_eq!(
             unsupported_file_reason(Path::new("/music/README")),
-            "Unsupported file type; Vauta currently supports MP3 files only."
+            "Unsupported file type; Vauta currently supports MP3 and M4A files only."
         );
     }
 
@@ -3151,10 +3227,12 @@ mod tests {
     }
 
     #[test]
-    fn accepts_mp3_extensions_without_regard_to_case() {
+    fn accepts_supported_audio_extensions_without_regard_to_case() {
         assert!(valid_filename("Track.MP3"));
         assert!(valid_filename("Track.mP3"));
         assert!(valid_filename("Singer's Song.mp3"));
+        assert!(valid_filename("Track.M4A"));
+        assert!(valid_filename("Track.m4a"));
     }
 
     #[test]
@@ -3327,6 +3405,139 @@ mod tests {
         assert_eq!(track.album_artist, "Compilation artist");
         assert_eq!(track.genre, "Alternative");
         assert_eq!(track.track_number, "3");
+    }
+
+    #[test]
+    fn importing_and_staging_m4a_preserves_media_chapters_and_unedited_metadata() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.m4a");
+        write_m4a_fixture(&path, false);
+        let original_cover = jpeg_bytes(20, 20);
+        let custom_ident = FreeformIdent::new_static("org.vauta.test", "fixture");
+        let mut source_tag = Mp4Tag::read_from_path(&path).unwrap();
+        source_tag.set_artwork(Mp4Image::jpeg(original_cover.clone()));
+        source_tag.set_data(custom_ident, Mp4Data::Utf8("keep me".to_string()));
+        source_tag
+            .chapter_list_mut()
+            .push(Mp4Chapter::new(Duration::from_secs(1), "Chapter"));
+        source_tag.write_to_path(&path).unwrap();
+        let original_bytes = fs::read(&path).unwrap();
+        let original_media = mdat_payloads(&path);
+        let path_string = path.to_string_lossy().to_string();
+        let (first_cached, first_key) = parsed_tag_from_cache(&path_string).unwrap();
+        let (second_cached, second_key) = parsed_tag_from_cache(&path_string).unwrap();
+        assert!(Arc::ptr_eq(&first_cached, &second_cached));
+        assert_eq!(first_key, Some(artwork_cache_key(&original_cover)));
+        assert_eq!(second_key, first_key);
+
+        let imported = track_info(path.clone());
+        assert_eq!(imported.title, "Original title");
+        assert_eq!(imported.artist, "Original artist");
+        assert_eq!(imported.album, "Original album");
+        assert_eq!(imported.album_artist, "Original album artist");
+        assert_eq!(imported.genre, "Original genre");
+        assert_eq!(imported.track_number, "3");
+        assert!(imported.has_artwork);
+        assert!(imported.cover_path.is_none());
+        assert!(imported.tag_error.is_none());
+
+        let mut track = track_to_save(&root.0, "track.m4a");
+        track.title = "Updated title".to_string();
+        track.artist = "Updated artist".to_string();
+        track.album = "Updated album".to_string();
+        track.album_artist = "Updated album artist".to_string();
+        track.genre = "Updated genre".to_string();
+        track.track_number = "4".to_string();
+
+        let prepared = prepare_save(0, &track).expect("M4A metadata should be staged");
+
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert_eq!(mdat_payloads(&prepared.staged), original_media);
+        let staged = Mp4Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged.title(), Some("Updated title"));
+        assert_eq!(staged.artist(), Some("Updated artist"));
+        assert_eq!(staged.album(), Some("Updated album"));
+        assert_eq!(staged.album_artist(), Some("Updated album artist"));
+        assert_eq!(staged.genre(), Some("Updated genre"));
+        assert_eq!(staged.track_number(), Some(4));
+        assert_eq!(staged.total_tracks(), Some(12));
+        assert_eq!(staged.artwork().unwrap().data, original_cover);
+        assert_eq!(staged.strings_of(&custom_ident).next(), Some("keep me"));
+        assert_eq!(staged.chapter_list().len(), 1);
+        assert_eq!(staged.chapter_list()[0].title, "Chapter");
+    }
+
+    #[test]
+    fn m4a_artwork_changes_and_track_limits_preserve_the_media_payload() {
+        let root = TestDirectory::new();
+        let path = root.0.join("artwork.m4a");
+        let original_media = write_m4a_fixture(&path, false);
+        let replacement = jpeg_bytes(32, 32);
+        let replacement_path = root.0.join("replacement.jpg");
+        fs::write(&replacement_path, &replacement).unwrap();
+        let mut track = track_to_save(&root.0, "artwork.m4a");
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+        track.album_artist = "Original album artist".to_string();
+        track.genre = "Original genre".to_string();
+        track.track_number = "3".to_string();
+        track.cover_changed = true;
+        track.cover_path = Some(replacement_path.to_string_lossy().to_string());
+
+        let prepared = prepare_save(0, &track).expect("M4A artwork should be staged");
+
+        assert_eq!(mdat_payloads(&prepared.staged), original_media);
+        let staged = Mp4Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged.artworks().count(), 1);
+        assert_eq!(staged.artwork().unwrap().data, replacement);
+
+        track.track_number = "65536".to_string();
+        let error = prepare_save(1, &track)
+            .err()
+            .expect("an out-of-range M4A track number must fail");
+        assert!(error.contains("65,535"), "{error}");
+    }
+
+    #[test]
+    fn alac_m4a_filename_only_save_is_byte_identical() {
+        let root = TestDirectory::new();
+        let path = root.0.join("lossless.M4A");
+        write_m4a_fixture(&path, true);
+        let original = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "lossless.M4A");
+        track.filename = "renamed.M4A".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+        track.album_artist = "Original album artist".to_string();
+        track.genre = "Original genre".to_string();
+        track.track_number = "3".to_string();
+
+        let prepared = prepare_save(0, &track).expect("rename-only M4A should be staged");
+
+        assert_eq!(fs::read(&prepared.staged).unwrap(), original);
+        assert_eq!(prepared.target, root.0.join("renamed.M4A"));
+    }
+
+    #[test]
+    fn malformed_m4a_is_reported_and_never_staged() {
+        let root = TestDirectory::new();
+        let path = root.0.join("broken.m4a");
+        let malformed = b"not an MPEG-4 container";
+        fs::write(&path, malformed).unwrap();
+
+        let imported = track_info(path.clone());
+        assert!(imported
+            .tag_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Could not read M4A metadata")));
+        let error = prepare_save(0, &track_to_save(&root.0, "broken.m4a"))
+            .err()
+            .expect("malformed M4A metadata must fail");
+        assert!(error.contains("Could not read M4A metadata"), "{error}");
+        assert_eq!(fs::read(path).unwrap(), malformed);
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
     }
 
     #[test]
@@ -3850,9 +4061,10 @@ mod tests {
             data,
         });
 
-        let first = PathBuf::from(cached_artwork_preview(&tag, None).unwrap().unwrap());
-        let second = PathBuf::from(cached_artwork_preview(&tag, None).unwrap().unwrap());
-        let original = PathBuf::from(original_image_from_tag(&tag).unwrap().unwrap());
+        let metadata = AudioMetadata::Mp3(Some(tag));
+        let first = PathBuf::from(cached_artwork_preview(&metadata, None).unwrap().unwrap());
+        let second = PathBuf::from(cached_artwork_preview(&metadata, None).unwrap().unwrap());
+        let original = PathBuf::from(original_image_from_tag(&metadata).unwrap().unwrap());
         let (width, height) = ImageReader::open(&first)
             .unwrap()
             .into_dimensions()
@@ -3896,7 +4108,7 @@ mod tests {
     #[test]
     fn parsed_tag_cache_serves_repeated_lookups_from_memory() {
         let mut cache = ParsedTagCache::default();
-        let tag = Arc::new(Tag::new());
+        let tag = empty_cached_metadata();
         cache.insert(
             "/music/track.mp3".to_string(),
             1234,
@@ -3923,7 +4135,7 @@ mod tests {
             "/music/track.mp3".to_string(),
             1234,
             UNIX_EPOCH,
-            Arc::new(Tag::new()),
+            empty_cached_metadata(),
             None,
             512,
         );
@@ -3951,7 +4163,7 @@ mod tests {
                 format!("/music/track-{index}.mp3"),
                 1,
                 UNIX_EPOCH,
-                Arc::new(Tag::new()),
+                empty_cached_metadata(),
                 None,
                 512,
             );
@@ -3962,7 +4174,7 @@ mod tests {
             "/music/one-too-many.mp3".to_string(),
             1,
             UNIX_EPOCH,
-            Arc::new(Tag::new()),
+            empty_cached_metadata(),
             None,
             512,
         );
@@ -3980,7 +4192,7 @@ mod tests {
             "/music/first.mp3".to_string(),
             1,
             UNIX_EPOCH,
-            Arc::new(Tag::new()),
+            empty_cached_metadata(),
             None,
             entry_bytes,
         );
@@ -3988,7 +4200,7 @@ mod tests {
             "/music/second.mp3".to_string(),
             2,
             UNIX_EPOCH,
-            Arc::new(Tag::new()),
+            empty_cached_metadata(),
             None,
             entry_bytes,
         );
@@ -4005,7 +4217,7 @@ mod tests {
             "/music/oversized.mp3".to_string(),
             1,
             UNIX_EPOCH,
-            Arc::new(Tag::new()),
+            empty_cached_metadata(),
             None,
             MAX_PARSED_TAG_CACHE_BYTES + 1,
         );
@@ -4071,7 +4283,7 @@ mod tests {
             "/music/track.mp3".to_string(),
             1,
             UNIX_EPOCH,
-            Arc::new(Tag::new()),
+            empty_cached_metadata(),
             None,
             512,
         );
@@ -4159,7 +4371,7 @@ mod tests {
         let (second, second_key) = parsed_tag_from_cache(&path_string).unwrap();
 
         assert_eq!(first.title(), second.title());
-        assert_eq!(supported_artwork(&first).unwrap().data, cover);
+        assert_eq!(first.artwork().unwrap(), cover);
         assert_eq!(first_key, Some(artwork_cache_key(&cover)));
         assert_eq!(first_key, second_key);
     }
@@ -4174,7 +4386,7 @@ mod tests {
         let path_string = path.to_string_lossy().to_string();
 
         let (first, first_key) = parsed_tag_from_cache(&path_string).unwrap();
-        assert_eq!(supported_artwork(&first).unwrap().data, original_cover);
+        assert_eq!(first.artwork().unwrap(), original_cover);
         assert_eq!(first_key, Some(artwork_cache_key(&original_cover)));
 
         // Simulate a committed save: the file at the same path now holds a
@@ -4190,7 +4402,7 @@ mod tests {
             .unwrap();
 
         let (second, second_key) = parsed_tag_from_cache(&path_string).unwrap();
-        assert_eq!(supported_artwork(&second).unwrap().data, replacement_cover);
+        assert_eq!(second.artwork().unwrap(), replacement_cover);
         assert_eq!(second_key, Some(artwork_cache_key(&replacement_cover)));
         assert_eq!(audio_payload(&path), audio);
     }

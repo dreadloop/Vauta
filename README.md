@@ -1,16 +1,16 @@
 # Vauta
 
-Vauta is a small, local-first desktop editor for MP3 metadata. It is designed for
+Vauta is a small, local-first desktop editor for MP3 and M4A metadata. It is designed for
 quickly cleaning up personal music compilations in a spreadsheet-like grid without
 uploading files or guessing metadata.
 
 Vauta edits:
 
-- title, artist, album, album artist, genre, and track-number ID3 fields;
-- the MP3 filename, while preserving its extension; and
+- title, artist, album, album artist, genre, and track-number metadata;
+- the audio filename, while preserving its extension; and
 - one front-cover image.
 
-It can open individual MP3s, recursively scan folders, accept files opened by the
+It can open individual MP3 and M4A files, recursively scan folders, accept files opened by the
 operating system, and apply edits across multiple selected cells. Sorting,
 copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light and dark
 themes with an automatic system option, and cover previews are built in.
@@ -84,16 +84,16 @@ batch back. A startup recovery pass resolves an interrupted transaction.
 
 A filename-only rename skips the tag rewrite. The staged file is a hard link when
 the filesystem supports one and otherwise a byte-identical copy, so renaming a file
-does not touch its tag, artwork, or audio bytes. The original tag version is preserved
-instead of being normalized to ID3v2.4.
+does not touch its metadata, artwork, or audio bytes. For MP3, the original tag
+version is preserved instead of being normalized to ID3v2.4.
 
 Files that fail before the transaction begins—for example because of malformed
-ID3 data, an invalid filename, or unreadable artwork—are reported individually and
+ID3 or M4A metadata, an invalid filename, or unreadable artwork—are reported individually and
 excluded. Other successfully prepared files can still be committed together.
 
 Automatic filename formatting uses its own recoverable rename transaction. It
 moves eligible originals through unique sibling temporary names, which permits
-filename swaps and case-only changes without copying or rewriting MP3 contents.
+filename swaps and case-only changes without copying or rewriting audio contents.
 
 This design protects the original audio payload, but any tool that writes files can
 still encounter hardware, filesystem, or operating-system failures. Keep backups
@@ -101,7 +101,8 @@ of irreplaceable music.
 
 ## Supported inputs and limits
 
-- Audio input: files whose extension is `.mp3`, case-insensitively.
+- Audio input: files whose extension is `.mp3` or `.m4a`, case-insensitively. M4A
+  containers may carry AAC or ALAC audio; Vauta never transcodes either codec.
 - Artwork selection/drop: PNG, JPEG, or WebP. Embedded BMP and GIF artwork can be
   recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
 - One session: at most 50,000 unique tracks and 32 queued import requests.
@@ -116,7 +117,7 @@ model.
 Vauta is a Tauri v2 desktop app:
 
 - a dependency-free HTML/CSS/JavaScript frontend;
-- a Rust backend for dialogs, filesystem access, ID3 processing, artwork handling,
+- a Rust backend for dialogs, filesystem access, ID3/M4A metadata processing, artwork handling,
   clipboard integration, recovery, and native application behavior; and
 - Node's built-in test runner plus Rust unit/integration tests and an embedded
   WebDriver end-to-end suite.
