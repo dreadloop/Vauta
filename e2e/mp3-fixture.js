@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -135,6 +135,11 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
   if (withImportDetails) {
     writeFileSync(malformedPath, Buffer.from("ID3\x04\x00\x01\x00\x00\x00\x00invalid header flags", "binary"));
     unsupportedPaths.forEach(unsupportedPath => writeFileSync(unsupportedPath, "e2e unsupported audio fixture"));
+    writeFileSync(path.join(directory, ".DS_Store"), "hidden metadata");
+    writeFileSync(path.join(directory, "._Track.mp3"), "hidden AppleDouble metadata");
+    const hiddenDirectory = path.join(directory, ".metadata");
+    mkdirSync(hiddenDirectory);
+    writeFileSync(path.join(hiddenDirectory, "Hidden.mp3"), Buffer.concat([header, frames, audio]));
     fixturePaths.splice(0, fixturePaths.length, directory);
   }
   return {

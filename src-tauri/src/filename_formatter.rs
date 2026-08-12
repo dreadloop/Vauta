@@ -1,8 +1,8 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    create_durable_file, create_transaction_marker, portable_path_key, remove_file_if_exists,
-    rename_without_replace, sync_directory, transaction_marker_path, transaction_path,
-    valid_filename, ExitApproval, FileMutationCoordinator, MAX_IMPORTED_TRACKS,
+    create_durable_file, create_transaction_marker, is_hidden_path_entry, portable_path_key,
+    remove_file_if_exists, rename_without_replace, sync_directory, transaction_marker_path,
+    transaction_path, valid_filename, ExitApproval, FileMutationCoordinator, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -448,7 +448,11 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
         }
         let path = PathBuf::from(input);
         if path.is_dir() {
-            for entry in WalkDir::new(&path).follow_links(false) {
+            for entry in WalkDir::new(&path)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|entry| entry.depth() == 0 || !is_hidden_path_entry(entry.path()))
+            {
                 if limit_reached {
                     break;
                 }
@@ -1357,6 +1361,41 @@ mod tests {
         );
         assert!(candidate.planned.is_some());
         assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn recursive_collection_prunes_hidden_entries_but_accepts_explicit_hidden_audio() {
+        let root = TempDir::new();
+        let visible = root.0.join("Visible.mp3");
+        let hidden = root.0.join(".Explicit.mp3");
+        let hidden_directory = root.0.join(".metadata");
+        let nested_hidden = hidden_directory.join("Nested.mp3");
+        tagged_mp3(&visible, "Visible", "Track", "Album");
+        tagged_mp3(&hidden, "Hidden", "Track", "Album");
+        fs::create_dir_all(&hidden_directory).unwrap();
+        tagged_mp3(&nested_hidden, "Nested", "Track", "Album");
+        fs::write(root.0.join(".DS_Store"), "metadata").unwrap();
+
+        let (recursive, failures, limit_reached) =
+            collect_audio_paths(vec![root.0.to_string_lossy().to_string()]);
+        assert_eq!(recursive, vec![visible.canonicalize().unwrap()]);
+        assert!(failures.is_empty());
+        assert!(!limit_reached);
+
+        let (explicit, failures, limit_reached) =
+            collect_audio_paths(vec![hidden.to_string_lossy().to_string()]);
+        assert_eq!(explicit, vec![hidden.canonicalize().unwrap()]);
+        assert!(failures.is_empty());
+        assert!(!limit_reached);
+
+        let (explicit_directory, failures, limit_reached) =
+            collect_audio_paths(vec![hidden_directory.to_string_lossy().to_string()]);
+        assert_eq!(
+            explicit_directory,
+            vec![nested_hidden.canonicalize().unwrap()]
+        );
+        assert!(failures.is_empty());
+        assert!(!limit_reached);
     }
 
     #[test]

@@ -17,6 +17,7 @@ test("folder scans classify unsupported, duplicate, and inaccessible items", () 
   assert.match(backend, /"Already included in this import\."/);
   assert.match(backend, /Vauta currently supports MP3 and M4A files only/);
   assert.match(backend, /issues: Vec<ImportIssue>/);
+  assert.match(backend, /filter_entry\(\|entry\|[\s\S]+?entry\.depth\(\) == 0 \|\| !is_hidden_path_entry\(entry\.path\(\)\)/);
 });
 
 test("final import status uses rows actually appended and reports already-open files", () => {

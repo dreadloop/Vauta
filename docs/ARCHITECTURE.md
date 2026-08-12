@@ -197,8 +197,9 @@ and the coordinator reserves at most 50,000 unique supported audio paths for the
 Within a request:
 
 1. A producer recursively walks folders and accepts `.mp3` and `.m4a`
-   case-insensitively. Other regular files are counted as unsupported rather than
-   silently discarded.
+   case-insensitively. Dot-prefixed descendant files and directories are pruned
+   from recursive scans; an explicitly supplied hidden path is still honored.
+   Other regular files are counted as unsupported rather than silently discarded.
 2. Duplicate candidates in that request are skipped and reported.
 3. Between 1 and 8 tag-reading workers are used, based on available parallelism.
 4. Bounded channels and a bounded reorder window prevent unbounded work from

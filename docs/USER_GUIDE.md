@@ -16,7 +16,8 @@ On macOS, **Open…** and **Cmd+O** go directly to one native picker that accept
 one or more MP3 or M4A files, folders, or a mixture of both. On Windows and Linux,
 **Open…** and **Ctrl+O** show a compact choice between files and folders. The
 empty screen provides those two choices directly. Folder imports include supported audio files in
-nested folders.
+nested folders. Dot-prefixed files and folders are ignored while scanning a folder,
+but a hidden MP3, M4A, or folder that you select directly is still opened.
 
 You can also:
 

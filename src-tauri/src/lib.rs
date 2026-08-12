@@ -34,6 +34,11 @@ use filename_formatter::{
     FilenameRenamePlanStore,
 };
 
+fn is_hidden_path_entry(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().first() == Some(&b'.'))
+}
+
 #[cfg(target_os = "macos")]
 fn replace_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::MenuItem;
@@ -1440,19 +1445,25 @@ fn process_import_request(
                         continue;
                     }
                 };
-                let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> = if metadata
-                    .is_dir()
-                {
-                    Box::new(WalkDir::new(path.clone()).into_iter().filter_map(
-                        |entry| match entry {
-                            Ok(entry) if entry.file_type().is_file() => Some(Ok(entry.into_path())),
-                            Ok(_) => None,
-                            Err(error) => Some(Err(error)),
-                        },
-                    ))
-                } else {
-                    Box::new(std::iter::once(Ok(path.clone())))
-                };
+                let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> =
+                    if metadata.is_dir() {
+                        Box::new(
+                            WalkDir::new(path.clone())
+                                .into_iter()
+                                .filter_entry(|entry| {
+                                    entry.depth() == 0 || !is_hidden_path_entry(entry.path())
+                                })
+                                .filter_map(|entry| match entry {
+                                    Ok(entry) if entry.file_type().is_file() => {
+                                        Some(Ok(entry.into_path()))
+                                    }
+                                    Ok(_) => None,
+                                    Err(error) => Some(Err(error)),
+                                }),
+                        )
+                    } else {
+                        Box::new(std::iter::once(Ok(path.clone())))
+                    };
 
                 for entry in entries {
                     let candidate = match entry {
@@ -2850,7 +2861,7 @@ mod tests {
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        inspect_artwork, is_jpeg, launch_open_paths, original_image_from_tag,
+        inspect_artwork, is_hidden_path_entry, is_jpeg, launch_open_paths, original_image_from_tag,
         parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
         preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
         recover_save_transactions, remove_temp_cover_images, rename_without_replace,
@@ -3205,6 +3216,15 @@ mod tests {
             unsupported_file_reason(Path::new("/music/README")),
             "Unsupported file type; Vauta currently supports MP3 and M4A files only."
         );
+    }
+
+    #[test]
+    fn hidden_entry_detection_uses_dot_prefixed_file_names() {
+        assert!(is_hidden_path_entry(Path::new("/music/.DS_Store")));
+        assert!(is_hidden_path_entry(Path::new("/music/._Track.mp3")));
+        assert!(is_hidden_path_entry(Path::new("/music/.metadata")));
+        assert!(!is_hidden_path_entry(Path::new("/music/Track.mp3")));
+        assert!(!is_hidden_path_entry(Path::new("/music/Thumbs.db")));
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {
