@@ -138,6 +138,8 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     fixturePaths.splice(0, fixturePaths.length, directory);
   }
   return {
+    format: "mp3",
+    extension: "mp3",
     directory,
     fixturePath,
     fixturePaths,
@@ -146,9 +148,11 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     replacementArtworkPath,
     audioHash: audioHash(audio),
     conflictAudioHash,
+    conflictTags: withFilenameConflict ? { TIT2: "Existing destination", TPE1: "Other artist", TALB: "Other album" } : null,
     originalArtworkHash: originalArtwork ? audioHash(originalArtwork) : null,
     malformedPath,
     unsupportedPaths,
+    read: readFixture,
   };
 }
 

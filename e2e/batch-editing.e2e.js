@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 
-import { readFixture } from "./mp3-fixture.js";
-
 function cell(row, key) {
   return `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
 }
@@ -124,7 +122,7 @@ export async function runBatchEditing(browser, fixture) {
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 3 tracks.");
   for (const track of fixture.trackFixtures) {
-    const saved = readFixture(track.path);
+    const saved = fixture.read(track.path);
     assert.equal(saved.tags.TIT2, "Original title");
     assert.equal(saved.tags.TPE1, "Batch artist");
     assert.equal(saved.tags.TALB, "Original album");

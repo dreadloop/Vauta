@@ -1,8 +1,27 @@
 import assert from "node:assert/strict";
 
-import { readFixture } from "./mp3-fixture.js";
-
 const cell = (row, key) => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
+
+async function editCell(browser, row, key, value) {
+  const selector = cell(row, key);
+  await browser.click(selector);
+  await browser.pressEnter();
+  const input = await browser.waitForElement(`${selector} input`);
+  await browser.clear(input);
+  await browser.sendKeys(input, value);
+  await browser.pressEnter();
+  await browser.waitForText(selector, value);
+}
+
+async function seedDistinctBatchMetadata(browser) {
+  for (const row of [1, 2]) {
+    await editCell(browser, row, "title", `Title ${row + 1}`);
+    await editCell(browser, row, "artist", `Artist ${row + 1}`);
+    await editCell(browser, row, "album", `Album ${row + 1}`);
+  }
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 2 tracks.");
+}
 
 async function setFindQuery(browser, value) {
   const input = await browser.waitForElement("#find-query");
@@ -58,6 +77,7 @@ async function revealMainWindow(browser) {
 
 export async function runFind(browser, fixture) {
   await browser.waitForText("#track-count", "3 tracks");
+  if (fixture.seedDistinctBatchMetadata) await seedDistinctBatchMetadata(browser);
   await browser.click("#find-menu-action");
   assert.equal(await browser.attribute("#find-menu-action", "aria-expanded"), "true");
   assert.match(await browser.text('#find-menu [data-find-mode="replace"] kbd'), /⇧F$/);
@@ -271,7 +291,7 @@ export async function runFind(browser, fixture) {
   await browser.waitForText("#status", "Saved 3 tracks.");
   const expectedTitles = ["Original name", "Renamed 2", "Cut 3"];
   fixture.trackFixtures.forEach((track, index) => {
-    const saved = readFixture(track.path);
+    const saved = fixture.read(track.path);
     assert.equal(saved.tags.TIT2, expectedTitles[index]);
     assert.equal(saved.tags.TPE1, expectedArtists[index]);
     assert.equal(saved.audioHash, track.audioHash);

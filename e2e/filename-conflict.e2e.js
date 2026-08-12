@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { readFixture } from "./mp3-fixture.js";
-
 const filenameSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="filename"]';
 
 async function editFilename(browser, value) {
@@ -29,7 +27,7 @@ async function reopenTrack(browser, filePath) {
 }
 
 export async function runFilenameConflict(browser, fixture) {
-  const resolvedPath = path.join(fixture.directory, "Available Track.mp3");
+  const resolvedPath = path.join(fixture.directory, `Available Track.${fixture.extension}`);
   await browser.waitForText("#track-count", "1 track");
   await editFilename(browser, "Existing Track");
   await browser.click("#save-all");
@@ -41,14 +39,14 @@ export async function runFilenameConflict(browser, fixture) {
   );
   assert.match(
     await browser.text("#save-error-list"),
-    /Existing Track\.mp3: A file named 'Existing Track\.mp3' already exists/,
+    new RegExp(`Existing Track\\.${fixture.extension}: A file named 'Existing Track\\.${fixture.extension}' already exists`),
   );
 
-  const unchangedOriginal = readFixture(fixture.fixturePath);
+  const unchangedOriginal = fixture.read(fixture.fixturePath);
   assert.equal(unchangedOriginal.tags.TIT2, "Original title");
   assert.equal(unchangedOriginal.audioHash, fixture.audioHash);
-  const unchangedConflict = readFixture(fixture.conflictPath);
-  assert.equal(unchangedConflict.tags.TIT2, "Existing destination");
+  const unchangedConflict = fixture.read(fixture.conflictPath);
+  assert.deepEqual(unchangedConflict.tags, fixture.conflictTags);
   assert.equal(unchangedConflict.audioHash, fixture.conflictAudioHash);
 
   await browser.click("#close-save-errors");
@@ -58,11 +56,11 @@ export async function runFilenameConflict(browser, fixture) {
   assert.equal(existsSync(fixture.fixturePath), false);
   assert.equal(existsSync(resolvedPath), true);
 
-  const saved = readFixture(resolvedPath);
+  const saved = fixture.read(resolvedPath);
   assert.equal(saved.tags.TIT2, "Original title");
   assert.equal(saved.audioHash, fixture.audioHash);
-  const preservedConflict = readFixture(fixture.conflictPath);
-  assert.equal(preservedConflict.tags.TIT2, "Existing destination");
+  const preservedConflict = fixture.read(fixture.conflictPath);
+  assert.deepEqual(preservedConflict.tags, unchangedConflict.tags);
   assert.equal(preservedConflict.audioHash, fixture.conflictAudioHash);
 
   await reopenTrack(browser, resolvedPath);

@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 
-import { readFixture } from "./mp3-fixture.js";
-
 const titleSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="title"]';
 
 async function editTitle(browser, value) {
@@ -48,7 +46,7 @@ export async function runUndoRedoSave(browser, fixture) {
   await browser.click("#undo-action");
   await browser.waitForText("#status", "Undid last change.");
   await browser.waitForText(titleSelector, "Original title");
-  assert.equal(readFixture(fixture.fixturePath).tags.TIT2, "Original title");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
 
   await browser.click("#redo-action");
   await browser.waitForText("#status", "Redid last change.");
@@ -56,7 +54,7 @@ export async function runUndoRedoSave(browser, fixture) {
 
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
-  const saved = readFixture(fixture.fixturePath);
+  const saved = fixture.read(fixture.fixturePath);
   assert.equal(saved.tags.TIT2, "History title");
   assert.equal(saved.audioHash, fixture.audioHash);
 
@@ -78,11 +76,11 @@ export async function runUndoRedoSave(browser, fixture) {
   await browser.click('#cell-context-menu [data-action="revert"]');
   await browser.waitForText(titleSelector, "History title");
 
-  const reverted = readFixture(fixture.fixturePath);
+  const reverted = fixture.read(fixture.fixturePath);
   assert.equal(reverted.tags.TIT2, "History title");
   assert.equal(reverted.audioHash, fixture.audioHash);
 
   await reopenTrack(browser, fixture.fixturePath);
   assert.equal(await browser.text(titleSelector), "History title");
-  assert.equal(readFixture(fixture.fixturePath).tags.TIT2, "History title");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "History title");
 }

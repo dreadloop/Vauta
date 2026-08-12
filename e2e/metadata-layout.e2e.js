@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 
-import { readFixture } from "./mp3-fixture.js";
-
 const cell = key => `#track-grid tbody tr[data-track-id] td.cell[data-key="${key}"]`;
 
 async function chooseLayout(browser, layout) {
@@ -73,7 +71,7 @@ export async function runMetadataLayouts(browser, fixture) {
     await browser.click("#save-all");
     await browser.waitForText("#status", "Saved 1 track.");
 
-    const saved = readFixture(fixture.fixturePath);
+    const saved = fixture.read(fixture.fixturePath);
     assert.equal(saved.tags.TPE2, "Updated album artist");
     assert.equal(saved.tags.TCON, "Updated genre");
     assert.equal(saved.tags.TRCK, "4/12");

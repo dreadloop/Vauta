@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { readFixture } from "./mp3-fixture.js";
-
 async function waitForTrackCount(browser, text) {
   await browser.waitForText("#track-count", text);
 }
@@ -21,7 +19,7 @@ async function editCell(browser, key, value) {
 
 export async function runGoldenPath(browser, fixture) {
   const originalPath = fixture.fixturePath;
-  const savedPath = path.join(path.dirname(originalPath), "Renamed Track.mp3");
+  const savedPath = path.join(path.dirname(originalPath), `Renamed Track.${fixture.extension}`);
 
   await waitForTrackCount(browser, "1 track");
   await editCell(browser, "title", "Golden title");
@@ -53,7 +51,7 @@ export async function runGoldenPath(browser, fixture) {
 
   assert.equal(existsSync(originalPath), false);
   assert.equal(existsSync(savedPath), true);
-  const saved = readFixture(savedPath);
+  const saved = fixture.read(savedPath);
   assert.equal(saved.tags.TIT2, "Golden title");
   assert.equal(saved.tags.TPE1, "Golden artist");
   assert.equal(saved.tags.TALB, "Golden album");
@@ -77,7 +75,7 @@ export async function runGoldenPath(browser, fixture) {
 
   // A filename-only rename must move the file without rewriting or copying
   // bytes: the renamed file is byte-for-byte identical to the saved file.
-  const renamedAgainPath = path.join(path.dirname(originalPath), "Renamed Again.mp3");
+  const renamedAgainPath = path.join(path.dirname(originalPath), `Renamed Again.${fixture.extension}`);
   const beforeRenameBytes = readFileSync(savedPath);
   await editCell(browser, "filename", "Renamed Again");
   await browser.waitForText("#save-label", "Save 1");
@@ -86,7 +84,7 @@ export async function runGoldenPath(browser, fixture) {
   assert.equal(existsSync(savedPath), false);
   assert.equal(existsSync(renamedAgainPath), true);
   assert.deepEqual(readFileSync(renamedAgainPath), beforeRenameBytes);
-  const renamedAgain = readFixture(renamedAgainPath);
+  const renamedAgain = fixture.read(renamedAgainPath);
   assert.equal(renamedAgain.tags.TIT2, "Golden title");
   assert.equal(renamedAgain.tags.TPE1, "Golden artist");
   assert.equal(renamedAgain.tags.TALB, "Golden album");

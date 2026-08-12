@@ -1,8 +1,24 @@
 import assert from "node:assert/strict";
 
-import { readFixture } from "./mp3-fixture.js";
-
 const coverSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="coverPath"]';
+
+async function dropArtwork(browser, artworkPath) {
+  const initialCellValue = await browser.attribute(coverSelector, "data-value");
+  const rect = await browser.rect(coverSelector);
+  const dropError = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.event.emit("tauri://drag-drop", {
+      paths: [arguments[0]],
+      position: { x: arguments[1], y: arguments[2] }
+    }).then(() => done(null), error => done(String(error)));
+  `, [artworkPath, rect.x + rect.width / 2, rect.y + rect.height / 2]);
+  assert.equal(dropError, null);
+  await browser.waitUntil(
+    async () => await browser.attribute(coverSelector, "data-value") !== initialCellValue,
+    15_000,
+    "Expected the dropped artwork to appear in the grid",
+  );
+}
 
 async function reopenTrack(browser, filePath) {
   await browser.click("#clean-list");
@@ -19,30 +35,19 @@ async function reopenTrack(browser, filePath) {
 export async function runArtworkReplacement(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
 
-  const before = readFixture(fixture.fixturePath);
+  if (fixture.seedArtwork) {
+    await dropArtwork(browser, fixture.originalArtworkPath);
+    await browser.click("#save-all");
+    await browser.waitForText("#status", "Saved 1 track.");
+    fixture.originalArtworkHash = fixture.read(fixture.fixturePath).artwork[0].hash;
+  }
+
+  const before = fixture.read(fixture.fixturePath);
   assert.equal(before.artwork.length, 1);
   assert.equal(before.artwork[0].hash, fixture.originalArtworkHash);
   assert.deepEqual(before.artwork[0].dimensions, { width: 32, height: 32 });
 
-  const initialCellValue = await browser.attribute(coverSelector, "data-value");
-  const rect = await browser.rect(coverSelector);
-  const dropError = await browser.executeAsync(`
-    const done = arguments[arguments.length - 1];
-    window.__TAURI__.event.emit("tauri://drag-drop", {
-      paths: [arguments[0]],
-      position: { x: arguments[1], y: arguments[2] }
-    }).then(() => done(null), error => done(String(error)));
-  `, [
-    fixture.replacementArtworkPath,
-    rect.x + rect.width / 2,
-    rect.y + rect.height / 2,
-  ]);
-  assert.equal(dropError, null);
-  await browser.waitUntil(
-    async () => await browser.attribute(coverSelector, "data-value") !== initialCellValue,
-    15_000,
-    "Expected the dropped replacement artwork to appear in the grid",
-  );
+  await dropArtwork(browser, fixture.replacementArtworkPath);
   const replacementCellValue = await browser.attribute(coverSelector, "data-value");
 
   await browser.click(coverSelector);
@@ -53,7 +58,7 @@ export async function runArtworkReplacement(browser, fixture) {
     15_000,
     "Expected revert to restore the saved cover artwork",
   );
-  const reverted = readFixture(fixture.fixturePath);
+  const reverted = fixture.read(fixture.fixturePath);
   assert.equal(reverted.artwork[0].hash, fixture.originalArtworkHash);
   assert.equal(reverted.audioHash, fixture.audioHash);
 
@@ -67,7 +72,7 @@ export async function runArtworkReplacement(browser, fixture) {
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
 
-  const saved = readFixture(fixture.fixturePath);
+  const saved = fixture.read(fixture.fixturePath);
   assert.equal(saved.artwork.length, 1);
   assert.equal(saved.artwork[0].mimeType, "image/jpeg");
   assert.notEqual(saved.artwork[0].hash, fixture.originalArtworkHash);
@@ -76,7 +81,7 @@ export async function runArtworkReplacement(browser, fixture) {
 
   await reopenTrack(browser, fixture.fixturePath);
   await browser.waitForElement(`${coverSelector} img.cover`);
-  const reopened = readFixture(fixture.fixturePath);
+  const reopened = fixture.read(fixture.fixturePath);
   assert.deepEqual(reopened.artwork, saved.artwork);
   assert.equal(reopened.audioHash, fixture.audioHash);
 }

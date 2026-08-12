@@ -114,38 +114,28 @@ single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
 The runner creates isolated MP3/M4A files in the operating system's temporary
-directory, starts the real Tauri binary, and currently verifies thirteen journeys:
+directory and starts the real Tauri binary. Format-bearing journeys use an
+explicit matrix so a new workflow cannot quietly exercise only one writer:
 
-1. import, edit title/artist/album/filename, expose per-cell and session-level
-   unsaved indications, save, remove, reopen, then rename the filename only and
-   verify the renamed file is byte-for-byte identical to the saved file;
-2. replace embedded artwork, revert it from disk, undo the revert, save, verify,
-   and reopen;
-3. edit, undo, redo, selectively revert through the toolbar, keyboard, and context
-   menu, then reopen;
-4. reject an occupied filename without data loss, then save a correction;
-5. open Automatic Filename Formatter, accept its warning, use the files open in
-   Vauta, review and apply the default tag scheme, verify unchanged tags/audio,
-   and confirm that the main grid follows the new path;
-6. cancel and then confirm closing with unsaved changes;
-7. batch edit, copy/paste, save, and reopen three tracks;
-8. find, case-sensitive replace, centered compact fields, native text selection,
-   accessible column sorting and direction indicators, safe replacement clearing,
-   Replace all, undo/redo, save, and reopen track values without replacing the
-   editing selection or jumping unexpectedly; and
-9. keep the fixed one-row toolbar, permanently visible centered selection actions, Find dropdown,
-   Settings panel, and compact Find surface inside every supported window width,
-   including when Find and selection actions are visible together, without
-   overlapping or losing an interaction point;
-10. keep drag-selected rows aligned with the cursor through bottom-edge
-    auto-scrolling, then verify subsequent clicks hit the displayed row; and
-11. import a mixed folder, report unsupported files and an unreadable-tag MP3 in
-    separate detail sections, restore focus after closing the report, and keep the
-    supported MP3 editable; and
-12. switch between Spotify and Apple Music layouts, preserve hidden dirty values,
-    save/reopen the three added fields, retain a track total, and preserve audio; and
-13. import an M4A, edit metadata and artwork, save/reopen, verify its `mdat`,
-    perform a byte-identical filename-only rename, and rename it through the formatter.
+| Desktop workflow | MP3 | M4A |
+| --- | --- | --- |
+| Metadata edit, save/reopen, and byte-identical filename-only rename | Yes | Yes |
+| Artwork replacement, revert/undo, save, and reopen | Yes | Yes |
+| Undo/redo plus toolbar, keyboard, and context-menu revert | Yes | Yes |
+| Occupied filename rejection and corrected save | Yes | Yes |
+| Automatic Filename Formatter and open-editor path synchronization | Yes | Yes |
+| Unsaved-close cancellation and discard | Yes | Yes |
+| Three-track batch edit, clipboard, save, and reopen | Yes | Yes |
+| Find/replace, sorting, undo/redo, save, and reopen | Yes | Yes |
+| Spotify/Apple Music layout fields and track-total preservation | Yes | Yes |
+
+Three presentation/input journeys run once because they do not cross a metadata
+or filesystem format boundary: responsive toolbar behavior, drag-selection
+alignment, and the mixed-folder import report. A separate mixed MP3/M4A journey
+proves partial preparation failure isolation followed by a successful two-format
+commit. A narrow ALAC journey edits, saves, and reopens the independently encoded
+ALAC fixture while verifying its `mdat`; the full M4A matrix uses AAC. The complete
+suite therefore runs 23 real-desktop journeys.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context
@@ -155,6 +145,9 @@ The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture
 directories are cleaned up whether the journey passes or fails.
+
+`VAUTA_E2E_FILTER="[M4A]" npm run test:e2e` can select named journeys during
+iteration; final verification always uses the unfiltered suite.
 
 Keep this suite focused on complete, high-value workflows. Detailed edge cases
 belong in the faster layers.

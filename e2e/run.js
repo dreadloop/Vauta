@@ -13,7 +13,9 @@ import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
 import { runMetadataLayouts } from "./metadata-layout.e2e.js";
 import { createM4aFixture } from "./m4a-fixture.js";
-import { runM4a } from "./m4a.e2e.js";
+import { runAlacSmoke } from "./m4a.e2e.js";
+import { createMixedFixture } from "./mixed-fixture.js";
+import { runMixedSave } from "./mixed-save.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
@@ -22,6 +24,7 @@ import { WebDriverClient } from "./webdriver-client.js";
 
 const binaryName = process.platform === "win32" ? "vauta.exe" : "vauta";
 const appBinaryPath = path.resolve("src-tauri", "target", "debug", binaryName);
+const journeyFilter = process.env.VAUTA_E2E_FILTER?.trim().toLowerCase();
 
 async function availablePort() {
   const server = net.createServer();
@@ -62,6 +65,7 @@ async function stopApp(app) {
 }
 
 async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture) {
+  if (journeyFilter && !name.toLowerCase().includes(journeyFilter)) return;
   const fixture = fixtureFactory(fixtureOptions);
   let app = null;
   let browser = null;
@@ -93,38 +97,44 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
   }
 }
 
-await runJourney(
-  "Vauta imported, edited, saved, reopened, then renamed an isolated MP3 without rewriting its bytes.",
+async function runFormatMatrix(name, journey, fixtureOptions) {
+  for (const [format, fixtureFactory] of [["MP3", createFixture], ["M4A", createM4aFixture]]) {
+    await runJourney(`[${format}] ${name}`, journey, fixtureOptions, fixtureFactory);
+  }
+}
+
+await runFormatMatrix(
+  "Vauta imported, edited, saved, reopened, then renamed an isolated audio file without rewriting its bytes.",
   runGoldenPath,
 );
-await runJourney(
+await runFormatMatrix(
   "Vauta reverted and restored replacement artwork, then saved and reopened it without changing audio.",
   runArtworkReplacement,
   { withArtwork: true },
 );
-await runJourney(
-  "Vauta undid, redid, and selectively reverted edits before reopening the isolated MP3.",
+await runFormatMatrix(
+  "Vauta undid, redid, and selectively reverted edits before reopening the isolated audio file.",
   runUndoRedoSave,
 );
-await runJourney(
+await runFormatMatrix(
   "Vauta rejected an occupied filename without data loss, then saved a corrected filename.",
   runFilenameConflict,
   { withFilenameConflict: true },
 );
-await runJourney(
+await runFormatMatrix(
   "Vauta renamed a file from tags in the formatter and kept the open editor track synchronized.",
   runFilenameFormatter,
 );
-await runJourney(
+await runFormatMatrix(
   "Vauta prompted before closing, respected cancellation, and discarded only after confirmation.",
   runUnsavedClose,
 );
-await runJourney(
-  "Vauta batch-edited, copied, pasted, saved, and reopened three isolated MP3s.",
+await runFormatMatrix(
+  "Vauta batch-edited, copied, pasted, saved, and reopened three isolated audio files.",
   runBatchEditing,
   { batchSize: 3 },
 );
-await runJourney(
+await runFormatMatrix(
   "Vauta found, replaced, undid, saved, and reopened virtualized track values without replacing the cell selection.",
   runFind,
   { batchSize: 3 },
@@ -143,14 +153,20 @@ await runJourney(
   runImportDetails,
   { withImportDetails: true },
 );
-await runJourney(
+await runFormatMatrix(
   "Vauta switched metadata layouts, preserved hidden edits, and saved Apple Music tags without changing audio.",
   runMetadataLayouts,
   { withAppleMetadata: true },
 );
 await runJourney(
-  "Vauta edited, saved, reopened, renamed, and formatted an M4A without changing its media payload.",
-  runM4a,
+  "[Mixed MP3/M4A] Vauta isolated a preparation failure, then committed both formats together without changing audio.",
+  runMixedSave,
   undefined,
+  createMixedFixture,
+);
+await runJourney(
+  "[M4A/ALAC] Vauta edited, saved, and reopened ALAC metadata without changing its media payload.",
+  runAlacSmoke,
+  { codec: "alac" },
   createM4aFixture,
 );

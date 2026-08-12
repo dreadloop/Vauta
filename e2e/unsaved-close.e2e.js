@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 
-import { readFixture } from "./mp3-fixture.js";
-
 const titleSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="title"]';
 
 async function editTitle(browser, value) {
@@ -53,13 +51,13 @@ export async function runUnsavedClose(browser, fixture, { app }) {
   await requestAppExit(browser);
   await waitForModalState(browser, true);
   assert.equal(await browser.text("#close-title"), "Save changes before closing?");
-  assert.equal(readFixture(fixture.fixturePath).tags.TIT2, "Original title");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
 
   await browser.click("#close-cancel");
   await waitForModalState(browser, false);
   assert.equal(await browser.text(titleSelector), "Unsaved title");
   assert.equal(app.exitCode, null);
-  assert.equal(readFixture(fixture.fixturePath).tags.TIT2, "Original title");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
 
   await requestAppExit(browser);
   await waitForModalState(browser, true);
@@ -67,7 +65,7 @@ export async function runUnsavedClose(browser, fixture, { app }) {
   await waitForAppExit(app);
   assert.equal(app.exitCode, 0);
 
-  const unchanged = readFixture(fixture.fixturePath);
+  const unchanged = fixture.read(fixture.fixturePath);
   assert.equal(unchanged.tags.TIT2, "Original title");
   assert.equal(unchanged.audioHash, fixture.audioHash);
 }
