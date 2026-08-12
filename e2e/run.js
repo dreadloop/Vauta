@@ -11,6 +11,7 @@ import { runFilenameFormatter } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
+import { runMetadataLayouts } from "./metadata-layout.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
@@ -139,4 +140,9 @@ await runJourney(
   "Vauta reported unsupported files and unreadable tags without blocking supported tracks.",
   runImportDetails,
   { withImportDetails: true },
+);
+await runJourney(
+  "Vauta switched metadata layouts, preserved hidden edits, and saved Apple Music tags without changing audio.",
+  runMetadataLayouts,
+  { withAppleMetadata: true },
 );

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, columnLayout, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, columnLayout, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -39,6 +39,35 @@ test("column layout fixes artwork and gives residual viewport width to filename"
     filename: 496,
   });
   assert.equal(layout.tableWidth, 1240);
+});
+
+test("tag layout presets keep Spotify stable and expose the ordered Apple Music fields", () => {
+  assert.equal(sanitizeTagLayout(null), "spotify");
+  assert.equal(sanitizeTagLayout("custom"), "spotify");
+  assert.equal(sanitizeTagLayout("appleMusic"), "appleMusic");
+  assert.deepEqual(fieldsForTagLayout("spotify"), ["coverPath", "title", "artist", "album", "filename"]);
+  assert.deepEqual(fieldsForTagLayout("appleMusic"), ["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]);
+  assert.deepEqual(searchableFieldsForTagLayout("appleMusic"), ["title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]);
+  assert.deepEqual(supportedEditableTrackFields, ["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]);
+});
+
+test("Apple Music column layout sizes new fields and keeps filename as the residual column", () => {
+  const fields = fieldsForTagLayout("appleMusic");
+  const layout = columnLayout({ fields, availableWidth: 1200 });
+
+  assert.equal(layout.widths.album_artist, 200);
+  assert.equal(layout.widths.genre, 180);
+  assert.equal(layout.widths.track_number, 90);
+  assert.equal(layout.widths.filename, 110);
+  assert(layout.tableWidth > 1200);
+});
+
+test("track numbers normalize safely without accepting partial or overflowing values", () => {
+  assert.deepEqual(normalizeTrackNumber(""), { valid: true, value: "" });
+  assert.deepEqual(normalizeTrackNumber(" 0003 "), { valid: true, value: "3" });
+  assert.equal(normalizeTrackNumber("0").valid, false);
+  assert.equal(normalizeTrackNumber("3/12").valid, false);
+  assert.equal(normalizeTrackNumber("4294967296").valid, false);
 });
 
 test("column layout changes only the adjusted column and filename while room remains", () => {

@@ -6,7 +6,7 @@ uploading files or guessing metadata.
 
 Vauta edits:
 
-- title, artist, and album ID3 fields;
+- title, artist, album, album artist, genre, and track-number ID3 fields;
 - the MP3 filename, while preserving its extension; and
 - one front-cover image.
 
@@ -22,6 +22,10 @@ editing grid or rewriting their tags.
 Vauta does **not** identify songs, fetch metadata or artwork, play audio, organize a
 library, sync to the cloud, or edit audio data. It has no accounts, analytics,
 telemetry, or network-backed product features.
+
+The default Spotify tag layout keeps the original compact Title, Artist, and Album
+grid. An Apple Music layout adds Album Artist, Genre, and Track # without changing
+or discarding metadata when layouts are switched.
 
 ## Start here
 

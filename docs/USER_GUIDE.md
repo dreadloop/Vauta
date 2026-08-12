@@ -2,9 +2,9 @@
 
 ## What Vauta changes
 
-Vauta writes the Title, Artist, and Album ID3 fields, the file's name, and front
-cover artwork. It leaves the audio payload alone. Fields and filenames are changed
-on disk only when you save.
+Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # ID3 fields,
+the file's name, and front cover artwork. It leaves the audio payload alone. Fields
+and filenames are changed on disk only when you save.
 
 Removing a row from Vauta does not delete the MP3. It only removes the track from
 the current list. If the row has unsaved edits, Vauta asks whether to save them,
@@ -41,8 +41,10 @@ details are retained.
 ## Select and edit
 
 Click a cell to select it. Drag across cells to select a rectangle; hold the
-platform's additive-selection modifier to extend a selection. Artwork is the
-first editable column, followed by Title, Artist, Album, and Filename. Use:
+platform's additive-selection modifier to extend a selection. The default Spotify
+layout orders Artwork, Title, Artist, Album, and Filename. The Apple Music layout
+orders Artwork, Title, Artist, Album Artist, Album, Genre, Track #, and Filename.
+Use:
 
 - **Enter**, double-click, typing, or the context menu to edit a text cell;
 - arrow keys to move between cells;
@@ -78,6 +80,10 @@ track represented by the selected cells.
 
 The filename cell displays only the stem. Vauta keeps the original `.mp3`
 extension and does not support changing it.
+
+Track # is blank or a positive whole number. If an imported ID3 track frame also
+contains a total—for example `3/12`—the grid displays `3`; changing it preserves
+the existing `/12`, while clearing it removes the complete track-number frame.
 
 ## Automatic Filename Formatter
 
@@ -225,16 +231,19 @@ transaction waits for it to finish and surfaces any errors before asking again.
   disk. The context menu states the number of affected tracks when several rows
   are represented by the selection.
 - **Tools → Clean list** removes all tracks that have no unsaved changes.
-- Artwork stays at the fixed preview width. Drag the borders after Row number,
-  Title, Artist, or Album to resize those columns; use Left/Right while a border
+- Artwork stays at the fixed preview width. Drag the borders after Row number or
+  any visible metadata column other than Filename to resize it; use Left/Right while a border
   is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
   Filename automatically takes the remaining room. It stops shrinking at its
   minimum width, after which the grid scrolls horizontally. Adjustable widths
   are saved locally.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the
-  **Auto**, **Light**, or **Dark** theme. Auto follows the operating system's
-  appearance as it changes. The saved theme and column widths live in the desktop
-  webview's local storage. Music metadata does not.
+  **Auto**, **Light**, or **Dark** theme and the **Spotify** or **Apple Music** tag
+  layout. Auto follows the operating system's appearance as it changes. Custom is
+  shown as a disabled future option. Switching layouts preserves hidden unsaved
+  edits, which still count as unsaved and are included in Save all. The saved theme,
+  tag layout, and column widths live in the desktop webview's local storage. Music
+  metadata does not.
 
 ## Privacy
 

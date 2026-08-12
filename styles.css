@@ -634,6 +634,14 @@ button[aria-pressed="true"] {
   background: var(--surface-muted);
 }
 
+.settings-row + .settings-row {
+  margin-top: 9px;
+}
+
+.settings-row select {
+  min-width: 132px;
+}
+
 .settings-copy {
   min-width: 0;
   display: flex;

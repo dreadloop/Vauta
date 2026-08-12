@@ -396,7 +396,10 @@ struct TrackInfo {
     filename: String,
     title: String,
     artist: String,
+    album_artist: String,
     album: String,
+    genre: String,
+    track_number: String,
     cover_path: Option<String>,
     has_artwork: bool,
     tag_error: Option<String>,
@@ -409,7 +412,10 @@ struct TrackSaveInfo {
     filename: String,
     title: String,
     artist: String,
+    album_artist: String,
     album: String,
+    genre: String,
+    track_number: String,
     cover_path: Option<String>,
     cover_changed: bool,
 }
@@ -1064,7 +1070,13 @@ fn track_info(path: PathBuf) -> TrackInfo {
         filename,
         title: tag.title().unwrap_or_default().to_owned(),
         artist: tag.artist().unwrap_or_default().to_owned(),
+        album_artist: tag.album_artist().unwrap_or_default().to_owned(),
         album: tag.album().unwrap_or_default().to_owned(),
+        genre: tag.genre().unwrap_or_default().to_owned(),
+        track_number: tag
+            .track()
+            .map(|number| number.to_string())
+            .unwrap_or_default(),
         // Embedded artwork is extracted only when its virtualized row becomes
         // visible. This keeps large imports from writing thousands of images
         // that the user may never view.
@@ -1366,7 +1378,7 @@ fn process_import_request(
 
     enum ImportMessage {
         Scanned(usize),
-        Track(usize, TrackInfo),
+        Track(usize, Box<TrackInfo>),
         ScanFinished {
             scanned: usize,
             tracks: usize,
@@ -1511,7 +1523,7 @@ fn process_import_request(
                     .recv();
                 let Ok((index, path)) = work else { break };
                 if worker_messages
-                    .send(ImportMessage::Track(index, track_info(path)))
+                    .send(ImportMessage::Track(index, Box::new(track_info(path))))
                     .is_err()
                 {
                     break;
@@ -1541,7 +1553,7 @@ fn process_import_request(
                 }
                 Ok(ImportMessage::Track(index, track)) => {
                     received_tracks += 1;
-                    pending.insert(index, track);
+                    pending.insert(index, *track);
                     let previous_next = next_track;
                     while let Some(track) = pending.remove(&next_track) {
                         batch.push(track);
@@ -2219,7 +2231,28 @@ fn is_regular_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn is_rename_only_save(tag: &Option<Tag>, track: &TrackSaveInfo) -> bool {
+fn requested_track_number(value: &str) -> Result<Option<u32>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("Track # must be blank or a positive whole number".to_string());
+    }
+    let number = value
+        .parse::<u32>()
+        .map_err(|_| "Track # must be between 1 and 4,294,967,295".to_string())?;
+    if number == 0 {
+        return Err("Track # must be between 1 and 4,294,967,295".to_string());
+    }
+    Ok(Some(number))
+}
+
+fn is_rename_only_save(
+    tag: &Option<Tag>,
+    track: &TrackSaveInfo,
+    track_number: Option<u32>,
+) -> bool {
     if track.cover_changed {
         return false;
     }
@@ -2227,9 +2260,19 @@ fn is_rename_only_save(tag: &Option<Tag>, track: &TrackSaveInfo) -> bool {
         Some(tag) => {
             tag.title().unwrap_or_default() == track.title
                 && tag.artist().unwrap_or_default() == track.artist
+                && tag.album_artist().unwrap_or_default() == track.album_artist
                 && tag.album().unwrap_or_default() == track.album
+                && tag.genre().unwrap_or_default() == track.genre
+                && tag.track() == track_number
         }
-        None => track.title.is_empty() && track.artist.is_empty() && track.album.is_empty(),
+        None => {
+            track.title.is_empty()
+                && track.artist.is_empty()
+                && track.album_artist.is_empty()
+                && track.album.is_empty()
+                && track.genre.is_empty()
+                && track_number.is_none()
+        }
     }
 }
 
@@ -2258,6 +2301,7 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     if !preserves_original_extension(&original, &track.filename) {
         return Err("Changing a file extension is not supported".to_string());
     }
+    let track_number = requested_track_number(&track.track_number)?;
     let target = parent.join(&track.filename);
     let staged = transaction_path(&parent, ".staged")?;
 
@@ -2270,7 +2314,7 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     // regular files, but preserve the exact source bytes with a normal copy when
     // hard links are unavailable or the source is a symlink. Neither path may
     // rewrite or normalize the ID3 tag.
-    if is_rename_only_save(&tag, track) {
+    if is_rename_only_save(&tag, track, track_number) {
         if let Err(error) = stage_rename_only_with(&original, &staged, |source, destination| {
             fs::hard_link(source, destination)
         }) {
@@ -2304,6 +2348,27 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     tag.set_title(track.title.clone());
     tag.set_artist(track.artist.clone());
     tag.set_album(track.album.clone());
+    if tag.album_artist().unwrap_or_default() != track.album_artist {
+        if track.album_artist.is_empty() {
+            tag.remove_album_artist();
+        } else {
+            tag.set_album_artist(track.album_artist.clone());
+        }
+    }
+    if tag.genre().unwrap_or_default() != track.genre {
+        if track.genre.is_empty() {
+            tag.remove_genre();
+        } else {
+            tag.set_genre(track.genre.clone());
+        }
+    }
+    if tag.track() != track_number {
+        if let Some(number) = track_number {
+            tag.set_track(number);
+        } else {
+            tag.remove_track();
+        }
+    }
     if track.cover_changed {
         // Vauta owns one cover-art slot. Preserve artwork unless the user changes it,
         // then replace all picture frames with the requested single front cover.
@@ -2922,7 +2987,10 @@ mod tests {
             filename: filename.to_string(),
             title: String::new(),
             artist: String::new(),
+            album_artist: String::new(),
             album: String::new(),
+            genre: String::new(),
+            track_number: String::new(),
             cover_path: None,
             cover_changed: false,
         }
@@ -3243,6 +3311,81 @@ mod tests {
     }
 
     #[test]
+    fn importing_exposes_apple_music_metadata_and_track_number_only() {
+        let root = TestDirectory::new();
+        let path = root.0.join("apple.mp3");
+        fs::write(&path, test_audio_payload()).unwrap();
+        let mut tag = Tag::new();
+        tag.set_album_artist("Compilation artist");
+        tag.set_genre("Alternative");
+        tag.set_track(3);
+        tag.set_total_tracks(12);
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+
+        let track = track_info(path);
+
+        assert_eq!(track.album_artist, "Compilation artist");
+        assert_eq!(track.genre, "Alternative");
+        assert_eq!(track.track_number, "3");
+    }
+
+    #[test]
+    fn preparing_save_updates_and_clears_apple_music_metadata_without_changing_audio() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_tagged_mp3(&path, Vec::new());
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.set_album_artist("Original album artist");
+        tag.set_genre("Original genre");
+        tag.set_track(3);
+        tag.set_total_tracks(12);
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+        track.album_artist = "Updated album artist".to_string();
+        track.genre = "Updated genre".to_string();
+        track.track_number = "4".to_string();
+
+        let prepared = prepare_save(0, &track).expect("Apple metadata should be staged");
+
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.album_artist(), Some("Updated album artist"));
+        assert_eq!(staged_tag.genre(), Some("Updated genre"));
+        assert_eq!(staged_tag.track(), Some(4));
+        assert_eq!(staged_tag.total_tracks(), Some(12));
+
+        track.album_artist.clear();
+        track.genre.clear();
+        track.track_number.clear();
+        let cleared = prepare_save(1, &track).expect("Apple metadata should be removable");
+        let cleared_tag = Tag::read_from_path(&cleared.staged).unwrap();
+        assert!(cleared_tag.album_artist().is_none());
+        assert!(cleared_tag.genre().is_none());
+        assert!(cleared_tag.track().is_none());
+        assert!(cleared_tag.total_tracks().is_none());
+        assert_eq!(audio_payload(&cleared.staged), audio);
+    }
+
+    #[test]
+    fn native_save_rejects_invalid_track_numbers_before_staging() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.track_number = "3/12".to_string();
+
+        let error = prepare_save(0, &track)
+            .err()
+            .expect("invalid track number must not be staged");
+
+        assert!(error.contains("positive whole number"), "{error}");
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
+    #[test]
     fn preparing_save_updates_tags_without_touching_the_original_or_audio_payload() {
         let root = TestDirectory::new();
         let path = root.0.join("track.mp3");
@@ -3372,12 +3515,21 @@ mod tests {
         let root = TestDirectory::new();
         let path = root.0.join("track.mp3");
         write_tagged_mp3(&path, vec![front_cover(jpeg_bytes(24, 24))]);
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.set_album_artist("Original album artist");
+        tag.set_genre("Original genre");
+        tag.set_track(3);
+        tag.set_total_tracks(12);
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
         let original_bytes = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "track.mp3");
         track.filename = "renamed.mp3".to_string();
         track.title = "Original title".to_string();
         track.artist = "Original artist".to_string();
         track.album = "Original album".to_string();
+        track.album_artist = "Original album artist".to_string();
+        track.genre = "Original genre".to_string();
+        track.track_number = "3".to_string();
 
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
 
@@ -3388,6 +3540,10 @@ mod tests {
         assert_eq!(staged_tag.title(), Some("Original title"));
         assert_eq!(staged_tag.artist(), Some("Original artist"));
         assert_eq!(staged_tag.album(), Some("Original album"));
+        assert_eq!(staged_tag.album_artist(), Some("Original album artist"));
+        assert_eq!(staged_tag.genre(), Some("Original genre"));
+        assert_eq!(staged_tag.track(), Some(3));
+        assert_eq!(staged_tag.total_tracks(), Some(12));
         assert_eq!(staged_tag.pictures().count(), 1);
         #[cfg(unix)]
         {

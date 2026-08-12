@@ -22,10 +22,14 @@ when appropriate, and this document together.
 9. Filename validation and collision comparison must stay portable across
    case-insensitive and Unicode-normalizing filesystems.
 10. Filename swaps within one prepared batch must remain possible.
-11. A filename-only save (Title, Artist, Album, and artwork unchanged) may stage a
+11. A filename-only save (all supported metadata and artwork unchanged) may stage a
     sibling hard link instead of a rewritten copy. It must preserve the original
     bytes and tag version, apply only to regular files, and still pass through the
     recoverable transaction, including swaps and interrupted-rename recovery.
+12. Changing tag layouts must not discard hidden values, saved baselines, dirty
+    fields, or history. Hidden dirty fields remain part of Save all.
+13. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
+    validation is repeated natively, and changing its number preserves an existing total.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.

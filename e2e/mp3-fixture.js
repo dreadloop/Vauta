@@ -44,7 +44,7 @@ function audioHash(audio) {
   return createHash("sha256").update(audio).digest("hex");
 }
 
-export function createFixture({ withArtwork = false, withFilenameConflict = false, withImportDetails = false, batchSize = 1 } = {}) {
+export function createFixture({ withArtwork = false, withFilenameConflict = false, withImportDetails = false, withAppleMetadata = false, batchSize = 1 } = {}) {
   const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.mp3");
   const originalArtwork = withArtwork
@@ -57,6 +57,11 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     textFrame("TIT2", "Original title"),
     textFrame("TPE1", "Original artist"),
     textFrame("TALB", "Original album"),
+    ...(withAppleMetadata ? [
+      textFrame("TPE2", "Original album artist"),
+      textFrame("TCON", "Original genre"),
+      textFrame("TRCK", "3/12"),
+    ] : []),
     ...(originalArtwork ? [pictureFrame(originalArtwork, "image/png")] : []),
   ]);
   const header = Buffer.concat([
@@ -72,7 +77,12 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
   const trackFixtures = [{
     path: fixturePath,
     audioHash: audioHash(audio),
-    tags: { TIT2: "Original title", TPE1: "Original artist", TALB: "Original album" },
+    tags: {
+      TIT2: "Original title",
+      TPE1: "Original artist",
+      TALB: "Original album",
+      ...(withAppleMetadata ? { TPE2: "Original album artist", TCON: "Original genre", TRCK: "3/12" } : {}),
+    },
   }];
   for (let index = 1; index < batchSize; index += 1) {
     const number = index + 1;

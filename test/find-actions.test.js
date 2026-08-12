@@ -34,8 +34,8 @@ test("find searches track state and highlights virtualized cells by stable ident
   assert.match(source, /targetForTrackId\(match\.trackId, match\.key\)/);
   assert.match(source, /centeredRowScrollTop\(state\.tracks\.length, row, contentHeight, ROW_HEIGHT\)/);
   assert.match(source, /renderedRowsByTrackId\.forEach/);
-  assert.match(source, /fieldMaskIncludes\(findState\.matchMasks, trackId, key\)/);
-  assert.match(source, /findState\.matchMasks = createFieldMaskIndex\(findState\.matches\)/);
+  assert.match(source, /fieldMaskIncludes\(findState\.matchMasks, trackId, key, searchable\)/);
+  assert.match(source, /findState\.matchMasks = createFieldMaskIndex\(findState\.matches, searchable\)/);
   assert.doesNotMatch(source, /new Set\(findState\.matches\.map\(findMatchId\)\)/);
   assert.match(styles, /td\.cell\.find-current::before/);
   assert.doesNotMatch(source, /querySelectorAll\([^)]*\)\.filter\([^)]*textContent/);
@@ -56,7 +56,7 @@ test("replacement text is cleared whenever Replace is hidden or Find is closed",
 });
 
 test("opening and navigating find do not replace the user's cell selection", () => {
-  const findFunctions = source.slice(source.indexOf("function refreshFindResults"), source.indexOf("function scheduleVirtualRender"));
+  const findFunctions = source.slice(source.indexOf("function refreshFindResults"), source.indexOf("function rebuildFindFieldOptions"));
   assert.doesNotMatch(findFunctions, /clearSelection\(|state\.selected\s*=/);
 });
 
@@ -64,13 +64,12 @@ test("track mutations detach a vanished current match without repositioning the 
   const applyAction = source.slice(source.indexOf("function applyAction"), source.indexOf("function stopEditing"));
   assert.match(applyAction, /refreshFindResults\(\{ preserveViewport: true, reveal: false \}\)/);
   assert.match(source, /else if \(preserveViewport\) \{\s+findState\.currentIndex = -1/);
-  assert.match(source, /findMatchIndexFromAnchor\(findState\.matches, findState\.anchor, state\.rowsByTrackId, offset\)/);
+  assert.match(source, /findMatchIndexFromAnchor\(findState\.matches, findState\.anchor, state\.rowsByTrackId, offset, searchable\)/);
 });
 
 test("track mutations re-run find only when a searchable field or the track set changes", () => {
-  assert.match(source, /import \{[^}]*searchableTrackFields[^}]*\} from "\.\/track-state\.js"/);
   const applyAction = source.slice(source.indexOf("function applyAction"), source.indexOf("function stopEditing"));
-  assert.match(applyAction, /searchableTrackFields\.includes\(key\)/);
+  assert.match(applyAction, /tagFieldDefinitions\[key\]\?\.searchable/);
   assert.match(applyAction, /if \(touchesSearchableFields\) refreshFindResults\(\{ preserveViewport: true, reveal: false \}\)/);
 });
 

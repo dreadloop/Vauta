@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, searchableTrackFields, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -6,7 +6,15 @@ const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
-const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
+const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout";
+function storedTagLayout() {
+  try { return sanitizeTagLayout(localStorage.getItem(TAG_LAYOUT_STORAGE_KEY)); }
+  catch { return "spotify"; }
+}
+let tagLayout = storedTagLayout();
+let editable = [...fieldsForTagLayout(tagLayout)];
+let searchable = [...searchableFieldsForTagLayout(tagLayout)];
+const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(editable), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
 const findState = {
   open: false,
   replaceOpen: false,
@@ -79,6 +87,7 @@ const selectionCount = $("#selection-count");
 const settingsAction = $("#settings-action");
 const settingsPanel = $("#settings-panel");
 const darkMode = $("#dark-mode");
+const tagLayoutControl = $("#tag-layout");
 const saveButton = $("#save-all");
 const saveLabel = $("#save-label");
 const dirtyCount = $("#dirty-count");
@@ -128,7 +137,6 @@ const revertContextAction = contextMenu.querySelector('[data-action="revert"]');
 const clearContextAction = contextMenu.querySelector('[data-action="clear"]');
 const removeContextAction = contextMenu.querySelector('[data-action="remove"]');
 const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]');
-const editable = editableTrackFields;
 const ROW_HEIGHT = 52;
 const HEADER_HEIGHT = 36;
 const SELECTION_DRAG_THRESHOLD = 3;
@@ -193,18 +201,23 @@ function rebuildTrackIndexes({ trackPaths = true } = {}) {
   trackStructureVersion += 1;
 }
 
-const columnElements = new Map(
-  Object.keys(columnWidthDefaults).map(column => [column, document.querySelector(`col[data-column="${column}"]`)]),
-);
+let columnElements = new Map();
 const columnResizers = new Map();
 function applyColumnWidths() {
-  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth });
+  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable });
   columnElements.forEach((element, column) => { element.style.width = `${layout.widths[column]}px`; });
   table.style.width = `${layout.tableWidth}px`;
   columnResizers.forEach((handle, column) => handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column])));
 }
 function persistColumnWidths() {
-  localStorage.setItem("vauta-column-widths", JSON.stringify(adjustableColumnWidths));
+  const activeColumns = new Set([
+    "row",
+    ...editable.map(field => tagFieldDefinitions[field]?.column).filter(column => adjustableColumnNames.includes(column)),
+  ]);
+  const activeWidths = Object.fromEntries(
+    [...activeColumns].map(column => [column, adjustableColumnWidths[column]]),
+  );
+  localStorage.setItem("vauta-column-widths", JSON.stringify({ ...savedColumnWidths(), ...activeWidths }));
 }
 function resizeColumn(column, width, { persist = false } = {}) {
   adjustableColumnWidths[column] = Math.max(columnWidthMinimums[column], width);
@@ -212,13 +225,19 @@ function resizeColumn(column, width, { persist = false } = {}) {
   if (persist) persistColumnWidths();
 }
 function setupResizableColumns() {
+  columnResizers.clear();
   applyColumnWidths();
   const headers = [
     { header: document.querySelector("#track-grid th.row-number"), column: "row" },
-    ...["title", "artist", "album"].map(column => ({ header: document.querySelector(`#track-grid th[data-column="${column}"]`), column })),
+    ...editable
+      .map(field => tagFieldDefinitions[field]?.column)
+      .filter(column => adjustableColumnNames.includes(column))
+      .map(column => ({ header: document.querySelector(`#track-grid th[data-column="${column}"]`), column })),
   ];
   headers.forEach(({ header, column }) => {
-    const label = column === "row" ? "Row number" : `${column[0].toUpperCase()}${column.slice(1)}`;
+    if (!header) return;
+    const field = editable.find(key => tagFieldDefinitions[key]?.column === column);
+    const label = column === "row" ? "Row number" : tagFieldDefinitions[field]?.label || column;
     const handle = document.createElement("span");
     handle.className = "column-resizer";
     handle.dataset.column = column;
@@ -256,13 +275,61 @@ function setupResizableColumns() {
     });
   });
 }
-setupResizableColumns();
+
+function rebuildGridColumns() {
+  const colgroup = table.querySelector("colgroup");
+  const headerRow = table.tHead.rows[0];
+  const rowColumn = document.createElement("col");
+  rowColumn.dataset.column = "row";
+  colgroup.replaceChildren(rowColumn, ...editable.map(field => {
+    const column = document.createElement("col");
+    column.dataset.column = tagFieldDefinitions[field].column;
+    return column;
+  }));
+  const rowHeader = document.createElement("th");
+  rowHeader.className = "row-number";
+  rowHeader.textContent = "#";
+  headerRow.replaceChildren(rowHeader, ...editable.map(field => {
+    const definition = tagFieldDefinitions[field];
+    const header = document.createElement("th");
+    header.dataset.column = definition.column;
+    const button = document.createElement("button");
+    button.className = "column-sort";
+    button.type = "button";
+    const label = document.createElement("span");
+    label.className = "column-sort-label";
+    label.textContent = definition.label;
+    const indicator = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    indicator.classList.add("sort-indicator");
+    indicator.setAttribute("viewBox", "0 0 12 12");
+    indicator.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "m2 8 4-4 4 4");
+    indicator.append(path);
+    button.append(label, indicator);
+    button.addEventListener("click", event => {
+      sortTracks(definition.column);
+      event.currentTarget.focus();
+    });
+    header.append(button);
+    if (state.sort.column === definition.column && state.sort.direction !== 0) {
+      header.setAttribute("aria-sort", state.sort.direction === 1 ? "ascending" : "descending");
+    }
+    return header;
+  }));
+  columnElements = new Map([...colgroup.querySelectorAll("col[data-column]")].map(column => [column.dataset.column, column]));
+  setupResizableColumns();
+}
+rebuildGridColumns();
 
 const trackCollator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const trackFieldByColumn = new Map(
+  Object.entries(tagFieldDefinitions).map(([field, definition]) => [definition.column, field]),
+);
 function compareTracks(left, right) {
   const { column, direction } = state.sort;
   if (!column || direction === 0) return left.originalIndex - right.originalIndex;
-  const field = column === "cover_path" ? "coverPath" : column;
+  const field = trackFieldByColumn.get(column) || column;
   const leftValue = field === "coverPath" ? (left.hasArtwork ? "artwork" : "") : (left[field] || "");
   const rightValue = field === "coverPath" ? (right.hasArtwork ? "artwork" : "") : (right[field] || "");
   const compared = trackCollator.compare(leftValue, rightValue);
@@ -288,13 +355,6 @@ function sortTracks(column) {
   });
   render();
 }
-document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
-  header.querySelector(".column-sort").addEventListener("click", (e) => {
-    sortTracks(header.dataset.column);
-    e.currentTarget.focus();
-  });
-});
-
 // Selection must survive reordering.  Rows are only a view concern; a track's
 // id is assigned once when it enters the list.
 function targetForTrackId(id, key) { return trackTarget(state.tracks, id, key, state.rowsByTrackId); }
@@ -384,7 +444,7 @@ function applyAction(action, forward) {
         invalidateCells(change.id, Object.keys(forward ? change.after : change.before));
       }
       const changedKeys = Object.keys(forward ? change.after : change.before);
-      if (changedKeys.some(key => searchableTrackFields.includes(key))) findSearchIndex.delete(change.id);
+      if (changedKeys.some(key => tagFieldDefinitions[key]?.searchable)) findSearchIndex.delete(change.id);
     });
   }
   if (action.type === "remove") {
@@ -395,7 +455,7 @@ function applyAction(action, forward) {
     rebuildTrackIndexes();
   }
   const touchesSearchableFields = action.type === "remove"
-    || action.changes.some(change => Object.keys(forward ? change.after : change.before).some(key => searchableTrackFields.includes(key)));
+    || action.changes.some(change => Object.keys(forward ? change.after : change.before).some(key => tagFieldDefinitions[key]?.searchable));
   if (touchesSearchableFields) refreshFindResults({ preserveViewport: true, reveal: false });
   dirtyCounter.bump();
   selectionControlsCacheValid = false;
@@ -407,7 +467,18 @@ function stopEditing() {
 function updateTracks(updates) {
   // History stores only user-editable values. Derived save state must be
   // recalculated against the latest savedValues when an action is replayed.
-  const changes = updates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
+  const normalizedUpdates = [];
+  for (const update of updates) {
+    if (!update) continue;
+    const values = { ...update.values };
+    if (Object.hasOwn(values, "trackNumber")) {
+      const normalized = normalizeTrackNumber(values.trackNumber);
+      if (!normalized.valid) { status(normalized.error); return false; }
+      values.trackNumber = normalized.value;
+    }
+    normalizedUpdates.push({ ...update, values });
+  }
+  const changes = normalizedUpdates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
   if (!changes.length) return false;
   const action = { type: "patch", changes }; applyAction(action, true); record(action); return true;
 }
@@ -674,7 +745,7 @@ function updateTrackCell(cell, track, row, key) {
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
   if (findState.open) {
     const findId = `${track.id}:${key}`;
-    if (fieldMaskIncludes(findState.matchMasks, track.id, key)) cell.classList.add("find-match");
+    if (fieldMaskIncludes(findState.matchMasks, track.id, key, searchable)) cell.classList.add("find-match");
     if (currentFindMatchId() === findId) {
       cell.classList.add("find-current");
       cell.setAttribute("aria-current", "true");
@@ -870,7 +941,7 @@ function refreshFindHighlights(clear = false) {
       const cell = rowElement.cells[column + 1];
       if (!cell) return;
       const id = `${trackId}:${key}`;
-      const matching = findState.open && fieldMaskIncludes(findState.matchMasks, trackId, key);
+      const matching = findState.open && fieldMaskIncludes(findState.matchMasks, trackId, key, searchable);
       const current = matching && id === currentId;
       cell.classList.toggle("find-match", matching);
       cell.classList.toggle("find-current", current);
@@ -917,9 +988,10 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
   findState.matches = findTrackMatches(state.tracks, findState.query, {
     caseSensitive: findState.caseSensitive,
     field: findState.field,
+    searchableFields: searchable,
   }, findSearchIndex);
   findState.resultsDirty = false;
-  findState.matchMasks = createFieldMaskIndex(findState.matches);
+  findState.matchMasks = createFieldMaskIndex(findState.matches, searchable);
   const previousId = findMatchId(previousAnchor);
   const preservedIndex = previousId
     ? findState.matches.findIndex(match => findMatchId(match) === previousId)
@@ -940,7 +1012,7 @@ function moveFindMatch(offset) {
   if (!findState.matches.length) return;
   const nextIndex = findState.currentIndex >= 0
     ? (findState.currentIndex + offset + findState.matches.length) % findState.matches.length
-    : findMatchIndexFromAnchor(findState.matches, findState.anchor, state.rowsByTrackId, offset);
+    : findMatchIndexFromAnchor(findState.matches, findState.anchor, state.rowsByTrackId, offset, searchable);
   setCurrentFindMatch(nextIndex);
   updateFindControls();
   revealCurrentFindMatch();
@@ -1097,6 +1169,72 @@ toolsMenu.querySelector('[data-tool="filename-formatter"]').onclick = async () =
 document.addEventListener("pointerdown", event => {
   if (!event.target.closest(".tools-toolbar")) closeToolsMenu();
 });
+function rebuildFindFieldOptions() {
+  const selected = searchable.includes(findState.field) ? findState.field : "all";
+  findField.replaceChildren(
+    Object.assign(document.createElement("option"), { value: "all", textContent: "All fields" }),
+    ...searchable.map(field => Object.assign(document.createElement("option"), {
+      value: field,
+      textContent: tagFieldDefinitions[field].label,
+    })),
+  );
+  findState.field = selected;
+  findField.value = selected;
+}
+function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
+  const next = sanitizeTagLayout(nextLayout);
+  if (!force && next === tagLayout) {
+    if (persist) {
+      try { localStorage.setItem(TAG_LAYOUT_STORAGE_KEY, tagLayout); }
+      catch (error) { console.warn("Could not save the tag layout setting", error); }
+    }
+    return;
+  }
+  const selectedCellsBefore = [...state.selected.cellEntries()];
+  tagLayout = next;
+  editable = [...fieldsForTagLayout(tagLayout)];
+  searchable = [...searchableFieldsForTagLayout(tagLayout)];
+  const nextSelection = createCellSelection(editable);
+  selectedCellsBefore.forEach(({ trackId, key }) => {
+    if (editable.includes(key)) nextSelection.addCell(trackId, key);
+  });
+  state.selected = nextSelection;
+  selectionRect = null;
+  if (selectionAnchor && !editable.includes(selectionAnchor.key)) selectionAnchor = null;
+  if (activeCell && !editable.includes(activeCell.key)) activeCell = null;
+  if (state.editing && !editable.includes(state.editing.key)) stopEditing();
+
+  const visibleColumns = new Set(editable.map(field => tagFieldDefinitions[field].column));
+  if (state.sort.column && !visibleColumns.has(state.sort.column)) {
+    state.sort = { column: null, direction: 0 };
+    applyCurrentSort();
+  }
+  if (!searchable.includes(findState.field)) {
+    findState.field = "all";
+    if (findState.anchor && !searchable.includes(findState.anchor.key)) findState.anchor = null;
+  }
+  tagLayoutControl.value = tagLayout;
+  rebuildFindFieldOptions();
+  rebuildGridColumns();
+  topSpacer.firstElementChild.colSpan = editable.length + 1;
+  bottomSpacer.firstElementChild.colSpan = editable.length + 1;
+  body.replaceChildren();
+  renderedRowsByIndex = new Map();
+  renderedRowsByTrackId = new Map();
+  renderedRange = { start: 0, end: 0 };
+  renderedStructureVersion = -1;
+  invalidatedCells.clear();
+  invalidateSelectionBounds();
+  refreshFindResults({ preserveViewport: true, reveal: false });
+  if (persist) {
+    try { localStorage.setItem(TAG_LAYOUT_STORAGE_KEY, tagLayout); }
+    catch (error) { console.warn("Could not save the tag layout setting", error); }
+  }
+  render();
+}
+tagLayoutControl.addEventListener("change", event => applyTagLayout(event.target.value, { persist: true }));
+tagLayoutControl.value = tagLayout;
+rebuildFindFieldOptions();
 function closeSettingsPanel({ returnFocus = false } = {}) {
   if (settingsPanel.classList.contains("hidden")) return;
   settingsPanel.classList.add("hidden");
@@ -1215,7 +1353,9 @@ function requestReplacement(matches, mode) {
   const plan = findReplaceAction(state.tracks, matches, findState.query, findState.replacement, {
     caseSensitive: findState.caseSensitive,
     tracksById: state.tracksById,
+    searchableFields: searchable,
   });
+  if (plan.error) return status(plan.error);
   if (!plan.fieldCount) {
     if (mode === "current") moveFindMatch(1);
     return status("The replacement would not change any matching fields.");

@@ -15,12 +15,21 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.match(html, /id="dark-mode"[^>]*role="radiogroup"[^>]*aria-labelledby="dark-mode-label"/);
   assert.match(html, /<input type="radio" name="theme" value="auto"[^>]*><span>Auto<\/span>[\s\S]+?<input type="radio" name="theme" value="light"[^>]*><span>Light<\/span>[\s\S]+?<input type="radio" name="theme" value="dark"[^>]*><span>Dark<\/span>/);
   assert.doesNotMatch(html, /dark-mode-description|Use a dark appearance/);
+  assert.match(html, /<select id="tag-layout" aria-label="Tag layout">[\s\S]+?<option value="spotify">Spotify<\/option>[\s\S]+?<option value="appleMusic">Apple Music<\/option>[\s\S]+?<option value="custom" disabled>Custom \(coming later\)<\/option>/);
   const panelStyles = stylesheet.match(/\.settings-panel \{[^}]*\}/)?.[0] || "";
   assert.match(panelStyles, /position:\s*fixed;/);
   assert.match(panelStyles, /z-index:\s*35;/);
   assert.match(panelStyles, /right:\s*14px;/);
   assert.match(panelStyles, /width:\s*300px;/);
   assert.match(panelStyles, /border-radius:\s*12px;/);
+});
+
+test("tag layouts default safely, persist globally, and rebuild the active field policy", () => {
+  assert.match(source, /const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout"/);
+  assert.match(source, /let tagLayout = storedTagLayout\(\);\s+let editable = \[\.\.\.fieldsForTagLayout\(tagLayout\)\];\s+let searchable = \[\.\.\.searchableFieldsForTagLayout\(tagLayout\)\]/);
+  assert.match(source, /function applyTagLayout\(nextLayout,[\s\S]+?state\.selected = nextSelection[\s\S]+?rebuildFindFieldOptions\(\);[\s\S]+?rebuildGridColumns\(\)/);
+  assert.match(source, /localStorage\.setItem\(TAG_LAYOUT_STORAGE_KEY, tagLayout\)/);
+  assert.match(source, /tagLayoutControl\.addEventListener\("change", event => applyTagLayout\(event\.target\.value, \{ persist: true \}\)\)/);
 });
 
 test("settings interaction manages focus, dismissal, and the existing theme contract", () => {

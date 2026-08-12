@@ -55,15 +55,18 @@ controls do not depend on duplicated height calculations.
 not the current row, because sorting and incremental import can reorder rows.
 `tracksById` and `rowsByTrackId` are rebuilt when structure changes.
 
-Cell selection is stored as one five-bit field mask per selected stable track ID,
+Cell selection is stored as one preset-sized field mask per selected stable track ID,
 with a cached selected-cell count. This keeps Select All proportional to the track
 count instead of allocating one identity string per cell while preserving selection
 across sorting and incremental imports. Removal history uses linear ID filtering and
 ordered restoration rather than nested membership scans or repeated array splices.
 
-The editable fields are ordered `coverPath`, `title`, `artist`, `album`, and
-`filename`. This is both the visible column order and the selection/clipboard
-coordinate system: artwork visually anchors each row before its descriptive tags.
+The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,
+`album`, `genre`, `trackNumber`, and `filename`. The global Spotify preset exposes
+the original five-field order; Apple Music exposes all eight in its configured
+order. The active order is also the selection/clipboard coordinate system. A
+layout switch rebuilds that view while complete values, saved baselines, dirty
+fields, and history remain attached to stable tracks.
 Each track keeps:
 
 - current values;
@@ -89,7 +92,7 @@ small edits to patch mounted rows without rebuilding the table. The viewport
 height is cached from the grid's `ResizeObserver` and shared by the scroll path,
 so a scroll event does not re-read layout metrics for every range calculation.
 The same observer feeds a deterministic column layout: Artwork remains 62 pixels,
-the saved Row number, Title, Artist, and Album widths remain explicit, and Filename
+the saved Row number and visible metadata widths remain explicit, and Filename
 receives all residual viewport width down to a 110-pixel minimum. The table then
 grows beyond the viewport instead of redistributing another column, producing
 horizontal scrolling. Legacy saved Artwork and Filename widths are ignored because
@@ -99,7 +102,7 @@ against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.
 
 Find operates on the complete in-memory track session rather than mounted DOM
-rows. A literal query checks title, artist, album, and the displayed filename stem
+rows. A literal query checks the active layout's searchable metadata and displayed filename stem
 in grid order, with optional case-sensitive and single-field scopes. Matches
 retain stable track IDs and field names, so sorting, incremental imports, edits,
 undo/redo, and removals can reconcile the current result without replacing the
@@ -267,12 +270,12 @@ For every submitted track with metadata changes, Rust:
 
 1. validates a portable filename and unchanged extension;
 2. reads the existing tag (an absent tag is allowed; malformed data is not);
-3. applies Title, Artist, Album, and—only when changed—artwork;
+3. applies Title, Artist, Album, the requested Apple Music fields, and—only when changed—artwork;
 4. copies the original to a unique sibling `.staged` file;
 5. writes an ID3v2.4 tag to the staged copy; and
 6. flushes the staged file.
 
-When no metadata changes (Title, Artist, and Album all match the file on disk and
+When no metadata changes (all supported fields match the file on disk and
 artwork is untouched), the `.staged` file is instead a hard link to the original
 in the same directory: no bytes are copied or rewritten, so a filename-only rename
 is near-instant and preserves the existing tag version and embedded artwork. The
@@ -280,6 +283,10 @@ recoverable transaction below then installs it exactly like a rewritten staged
 file. The hard-link optimization applies only to regular files; symlinked sources
 and filesystems without hard links (for example FAT or exFAT) fall back to a
 byte-identical copy without rewriting the tag.
+
+Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`. They are
+updated only when their requested value differs, so fields hidden by the Spotify
+layout remain byte-preserved. Track-number writes retain an existing total count.
 
 Staging is disk-bound and independent per track, so preparation runs on bounded
 worker threads (`clamp(1, 8)`, like import), writing each track's result into its

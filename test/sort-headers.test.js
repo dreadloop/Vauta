@@ -17,7 +17,7 @@ test("every sortable column uses a keyboard-operable button with a decorative di
 });
 
 test("sorting is activated by the header button and exposes only the active direction", () => {
-  assert.match(source, /header\.querySelector\("\.column-sort"\)\.addEventListener\("click"/);
+  assert.match(source, /button\.addEventListener\("click"/);
   assert.match(source, /header\.setAttribute\("aria-sort", state\.sort\.direction === 1 \? "ascending" : "descending"\)/);
   assert.match(source, /header\.removeAttribute\("aria-sort"\)/);
   assert.doesNotMatch(source, /header\.addEventListener\("click", \(\) => sortTracks/);
@@ -35,7 +35,9 @@ test("sort indicators reserve space without appearing on inactive columns", () =
 
 test("track comparison uses one hoisted collator instead of per-call localeCompare", () => {
   assert.match(source, /const trackCollator = new Intl\.Collator\(undefined, \{ sensitivity: "base", numeric: true \}\)/);
+  assert.match(source, /const trackFieldByColumn = new Map\([\s\S]+?Object\.entries\(tagFieldDefinitions\)[\s\S]+?\[definition\.column, field\]/);
   const compareTracks = source.slice(source.indexOf("function compareTracks"), source.indexOf("function applyCurrentSort"));
+  assert.match(compareTracks, /const field = trackFieldByColumn\.get\(column\) \|\| column/);
   assert.match(compareTracks, /trackCollator\.compare\(leftValue, rightValue\)/);
   assert.doesNotMatch(compareTracks, /localeCompare/);
   assert.doesNotMatch(compareTracks, /new Intl\.Collator/);

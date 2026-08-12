@@ -297,7 +297,10 @@ export async function runResponsiveToolbar(browser) {
   for (const column of ["row", "cover_path", "artist", "album"]) {
     assert.equal(keyboardColumns.widths[column], wideColumns.widths[column]);
   }
-  assert.deepEqual(Object.keys(keyboardColumns.stored).sort(), ["album", "artist", "row", "title"]);
+  assert.deepEqual(
+    Object.fromEntries(["album", "artist", "row", "title"].map(column => [column, keyboardColumns.stored[column]])),
+    { album: keyboardColumns.widths.album, artist: keyboardColumns.widths.artist, row: keyboardColumns.widths.row, title: keyboardColumns.widths.title },
+  );
 
   await setCssViewportWidth(browser, 760);
   await resetAdjustableColumnsToMinimum(browser);

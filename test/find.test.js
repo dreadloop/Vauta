@@ -12,6 +12,7 @@ import {
   maxFindQueryLength,
   maxReplacementLength,
   replaceLiteralText,
+  searchableFieldsForTagLayout,
   searchableTrackFields,
 } from "../track-state.js";
 
@@ -319,6 +320,19 @@ test("find query work is explicitly bounded", () => {
   assert.deepEqual(findTrackMatches(tracks, `${matchingPrefix} ignored suffix`), [
     { trackId: 1, key: "title" },
   ]);
+});
+
+test("Apple Music Find uses visible extra fields and rejects invalid Track # replacement atomically", () => {
+  const searchableFields = searchableFieldsForTagLayout("appleMusic");
+  const tracks = [track(1, { albumArtist: "Various Artists", genre: "Rock", trackNumber: "3" })];
+  const matches = findTrackMatches(tracks, "artists", { searchableFields });
+
+  assert.deepEqual(matches, [{ trackId: 1, key: "albumArtist" }]);
+  const trackMatch = findTrackMatches(tracks, "3", { field: "trackNumber", searchableFields });
+  const invalid = findReplaceAction(tracks, trackMatch, "3", "3/12", { searchableFields });
+  assert.match(invalid.error, /positive whole number/);
+  assert.equal(invalid.action.changes.length, 0);
+  assert.equal(tracks[0].trackNumber, "3");
 });
 
 test("detached find navigation resumes after the edited stable cell and wraps", () => {

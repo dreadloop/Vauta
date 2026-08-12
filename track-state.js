@@ -1,5 +1,20 @@
-export const editableTrackFields = ["coverPath", "title", "artist", "album", "filename"];
-export const searchableTrackFields = ["title", "artist", "album", "filename"];
+export const tagFieldDefinitions = Object.freeze({
+  coverPath: Object.freeze({ label: "Art", column: "cover_path", searchable: false }),
+  title: Object.freeze({ label: "Title", column: "title", searchable: true }),
+  artist: Object.freeze({ label: "Artist", column: "artist", searchable: true }),
+  albumArtist: Object.freeze({ label: "Album Artist", column: "album_artist", searchable: true }),
+  album: Object.freeze({ label: "Album", column: "album", searchable: true }),
+  genre: Object.freeze({ label: "Genre", column: "genre", searchable: true }),
+  trackNumber: Object.freeze({ label: "Track #", column: "track_number", searchable: true }),
+  filename: Object.freeze({ label: "Filename", column: "filename", searchable: true }),
+});
+export const tagLayoutPresets = Object.freeze({
+  spotify: Object.freeze(["coverPath", "title", "artist", "album", "filename"]),
+  appleMusic: Object.freeze(["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]),
+});
+export const supportedEditableTrackFields = Object.freeze(Object.keys(tagFieldDefinitions));
+export const editableTrackFields = tagLayoutPresets.spotify;
+export const searchableTrackFields = Object.freeze(editableTrackFields.filter(field => tagFieldDefinitions[field].searchable));
 export const embeddedArtworkKey = "embedded-artwork";
 export const maxClipboardTextBytes = 4 * 1024 * 1024;
 export const maxClipboardCells = 250_000;
@@ -7,9 +22,32 @@ export const maxFindQueryLength = 256;
 export const maxReplacementLength = 256;
 export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
 export const filenameSchemeFields = ["Artist", "Title", "Album"];
-export const adjustableColumnNames = ["row", "title", "artist", "album"];
-export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, title: 240, artist: 200, album: 200, filename: 255 });
-export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album: 110, filename: 110 });
+export const adjustableColumnNames = ["row", "title", "artist", "album_artist", "album", "genre", "track_number"];
+export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 90, filename: 255 });
+export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album_artist: 110, album: 110, genre: 110, track_number: 70, filename: 110 });
+
+export function sanitizeTagLayout(value) {
+  return Object.hasOwn(tagLayoutPresets, value) ? value : "spotify";
+}
+
+export function fieldsForTagLayout(layout) {
+  return tagLayoutPresets[sanitizeTagLayout(layout)];
+}
+
+export function searchableFieldsForTagLayout(layout) {
+  return fieldsForTagLayout(layout).filter(field => tagFieldDefinitions[field].searchable);
+}
+
+export function normalizeTrackNumber(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return { valid: true, value: "" };
+  if (!/^[0-9]+$/.test(text)) return { valid: false, error: "Track # must be blank or a positive whole number." };
+  const number = BigInt(text);
+  if (number < 1n || number > 4_294_967_295n) {
+    return { valid: false, error: "Track # must be between 1 and 4,294,967,295." };
+  }
+  return { valid: true, value: number.toString() };
+}
 
 function parsedCellId(cellId) {
   if (typeof cellId !== "string") return null;
@@ -119,25 +157,25 @@ export function sanitizeAdjustableColumnWidths(saved) {
   }));
 }
 
-export function columnLayout({ adjustableWidths = {}, availableWidth = 0 } = {}) {
-  const widths = {
-    cover_path: columnWidthDefaults.cover_path,
-    filename: columnWidthDefaults.filename,
-  };
-  for (const column of adjustableColumnNames) {
+export function columnLayout({ adjustableWidths = {}, availableWidth = 0, fields = editableTrackFields } = {}) {
+  const columns = fields.map(field => tagFieldDefinitions[field]?.column).filter(Boolean);
+  const widths = { row: Number.isFinite(adjustableWidths.row)
+    ? Math.max(columnWidthMinimums.row, adjustableWidths.row)
+    : columnWidthDefaults.row };
+  if (columns.includes("cover_path")) widths.cover_path = columnWidthDefaults.cover_path;
+  for (const column of adjustableColumnNames.filter(column => column !== "row" && columns.includes(column))) {
     const requested = adjustableWidths[column];
     widths[column] = Number.isFinite(requested)
       ? Math.max(columnWidthMinimums[column], requested)
       : columnWidthDefaults[column];
   }
-  const fixedWidth = widths.cover_path
-    + adjustableColumnNames.reduce((total, column) => total + widths[column], 0);
+  const fixedWidth = Object.values(widths).reduce((total, width) => total + width, 0);
   const fallbackWidth = fixedWidth + columnWidthDefaults.filename;
   const viewportWidth = Number.isFinite(availableWidth) && availableWidth > 0
     ? availableWidth
     : fallbackWidth;
-  widths.filename = Math.max(columnWidthMinimums.filename, viewportWidth - fixedWidth);
-  return { widths, tableWidth: fixedWidth + widths.filename };
+  if (columns.includes("filename")) widths.filename = Math.max(columnWidthMinimums.filename, viewportWidth - fixedWidth);
+  return { widths, tableWidth: Object.values(widths).reduce((total, width) => total + width, 0) };
 }
 
 export function insertFilenameSchemeField(scheme, selectionStart, selectionEnd, field) {
@@ -179,18 +217,18 @@ function normalizedFindText(value, caseSensitive = false) {
   return caseSensitive ? normalized : normalized.toLocaleLowerCase();
 }
 
-function findFields(field) {
-  return searchableTrackFields.includes(field) ? [field] : searchableTrackFields;
+function findFields(field, searchableFields) {
+  return searchableFields.includes(field) ? [field] : searchableFields;
 }
 
 const graphemeSegmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
   : null;
 
-export function findTrackMatches(tracks, query, { caseSensitive = false, field = "all" } = {}, searchIndex = null) {
+export function findTrackMatches(tracks, query, { caseSensitive = false, field = "all", searchableFields = searchableTrackFields } = {}, searchIndex = null) {
   const normalizedQuery = normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength);
   if (!normalizedQuery) return [];
-  const fields = findFields(field);
+  const fields = findFields(field, searchableFields);
   // The search index caches the folded form of every searchable field, so
   // repeated Find/Replace scans only run the NFKC + case-fold pass once per
   // track. Case-sensitive matches must not reuse folded entries, so they
@@ -292,20 +330,25 @@ export function replaceLiteralText(value, query, replacement, { caseSensitive = 
   return { value: result + source.slice(cursor), replacements: spans.length };
 }
 
-export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false, tracksById = null } = {}) {
+export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false, tracksById = null, searchableFields = searchableTrackFields } = {}) {
   const trackIndex = tracksById ?? new Map(tracks.map(track => [track.id, track]));
   const pendingByTrackId = new Map();
   const seen = new Set();
   let replacements = 0;
   for (const match of matches) {
     const identity = `${match.trackId}:${match.key}`;
-    if (seen.has(identity) || !searchableTrackFields.includes(match.key)) continue;
+    if (seen.has(identity) || !searchableFields.includes(match.key)) continue;
     seen.add(identity);
     const track = trackIndex.get(match.trackId);
     if (!track) continue;
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
     const result = replaceLiteralText(source, query, replacement, { caseSensitive });
-    const nextValue = match.key === "filename" ? filenameForTrack(track, result.value) : result.value;
+    let nextValue = match.key === "filename" ? filenameForTrack(track, result.value) : result.value;
+    if (match.key === "trackNumber") {
+      const normalized = normalizeTrackNumber(nextValue);
+      if (!normalized.valid) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: normalized.error };
+      nextValue = normalized.value;
+    }
     if (nextValue === track[match.key]) continue;
     const pending = pendingByTrackId.get(track.id) || { track, values: {} };
     pending.values[match.key] = nextValue;
@@ -318,7 +361,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     const change = createTrackChange(track, values);
     if (!change) continue;
     changes.push(change);
-    fieldCount += Object.keys(change.after).filter(key => searchableTrackFields.includes(key)).length;
+    fieldCount += Object.keys(change.after).filter(key => searchableFields.includes(key)).length;
   }
   const action = { type: "patch", changes };
   return {
@@ -344,28 +387,28 @@ export function findReplaceUndoBytes(action) {
   }, 0);
 }
 
-export function findMatchIndexFromAnchor(matches, anchor, rowsByTrackId, direction) {
+export function findMatchIndexFromAnchor(matches, anchor, rowsByTrackId, direction, searchableFields = searchableTrackFields) {
   if (!matches.length) return -1;
   const backwards = direction < 0;
   const fallback = backwards ? matches.length - 1 : 0;
   const anchorRow = rowsByTrackId.get(anchor?.trackId);
-  const anchorColumn = searchableTrackFields.indexOf(anchor?.key);
+  const anchorColumn = searchableFields.indexOf(anchor?.key);
   if (anchorRow === undefined || anchorColumn < 0) return fallback;
-  const anchorPosition = anchorRow * searchableTrackFields.length + anchorColumn;
+  const anchorPosition = anchorRow * searchableFields.length + anchorColumn;
   if (backwards) {
     for (let index = matches.length - 1; index >= 0; index--) {
       const match = matches[index];
       const row = rowsByTrackId.get(match.trackId);
-      const column = searchableTrackFields.indexOf(match.key);
-      if (row !== undefined && column >= 0 && row * searchableTrackFields.length + column < anchorPosition) return index;
+      const column = searchableFields.indexOf(match.key);
+      if (row !== undefined && column >= 0 && row * searchableFields.length + column < anchorPosition) return index;
     }
     return matches.length - 1;
   }
   for (let index = 0; index < matches.length; index++) {
     const match = matches[index];
     const row = rowsByTrackId.get(match.trackId);
-    const column = searchableTrackFields.indexOf(match.key);
-    if (row !== undefined && column >= 0 && row * searchableTrackFields.length + column > anchorPosition) return index;
+    const column = searchableFields.indexOf(match.key);
+    if (row !== undefined && column >= 0 && row * searchableFields.length + column > anchorPosition) return index;
   }
   return 0;
 }
@@ -611,7 +654,7 @@ export function isFullRectangleSelection(selected, bounds, fields) {
   return selected.size === rowCount * colCount;
 }
 
-function* selectedCellEntries(selected, fields = editableTrackFields) {
+function* selectedCellEntries(selected, fields = supportedEditableTrackFields) {
   if (typeof selected?.cellEntries === "function") {
     yield* selected.cellEntries();
     return;
@@ -623,7 +666,7 @@ function* selectedCellEntries(selected, fields = editableTrackFields) {
 }
 
 function selectedTrackField(trackId, key, tracksById) {
-  if (!editableTrackFields.includes(key)) return null;
+  if (!supportedEditableTrackFields.includes(key)) return null;
   const track = tracksById.get(trackId);
   return track ? { track, key } : null;
 }
@@ -746,7 +789,7 @@ export function shouldReplaceCellContent(cachedValue, value, hasEditor, isActive
 }
 
 export function savedValues(track) {
-  return Object.fromEntries(editableTrackFields.map(key => [
+  return Object.fromEntries(supportedEditableTrackFields.map(key => [
     key,
     key === "coverPath" ? currentCoverKey(track) : track[key] || "",
   ]));
@@ -775,7 +818,7 @@ export function applyFilenameRenameMappings(tracks, mappings) {
 
 export function trackPatch(track, values) {
   const next = { ...values };
-  const changedFields = Object.keys(values).filter(key => editableTrackFields.includes(key));
+  const changedFields = Object.keys(values).filter(key => supportedEditableTrackFields.includes(key));
   if (changedFields.includes("coverPath")) {
     next.coverKey = values.coverKey ?? values.coverPath ?? "";
     next.hasArtwork = Boolean(next.coverKey);
@@ -798,7 +841,7 @@ export function trackPatch(track, values) {
 }
 
 export function createTrackChange(track, values) {
-  const after = Object.fromEntries(editableTrackFields.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
+  const after = Object.fromEntries(supportedEditableTrackFields.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
   const before = Object.fromEntries(Object.keys(after).map(key => [key, track[key]]));
   if (Object.hasOwn(after, "coverPath")) {
     before.coverKey = currentCoverKey(track);
