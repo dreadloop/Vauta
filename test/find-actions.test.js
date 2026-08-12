@@ -34,7 +34,9 @@ test("find searches track state and highlights virtualized cells by stable ident
   assert.match(source, /targetForTrackId\(match\.trackId, match\.key\)/);
   assert.match(source, /centeredRowScrollTop\(state\.tracks\.length, row, contentHeight, ROW_HEIGHT\)/);
   assert.match(source, /renderedRowsByTrackId\.forEach/);
-  assert.match(source, /findState\.matchIds\.has\(id\)/);
+  assert.match(source, /fieldMaskIncludes\(findState\.matchMasks, trackId, key\)/);
+  assert.match(source, /findState\.matchMasks = createFieldMaskIndex\(findState\.matches\)/);
+  assert.doesNotMatch(source, /new Set\(findState\.matches\.map\(findMatchId\)\)/);
   assert.match(styles, /td\.cell\.find-current::before/);
   assert.doesNotMatch(source, /querySelectorAll\([^)]*\)\.filter\([^)]*textContent/);
 });

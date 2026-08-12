@@ -26,6 +26,9 @@ Other commands:
 # JavaScript tests with Node's coverage report
 npm run test:frontend:coverage
 
+# Diagnostic large-session measurements (not a pass/fail gate)
+npm run benchmark:performance
+
 # Build and drive the real desktop app
 npm run test:e2e
 ```
@@ -178,6 +181,12 @@ principally means `track-state.js`; it does not imply equivalent execution of
 
 Coverage is diagnostic, not a target. Assert high-risk outcomes even when they add
 few covered lines. Executing a line without checking its effect is not protection.
+
+`npm run benchmark:performance` exercises bulk removal, Select All, Find membership,
+and sorted incremental merging at the 50,000-track session limit. Its timings and
+heap deltas are intentionally informational because they vary by machine. Preserve
+deterministic state tests for these paths instead of adding timing thresholds to
+`npm run check`.
 
 ## Manual release checks
 

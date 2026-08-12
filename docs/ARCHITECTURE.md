@@ -55,6 +55,12 @@ controls do not depend on duplicated height calculations.
 not the current row, because sorting and incremental import can reorder rows.
 `tracksById` and `rowsByTrackId` are rebuilt when structure changes.
 
+Cell selection is stored as one five-bit field mask per selected stable track ID,
+with a cached selected-cell count. This keeps Select All proportional to the track
+count instead of allocating one identity string per cell while preserving selection
+across sorting and incremental imports. Removal history uses linear ID filtering and
+ordered restoration rather than nested membership scans or repeated array splices.
+
 The editable fields are ordered `coverPath`, `title`, `artist`, `album`, and
 `filename`. This is both the visible column order and the selection/clipboard
 coordinate system: artwork visually anchors each row before its descriptive tags.
@@ -100,6 +106,8 @@ undo/redo, and removals can reconcile the current result without replacing the
 user's cell selection. Only mounted matching cells are decorated; navigation
 resolves the current stable ID through `rowsByTrackId` before scrolling the
 virtualized grid.
+Mounted-cell membership is indexed as one searchable-field bitmask per matching
+track; the ordered match array remains the navigation and replacement source.
 
 Find rescans only while its surface is open. Closed-state mutations set a dirty
 flag and the full scan runs once when Find is opened again, so editing, sorting,
@@ -192,7 +200,7 @@ Within a request:
 4. Bounded channels and a bounded reorder window prevent unbounded work from
    accumulating.
 5. Results are restored to deterministic scan order.
-6. Rust emits at most every 100 ms or after a 128-track batch; JavaScript coalesces
+6. Rust emits at most every 100 ms or after a 512-track batch; JavaScript coalesces
    events again to animation frames.
 
 An absent ID3 tag becomes an empty editable tag. Any other ID3 read error is
@@ -384,7 +392,7 @@ included in a normal development or production build.
 | Unique imported tracks per process | 50,000 |
 | Waiting import requests | 32 |
 | Tag-read workers | 1–8 |
-| Rust import result batch | 128 tracks |
+| Rust import result batch | 512 tracks |
 | Retained scan failure details | 100 |
 | Concurrent frontend artwork loads | 4 |
 | Pending frontend artwork loads | 128 |

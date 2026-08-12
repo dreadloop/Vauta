@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, columnLayout, coverPathsInAction, createDirtyCounter, createTrackChange, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, columnLayout, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -343,6 +343,91 @@ test("track indexes rebuild after reorder and removal", () => {
   assert.equal(rowsByTrackId.get(2), 0);
   assert.equal(tracksById.has(1), false);
   assert.equal(rowsByTrackId.has(1), false);
+});
+
+test("bulk track removal and restoration preserve ordering in linear passes", () => {
+  const tracks = Array.from({ length: 8 }, (_, id) => ({ id, title: `Track ${id}` }));
+  const removed = [0, 3, 6].map(index => ({ index, track: structuredClone(tracks[index]) }));
+
+  const remaining = removeTracksForAction(tracks, removed);
+  assert.deepEqual(remaining.map(value => value.id), [1, 2, 4, 5, 7]);
+  assert.deepEqual(restoreTracksForAction(remaining, removed).map(value => value.id), tracks.map(value => value.id));
+  assert.deepEqual(removeTracksForAction(tracks, []), tracks);
+  assert.notEqual(removeTracksForAction(tracks, []), tracks);
+});
+
+test("bulk track restoration appends snapshots whose old indexes exceed the current list", () => {
+  const remaining = [{ id: 1 }];
+  const restored = restoreTracksForAction(remaining, [
+    { index: 4, track: { id: 4 } },
+    { index: 7, track: { id: 7 } },
+  ]);
+
+  assert.deepEqual(restored.map(value => value.id), [1, 4, 7]);
+});
+
+test("sorted track merging is stable and does not mutate either input", () => {
+  const existing = [{ id: 1, value: "A" }, { id: 3, value: "C" }];
+  const incoming = [{ id: 2, value: "B" }, { id: 4, value: "C" }];
+  const merged = mergeSortedTracks(existing, incoming, (left, right) => left.value.localeCompare(right.value));
+
+  assert.deepEqual(merged.map(value => value.id), [1, 2, 3, 4]);
+  assert.deepEqual(existing.map(value => value.id), [1, 3]);
+  assert.deepEqual(incoming.map(value => value.id), [2, 4]);
+});
+
+test("compact selection stores one mask per track and iterates cells in field order", () => {
+  const selected = createCellSelection();
+  selected.addCell(7, "album").addCell(7, "title").addCell(9, "filename");
+
+  assert.equal(selected.size, 3);
+  assert.equal(selected.trackCount, 2);
+  assert.equal(selected.hasCell(7, "title"), true);
+  assert.equal(selected.hasCell(7, "artist"), false);
+  assert.deepEqual([...selected.cellEntries()], [
+    { trackId: 7, key: "title" },
+    { trackId: 7, key: "album" },
+    { trackId: 9, key: "filename" },
+  ]);
+  assert.equal(selected.deleteCell(7, "album"), true);
+  assert.equal(selected.deleteCell(7, "album"), false);
+  assert.equal(selected.size, 2);
+});
+
+test("compact selection clones snapshots and Select All retains only existing stable IDs", () => {
+  const selected = createCellSelection();
+  selected.selectAll([4, 8, 12]);
+  const snapshot = selected.clone();
+  selected.deleteCell(8, "artist");
+  selected.addCell(16, "title");
+
+  assert.equal(snapshot.size, 15);
+  assert.equal(snapshot.trackCount, 3);
+  assert.equal(snapshot.hasCell(8, "artist"), true);
+  assert.equal(snapshot.hasCell(16, "title"), false);
+  assert.deepEqual(selectionBounds(snapshot, new Map([[12, 0], [4, 1], [8, 2]]), editableTrackFields), {
+    firstRow: 0,
+    lastRow: 2,
+    firstColumn: 0,
+    lastColumn: 4,
+  });
+});
+
+test("Find membership masks compact duplicate field identities by stable track", () => {
+  const masks = createFieldMaskIndex([
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "album" },
+    { trackId: 1, key: "album" },
+    { trackId: 2, key: "filename" },
+    { trackId: 2, key: "coverPath" },
+  ]);
+
+  assert.equal(masks.size, 2);
+  assert.equal(fieldMaskIncludes(masks, 1, "title"), true);
+  assert.equal(fieldMaskIncludes(masks, 1, "artist"), false);
+  assert.equal(fieldMaskIncludes(masks, 1, "album"), true);
+  assert.equal(fieldMaskIncludes(masks, 2, "filename"), true);
+  assert.equal(fieldMaskIncludes(masks, 2, "coverPath"), false);
 });
 
 test("selection bounds use persistent rows after tracks reorder", () => {

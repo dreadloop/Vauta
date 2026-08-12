@@ -27,6 +27,7 @@ the lockfile.
 | `npm run check` | Check Rust formatting, then run JavaScript tests, Rust tests, and strict Rust clippy |
 | `npm run test:frontend` | Run Node tests |
 | `npm run test:frontend:coverage` | Run Node tests with coverage |
+| `npm run benchmark:performance` | Run diagnostic 50,000-track frontend measurements |
 | `npm run test:rust` | Run Rust tests |
 | `npm run format:rust` | Verify Rust formatting without rewriting files |
 | `npm run lint:rust` | Run clippy with warnings denied |
@@ -34,6 +35,8 @@ the lockfile.
 
 The standard quality gate does not include the desktop suite. Run the latter for
 changes to complete workflows, native integration, packaging, or file safety.
+The performance benchmark is also separate because elapsed time and heap deltas
+are machine-dependent diagnostics; correctness tests must not assert timings.
 
 ## Development loop
 

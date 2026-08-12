@@ -14,6 +14,8 @@ test("large imports use bounded background work and lazy artwork", async () => {
   assert.match(backend, /sync_channel\(worker_count \* 4\)/);
   assert.match(backend, /const MAX_IMPORTED_TRACKS: usize = 50_000/);
   assert.match(backend, /const MAX_PENDING_IMPORT_REQUESTS: usize = 32/);
+  assert.match(backend, /const BATCH_SIZE: usize = 512/);
+  assert.match(backend, /const EMIT_INTERVAL: Duration = Duration::from_millis\(100\)/);
   assert.match(backend, /struct ImportQueueState[\s\S]+?VecDeque<ImportRequest>/);
   assert.match(backend, /struct ImportCoordinator/);
   assert.match(backend, /\.manage\(ImportCoordinator::default\(\)\)/);
@@ -61,5 +63,6 @@ test("sorted incremental imports never rebuild the path dedupe set wholesale per
   );
 
   assert.match(appendTracks, /rebuildTrackIndexes\(\{ trackPaths: false \}\)/);
+  assert.match(appendTracks, /mergeSortedTracks\(state\.tracks, newTracks, compareTracks\)/);
   assert.doesNotMatch(appendTracks, /new Set\(state\.tracks\.map/);
 });

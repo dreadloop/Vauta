@@ -8,6 +8,7 @@
     "test:all": "npm run test:frontend && npm run test:rust",
     "test:frontend": "node --test",
     "test:frontend:coverage": "node --test --experimental-test-coverage",
+    "benchmark:performance": "node --expose-gc benchmark/performance.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "build:e2e": "cargo build --manifest-path src-tauri/Cargo.toml --features e2e",
     "test:e2e": "npm run build:e2e && node e2e/run.js",

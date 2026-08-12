@@ -11,6 +11,106 @@ export const adjustableColumnNames = ["row", "title", "artist", "album"];
 export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, title: 240, artist: 200, album: 200, filename: 255 });
 export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album: 110, filename: 110 });
 
+function parsedCellId(cellId) {
+  if (typeof cellId !== "string") return null;
+  const separator = cellId.indexOf(":");
+  if (separator < 1) return null;
+  const trackId = Number(cellId.slice(0, separator));
+  return Number.isFinite(trackId) ? { trackId, key: cellId.slice(separator + 1) } : null;
+}
+
+export function createCellSelection(fields = editableTrackFields) {
+  const fieldIndexes = new Map(fields.map((field, index) => [field, index]));
+  const masks = new Map();
+  let cellCount = 0;
+  const bitFor = key => {
+    const index = fieldIndexes.get(key);
+    return index === undefined ? 0 : 1 << index;
+  };
+  const setCell = (trackId, key, selected) => {
+    const bit = bitFor(key);
+    if (!bit || !Number.isFinite(trackId)) return false;
+    const previous = masks.get(trackId) || 0;
+    const next = selected ? previous | bit : previous & ~bit;
+    if (next === previous) return false;
+    if (next) masks.set(trackId, next); else masks.delete(trackId);
+    cellCount += selected ? 1 : -1;
+    return true;
+  };
+  const selection = {
+    get size() { return cellCount; },
+    get trackCount() { return masks.size; },
+    clear() { masks.clear(); cellCount = 0; },
+    hasCell(trackId, key) { return Boolean((masks.get(trackId) || 0) & bitFor(key)); },
+    addCell(trackId, key) { setCell(trackId, key, true); return selection; },
+    deleteCell(trackId, key) { return setCell(trackId, key, false); },
+    has(cellId) {
+      const parsed = parsedCellId(cellId);
+      return parsed ? selection.hasCell(parsed.trackId, parsed.key) : false;
+    },
+    add(cellId) {
+      const parsed = parsedCellId(cellId);
+      if (parsed) selection.addCell(parsed.trackId, parsed.key);
+      return selection;
+    },
+    delete(cellId) {
+      const parsed = parsedCellId(cellId);
+      return parsed ? selection.deleteCell(parsed.trackId, parsed.key) : false;
+    },
+    selectAll(trackIds) {
+      masks.clear();
+      const fullMask = (1 << fields.length) - 1;
+      for (const trackId of trackIds) masks.set(trackId, fullMask);
+      cellCount = masks.size * fields.length;
+    },
+    clone() {
+      const copy = createCellSelection(fields);
+      for (const [trackId, mask] of masks) copy.setTrackMask(trackId, mask);
+      return copy;
+    },
+    setTrackMask(trackId, mask) {
+      const bounded = Number(mask) & ((1 << fields.length) - 1);
+      const previous = masks.get(trackId) || 0;
+      if (bounded) masks.set(trackId, bounded); else masks.delete(trackId);
+      cellCount += popcount(bounded) - popcount(previous);
+    },
+    *trackMasks() { yield* masks; },
+    *cellEntries() {
+      for (const [trackId, mask] of masks) {
+        for (let index = 0; index < fields.length; index++) {
+          if (mask & (1 << index)) yield { trackId, key: fields[index] };
+        }
+      }
+    },
+    *[Symbol.iterator]() {
+      for (const { trackId, key } of selection.cellEntries()) yield `${trackId}:${key}`;
+    },
+  };
+  return selection;
+}
+
+function popcount(value) {
+  let count = 0;
+  for (let remaining = value >>> 0; remaining; remaining &= remaining - 1) count += 1;
+  return count;
+}
+
+export function createFieldMaskIndex(matches, fields = searchableTrackFields) {
+  const indexes = new Map(fields.map((field, index) => [field, index]));
+  const masks = new Map();
+  for (const match of matches || []) {
+    const index = indexes.get(match?.key);
+    if (index === undefined || !Number.isFinite(match?.trackId)) continue;
+    masks.set(match.trackId, (masks.get(match.trackId) || 0) | (1 << index));
+  }
+  return masks;
+}
+
+export function fieldMaskIncludes(masks, trackId, key, fields = searchableTrackFields) {
+  const index = fields.indexOf(key);
+  return index >= 0 && Boolean((masks?.get(trackId) || 0) & (1 << index));
+}
+
 export function sanitizeAdjustableColumnWidths(saved) {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
   return Object.fromEntries(adjustableColumnNames.flatMap(column => {
@@ -439,6 +539,47 @@ export function rebuildTrackIndexes(tracks, tracksById, rowsByTrackId) {
   });
 }
 
+export function mergeSortedTracks(existing, incoming, compare) {
+  const merged = [];
+  let existingIndex = 0;
+  let incomingIndex = 0;
+  while (existingIndex < existing.length && incomingIndex < incoming.length) {
+    if (compare(existing[existingIndex], incoming[incomingIndex]) <= 0) {
+      merged.push(existing[existingIndex++]);
+    } else {
+      merged.push(incoming[incomingIndex++]);
+    }
+  }
+  return merged.concat(existing.slice(existingIndex), incoming.slice(incomingIndex));
+}
+
+export function removeTracksForAction(tracks, removed) {
+  if (!removed?.length) return [...tracks];
+  const removedIds = new Set(removed.map(item => item.track.id));
+  return tracks.filter(track => !removedIds.has(track.id));
+}
+
+export function restoreTracksForAction(tracks, removed) {
+  if (!removed?.length) return [...tracks];
+  const ordered = [...removed].sort((left, right) => left.index - right.index);
+  const restored = [];
+  let trackIndex = 0;
+  let removedIndex = 0;
+  const finalLength = tracks.length + ordered.length;
+  for (let index = 0; index < finalLength; index++) {
+    const item = ordered[removedIndex];
+    if (item && item.index <= index) {
+      restored.push(structuredClone(item.track));
+      removedIndex += 1;
+    } else if (trackIndex < tracks.length) {
+      restored.push(tracks[trackIndex++]);
+    }
+  }
+  while (removedIndex < ordered.length) restored.push(structuredClone(ordered[removedIndex++].track));
+  while (trackIndex < tracks.length) restored.push(tracks[trackIndex++]);
+  return restored;
+}
+
 export function trackTarget(tracks, id, key, rowsByTrackId) {
   const row = rowsByTrackId ? rowsByTrackId.get(id) ?? -1 : tracks.findIndex(track => track.id === id);
   return row < 0 ? null : { row, key };
@@ -450,11 +591,9 @@ export function selectionBounds(selected, rowsByTrackId, fields) {
   let firstColumn = Infinity;
   let lastColumn = -1;
 
-  for (const cellId of selected) {
-    const separator = cellId.indexOf(":");
-    if (separator < 0) continue;
-    const row = rowsByTrackId.get(Number(cellId.slice(0, separator)));
-    const column = fields.indexOf(cellId.slice(separator + 1));
+  for (const { trackId, key } of selectedCellEntries(selected, fields)) {
+    const row = rowsByTrackId.get(trackId);
+    const column = fields.indexOf(key);
     if (row === undefined || column < 0) continue;
     firstRow = Math.min(firstRow, row);
     lastRow = Math.max(lastRow, row);
@@ -472,13 +611,20 @@ export function isFullRectangleSelection(selected, bounds, fields) {
   return selected.size === rowCount * colCount;
 }
 
-function selectedTrackField(cellId, tracksById) {
-  if (typeof cellId !== "string") return null;
-  const separator = cellId.indexOf(":");
-  if (separator < 1) return null;
-  const key = cellId.slice(separator + 1);
+function* selectedCellEntries(selected, fields = editableTrackFields) {
+  if (typeof selected?.cellEntries === "function") {
+    yield* selected.cellEntries();
+    return;
+  }
+  for (const cellId of selected || []) {
+    const parsed = parsedCellId(cellId);
+    if (parsed && fields.includes(parsed.key)) yield parsed;
+  }
+}
+
+function selectedTrackField(trackId, key, tracksById) {
   if (!editableTrackFields.includes(key)) return null;
-  const track = tracksById.get(Number(cellId.slice(0, separator)));
+  const track = tracksById.get(trackId);
   return track ? { track, key } : null;
 }
 
@@ -488,8 +634,8 @@ function trackFieldValue(track, key) {
 
 export function revertableSelectionCount(selected, tracksById) {
   let count = 0;
-  for (const cellId of selected) {
-    const target = selectedTrackField(cellId, tracksById);
+  for (const { trackId, key } of selectedCellEntries(selected)) {
+    const target = selectedTrackField(trackId, key, tracksById);
     if (target && trackFieldValue(target.track, target.key) !== (target.track.savedValues?.[target.key] || "")) count += 1;
   }
   return count;
@@ -512,9 +658,9 @@ export function selectionControlState(selected, tracksById, rowsByTrackId, field
     return { clearable, revertable, removable: true };
   }
   let clearable = false, revertable = false, removable = false;
-  for (const cellId of selected) {
-    if (!clearable && !cellId.endsWith(":filename")) clearable = true;
-    const target = selectedTrackField(cellId, tracksById);
+  for (const { trackId, key } of selectedCellEntries(selected, fields)) {
+    if (!clearable && key !== "filename") clearable = true;
+    const target = selectedTrackField(trackId, key, tracksById);
     if (target) {
       removable = true;
       if (!revertable && trackFieldValue(target.track, target.key) !== (target.track.savedValues?.[target.key] || "")) {
@@ -528,10 +674,10 @@ export function selectionControlState(selected, tracksById, rowsByTrackId, field
 
 export function revertTrackUpdates(selected, tracksById, savedCoverPaths = new Map()) {
   const valuesByTrack = new Map();
-  for (const cellId of selected) {
-    const target = selectedTrackField(cellId, tracksById);
+  for (const { trackId, key } of selectedCellEntries(selected)) {
+    const target = selectedTrackField(trackId, key, tracksById);
     if (!target) continue;
-    const { track, key } = target;
+    const { track } = target;
     const saved = track.savedValues?.[key] || "";
     if (trackFieldValue(track, key) === saved) continue;
     const values = valuesByTrack.get(track) || {};

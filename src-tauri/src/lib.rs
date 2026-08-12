@@ -1360,7 +1360,7 @@ fn process_import_request(
     app: &tauri::AppHandle,
     coordinator: &ImportCoordinator,
 ) {
-    const BATCH_SIZE: usize = 128;
+    const BATCH_SIZE: usize = 512;
     const SCAN_SIGNAL_INTERVAL: usize = 256;
     const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 

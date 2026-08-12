@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createDirtyCounter, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, searchableTrackFields, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, savedValues, searchableTrackFields, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -6,7 +6,7 @@ const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
-const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: new Set(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
+const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
 const findState = {
   open: false,
   replaceOpen: false,
@@ -15,12 +15,12 @@ const findState = {
   field: "all",
   caseSensitive: false,
   matches: [],
-  matchIds: new Set(),
-   currentIndex: -1,
-   anchor: null,
-   resultsDirty: false,
-   findHighlightsDirty: false,
- };
+  matchMasks: new Map(),
+  currentIndex: -1,
+  anchor: null,
+  resultsDirty: false,
+  findHighlightsDirty: false,
+};
 // Folded searchable text per track, reused across Find/Replace scans. Bounded
 // by the session track count and invalidated on every searchable field change.
 const findSearchIndex = new Map();
@@ -297,15 +297,11 @@ document.querySelectorAll("#track-grid th[data-column]").forEach(header => {
 
 // Selection must survive reordering.  Rows are only a view concern; a track's
 // id is assigned once when it enters the list.
-function trackId(row, key) { return `${state.tracks[row]?.id}:${key}`; }
 function targetForTrackId(id, key) { return trackTarget(state.tracks, id, key, state.rowsByTrackId); }
-function selectionTarget(id) {
-  const separator = id.indexOf(":");
-  if (separator < 0) return null;
-  const idValue = Number(id.slice(0, separator));
-  return targetForTrackId(idValue, id.slice(separator + 1));
+function selectedCells() { return [...state.selected.cellEntries()]; }
+function selectedTargets() {
+  return selectedCells().map(({ trackId, key }) => targetForTrackId(trackId, key)).filter(Boolean);
 }
-function selectedTargets() { return [...state.selected].map(selectionTarget).filter(Boolean); }
 function editingTarget() { return state.editing ? targetForTrackId(state.editing.trackId, state.editing.key) : null; }
 function queueTempCoverCleanup(paths) {
   for (const path of paths) {
@@ -393,9 +389,9 @@ function applyAction(action, forward) {
   }
   if (action.type === "remove") {
     if (forward) {
-      state.tracks = state.tracks.filter(track => !action.removed.some(item => item.track.id === track.id));
+      state.tracks = removeTracksForAction(state.tracks, action.removed);
       action.removed.forEach(({ track }) => findSearchIndex.delete(track.id));
-    } else [...action.removed].sort((a, b) => a.index - b.index).forEach(({ index, track }) => state.tracks.splice(index, 0, structuredClone(track)));
+    } else state.tracks = restoreTracksForAction(state.tracks, action.removed);
     rebuildTrackIndexes();
   }
   const touchesSearchableFields = action.type === "remove"
@@ -565,18 +561,17 @@ async function loadSavedCoverPaths(tracks) {
 }
 async function revertSelection() {
   if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
-  const selected = new Set(state.selected);
+  const selected = state.selected.clone();
   const snapshotTracksById = new Map();
-  for (const cellId of selected) {
-    const separator = cellId.indexOf(":");
-    const track = separator > 0 ? state.tracksById.get(Number(cellId.slice(0, separator))) : null;
+  for (const { trackId } of selected.cellEntries()) {
+    const track = state.tracksById.get(trackId);
     if (track) snapshotTracksById.set(track.id, track);
   }
   const count = revertableSelectionCount(selected, snapshotTracksById);
   if (!count) return status("The selected cells already match their last saved values.");
 
   const savedCoverTracks = [...snapshotTracksById.values()].filter(track =>
-    selected.has(`${track.id}:coverPath`)
+    selected.hasCell(track.id, "coverPath")
       && currentCoverKey(track) !== (track.savedValues?.coverPath || "")
       && Boolean(track.savedValues?.coverPath),
   );
@@ -675,11 +670,11 @@ function updateTrackCell(cell, track, row, key) {
   cell.dataset.row = row;
   cell.dataset.key = key;
   cell.tabIndex = 0;
-  if (state.selected.size && state.selected.has(`${track.id}:${key}`)) cell.classList.add("selected");
+  if (state.selected.size && state.selected.hasCell(track.id, key)) cell.classList.add("selected");
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
   if (findState.open) {
     const findId = `${track.id}:${key}`;
-    if (findState.matchIds.has(findId)) cell.classList.add("find-match");
+    if (fieldMaskIncludes(findState.matchMasks, track.id, key)) cell.classList.add("find-match");
     if (currentFindMatchId() === findId) {
       cell.classList.add("find-current");
       cell.setAttribute("aria-current", "true");
@@ -819,7 +814,7 @@ function refreshSelection() {
   selectionRect = null;
   renderedRowsByIndex.forEach((rowElement, row) => {
     editable.forEach((key, column) => {
-      rowElement.cells[column + 1].classList.toggle("selected", state.selected.has(trackId(row, key)));
+      rowElement.cells[column + 1].classList.toggle("selected", state.selected.hasCell(state.tracks[row]?.id, key));
     });
   });
   updateSelectionControls();
@@ -875,7 +870,7 @@ function refreshFindHighlights(clear = false) {
       const cell = rowElement.cells[column + 1];
       if (!cell) return;
       const id = `${trackId}:${key}`;
-      const matching = findState.open && findState.matchIds.has(id);
+      const matching = findState.open && fieldMaskIncludes(findState.matchMasks, trackId, key);
       const current = matching && id === currentId;
       cell.classList.toggle("find-match", matching);
       cell.classList.toggle("find-current", current);
@@ -903,7 +898,7 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
   findState.findHighlightsDirty = true;
   if (!findState.query) {
     findState.matches = [];
-    findState.matchIds = new Set();
+    findState.matchMasks = new Map();
     findState.currentIndex = -1;
     findState.anchor = null;
     findState.resultsDirty = false;
@@ -911,7 +906,7 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
     refreshFindHighlights();
     return;
   }
-  // While Find is closed no results are visible and the membership set is
+  // While Find is closed no results are visible and the membership index is
   // rebuilt on open, so defer the full scan until the surface is opened again.
   if (!findState.open) {
     findState.resultsDirty = true;
@@ -924,7 +919,7 @@ function refreshFindResults({ preserveViewport = false, reveal = findState.open 
     field: findState.field,
   }, findSearchIndex);
   findState.resultsDirty = false;
-  findState.matchIds = new Set(findState.matches.map(findMatchId));
+  findState.matchMasks = createFieldMaskIndex(findState.matches);
   const previousId = findMatchId(previousAnchor);
   const preservedIndex = previousId
     ? findState.matches.findIndex(match => findMatchId(match) === previousId)
@@ -972,7 +967,6 @@ function openFind({ replace = false, returnFocus = null } = {}) {
     findState.open = true;
     findState.findHighlightsDirty = true;
     if (findState.resultsDirty) refreshFindResults({ preserveViewport: true, reveal: false });
-    findState.matchIds = new Set(findState.matches.map(findMatchId));
     document.body.classList.add("find-open");
     findBar.classList.remove("hidden");
     $("#find-action").setAttribute("aria-expanded", "true");
@@ -1289,8 +1283,10 @@ new ResizeObserver(() => {
   scheduleVirtualRender();
 }).observe(grid);
 function setRangeCell(row, column, selected) {
-  const id = trackId(row, editable[column]);
-  if (selected) state.selected.add(id); else state.selected.delete(id);
+  const track = state.tracks[row];
+  if (!track) return;
+  const key = editable[column];
+  if (selected) state.selected.addCell(track.id, key); else state.selected.deleteCell(track.id, key);
   cellAt(row, column)?.classList.toggle("selected", selected);
 }
 function paintSelectionRectangles(rectangles, selected) {
@@ -1334,7 +1330,7 @@ function selectRange(anchor, target, additive = false, reset = false, deferContr
 function selectCell(row, key, additive = false) {
   selectionRect = null;
   if (!additive) { state.selected.clear(); clearSelectionClasses(); }
-  state.selected.add(trackId(row, key));
+  state.selected.addCell(state.tracks[row].id, key);
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
@@ -1349,8 +1345,11 @@ function closeContextMenu(returnFocus = false) {
   if (returnFocus) contextMenuReturnFocus?.focus?.();
   contextMenuReturnFocus = null;
 }
-async function clearCells(ids) {
-  const targets = ids.filter(id => !id.endsWith(":filename")).map(selectionTarget).filter(Boolean).map(({ row, key }) => ({ trackId: state.tracks[row].id, key }));
+async function clearCells(cells) {
+  const targets = cells
+    .filter(({ key }) => key !== "filename")
+    .filter(({ trackId, key }) => targetForTrackId(trackId, key))
+    .map(({ trackId, key }) => ({ trackId, key }));
   if (!targets.length) return status("Filename cannot be cleared; its original extension is kept automatically.");
   try {
     const coverTracks = targets.filter(({ key }) => key === "coverPath").map(({ trackId }) => state.tracksById.get(trackId)).filter(Boolean);
@@ -1364,9 +1363,10 @@ async function clearCells(ids) {
 }
 function toggleCell(row, key) {
   selectionRect = null;
-  const id = trackId(row, key);
-  const selected = !state.selected.has(id);
-  if (selected) state.selected.add(id); else state.selected.delete(id);
+  const track = state.tracks[row];
+  if (!track) return;
+  const selected = !state.selected.hasCell(track.id, key);
+  if (selected) state.selected.addCell(track.id, key); else state.selected.deleteCell(track.id, key);
   cellAt(row, editable.indexOf(key))?.classList.toggle("selected", selected);
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
@@ -1379,11 +1379,12 @@ function commitEdit(value, focusGrid = true) {
   const editing = editingTarget();
   if (!editing) { stopEditing(); render(); return; }
   const { row, key } = editing;
-  const targets = [...state.selected].filter(id => !id.endsWith(":coverPath"));
-  updateTracks((targets.length ? targets : [trackId(row, key)]).map(id => {
-    const target = selectionTarget(id);
+  const targets = selectedCells().filter(cell => cell.key !== "coverPath");
+  const fallback = { trackId: state.tracks[row].id, key };
+  updateTracks((targets.length ? targets : [fallback]).map(({ trackId: targetId, key: targetKey }) => {
+    const target = targetForTrackId(targetId, targetKey);
     if (!target) return null;
-    const { row: targetRow, key: targetKey } = target;
+    const { row: targetRow } = target;
     const track = state.tracks[targetRow];
     return { track, values: { [targetKey]: targetKey === "filename" ? filenameForTrack(track, value) : value, dirty: true } };
   }).filter(Boolean));
@@ -1413,7 +1414,7 @@ function editCell(row, key, preserveSelection = false) {
   const track = state.tracks[row];
   if (!track) return;
   if (!preserveSelection) {
-    state.selected.clear(); clearSelectionClasses(); state.selected.add(trackId(row, key));
+    state.selected.clear(); clearSelectionClasses(); state.selected.addCell(track.id, key);
     invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key };
   }
   revealRow(row);
@@ -1493,13 +1494,7 @@ function appendTracks(incoming) {
     selectionControlsCacheValid = false;
   } else {
     newTracks.sort(compareTracks);
-    const merged = [];
-    let existingIndex = 0, newIndex = 0;
-    while (existingIndex < state.tracks.length && newIndex < newTracks.length) {
-      if (compareTracks(state.tracks[existingIndex], newTracks[newIndex]) <= 0) merged.push(state.tracks[existingIndex++]);
-      else merged.push(newTracks[newIndex++]);
-    }
-    state.tracks = merged.concat(state.tracks.slice(existingIndex), newTracks.slice(newIndex));
+    state.tracks = mergeSortedTracks(state.tracks, newTracks, compareTracks);
     rebuildTrackIndexes({ trackPaths: false });
     dirtyCounter.bump();
     selectionControlsCacheValid = false;
@@ -1862,7 +1857,7 @@ body.addEventListener("contextmenu", e => {
     const editing = editingTarget();
     commitEdit(input?.value ?? (editing ? displayValue(state.tracks[editing.row], editing.key) : ""), false);
   }
-  if (!state.selected.has(trackId(target.row, target.key))) selectCell(target.row, target.key);
+  if (!state.selected.hasCell(targetTrack.id, target.key)) selectCell(target.row, target.key);
   contextCell = targetTrack ? { trackId: targetTrack.id, key: target.key } : null;
   contextMenuReturnFocus = grid;
   previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
@@ -1885,7 +1880,7 @@ contextMenu.addEventListener("click", e => {
   if (!action || !target || savingChanges || revertingSelection) return;
   if (action === "edit") editCell(target.row, target.key);
   else if (action === "revert") void revertSelection();
-  else if (action === "clear") void clearCells([...state.selected]);
+  else if (action === "clear") void clearCells(selectedCells());
   else if (action === "remove") requestTrackRemoval(selectedRows().map(row => state.tracks[row]).filter(Boolean));
   else if (action === "copy") void copySelection();
   else if (action === "paste") void pasteSelection();
@@ -1971,7 +1966,7 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
   closeCoverPreview();
 });
-$("#clear-tag").onclick = () => { if (savingChanges || revertingSelection || !state.selected.size) return; void clearCells([...state.selected]); };
+$("#clear-tag").onclick = () => { if (savingChanges || revertingSelection || !state.selected.size) return; void clearCells(selectedCells()); };
 let pendingRemovalTracks = null;
 function removeRowsUnchecked(rows) {
   if (savingChanges || revertingSelection) return;
@@ -2102,7 +2097,38 @@ async function saveAll(tracksToSave = state.tracks) {
   }
 }
 saveButton.onclick = () => { void saveAll(); };
-$("#grid-wrap").addEventListener("keydown", e => { if (!state.selected.size || state.editing || savingChanges || revertingSelection) return; const focused = activeCell && state.selected.has(trackId(activeCell.row, activeCell.key)) ? activeCell : selectedTargets()[0]; if (!focused) return; const { row: r, key } = focused, col = editable.indexOf(key), preserveSelection = state.selected.size > 1; if (e.key === "Delete" || e.key === "Backspace") { void clearCells([...state.selected]); e.preventDefault(); } else if (e.key === "Enter") { editCell(r, key, preserveSelection); e.preventDefault(); } else if (e.key === "Tab") { const next = nextCellInRowOrder(r, col); if (next) selectCell(next.row, next.key); e.preventDefault(); } else if (e.key.startsWith("Arrow")) { const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0))); const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0))); selectCell(nextRow, editable[nextCol]); e.preventDefault(); } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) { editCell(r, key, preserveSelection); const input = body.querySelector("td.cell input"); if (input) { input.value = e.key; input.setSelectionRange(1, 1); } e.preventDefault(); } });
+$("#grid-wrap").addEventListener("keydown", e => {
+  if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
+  const activeTrack = activeCell ? state.tracks[activeCell.row] : null;
+  const focused = activeCell && activeTrack && state.selected.hasCell(activeTrack.id, activeCell.key)
+    ? activeCell
+    : selectedTargets()[0];
+  if (!focused) return;
+  const { row: r, key } = focused;
+  const col = editable.indexOf(key);
+  const preserveSelection = state.selected.size > 1;
+  if (e.key === "Delete" || e.key === "Backspace") {
+    void clearCells(selectedCells());
+    e.preventDefault();
+  } else if (e.key === "Enter") {
+    editCell(r, key, preserveSelection);
+    e.preventDefault();
+  } else if (e.key === "Tab") {
+    const next = nextCellInRowOrder(r, col);
+    if (next) selectCell(next.row, next.key);
+    e.preventDefault();
+  } else if (e.key.startsWith("Arrow")) {
+    const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0)));
+    const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0)));
+    selectCell(nextRow, editable[nextCol]);
+    e.preventDefault();
+  } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) {
+    editCell(r, key, preserveSelection);
+    const input = body.querySelector("td.cell input");
+    if (input) { input.value = e.key; input.setSelectionRange(1, 1); }
+    e.preventDefault();
+  }
+});
 async function copyCoverToSystemClipboard(track) {
   let retainedPath = null;
   try {
@@ -2135,7 +2161,7 @@ function selectedText() {
   return Array.from({ length: bounds.lastRow - bounds.firstRow + 1 }, (_, rowOffset) =>
     Array.from({ length: bounds.lastColumn - bounds.firstColumn + 1 }, (_, columnOffset) => {
       const row = bounds.firstRow + rowOffset, key = editable[bounds.firstColumn + columnOffset];
-      return selected.has(trackId(row, key)) && key !== "coverPath" ? displayValue(state.tracks[row], key) : "";
+      return selected.hasCell(state.tracks[row].id, key) && key !== "coverPath" ? displayValue(state.tracks[row], key) : "";
     }).join("\t")
   ).join("\n");
 }
@@ -2419,7 +2445,7 @@ document.addEventListener("keydown", event => {
   }
   if (key === "a" && !state.editing) {
     event.preventDefault();
-    state.selected = new Set(state.tracks.flatMap((_, row) => editable.map(key => trackId(row, key))));
+    state.selected.selectAll(state.tracks.map(track => track.id));
     invalidateSelectionBounds();
     selectionAnchor = state.tracks.length ? { row: 0, key: editable[0] } : null;
     activeCell = selectionAnchor;

@@ -26,7 +26,8 @@ test("revert snapshots stable targets and restores saved artwork through the bou
 
   assert(revertFunction, "revertSelection was not found");
   assert(coverLoader, "loadSavedCoverPaths was not found");
-  assert.match(revertFunction, /const selected = new Set\(state\.selected\)/);
+  assert.match(revertFunction, /const selected = state\.selected\.clone\(\)/);
+  assert.match(revertFunction, /selected\.hasCell\(track\.id, "coverPath"\)/);
   assert.match(revertFunction, /state\.tracksById\.get\(id\) === track/);
   assert.match(revertFunction, /revertTrackUpdates\(selected, liveTracksById, savedCoverPaths\)/);
   assert.match(revertFunction, /revertingSelection = false;\s+updateControls\(\)/);

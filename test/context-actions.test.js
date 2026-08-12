@@ -23,7 +23,7 @@ test("context clearing and removal act on the preserved selection", async () => 
   const handler = source.match(/contextMenu\.addEventListener\("click",[\s\S]+?\n\}\);/)?.[0];
 
   assert(handler, "context-menu click handler was not found");
-  assert.match(handler, /action === "clear"\) void clearCells\(\[\.\.\.state\.selected\]\)/);
+  assert.match(handler, /action === "clear"\) void clearCells\(selectedCells\(\)\)/);
   assert.match(handler, /action === "remove"\) requestTrackRemoval\(selectedRows\(\)/);
 });
 

@@ -38,6 +38,6 @@ test("right-click preserves a selected range and stores a stable context target"
   const handler = source.match(/body\.addEventListener\("contextmenu",[\s\S]+?\n\}\);/)?.[0];
 
   assert(handler, "cell context-menu handler was not found");
-  assert.match(handler, /if \(!state\.selected\.has\(trackId\(target\.row, target\.key\)\)\) selectCell/);
+  assert.match(handler, /if \(!state\.selected\.hasCell\(targetTrack\.id, target\.key\)\) selectCell/);
   assert.match(handler, /contextCell = targetTrack \? \{ trackId: targetTrack\.id, key: target\.key \}/);
 });
