@@ -137,9 +137,17 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     unsupportedPaths.forEach(unsupportedPath => writeFileSync(unsupportedPath, "e2e unsupported audio fixture"));
     writeFileSync(path.join(directory, ".DS_Store"), "hidden metadata");
     writeFileSync(path.join(directory, "._Track.mp3"), "hidden AppleDouble metadata");
+    writeFileSync(path.join(directory, "Thumbs.db"), "Windows thumbnail metadata");
+    writeFileSync(path.join(directory, "EHTHUMBS.DB"), "Windows thumbnail metadata");
+    writeFileSync(path.join(directory, "Desktop.INI"), "Windows folder metadata");
     const hiddenDirectory = path.join(directory, ".metadata");
     mkdirSync(hiddenDirectory);
     writeFileSync(path.join(hiddenDirectory, "Hidden.mp3"), Buffer.concat([header, frames, audio]));
+    for (const ignoredDirectoryName of ["__MACOSX", "@eaDir"]) {
+      const ignoredDirectory = path.join(directory, ignoredDirectoryName);
+      mkdirSync(ignoredDirectory);
+      writeFileSync(path.join(ignoredDirectory, "Hidden.mp3"), Buffer.concat([header, frames, audio]));
+    }
     fixturePaths.splice(0, fixturePaths.length, directory);
   }
   return {

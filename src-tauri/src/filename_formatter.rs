@@ -1,6 +1,6 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    create_durable_file, create_transaction_marker, is_hidden_path_entry, portable_path_key,
+    create_durable_file, create_transaction_marker, is_ignored_discovered_entry, portable_path_key,
     remove_file_if_exists, rename_without_replace, sync_directory, transaction_marker_path,
     transaction_path, valid_filename, ExitApproval, FileMutationCoordinator, MAX_IMPORTED_TRACKS,
 };
@@ -451,7 +451,10 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
             for entry in WalkDir::new(&path)
                 .follow_links(false)
                 .into_iter()
-                .filter_entry(|entry| entry.depth() == 0 || !is_hidden_path_entry(entry.path()))
+                .filter_entry(|entry| {
+                    entry.depth() == 0
+                        || !is_ignored_discovered_entry(entry.path(), entry.file_type().is_dir())
+                })
             {
                 if limit_reached {
                     break;
@@ -1364,17 +1367,27 @@ mod tests {
     }
 
     #[test]
-    fn recursive_collection_prunes_hidden_entries_but_accepts_explicit_hidden_audio() {
+    fn recursive_collection_prunes_ignored_entries_but_honors_explicit_paths() {
         let root = TempDir::new();
         let visible = root.0.join("Visible.mp3");
         let hidden = root.0.join(".Explicit.mp3");
         let hidden_directory = root.0.join(".metadata");
         let nested_hidden = hidden_directory.join("Nested.mp3");
+        let macosx_directory = root.0.join("__MACOSX");
+        let nested_macosx = macosx_directory.join("Nested.mp3");
+        let ea_directory = root.0.join("@eaDir");
         tagged_mp3(&visible, "Visible", "Track", "Album");
         tagged_mp3(&hidden, "Hidden", "Track", "Album");
         fs::create_dir_all(&hidden_directory).unwrap();
         tagged_mp3(&nested_hidden, "Nested", "Track", "Album");
+        fs::create_dir_all(&macosx_directory).unwrap();
+        tagged_mp3(&nested_macosx, "Nested", "Track", "Album");
+        fs::create_dir_all(&ea_directory).unwrap();
+        tagged_mp3(&ea_directory.join("Nested.mp3"), "Nested", "Track", "Album");
         fs::write(root.0.join(".DS_Store"), "metadata").unwrap();
+        fs::write(root.0.join("Thumbs.db"), "metadata").unwrap();
+        fs::write(root.0.join("EHTHUMBS.DB"), "metadata").unwrap();
+        fs::write(root.0.join("Desktop.INI"), "metadata").unwrap();
 
         let (recursive, failures, limit_reached) =
             collect_audio_paths(vec![root.0.to_string_lossy().to_string()]);
@@ -1385,6 +1398,21 @@ mod tests {
         let (explicit, failures, limit_reached) =
             collect_audio_paths(vec![hidden.to_string_lossy().to_string()]);
         assert_eq!(explicit, vec![hidden.canonicalize().unwrap()]);
+        assert!(failures.is_empty());
+        assert!(!limit_reached);
+
+        let (explicit_file, failures, limit_reached) =
+            collect_audio_paths(vec![root.0.join("Thumbs.db").to_string_lossy().to_string()]);
+        assert!(explicit_file.is_empty());
+        assert_eq!(failures.len(), 1);
+        assert!(!limit_reached);
+
+        let (explicit_directory, failures, limit_reached) =
+            collect_audio_paths(vec![macosx_directory.to_string_lossy().to_string()]);
+        assert_eq!(
+            explicit_directory,
+            vec![nested_macosx.canonicalize().unwrap()]
+        );
         assert!(failures.is_empty());
         assert!(!limit_reached);
 

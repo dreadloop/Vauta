@@ -34,9 +34,25 @@ use filename_formatter::{
     FilenameRenamePlanStore,
 };
 
-fn is_hidden_path_entry(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.as_encoded_bytes().first() == Some(&b'.'))
+fn is_ignored_discovered_entry(path: &Path, is_directory: bool) -> bool {
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    if name.as_encoded_bytes().first() == Some(&b'.') {
+        return true;
+    }
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    if is_directory {
+        ["__MACOSX", "@eaDir"]
+            .iter()
+            .any(|ignored| name.eq_ignore_ascii_case(ignored))
+    } else {
+        ["Thumbs.db", "ehthumbs.db", "desktop.ini"]
+            .iter()
+            .any(|ignored| name.eq_ignore_ascii_case(ignored))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1451,7 +1467,11 @@ fn process_import_request(
                             WalkDir::new(path.clone())
                                 .into_iter()
                                 .filter_entry(|entry| {
-                                    entry.depth() == 0 || !is_hidden_path_entry(entry.path())
+                                    entry.depth() == 0
+                                        || !is_ignored_discovered_entry(
+                                            entry.path(),
+                                            entry.file_type().is_dir(),
+                                        )
                                 })
                                 .filter_map(|entry| match entry {
                                     Ok(entry) if entry.file_type().is_file() => {
@@ -2861,19 +2881,19 @@ mod tests {
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        inspect_artwork, is_hidden_path_entry, is_jpeg, launch_open_paths, original_image_from_tag,
-        parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
-        preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
-        recover_save_transactions, remove_temp_cover_images, rename_without_replace,
-        retained_tag_bytes, stage_rename_only_with, sync_transaction_directories, temp_jpeg_path,
-        track_info, transaction_failure_result, unsupported_file_reason, valid_filename,
-        validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
-        ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache,
-        TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
-        MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
-        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
-        MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
-        THUMBNAIL_DIMENSION,
+        inspect_artwork, is_ignored_discovered_entry, is_jpeg, launch_open_paths,
+        original_image_from_tag, parsed_tag_from_cache, parsed_tag_from_cache_with,
+        portable_path_key, prepare_save, preserves_original_extension, read_artwork_file,
+        read_parsed_tag, record_import_issue, recover_save_transactions, remove_temp_cover_images,
+        rename_without_replace, retained_tag_bytes, stage_rename_only_with,
+        sync_transaction_directories, temp_jpeg_path, track_info, transaction_failure_result,
+        unsupported_file_reason, valid_filename, validate_artwork_byte_length,
+        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
+        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
+        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
+        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -3219,12 +3239,29 @@ mod tests {
     }
 
     #[test]
-    fn hidden_entry_detection_uses_dot_prefixed_file_names() {
-        assert!(is_hidden_path_entry(Path::new("/music/.DS_Store")));
-        assert!(is_hidden_path_entry(Path::new("/music/._Track.mp3")));
-        assert!(is_hidden_path_entry(Path::new("/music/.metadata")));
-        assert!(!is_hidden_path_entry(Path::new("/music/Track.mp3")));
-        assert!(!is_hidden_path_entry(Path::new("/music/Thumbs.db")));
+    fn discovered_entry_filter_is_typed_exact_and_case_insensitive() {
+        for path in [".DS_Store", "._Track.mp3", ".metadata"] {
+            assert!(is_ignored_discovered_entry(Path::new(path), false));
+            assert!(is_ignored_discovered_entry(Path::new(path), true));
+        }
+        for path in ["Thumbs.db", "THUMBS.DB", "ehthumbs.db", "Desktop.INI"] {
+            assert!(is_ignored_discovered_entry(Path::new(path), false));
+            assert!(!is_ignored_discovered_entry(Path::new(path), true));
+        }
+        for path in ["__MACOSX", "__macosx", "@eaDir", "@EADIR"] {
+            assert!(is_ignored_discovered_entry(Path::new(path), true));
+            assert!(!is_ignored_discovered_entry(Path::new(path), false));
+        }
+        for path in [
+            "Track.mp3",
+            "Thumbs.db.bak",
+            "desktop.ini.txt",
+            "__MACOSX backup",
+            "Folder.jpg",
+        ] {
+            assert!(!is_ignored_discovered_entry(Path::new(path), false));
+            assert!(!is_ignored_discovered_entry(Path::new(path), true));
+        }
     }
 
     fn swap_journal(music: &Path) -> SaveJournal {
