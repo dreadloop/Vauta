@@ -1236,7 +1236,7 @@ fn retained_audio_metadata_bytes(metadata: &AudioMetadata) -> Option<usize> {
     match metadata {
         AudioMetadata::Mp3(Some(tag)) => retained_tag_bytes(tag),
         AudioMetadata::Mp3(None) => Some(std::mem::size_of::<AudioMetadata>()),
-        AudioMetadata::M4a(_) => metadata.retained_payload_bytes(),
+        AudioMetadata::M4a(_) | AudioMetadata::Flac(_) => metadata.retained_payload_bytes(),
     }
 }
 
@@ -1395,9 +1395,10 @@ fn record_import_issue(
 fn unsupported_file_reason(path: &Path) -> String {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(extension) if !extension.is_empty() => format!(
-            "Unsupported file type (.{extension}); Vauta currently supports MP3 and M4A files only."
+            "Unsupported file type (.{extension}); Vauta currently supports MP3, M4A, and FLAC files only."
         ),
-        _ => "Unsupported file type; Vauta currently supports MP3 and M4A files only.".to_string(),
+        _ => "Unsupported file type; Vauta currently supports MP3, M4A, and FLAC files only."
+            .to_string(),
     }
 }
 
@@ -1721,7 +1722,7 @@ fn select_directories() -> Option<Vec<String>> {
 #[tauri::command]
 fn select_audio_files() -> Option<Vec<String>> {
     FileDialog::new()
-        .add_filter("Audio files", &["mp3", "m4a"])
+        .add_filter("Audio files", &["mp3", "m4a", "flac"])
         .pick_files()
         .map(|paths| {
             paths
@@ -1914,7 +1915,9 @@ fn valid_filename(filename: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("mp3") || extension.eq_ignore_ascii_case("m4a")
+            extension.eq_ignore_ascii_case("mp3")
+                || extension.eq_ignore_ascii_case("m4a")
+                || extension.eq_ignore_ascii_case("flac")
         });
     let stem = Path::new(filename)
         .file_stem()
@@ -2344,8 +2347,8 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     let target = parent.join(&track.filename);
     let staged = transaction_path(&parent, ".staged")?;
 
-    // A tagless MP3 can safely receive a new ID3 tag. Malformed MP3 or M4A
-    // metadata remains an error so Vauta never discards metadata it could not read.
+    // A tagless MP3 or FLAC can safely receive native metadata. Malformed metadata
+    // remains an error so Vauta never discards data it could not read.
     let mut metadata = AudioMetadata::read_from_path(&original)?;
 
     // A rename-only save changes no metadata. Prefer a sibling hard link for
@@ -2885,21 +2888,25 @@ mod tests {
         original_image_from_tag, parsed_tag_from_cache, parsed_tag_from_cache_with,
         portable_path_key, prepare_save, preserves_original_extension, read_artwork_file,
         read_parsed_tag, record_import_issue, recover_save_transactions, remove_temp_cover_images,
-        rename_without_replace, retained_tag_bytes, stage_rename_only_with,
-        sync_transaction_directories, temp_jpeg_path, track_info, transaction_failure_result,
-        unsupported_file_reason, valid_filename, validate_artwork_byte_length,
-        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
-        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
-        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
-        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        rename_without_replace, retained_audio_metadata_bytes, retained_tag_bytes,
+        stage_rename_only_with, sync_transaction_directories, temp_jpeg_path, track_info,
+        transaction_failure_result, unsupported_file_reason, valid_filename,
+        validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
+        ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache,
+        TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
+        MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
+        MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
+        THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
         Frame, Tag, TagLike, Version,
     };
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
+    use metaflac::{
+        block::PictureType as FlacPictureType, BlockType as FlacBlockType, Tag as FlacTag,
+    };
     use mp4ameta::{
         Chapter as Mp4Chapter, Data as Mp4Data, FreeformIdent, Img as Mp4Image, Tag as Mp4Tag,
     };
@@ -2968,6 +2975,33 @@ mod tests {
         };
         fs::write(path, decode_hex_fixture(fixture)).unwrap();
         mdat_payloads(path)
+    }
+
+    fn write_flac_fixture(path: &Path) -> Vec<u8> {
+        fs::write(
+            path,
+            decode_hex_fixture(include_str!("../test-fixtures/flac/tagged.flac.hex")),
+        )
+        .unwrap();
+        flac_audio_payload(path)
+    }
+
+    fn flac_audio_payload(path: &Path) -> Vec<u8> {
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(&bytes[..4], b"fLaC");
+        let mut offset = 4usize;
+        loop {
+            assert!(offset + 4 <= bytes.len());
+            let is_last = bytes[offset] & 0x80 != 0;
+            let length =
+                u32::from_be_bytes([0, bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+                    as usize;
+            offset += 4 + length;
+            assert!(offset <= bytes.len());
+            if is_last {
+                return bytes[offset..].to_vec();
+            }
+        }
     }
 
     fn mdat_payloads(path: &Path) -> Vec<Vec<u8>> {
@@ -3097,11 +3131,13 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         write(&root.0.join("song.MP3"), "audio");
         write(&root.0.join("lossless.M4A"), "audio");
+        write(&root.0.join("archive.FLAC"), "audio");
         write(&root.0.join("notes.txt"), "notes");
         let args = vec![
             "vauta".to_string(),
             "song.MP3".to_string(),
             "lossless.M4A".to_string(),
+            "archive.FLAC".to_string(),
             "album".to_string(),
             "notes.txt".to_string(),
             "--ignored".to_string(),
@@ -3109,11 +3145,20 @@ mod tests {
 
         let paths = launch_open_paths(&args, &root.0);
 
-        assert_eq!(paths.len(), 3);
+        assert_eq!(paths.len(), 4);
         assert!(paths.contains(
             &root
                 .0
                 .join("song.MP3")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        ));
+        assert!(paths.contains(
+            &root
+                .0
+                .join("archive.FLAC")
                 .canonicalize()
                 .unwrap()
                 .to_string_lossy()
@@ -3226,15 +3271,17 @@ mod tests {
         assert!(is_supported_audio(Path::new("/music/track.MP3")));
         assert!(is_supported_audio(Path::new("/music/track.m4a")));
         assert!(is_supported_audio(Path::new("/music/track.M4A")));
+        assert!(is_supported_audio(Path::new("/music/track.flac")));
+        assert!(is_supported_audio(Path::new("/music/track.FLAC")));
         assert!(!is_supported_audio(Path::new("/music/track.aac")));
         assert!(!is_supported_audio(Path::new("/music/README")));
         assert_eq!(
             unsupported_file_reason(Path::new("/music/track.wav")),
-            "Unsupported file type (.wav); Vauta currently supports MP3 and M4A files only."
+            "Unsupported file type (.wav); Vauta currently supports MP3, M4A, and FLAC files only."
         );
         assert_eq!(
             unsupported_file_reason(Path::new("/music/README")),
-            "Unsupported file type; Vauta currently supports MP3 and M4A files only."
+            "Unsupported file type; Vauta currently supports MP3, M4A, and FLAC files only."
         );
     }
 
@@ -3290,6 +3337,8 @@ mod tests {
         assert!(valid_filename("Singer's Song.mp3"));
         assert!(valid_filename("Track.M4A"));
         assert!(valid_filename("Track.m4a"));
+        assert!(valid_filename("Track.FLAC"));
+        assert!(valid_filename("Track.flac"));
     }
 
     #[test]
@@ -3595,6 +3644,206 @@ mod tests {
         assert!(error.contains("Could not read M4A metadata"), "{error}");
         assert_eq!(fs::read(path).unwrap(), malformed);
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn importing_and_staging_flac_preserves_frames_multivalues_and_blocks() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.flac");
+        let original_audio = write_flac_fixture(&path);
+        let mut mixed_case = fs::read(&path).unwrap();
+        let comment_key = mixed_case
+            .windows(b"COMMENT=Preserve me".len())
+            .position(|window| window == b"COMMENT=Preserve me")
+            .unwrap();
+        mixed_case[comment_key..comment_key + 7].copy_from_slice(b"cOmMeNt");
+        fs::write(&path, mixed_case).unwrap();
+        let original_bytes = fs::read(&path).unwrap();
+
+        let imported = track_info(path.clone());
+        assert_eq!(imported.title, "Original title");
+        assert_eq!(imported.artist, "Original artist");
+        assert_eq!(imported.album_artist, "Original album artist");
+        assert_eq!(imported.album, "Original album");
+        assert_eq!(imported.genre, "Original genre");
+        assert_eq!(imported.track_number, "3");
+        assert!(imported.has_artwork);
+        assert!(imported.tag_error.is_none());
+
+        let source = FlacTag::read_from_path(&path).unwrap();
+        assert_eq!(
+            source.get_vorbis("ARTIST").unwrap().collect::<Vec<_>>(),
+            ["Original artist", "Second artist"]
+        );
+        let original_seek_tables = source.get_blocks(FlacBlockType::SeekTable).count();
+        let original_padding = source.get_blocks(FlacBlockType::Padding).count();
+        assert_eq!(source.pictures().count(), 2);
+
+        let mut track = track_to_save(&root.0, "track.flac");
+        track.title = "Updated title".to_string();
+        track.artist = "Updated artist".to_string();
+        track.album_artist = "Updated album artist".to_string();
+        track.album = "Updated album".to_string();
+        track.genre = "Updated genre".to_string();
+        track.track_number = "4".to_string();
+
+        let prepared = prepare_save(0, &track).expect("FLAC metadata should be staged");
+
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert_eq!(flac_audio_payload(&prepared.staged), original_audio);
+        let staged = FlacTag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(
+            staged.get_vorbis("TITLE").unwrap().next(),
+            Some("Updated title")
+        );
+        assert_eq!(
+            staged.get_vorbis("ARTIST").unwrap().collect::<Vec<_>>(),
+            ["Updated artist"]
+        );
+        assert_eq!(
+            staged.get_vorbis("ALBUMARTIST").unwrap().next(),
+            Some("Updated album artist")
+        );
+        assert_eq!(
+            staged.get_vorbis("ALBUM").unwrap().next(),
+            Some("Updated album")
+        );
+        assert_eq!(
+            staged.get_vorbis("GENRE").unwrap().next(),
+            Some("Updated genre")
+        );
+        assert_eq!(
+            staged.get_vorbis("TRACKNUMBER").unwrap().next(),
+            Some("4/12")
+        );
+        assert_eq!(
+            staged.get_vorbis("COMMENT").unwrap().next(),
+            Some("Preserve me")
+        );
+        assert!(fs::read(&prepared.staged)
+            .unwrap()
+            .windows(b"cOmMeNt=Preserve me".len())
+            .any(|window| window == b"cOmMeNt=Preserve me"));
+        assert_eq!(staged.pictures().count(), 2);
+        assert_eq!(
+            staged.get_blocks(FlacBlockType::SeekTable).count(),
+            original_seek_tables
+        );
+        assert_eq!(
+            staged.get_blocks(FlacBlockType::Padding).count(),
+            original_padding
+        );
+    }
+
+    #[test]
+    fn flac_aliases_track_totals_artwork_and_cache_accounting_are_bounded() {
+        let root = TestDirectory::new();
+        let path = root.0.join("artwork.FLAC");
+        let original_audio = write_flac_fixture(&path);
+        let mut source = FlacTag::read_from_path(&path).unwrap();
+        source.remove_vorbis("ALBUMARTIST");
+        source.set_vorbis("ALBUM ARTIST", vec!["Alias artist"]);
+        source.remove_vorbis("TRACKNUMBER");
+        source.set_vorbis("TRACKNUMBER", vec!["3"]);
+        source.set_vorbis("TRACKTOTAL", vec!["12"]);
+        source.write_to_path(&path).unwrap();
+
+        let metadata = AudioMetadata::read_from_path(&path).unwrap();
+        assert_eq!(metadata.album_artist(), "Alias artist");
+        let retained = retained_audio_metadata_bytes(&metadata).unwrap();
+        assert!(retained > std::mem::size_of::<AudioMetadata>());
+
+        let replacement = jpeg_bytes(32, 32);
+        let replacement_path = root.0.join("replacement.jpg");
+        fs::write(&replacement_path, &replacement).unwrap();
+        let mut track = track_to_save(&root.0, "artwork.FLAC");
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album_artist = "Canonical artist".to_string();
+        track.album = "Original album".to_string();
+        track.genre = "Original genre".to_string();
+        track.track_number = "4".to_string();
+        track.cover_changed = true;
+        track.cover_path = Some(replacement_path.to_string_lossy().to_string());
+
+        let prepared = prepare_save(0, &track).expect("FLAC artwork should be staged");
+        assert_eq!(flac_audio_payload(&prepared.staged), original_audio);
+        let staged = FlacTag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged.pictures().count(), 1);
+        let picture = staged.pictures().next().unwrap();
+        assert_eq!(picture.picture_type, FlacPictureType::CoverFront);
+        assert_eq!(picture.data, replacement);
+        assert_eq!(
+            staged.get_vorbis("ALBUMARTIST").unwrap().next(),
+            Some("Canonical artist")
+        );
+        assert!(staged.get_vorbis("ALBUM ARTIST").is_none());
+        assert_eq!(staged.get_vorbis("TRACKNUMBER").unwrap().next(), Some("4"));
+        assert_eq!(staged.get_vorbis("TRACKTOTAL").unwrap().next(), Some("12"));
+
+        track.track_number.clear();
+        track.cover_changed = false;
+        let cleared = prepare_save(1, &track).expect("FLAC Track # should clear");
+        let cleared = FlacTag::read_from_path(&cleared.staged).unwrap();
+        assert!(cleared.get_vorbis("TRACKNUMBER").is_none());
+        assert!(cleared.get_vorbis("TRACKTOTAL").is_none());
+        assert!(cleared.get_vorbis("TOTALTRACKS").is_none());
+    }
+
+    #[test]
+    fn tagless_and_malformed_flac_have_safe_distinct_behavior() {
+        let root = TestDirectory::new();
+        let tagless_path = root.0.join("tagless.flac");
+        let audio = write_flac_fixture(&tagless_path);
+        let mut tag = FlacTag::read_from_path(&tagless_path).unwrap();
+        tag.remove_blocks(FlacBlockType::VorbisComment);
+        tag.write_to_path(&tagless_path).unwrap();
+        let mut track = track_to_save(&root.0, "tagless.flac");
+        track.title = "New title".to_string();
+        let prepared = prepare_save(0, &track).expect("tagless FLAC should accept comments");
+        assert_eq!(flac_audio_payload(&prepared.staged), audio);
+        assert_eq!(
+            FlacTag::read_from_path(&prepared.staged)
+                .unwrap()
+                .get_vorbis("TITLE")
+                .unwrap()
+                .next(),
+            Some("New title")
+        );
+
+        let malformed_path = root.0.join("broken.flac");
+        let malformed = b"fLaC\x84\x00\x01\x00too short";
+        fs::write(&malformed_path, malformed).unwrap();
+        let imported = track_info(malformed_path.clone());
+        assert!(imported
+            .tag_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Could not read FLAC metadata")));
+        let error = prepare_save(1, &track_to_save(&root.0, "broken.flac"))
+            .err()
+            .expect("malformed FLAC metadata must fail");
+        assert!(error.contains("Could not read FLAC metadata"), "{error}");
+        assert_eq!(fs::read(malformed_path).unwrap(), malformed);
+    }
+
+    #[test]
+    fn flac_filename_only_save_is_byte_identical() {
+        let root = TestDirectory::new();
+        let path = root.0.join("lossless.FLAC");
+        write_flac_fixture(&path);
+        let original = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "lossless.FLAC");
+        track.filename = "renamed.FLAC".to_string();
+        track.title = "Original title".to_string();
+        track.artist = "Original artist".to_string();
+        track.album_artist = "Original album artist".to_string();
+        track.album = "Original album".to_string();
+        track.genre = "Original genre".to_string();
+        track.track_number = "3".to_string();
+
+        let prepared = prepare_save(0, &track).expect("rename-only FLAC should be staged");
+        assert_eq!(fs::read(&prepared.staged).unwrap(), original);
+        assert_eq!(prepared.target, root.0.join("renamed.FLAC"));
     }
 
     #[test]

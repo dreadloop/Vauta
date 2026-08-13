@@ -32,7 +32,7 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   assert.match(source, /pickFilesEmpty\.onclick = selectFiles/);
   assert.match(source, /pickFoldersEmpty\.onclick = selectFolders/);
   assert.match(source, /selectImportPaths\("select_audio_files"/);
-  assert.match(backend, /fn select_audio_files\(\)[\s\S]+?\["mp3", "m4a"\]/);
+  assert.match(backend, /fn select_audio_files\(\)[\s\S]+?\["mp3", "m4a", "flac"\]/);
 });
 
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {

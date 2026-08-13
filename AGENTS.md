@@ -3,7 +3,7 @@
 ## Mission
 
 Make changes from the current code and verified behavior, not from assumptions or
-stale prose. Vauta edits user-owned MP3s; protect data integrity, deterministic
+stale prose. Vauta edits user-owned MP3, M4A, and FLAC files; protect data integrity, deterministic
 state, bounded resource use, and cross-platform behavior.
 
 ## Required reading
@@ -50,7 +50,7 @@ behavior, native lifecycle, file association/open behavior, clipboard/artwork
 integration, or packaging. If a check cannot run, report exactly what was and was
 not verified.
 
-For MP3 write tests, use isolated temporary fixtures, assert resulting tags and the
+For audio write tests, use isolated temporary fixtures, assert resulting tags and the
 unchanged audio payload, and clean up the fixture. Never use a personal music file.
 
 ## Documentation completion

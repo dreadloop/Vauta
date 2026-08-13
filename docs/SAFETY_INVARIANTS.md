@@ -14,7 +14,7 @@ when appropriate, and this document together.
    track or retain enough durable recovery state to retry on startup.
 5. A committed replacement must not be reported as failed only because cleanup
    failed.
-6. An absent ID3 tag is valid; unreadable or malformed ID3/M4A metadata is not silently replaced.
+6. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or malformed ID3/M4A/FLAC metadata is not silently replaced.
 7. Audio payload bytes must survive tag and artwork changes.
 8. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported
@@ -34,6 +34,12 @@ when appropriate, and this document together.
     container data, and every AAC/ALAC `mdat` payload byte remain unchanged.
 15. M4A accepts track numbers only through 65,535. Untouched `covr` images remain
     intact; an explicit artwork change replaces them with at most one supported image.
+16. FLAC saves change only supported Vorbis Comments and, when requested, PICTURE
+    blocks. Encoded frames, STREAMINFO, vendor text, unrelated comments, seek
+    tables, cue sheets, application/unknown blocks, and padding remain intact.
+17. Untouched FLAC multi-value fields remain multi-valued. Editing a supported
+    field replaces its values with one canonical grid value. Track totals survive
+    number changes and are removed when Track # is cleared.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
@@ -47,7 +53,7 @@ and recovery helpers, and their Rust tests as one unit.
    portable conflict comparison are authoritative.
 4. A reviewed plan is opaque, bounded, single-use, and revalidates each source and
    destination after acquiring the shared file-mutation lock.
-5. Filename formatting never rewrites ID3/M4A metadata or audio bytes.
+5. Filename formatting never rewrites ID3/M4A/FLAC metadata or audio bytes.
 6. All prepared sources move to unique sibling temporary paths before any target
    is installed, preserving swaps and case-only renames.
 7. Any failure after temporary moves begin rolls the prepared set back or retains
@@ -159,6 +165,8 @@ without Tauri or a DOM.
   existing tag version byte for byte.
 - For M4A metadata saves, assert unchanged `mdat` payloads, chapters, and unrelated
   metadata using isolated AAC and ALAC fixtures.
+- For FLAC metadata saves, assert unchanged encoded frames and preserved unrelated
+  Vorbis values, pictures, and non-comment metadata blocks.
 - Run `npm run test:rust`, `npm run lint:rust`, and the relevant desktop journey.
 
 ### Editing or selection changes

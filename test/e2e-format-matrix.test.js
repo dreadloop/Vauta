@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("format-bearing desktop workflows run against both MP3 and M4A", async () => {
+test("format-bearing desktop workflows run against MP3, M4A, and FLAC", async () => {
   const runner = await readFile(path.join(projectRoot, "e2e", "run.js"), "utf8");
-  assert.match(runner, /\[\["MP3", createFixture\], \["M4A", createM4aFixture\]\]/);
+  assert.match(runner, /\["MP3", createFixture\][\s\S]+\["M4A", createM4aFixture\][\s\S]+\["FLAC", createFlacFixture\]/);
   for (const journey of [
     "runGoldenPath",
     "runArtworkReplacement",
@@ -26,6 +26,15 @@ test("format-bearing desktop workflows run against both MP3 and M4A", async () =
   assert.match(runner, /runMixedSave/);
   assert.match(runner, /runAlacSmoke/);
   assert.match(runner, /codec: "alac"/);
+});
+
+test("the FLAC desktop fixture supports batches, conflicts, artwork, and direct metadata inspection", async () => {
+  const fixture = await readFile(path.join(projectRoot, "e2e", "flac-fixture.js"), "utf8");
+  assert.match(fixture, /batchSize = 1/);
+  assert.match(fixture, /withFilenameConflict = false/);
+  assert.match(fixture, /withArtwork = false/);
+  assert.match(fixture, /export function readFlacFixture/);
+  assert.match(fixture, /audioHash: contentHash\(contents\.subarray\(audioOffset\)\)/);
 });
 
 test("the M4A desktop fixture supports batches, conflicts, artwork, and direct metadata inspection", async () => {

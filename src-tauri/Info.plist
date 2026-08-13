@@ -24,6 +24,14 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>FLAC audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSItemContentTypes</key>
+			<array><string>org.xiph.flac</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Folder</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>

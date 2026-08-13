@@ -13,7 +13,7 @@ discard them, or cancel.
 ## Open music
 
 On macOS, **Open…** and **Cmd+O** go directly to one native picker that accepts
-one or more MP3 or M4A files, folders, or a mixture of both. On Windows and Linux,
+one or more MP3, M4A, or FLAC files, folders, or a mixture of them. On Windows and Linux,
 **Open…** and **Ctrl+O** show a compact choice between files and folders. The
 empty screen provides those two choices directly. Folder imports include supported audio files in
 nested folders. Folder scans ignore dot-prefixed entries and common OS metadata:
@@ -22,16 +22,16 @@ is case-insensitive. A path that you select directly is still handled normally.
 
 You can also:
 
-- drag MP3 or M4A files or folders into the window;
-- open an associated MP3 or M4A from Finder, Explorer, or a Linux desktop; or
-- launch Vauta with MP3 or M4A files or folders as command-line arguments.
+- drag MP3, M4A, or FLAC files or folders into the window;
+- open an associated MP3, M4A, or FLAC file from Finder, Explorer, or a Linux desktop; or
+- launch Vauta with MP3, M4A, or FLAC files or folders as command-line arguments.
 
 Repeated paths are ignored. Multiple import requests run in first-in, first-out
 order. While an import is running, the status bar reports scan and load progress.
 When an import finishes, its loaded count reflects new rows actually added to the
 grid, not files that were merely examined or were already open.
 
-Unreadable ID3 or M4A metadata does not hide the file: Vauta adds the row, marks it as
+Unreadable ID3, M4A, or FLAC metadata does not hide the file: Vauta adds the row, marks it as
 unreadable, and refuses to save it so existing metadata cannot be replaced with
 blank values. If any item was not loaded or an audio file loaded with unreadable metadata,
 **Show details…** opens a report for the most recent import. **Not loaded** lists
@@ -80,13 +80,15 @@ the preserved selection: reverting restores the selected fields from disk,
 clearing affects the selected fields, while removing from the list affects every
 track represented by the selected cells.
 
-The filename cell displays only the stem. Vauta keeps the original `.mp3` or
-`.m4a` extension, including its capitalization, and does not support changing it.
+The filename cell displays only the stem. Vauta keeps the original `.mp3`, `.m4a`,
+or `.flac` extension, including its capitalization, and does not support changing it.
 
 Track # is blank or a positive whole number. If imported track metadata also
 contains a total—for example `3/12`—the grid displays `3`; changing it preserves
 the existing total, while clearing it removes the track number. M4A track numbers
 are limited to 65,535 by the container format.
+FLAC reads `TRACKNUMBER` values written as either a number or `number/total`; it
+also preserves totals stored in `TRACKTOTAL` or `TOTALTRACKS` when the number changes.
 
 ## Automatic Filename Formatter
 
@@ -95,7 +97,7 @@ separate **Automatic Filename Formatter** window. The initial warning explains
 that the feature is experimental and Vauta cannot undo the resulting disk rename.
 The formatter never changes metadata or audio data.
 
-Add MP3 or M4A files, recursively scanned folders, dropped paths, or choose **Use files
+Add MP3, M4A, or FLAC files, recursively scanned folders, dropped paths, or choose **Use files
 open in Vauta**. Open tracks remain usable in the editing grid: after a successful
 rename, Vauta updates their disk paths and latest saved filename baselines. An
 unsaved filename edit in the grid is preserved and remains dirty against the new
@@ -202,7 +204,7 @@ more cover cells and use Paste or **Ctrl/Cmd+V** to paste clipboard artwork.
 Clearing a cover cell removes embedded artwork from that file when saved. If you never
 change a track's artwork,
 all existing embedded artwork is preserved. If you do change it, Vauta replaces
-all ID3 picture frames or M4A `covr` images with one front cover.
+all ID3 picture frames, M4A `covr` images, or FLAC PICTURE blocks with one front cover.
 
 ## Save and close
 
@@ -215,7 +217,7 @@ prepared batch back.
 
 Filename rules are deliberately portable. A filename must:
 
-- be a non-empty `.mp3` or `.m4a` name no longer than 255 UTF-8 bytes or UTF-16 code units;
+- be a non-empty `.mp3`, `.m4a`, or `.flac` name no longer than 255 UTF-8 bytes or UTF-16 code units;
 - have no leading/trailing whitespace, trailing space/dot, control character, or
   `/ \ < > : " | ? *`; and
 - not use a Windows device name such as `CON`, `AUX`, `COM1`, or `LPT1`.

@@ -93,6 +93,8 @@ covering:
 - preservation/replacement/removal of pictures and audio payloads;
 - M4A AAC/ALAC metadata, `covr` artwork, track limits, unknown-item/chapter
   preservation, and byte-identical `mdat` payloads;
+- FLAC Vorbis Comments, multi-value replacement, PICTURE artwork, track totals,
+  metadata-block preservation, and byte-identical encoded audio frames;
 - the rename-only hard-link fast path, byte-preserving copy/symlink fallbacks,
   tag-version preservation, and behavior through the transaction and
   interrupted-rename recovery;
@@ -103,8 +105,8 @@ covering:
 - byte-preserving swap-safe rename installation and interrupted-rename recovery.
 
 Filesystem tests create unique temporary directories and isolated audio fixtures.
-MP3 fixtures are generated in tests; checked-in M4A fixtures are short synthetic
-AAC and ALAC tones stored as hexadecimal text. Assert both the format-specific
+MP3 fixtures are generated in tests; checked-in M4A and FLAC fixtures are short
+synthetic tones stored as hexadecimal text. Assert both the format-specific
 metadata result and unchanged audio payload, and remove the directory at completion.
 
 ### Desktop end-to-end journeys
@@ -113,29 +115,29 @@ metadata result and unchanged audio payload, and remove the directory at complet
 single-instance plugin with an embedded WebDriver server. Normal development and
 production binaries never register that server.
 
-The runner creates isolated MP3/M4A files in the operating system's temporary
+The runner creates isolated MP3/M4A/FLAC files in the operating system's temporary
 directory and starts the real Tauri binary. Format-bearing journeys use an
 explicit matrix so a new workflow cannot quietly exercise only one writer:
 
-| Desktop workflow | MP3 | M4A |
-| --- | --- | --- |
-| Metadata edit, save/reopen, and byte-identical filename-only rename | Yes | Yes |
-| Artwork replacement, revert/undo, save, and reopen | Yes | Yes |
-| Undo/redo plus toolbar, keyboard, and context-menu revert | Yes | Yes |
-| Occupied filename rejection and corrected save | Yes | Yes |
-| Automatic Filename Formatter and open-editor path synchronization | Yes | Yes |
-| Unsaved-close cancellation and discard | Yes | Yes |
-| Three-track batch edit, clipboard, save, and reopen | Yes | Yes |
-| Find/replace, sorting, undo/redo, save, and reopen | Yes | Yes |
-| Spotify/Apple Music layout fields and track-total preservation | Yes | Yes |
+| Desktop workflow | MP3 | M4A | FLAC |
+| --- | --- | --- | --- |
+| Metadata edit, save/reopen, and byte-identical filename-only rename | Yes | Yes | Yes |
+| Artwork replacement, revert/undo, save, and reopen | Yes | Yes | Yes |
+| Undo/redo plus toolbar, keyboard, and context-menu revert | Yes | Yes | Yes |
+| Occupied filename rejection and corrected save | Yes | Yes | Yes |
+| Automatic Filename Formatter and open-editor path synchronization | Yes | Yes | Yes |
+| Unsaved-close cancellation and discard | Yes | Yes | Yes |
+| Three-track batch edit, clipboard, save, and reopen | Yes | Yes | Yes |
+| Find/replace, sorting, undo/redo, save, and reopen | Yes | Yes | Yes |
+| Spotify/Apple Music layout fields and track-total preservation | Yes | Yes | Yes |
 
 Three presentation/input journeys run once because they do not cross a metadata
 or filesystem format boundary: responsive toolbar behavior, drag-selection
-alignment, and the mixed-folder import report. A separate mixed MP3/M4A journey
-proves partial preparation failure isolation followed by a successful two-format
+alignment, and the mixed-folder import report. A separate mixed MP3/M4A/FLAC journey
+proves partial preparation failure isolation followed by a successful three-format
 commit. A narrow ALAC journey edits, saves, and reopens the independently encoded
 ALAC fixture while verifying its `mdat`; the full M4A matrix uses AAC. The complete
-suite therefore runs 23 real-desktop journeys.
+suite therefore runs 32 real-desktop journeys.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. It also verifies that context
@@ -146,7 +148,7 @@ The undo/redo journey uses the toolbar controls and verifies their saved result.
 Each save journey verifies tags and the audio payload. Processes and fixture
 directories are cleaned up whether the journey passes or fails.
 
-`VAUTA_E2E_FILTER="[M4A]" npm run test:e2e` can select named journeys during
+`VAUTA_E2E_FILTER="[FLAC]" npm run test:e2e` can select named journeys during
 iteration; final verification always uses the unfiltered suite.
 
 Keep this suite focused on complete, high-value workflows. Detailed edge cases
@@ -199,7 +201,7 @@ clipboard behavior, or file associations on every platform. Before a public
 release, check on each supported target:
 
 - install, launch, upgrade, and uninstall behavior;
-- opening an MP3 and an M4A through the operating system and forwarding to an existing
+- opening an MP3, M4A, and FLAC through the operating system and forwarding to an existing
   instance;
 - file/folder and artwork dialogs;
 - text and image clipboard behavior;

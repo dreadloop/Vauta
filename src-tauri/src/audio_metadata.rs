@@ -2,13 +2,38 @@ use id3::{
     frame::{Picture, PictureType},
     no_tag_ok, Tag as Id3Tag, TagLike, Version,
 };
+use metaflac::{
+    block::{PictureType as FlacPictureType, SeekPoint},
+    Block as FlacBlock, BlockType as FlacBlockType, Tag as FlacTag,
+};
 use mp4ameta::{Data, Img, ReadConfig, Tag as Mp4Tag, WriteConfig};
-use std::path::Path;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom},
+    mem::size_of,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static FLAC_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug)]
+struct RawVorbisComment {
+    vendor_string: String,
+    entries: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FlacMetadata {
+    tag: FlacTag,
+    comments: Option<RawVorbisComment>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AudioFormat {
     Mp3,
     M4a,
+    Flac,
 }
 
 impl AudioFormat {
@@ -16,6 +41,7 @@ impl AudioFormat {
         match path.extension().and_then(|extension| extension.to_str()) {
             Some(extension) if extension.eq_ignore_ascii_case("mp3") => Some(Self::Mp3),
             Some(extension) if extension.eq_ignore_ascii_case("m4a") => Some(Self::M4a),
+            Some(extension) if extension.eq_ignore_ascii_case("flac") => Some(Self::Flac),
             _ => None,
         }
     }
@@ -25,6 +51,7 @@ impl AudioFormat {
 pub(crate) enum AudioMetadata {
     Mp3(Option<Id3Tag>),
     M4a(Mp4Tag),
+    Flac(FlacMetadata),
 }
 
 impl AudioMetadata {
@@ -43,6 +70,15 @@ impl AudioMetadata {
                     .map(Self::M4a)
                     .map_err(|error| format!("Could not read M4A metadata: {error}"))
             }
+            Some(AudioFormat::Flac) => {
+                let comments = validate_flac_metadata(path)?;
+                std::panic::catch_unwind(|| FlacTag::read_from_path(path))
+                    .map_err(|_| {
+                        "Could not read FLAC metadata: malformed metadata block".to_string()
+                    })?
+                    .map(|tag| Self::Flac(FlacMetadata::new(tag, comments)))
+                    .map_err(|error| format!("Could not read FLAC metadata: {error}"))
+            }
             None => Err("Unsupported audio file type".to_string()),
         }
     }
@@ -51,6 +87,7 @@ impl AudioMetadata {
         match self {
             Self::Mp3(tag) => tag.as_ref().and_then(TagLike::title).unwrap_or_default(),
             Self::M4a(tag) => tag.title().unwrap_or_default(),
+            Self::Flac(metadata) => metadata.value(&["TITLE"]),
         }
     }
 
@@ -58,6 +95,7 @@ impl AudioMetadata {
         match self {
             Self::Mp3(tag) => tag.as_ref().and_then(TagLike::artist).unwrap_or_default(),
             Self::M4a(tag) => tag.artist().unwrap_or_default(),
+            Self::Flac(metadata) => metadata.value(&["ARTIST"]),
         }
     }
 
@@ -68,6 +106,7 @@ impl AudioMetadata {
                 .and_then(TagLike::album_artist)
                 .unwrap_or_default(),
             Self::M4a(tag) => tag.album_artist().unwrap_or_default(),
+            Self::Flac(metadata) => metadata.value(&["ALBUMARTIST", "ALBUM ARTIST"]),
         }
     }
 
@@ -75,6 +114,7 @@ impl AudioMetadata {
         match self {
             Self::Mp3(tag) => tag.as_ref().and_then(TagLike::album).unwrap_or_default(),
             Self::M4a(tag) => tag.album().unwrap_or_default(),
+            Self::Flac(metadata) => metadata.value(&["ALBUM"]),
         }
     }
 
@@ -82,6 +122,7 @@ impl AudioMetadata {
         match self {
             Self::Mp3(tag) => tag.as_ref().and_then(TagLike::genre).unwrap_or_default(),
             Self::M4a(tag) => tag.genre().unwrap_or_default(),
+            Self::Flac(metadata) => metadata.value(&["GENRE"]),
         }
     }
 
@@ -89,6 +130,7 @@ impl AudioMetadata {
         match self {
             Self::Mp3(tag) => tag.as_ref().and_then(TagLike::track),
             Self::M4a(tag) => tag.track_number().map(u32::from),
+            Self::Flac(metadata) => parse_flac_track_number(metadata.value(&["TRACKNUMBER"])),
         }
     }
 
@@ -105,6 +147,13 @@ impl AudioMetadata {
                 .artworks()
                 .map(|image| image.data)
                 .find(|data| supported_image_data(data)),
+            Self::Flac(metadata) => metadata
+                .tag
+                .pictures()
+                .filter(|picture| picture.picture_type == FlacPictureType::CoverFront)
+                .chain(metadata.tag.pictures())
+                .map(|picture| picture.data.as_slice())
+                .find(|data| supported_image_data(data)),
         }
     }
 
@@ -113,6 +162,7 @@ impl AudioMetadata {
             Self::Mp3(tag) => Self::mp3_tag(tag).set_title(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_title(),
             Self::M4a(tag) => tag.set_title(value),
+            Self::Flac(metadata) => metadata.set_value("TITLE", &["TITLE"], value),
         }
     }
 
@@ -121,6 +171,7 @@ impl AudioMetadata {
             Self::Mp3(tag) => Self::mp3_tag(tag).set_artist(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_artists(),
             Self::M4a(tag) => tag.set_artist(value),
+            Self::Flac(metadata) => metadata.set_value("ARTIST", &["ARTIST"], value),
         }
     }
 
@@ -134,6 +185,9 @@ impl AudioMetadata {
             Self::Mp3(tag) => Self::mp3_tag(tag).set_album_artist(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_album_artists(),
             Self::M4a(tag) => tag.set_album_artist(value),
+            Self::Flac(metadata) => {
+                metadata.set_value("ALBUMARTIST", &["ALBUMARTIST", "ALBUM ARTIST"], value)
+            }
         }
     }
 
@@ -142,6 +196,7 @@ impl AudioMetadata {
             Self::Mp3(tag) => Self::mp3_tag(tag).set_album(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_album(),
             Self::M4a(tag) => tag.set_album(value),
+            Self::Flac(metadata) => metadata.set_value("ALBUM", &["ALBUM"], value),
         }
     }
 
@@ -155,6 +210,7 @@ impl AudioMetadata {
             Self::Mp3(tag) => Self::mp3_tag(tag).set_genre(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_genres(),
             Self::M4a(tag) => tag.set_genre(value),
+            Self::Flac(metadata) => metadata.set_value("GENRE", &["GENRE"], value),
         }
     }
 
@@ -175,6 +231,23 @@ impl AudioMetadata {
                     tag.set_track_number(number);
                 } else {
                     tag.remove_track_number();
+                }
+                Ok(())
+            }
+            Self::Flac(metadata) => {
+                if let Some(number) = value {
+                    let existing = metadata.value(&["TRACKNUMBER"]);
+                    let slash_total = existing
+                        .split_once('/')
+                        .map(|(_, total)| total.trim())
+                        .filter(|total| !total.is_empty())
+                        .map(str::to_owned);
+                    let formatted = slash_total
+                        .map(|total| format!("{number}/{total}"))
+                        .unwrap_or_else(|| number.to_string());
+                    metadata.set_value("TRACKNUMBER", &["TRACKNUMBER"], &formatted);
+                } else {
+                    metadata.remove_values(&["TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS"]);
                 }
                 Ok(())
             }
@@ -213,6 +286,14 @@ impl AudioMetadata {
                     tag.set_artwork(image);
                 }
             }
+            Self::Flac(metadata) => {
+                metadata.tag.remove_blocks(FlacBlockType::Picture);
+                if let Some((mime_type, data)) = artwork {
+                    metadata
+                        .tag
+                        .add_picture(mime_type, FlacPictureType::CoverFront, data);
+                }
+            }
         }
         Ok(())
     }
@@ -231,6 +312,7 @@ impl AudioMetadata {
                 tag.write_with_path(path, &config)
                     .map_err(|error| format!("Could not write M4A metadata: {error}"))
             }
+            Self::Flac(metadata) => write_flac_to_path(&metadata.tag, path),
         }
     }
 
@@ -258,12 +340,410 @@ impl AudioMetadata {
                 }
                 Some(bytes)
             }
+            Self::Flac(metadata) => {
+                let mut bytes = flac_retained_payload_bytes(&metadata.tag)?;
+                if let Some(comments) = &metadata.comments {
+                    checked_add(&mut bytes, comments.vendor_string.capacity())?;
+                    checked_add(
+                        &mut bytes,
+                        comments
+                            .entries
+                            .capacity()
+                            .checked_mul(size_of::<(String, String)>())?,
+                    )?;
+                    for (key, value) in &comments.entries {
+                        checked_add(&mut bytes, key.capacity())?;
+                        checked_add(&mut bytes, value.capacity())?;
+                    }
+                }
+                Some(bytes)
+            }
         }
     }
 
     fn mp3_tag(tag: &mut Option<Id3Tag>) -> &mut Id3Tag {
         tag.get_or_insert_with(Id3Tag::new)
     }
+}
+
+impl FlacMetadata {
+    fn new(tag: FlacTag, comments: Option<RawVorbisComment>) -> Self {
+        let mut metadata = Self { tag, comments };
+        metadata.sync_comment_block();
+        metadata
+    }
+
+    fn value(&self, keys: &[&str]) -> &str {
+        self.comments
+            .as_ref()
+            .and_then(|comments| {
+                comments.entries.iter().find(|(key, _)| {
+                    keys.iter()
+                        .any(|candidate| key.eq_ignore_ascii_case(candidate))
+                })
+            })
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_default()
+    }
+
+    fn remove_values(&mut self, keys: &[&str]) {
+        if let Some(comments) = self.comments.as_mut() {
+            comments.entries.retain(|(key, _)| {
+                !keys
+                    .iter()
+                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
+            });
+            self.sync_comment_block();
+        }
+    }
+
+    fn set_value(&mut self, canonical: &str, aliases: &[&str], value: &str) {
+        let comments = self.comments.get_or_insert_with(|| RawVorbisComment {
+            vendor_string: "Vauta".to_string(),
+            entries: Vec::new(),
+        });
+        let insertion = comments
+            .entries
+            .iter()
+            .position(|(key, _)| {
+                aliases
+                    .iter()
+                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
+            })
+            .unwrap_or(comments.entries.len());
+        comments.entries.retain(|(key, _)| {
+            !aliases
+                .iter()
+                .any(|candidate| key.eq_ignore_ascii_case(candidate))
+        });
+        if !value.is_empty() {
+            comments.entries.insert(
+                insertion.min(comments.entries.len()),
+                (canonical.to_string(), value.to_string()),
+            );
+        }
+        self.sync_comment_block();
+    }
+
+    fn sync_comment_block(&mut self) {
+        let encoded = self.comments.as_ref().map(encode_raw_vorbis_comment);
+        let mut rebuilt = FlacTag::new();
+        let mut replaced = false;
+        for block in self.tag.blocks() {
+            match block {
+                FlacBlock::VorbisComment(_) | FlacBlock::Unknown((4, _)) if !replaced => {
+                    if let Some(data) = encoded.clone() {
+                        rebuilt.push_block(FlacBlock::Unknown((4, data)));
+                    }
+                    replaced = true;
+                }
+                _ => rebuilt.push_block(block.clone()),
+            }
+        }
+        if !replaced {
+            if let Some(data) = encoded {
+                rebuilt.push_block(FlacBlock::Unknown((4, data)));
+            }
+        }
+        self.tag = rebuilt;
+    }
+}
+
+fn parse_flac_track_number(value: &str) -> Option<u32> {
+    value
+        .split_once('/')
+        .map_or(value, |(number, _)| number)
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|number| *number > 0)
+}
+
+fn take_flac_bytes<'a>(
+    data: &'a [u8],
+    offset: &mut usize,
+    length: usize,
+) -> Result<&'a [u8], String> {
+    let end = offset
+        .checked_add(length)
+        .filter(|end| *end <= data.len())
+        .ok_or_else(|| "Could not read FLAC metadata: truncated metadata block".to_string())?;
+    let bytes = &data[*offset..end];
+    *offset = end;
+    Ok(bytes)
+}
+
+fn flac_u32_le(data: &[u8], offset: &mut usize) -> Result<usize, String> {
+    Ok(u32::from_le_bytes(take_flac_bytes(data, offset, 4)?.try_into().unwrap()) as usize)
+}
+
+fn flac_u32_be(data: &[u8], offset: &mut usize) -> Result<usize, String> {
+    Ok(u32::from_be_bytes(take_flac_bytes(data, offset, 4)?.try_into().unwrap()) as usize)
+}
+
+fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
+    let invalid = || "Could not read FLAC metadata: malformed Vorbis Comment".to_string();
+    let mut offset = 0;
+    let vendor_length = flac_u32_le(data, &mut offset)?;
+    let vendor_string = std::str::from_utf8(take_flac_bytes(data, &mut offset, vendor_length)?)
+        .map_err(|_| invalid())?
+        .to_string();
+    let count = flac_u32_le(data, &mut offset)?;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let length = flac_u32_le(data, &mut offset)?;
+        let comment = std::str::from_utf8(take_flac_bytes(data, &mut offset, length)?)
+            .map_err(|_| invalid())?;
+        let (key, value) = comment.split_once('=').ok_or_else(invalid)?;
+        entries.push((key.to_string(), value.to_string()));
+    }
+    if offset != data.len() {
+        return Err(invalid());
+    }
+    Ok(RawVorbisComment {
+        vendor_string,
+        entries,
+    })
+}
+
+fn encode_raw_vorbis_comment(comments: &RawVorbisComment) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend((comments.vendor_string.len() as u32).to_le_bytes());
+    bytes.extend(comments.vendor_string.as_bytes());
+    bytes.extend((comments.entries.len() as u32).to_le_bytes());
+    for (key, value) in &comments.entries {
+        let length = key.len().saturating_add(1).saturating_add(value.len());
+        bytes.extend((length as u32).to_le_bytes());
+        bytes.extend(key.as_bytes());
+        bytes.push(b'=');
+        bytes.extend(value.as_bytes());
+    }
+    bytes
+}
+
+fn validate_flac_block(block_type: u8, data: &[u8]) -> Result<(), String> {
+    let invalid = || "Could not read FLAC metadata: malformed metadata block".to_string();
+    match block_type {
+        0 if data.len() != 34 => Err(invalid()),
+        2 if data.len() < 4 => Err(invalid()),
+        3 if !data.len().is_multiple_of(18) => Err(invalid()),
+        4 => parse_raw_vorbis_comment(data).map(|_| ()),
+        5 => {
+            let mut offset = 0;
+            take_flac_bytes(data, &mut offset, 128 + 8 + 1 + 258)?;
+            let track_count = usize::from(take_flac_bytes(data, &mut offset, 1)?[0]);
+            for _ in 0..track_count {
+                take_flac_bytes(data, &mut offset, 8 + 1 + 12 + 1 + 13)?;
+                let index_count = usize::from(take_flac_bytes(data, &mut offset, 1)?[0]);
+                take_flac_bytes(
+                    data,
+                    &mut offset,
+                    index_count.checked_mul(12).ok_or_else(invalid)?,
+                )?;
+            }
+            (offset == data.len()).then_some(()).ok_or_else(invalid)
+        }
+        6 => {
+            let mut offset = 0;
+            let picture_type = flac_u32_be(data, &mut offset)?;
+            if picture_type > 20 {
+                return Err(invalid());
+            }
+            let mime_length = flac_u32_be(data, &mut offset)?;
+            std::str::from_utf8(take_flac_bytes(data, &mut offset, mime_length)?)
+                .map_err(|_| invalid())?;
+            let description_length = flac_u32_be(data, &mut offset)?;
+            std::str::from_utf8(take_flac_bytes(data, &mut offset, description_length)?)
+                .map_err(|_| invalid())?;
+            take_flac_bytes(data, &mut offset, 16)?;
+            let image_length = flac_u32_be(data, &mut offset)?;
+            take_flac_bytes(data, &mut offset, image_length)?;
+            (offset == data.len()).then_some(()).ok_or_else(invalid)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, String> {
+    let mut file =
+        File::open(path).map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
+    let mut marker = [0_u8; 4];
+    file.read_exact(&mut marker)
+        .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
+    if &marker != b"fLaC" {
+        return Err("Could not read FLAC metadata: invalid stream marker".to_string());
+    }
+    let mut first = true;
+    let mut comments = None;
+    loop {
+        let mut header = [0_u8; 4];
+        file.read_exact(&mut header)
+            .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
+        let block_type = header[0] & 0x7f;
+        if first && block_type != 0 {
+            return Err("Could not read FLAC metadata: STREAMINFO must be first".to_string());
+        }
+        first = false;
+        let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize;
+        let mut data = vec![0_u8; length];
+        file.read_exact(&mut data)
+            .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
+        validate_flac_block(block_type, &data)?;
+        if block_type == 4 {
+            if comments.is_some() {
+                return Err(
+                    "Could not read FLAC metadata: multiple Vorbis Comment blocks".to_string(),
+                );
+            }
+            comments = Some(parse_raw_vorbis_comment(&data)?);
+        }
+        if header[0] & 0x80 != 0 {
+            return Ok(comments);
+        }
+    }
+}
+
+fn flac_audio_offset(file: &mut File) -> Result<u64, String> {
+    let mut marker = [0_u8; 4];
+    file.read_exact(&mut marker)
+        .map_err(|error| format!("Could not read FLAC stream marker: {error}"))?;
+    if &marker != b"fLaC" {
+        return Err("Could not read FLAC metadata: invalid stream marker".to_string());
+    }
+    let mut offset = 4_u64;
+    loop {
+        let mut header = [0_u8; 4];
+        file.read_exact(&mut header)
+            .map_err(|error| format!("Could not read FLAC metadata block: {error}"))?;
+        let is_last = header[0] & 0x80 != 0;
+        let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as u64;
+        file.seek(SeekFrom::Current(length as i64))
+            .map_err(|error| format!("Could not scan FLAC metadata: {error}"))?;
+        offset = offset
+            .checked_add(4 + length)
+            .ok_or_else(|| "Could not read FLAC metadata: block size overflow".to_string())?;
+        if is_last {
+            return Ok(offset);
+        }
+    }
+}
+
+fn flac_rewrite_path(path: &Path) -> PathBuf {
+    let sequence = FLAC_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("audio.flac");
+    path.with_file_name(format!(
+        ".vauta-flac-write-{}-{sequence}-{filename}",
+        std::process::id()
+    ))
+}
+
+fn write_flac_to_path(tag: &FlacTag, path: &Path) -> Result<(), String> {
+    let temporary = flac_rewrite_path(path);
+    let result = (|| {
+        let mut source = File::open(path)
+            .map_err(|error| format!("Could not open staged FLAC audio: {error}"))?;
+        let audio_offset = flac_audio_offset(&mut source)?;
+        source
+            .seek(SeekFrom::Start(audio_offset))
+            .map_err(|error| format!("Could not seek to FLAC audio frames: {error}"))?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| format!("Could not create staged FLAC metadata file: {error}"))?;
+        let mut rewritten = tag.clone();
+        rewritten
+            .write_to(&mut output)
+            .map_err(|error| format!("Could not write FLAC metadata: {error}"))?;
+        std::io::copy(&mut source, &mut output)
+            .map_err(|error| format!("Could not preserve FLAC audio frames: {error}"))?;
+        output
+            .sync_all()
+            .map_err(|error| format!("Could not persist staged FLAC file: {error}"))?;
+        drop(output);
+        fs::rename(&temporary, path)
+            .map_err(|error| format!("Could not install staged FLAC metadata: {error}"))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn checked_add(total: &mut usize, value: usize) -> Option<()> {
+    *total = total.checked_add(value)?;
+    Some(())
+}
+
+fn flac_retained_payload_bytes(tag: &FlacTag) -> Option<usize> {
+    let mut bytes = size_of::<FlacTag>();
+    for block in tag.blocks() {
+        checked_add(&mut bytes, size_of::<FlacBlock>())?;
+        match block {
+            FlacBlock::StreamInfo(info) => checked_add(&mut bytes, info.md5.capacity())?,
+            FlacBlock::Application(application) => {
+                checked_add(&mut bytes, application.id.capacity())?;
+                checked_add(&mut bytes, application.data.capacity())?;
+            }
+            FlacBlock::CueSheet(cue) => {
+                checked_add(&mut bytes, cue.catalog_num.capacity())?;
+                checked_add(
+                    &mut bytes,
+                    cue.tracks
+                        .capacity()
+                        .checked_mul(size_of::<metaflac::block::CueSheetTrack>())?,
+                )?;
+                for track in &cue.tracks {
+                    checked_add(&mut bytes, track.isrc.capacity())?;
+                    checked_add(
+                        &mut bytes,
+                        track
+                            .indices
+                            .capacity()
+                            .checked_mul(size_of::<metaflac::block::CueSheetTrackIndex>())?,
+                    )?;
+                }
+            }
+            FlacBlock::Padding(_) => {}
+            FlacBlock::Picture(picture) => {
+                checked_add(&mut bytes, picture.mime_type.capacity())?;
+                checked_add(&mut bytes, picture.description.capacity())?;
+                checked_add(&mut bytes, picture.data.capacity())?;
+            }
+            FlacBlock::SeekTable(table) => checked_add(
+                &mut bytes,
+                table
+                    .seekpoints
+                    .capacity()
+                    .checked_mul(size_of::<SeekPoint>())?,
+            )?,
+            FlacBlock::VorbisComment(comments) => {
+                checked_add(&mut bytes, comments.vendor_string.capacity())?;
+                checked_add(
+                    &mut bytes,
+                    comments
+                        .comments
+                        .capacity()
+                        .checked_mul(size_of::<(String, Vec<String>)>() + 32)?,
+                )?;
+                for (key, values) in &comments.comments {
+                    checked_add(&mut bytes, key.capacity())?;
+                    checked_add(
+                        &mut bytes,
+                        values.capacity().checked_mul(size_of::<String>())?,
+                    )?;
+                    for value in values {
+                        checked_add(&mut bytes, value.capacity())?;
+                    }
+                }
+            }
+            FlacBlock::Unknown((_, data)) => checked_add(&mut bytes, data.capacity())?,
+        }
+    }
+    Some(bytes)
 }
 
 pub(crate) fn is_supported_audio(path: &Path) -> bool {

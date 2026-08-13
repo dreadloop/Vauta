@@ -343,11 +343,13 @@ fn plan_one(path: PathBuf, parts: &[PatternPart], preview_index: usize) -> Renam
     };
     let extension = match path.extension().and_then(|extension| extension.to_str()) {
         Some(extension)
-            if extension.eq_ignore_ascii_case("mp3") || extension.eq_ignore_ascii_case("m4a") =>
+            if extension.eq_ignore_ascii_case("mp3")
+                || extension.eq_ignore_ascii_case("m4a")
+                || extension.eq_ignore_ascii_case("flac") =>
         {
             extension.to_string()
         }
-        _ => return fail("Only MP3 and M4A files can be renamed".to_string()),
+        _ => return fail("Only MP3, M4A, and FLAC files can be renamed".to_string()),
     };
     let fingerprint = match FileFingerprint::read(&path) {
         Ok(fingerprint) => fingerprint,
@@ -487,7 +489,7 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
             failures.push(RenamePreviewEntry::failed(
                 &path,
                 filename_for_path(&path),
-                "Only MP3 and M4A files and folders can be added".to_string(),
+                "Only MP3, M4A, and FLAC files and folders can be added".to_string(),
             ));
         }
     }
@@ -1284,6 +1286,26 @@ mod tests {
         bytes
     }
 
+    fn tagged_flac(path: &Path) -> Vec<u8> {
+        let digits = include_str!("../test-fixtures/flac/tagged.flac.hex")
+            .bytes()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect::<Vec<_>>();
+        let bytes = digits
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |byte: u8| match byte {
+                    b'0'..=b'9' => byte - b'0',
+                    b'a'..=b'f' => byte - b'a' + 10,
+                    _ => panic!("invalid fixture hex"),
+                };
+                digit(pair[0]) << 4 | digit(pair[1])
+            })
+            .collect::<Vec<_>>();
+        fs::write(path, &bytes).unwrap();
+        bytes
+    }
+
     #[test]
     fn parses_fields_and_escaped_braces() {
         let parts = parse_scheme("{{{Artist}}} - {Title}").unwrap();
@@ -1361,6 +1383,24 @@ mod tests {
         assert_eq!(
             candidate.preview.proposed_filename.as_deref(),
             Some("Original artist - Original title.M4A")
+        );
+        assert!(candidate.planned.is_some());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn flac_planning_reads_metadata_and_preserves_the_extension() {
+        let root = TempDir::new();
+        let path = root.0.join("Original.FLAC");
+        let original = tagged_flac(&path);
+        let parts = parse_scheme("{Artist} - {Title}").unwrap();
+
+        let candidate = plan_one(path.clone(), &parts, 0);
+
+        assert_eq!(candidate.preview.status, "ready");
+        assert_eq!(
+            candidate.preview.proposed_filename.as_deref(),
+            Some("Original artist - Original title.FLAC")
         );
         assert!(candidate.planned.is_some());
         assert_eq!(fs::read(path).unwrap(), original);

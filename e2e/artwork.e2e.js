@@ -43,7 +43,7 @@ export async function runArtworkReplacement(browser, fixture) {
   }
 
   const before = fixture.read(fixture.fixturePath);
-  assert.equal(before.artwork.length, 1);
+  assert.equal(before.artwork.length, fixture.initialArtworkCount ?? 1);
   assert.equal(before.artwork[0].hash, fixture.originalArtworkHash);
   assert.deepEqual(before.artwork[0].dimensions, { width: 32, height: 32 });
 

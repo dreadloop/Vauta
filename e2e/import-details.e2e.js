@@ -14,7 +14,7 @@ export async function runImportDetails(browser) {
   const notLoaded = await browser.text("#not-loaded-list");
   assert.match(notLoaded, /Replacement artwork\.png/);
   assert.match(notLoaded, /Unsupported audio\.wav/);
-  assert.match(notLoaded, /Vauta currently supports MP3 and M4A files only/);
+  assert.match(notLoaded, /Vauta currently supports MP3, M4A, and FLAC files only/);
 
   const loadedWarnings = await browser.text("#loaded-warning-list");
   assert.match(loadedWarnings, /Broken tags\.mp3/);

@@ -24,15 +24,17 @@ async function editCell(browser, trackId, key, value) {
 }
 
 export async function runMixedSave(browser, fixture) {
-  await browser.waitForText("#track-count", "2 tracks");
+  await browser.waitForText("#track-count", "3 tracks");
   const mp3Id = await trackIdForFilename(browser, "Golden Path");
   const m4aId = await trackIdForFilename(browser, "Mixed M4A");
+  const flacId = await trackIdForFilename(browser, "Mixed FLAC");
 
   await editCell(browser, mp3Id, "title", "MP3 pending title");
   await editCell(browser, mp3Id, "filename", "Existing Track");
   await editCell(browser, m4aId, "title", "M4A committed title");
+  await editCell(browser, flacId, "title", "FLAC committed title");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 1 track; 1 failed.");
+  await browser.waitForText("#status", "Saved 2 tracks; 1 failed.");
   await browser.waitUntil(
     async () => !(await browser.attribute("#save-error-modal", "class")).split(/\s+/).includes("hidden"),
     15_000,
@@ -43,6 +45,9 @@ export async function runMixedSave(browser, fixture) {
   const partiallySavedM4a = fixture.read(fixture.m4aPath);
   assert.equal(partiallySavedM4a.tags.TIT2, "M4A committed title");
   assert.equal(partiallySavedM4a.audioHash, fixture.m4aAudioHash);
+  const partiallySavedFlac = fixture.read(fixture.flacPath);
+  assert.equal(partiallySavedFlac.tags.TIT2, "FLAC committed title");
+  assert.equal(partiallySavedFlac.audioHash, fixture.flacAudioHash);
   assert.equal(fixture.read(fixture.conflictPath).audioHash, fixture.conflictAudioHash);
 
   await browser.click("#close-save-errors");
@@ -56,10 +61,13 @@ export async function runMixedSave(browser, fixture) {
 
   await editCell(browser, mp3Id, "title", "MP3 mixed commit");
   await editCell(browser, m4aId, "title", "M4A mixed commit");
+  await editCell(browser, flacId, "title", "FLAC mixed commit");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 2 tracks.");
+  await browser.waitForText("#status", "Saved 3 tracks.");
   assert.equal(fixture.read(renamedMp3Path).tags.TIT2, "MP3 mixed commit");
   assert.equal(fixture.read(renamedMp3Path).audioHash, fixture.audioHash);
   assert.equal(fixture.read(fixture.m4aPath).tags.TIT2, "M4A mixed commit");
   assert.equal(fixture.read(fixture.m4aPath).audioHash, fixture.m4aAudioHash);
+  assert.equal(fixture.read(fixture.flacPath).tags.TIT2, "FLAC mixed commit");
+  assert.equal(fixture.read(fixture.flacPath).audioHash, fixture.flacAudioHash);
 }

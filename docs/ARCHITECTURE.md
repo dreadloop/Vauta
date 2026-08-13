@@ -14,7 +14,7 @@ index.html + styles.css       formatter.html + formatter.css
           |
  src-tauri/src/lib.rs
           |
- dialogs | filesystem | MP3/M4A metadata | image codecs | clipboard | native lifecycle
+ dialogs | filesystem | MP3/M4A/FLAC metadata | image codecs | clipboard | native lifecycle
 ```
 
 There is no frontend build step or framework. Tauri packages the files listed in
@@ -41,10 +41,10 @@ controls do not depend on duplicated height calculations.
 | `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, and artwork-reference logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
-| `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3 and iTunes-style M4A metadata adapters |
+| `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
-| `src-tauri/tauri.*.conf.json` | Windows/Linux MP3 and M4A file associations |
+| `src-tauri/tauri.*.conf.json` | Windows/Linux MP3, M4A, and FLAC file associations |
 | `src-tauri/capabilities/default.json` | Narrow frontend permissions |
 | `test/` | Fast JavaScript behavior and structural regression tests |
 | `e2e/` | Isolated real-desktop journeys and audio fixture tooling |
@@ -196,7 +196,7 @@ Import requests share one FIFO queue. The queue holds at most 32 waiting request
 and the coordinator reserves at most 50,000 unique supported audio paths for the process.
 Within a request:
 
-1. A producer recursively walks folders and accepts `.mp3` and `.m4a`
+1. A producer recursively walks folders and accepts `.mp3`, `.m4a`, and `.flac`
    case-insensitively. Recursive scans prune dot-prefixed entries, the files
    `Thumbs.db`, `ehthumbs.db`, and `desktop.ini`, and the directories `__MACOSX`
    and `@eaDir`, with ASCII case-insensitive name matching. An explicitly supplied
@@ -210,7 +210,8 @@ Within a request:
 6. Rust emits at most every 100 ms or after a 512-track batch; JavaScript coalesces
    events again to animation frames.
 
-An absent ID3 tag becomes an empty editable tag. Any other ID3 or M4A metadata read error is
+An absent ID3 tag or FLAC Vorbis Comment block becomes empty editable metadata. Any other ID3,
+M4A, or FLAC metadata read error is
 attached to the row, blocks saving it, and appears as a loaded-with-warning import
 issue. Directory traversal continues after access errors. The final frontend
 summary counts only rows actually appended, so an audio file already open in Vauta is a
@@ -273,10 +274,10 @@ Only dirty tracks are sent to Rust. Saving has two failure domains.
 For every submitted track with metadata changes, Rust:
 
 1. validates a portable filename and unchanged extension;
-2. reads the existing ID3 or M4A metadata (an absent MP3 tag is allowed; malformed data is not);
+2. reads the existing ID3, M4A, or FLAC metadata (an absent MP3 tag or FLAC Vorbis Comment block is allowed; malformed data is not);
 3. applies Title, Artist, Album, the requested Apple Music fields, and—only when changed—artwork;
 4. copies the original to a unique sibling `.staged` file;
-5. writes ID3v2.4 for MP3 or only the iTunes metadata-item list for M4A; and
+5. writes ID3v2.4 for MP3, only the iTunes metadata-item list for M4A, or native Vorbis Comments and PICTURE blocks for FLAC; and
 6. flushes the staged file.
 
 When no metadata changes (all supported fields match the file on disk and
@@ -288,17 +289,29 @@ file. The hard-link optimization applies only to regular files; symlinked source
 and filesystems without hard links (for example FAT or exFAT) fall back to a
 byte-identical copy without rewriting metadata.
 
-Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`, or M4A
-`aART`, genre, and `trkn` atoms. They are
+Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`; M4A
+`aART`, genre, and `trkn` atoms; or FLAC `ALBUMARTIST`, `GENRE`, and `TRACKNUMBER`
+Vorbis Comments. They are
 updated only when their requested value differs, so fields hidden by the Spotify
 layout remain preserved. Track-number writes retain an existing total count; M4A
-track numbers are bounded to the format's 16-bit field.
+track numbers are bounded to the format's 16-bit field. FLAC recognizes
+`number/total`, `TRACKTOTAL`, and `TOTALTRACKS`; clearing Track # removes its total.
 
 The M4A adapter reads iTunes-style metadata items and `covr` artwork through
 `mp4ameta`. Metadata saves write only that item list, leaving chapter atoms,
 unknown container data, and AAC/ALAC `mdat` payloads untouched. Untouched artwork
 is retained; an explicit artwork change replaces all `covr` images with at most
 one JPEG, PNG, or BMP image.
+
+The FLAC adapter uses `metaflac` for native metadata blocks and edits Vorbis
+Comments and PICTURE blocks only. The first value of a supported multi-valued
+field is displayed; editing that field replaces its values with the grid's single
+value, while unrelated comments, vendor text, seek tables, cue sheets,
+application/unknown blocks, padding, and untouched pictures remain preserved.
+Metadata rewrites stream-copy the encoded frames into a sibling preparation file,
+so every frame byte is retained without buffering the audio payload. A front-cover
+picture is preferred for display; an explicit artwork edit replaces every picture
+with at most one front cover.
 
 Staging is disk-bound and independent per track, so preparation runs on bounded
 worker threads (`clamp(1, 8)`, like import), writing each track's result into its
@@ -387,7 +400,7 @@ uses the same CSP and narrowly extended window-label capability.
 
 The macOS combined Open panel deliberately leaves native file-type filtering
 unset so AppKit keeps directories selectable alongside files. Every returned path
-still passes through the existing bounded importer, which accepts MP3 and M4A files and scans
+still passes through the existing bounded importer, which accepts MP3, M4A, and FLAC files and scans
 folders while classifying unsupported files.
 
 All close routes, including macOS Quit, are intercepted until the frontend

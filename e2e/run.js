@@ -9,6 +9,7 @@ import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
 import { runFilenameFormatter } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
+import { createFlacFixture } from "./flac-fixture.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
 import { runMetadataLayouts } from "./metadata-layout.e2e.js";
@@ -98,7 +99,11 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
 }
 
 async function runFormatMatrix(name, journey, fixtureOptions) {
-  for (const [format, fixtureFactory] of [["MP3", createFixture], ["M4A", createM4aFixture]]) {
+  for (const [format, fixtureFactory] of [
+    ["MP3", createFixture],
+    ["M4A", createM4aFixture],
+    ["FLAC", createFlacFixture],
+  ]) {
     await runJourney(`[${format}] ${name}`, journey, fixtureOptions, fixtureFactory);
   }
 }
@@ -159,7 +164,7 @@ await runFormatMatrix(
   { withAppleMetadata: true },
 );
 await runJourney(
-  "[Mixed MP3/M4A] Vauta isolated a preparation failure, then committed both formats together without changing audio.",
+  "[Mixed MP3/M4A/FLAC] Vauta isolated a preparation failure, then committed all formats together without changing audio.",
   runMixedSave,
   undefined,
   createMixedFixture,
