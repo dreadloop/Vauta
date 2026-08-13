@@ -1407,6 +1407,8 @@ body > footer #track-count {
   width: 32px;
   height: 32px;
   padding: 0;
+  display: grid;
+  place-items: center;
   border-color: rgb(255 255 255 / 0.30);
   border-radius: 50%;
   background: rgb(18 20 18 / 0.76);
@@ -1424,6 +1426,7 @@ body > footer #track-count {
   right: 8px;
 }
 
+.cover-preview-close svg,
 .cover-preview-action svg {
   width: 17px;
   height: 17px;

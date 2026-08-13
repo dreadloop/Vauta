@@ -16,15 +16,17 @@ test("cover art can be previewed from its context menu at an 80% window fit", as
   assert.match(html, /data-action="preview"[^>]*>[\s\S]*?<span data-label>Preview<\/span>[\s\S]*?<\/button>/);
   assert.match(html, /data-action="extract-cover"[\s\S]+?Extract cover art[\s\S]+?data-action="remove"/);
   assert.match(html, /id="cover-preview-modal"[\s\S]+?aria-label="Cover art preview"/);
+  assert.match(html, /id="close-cover-preview"[^>]*>[\s\S]*?<svg[^>]*viewBox="0 0 24 24"[^>]*>[\s\S]*?<path d="m7 7 10 10M17 7 7 17"/);
   assert.match(html, /id="extract-cover-preview"[^>]*title="Extract cover art"[^>]*aria-label="Extract cover art"[^>]*disabled/);
   assert.match(frontend, /target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork/);
   assert.match(frontend, /extractCoverContextAction\.classList\.toggle\("hidden", target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork\)/);
   assert.match(frontend, /track\.coverPath \|\| await ensureTrackCover\(track\)/);
   assert.match(styles, /\.cover-preview-card \{[^}]*width:\s*80vmin;[^}]*height:\s*80vmin;/);
   assert.match(styles, /\.cover-preview-image \{[^}]*object-fit:\s*contain;/);
-  assert.match(styles, /\.cover-preview-close,\s*\.cover-preview-action \{[^}]*top:\s*8px;/);
+  assert.match(styles, /\.cover-preview-close,\s*\.cover-preview-action \{[^}]*top:\s*8px;[^}]*display:\s*grid;[^}]*place-items:\s*center;/);
   assert.match(styles, /\.cover-preview-close \{[^}]*left:\s*8px;/);
   assert.match(styles, /\.cover-preview-action \{[^}]*right:\s*8px;/);
+  assert.match(styles, /\.cover-preview-close svg,\s*\.cover-preview-action svg \{[^}]*width:\s*17px;[^}]*height:\s*17px;[^}]*fill:\s*none;[^}]*stroke:\s*currentColor;/);
 });
 
 test("the cover preview closes from its button, backdrop, or Escape", async () => {
