@@ -14,12 +14,17 @@ test("cover art can be previewed from its context menu at an 80% window fit", as
   ]);
 
   assert.match(html, /data-action="preview"[^>]*>[\s\S]*?<span data-label>Preview<\/span>[\s\S]*?<\/button>/);
+  assert.match(html, /data-action="extract-cover"[\s\S]+?Extract cover art[\s\S]+?data-action="remove"/);
   assert.match(html, /id="cover-preview-modal"[\s\S]+?aria-label="Cover art preview"/);
+  assert.match(html, /id="extract-cover-preview"[^>]*title="Extract cover art"[^>]*aria-label="Extract cover art"[^>]*disabled/);
   assert.match(frontend, /target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork/);
+  assert.match(frontend, /extractCoverContextAction\.classList\.toggle\("hidden", target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork\)/);
   assert.match(frontend, /track\.coverPath \|\| await ensureTrackCover\(track\)/);
   assert.match(styles, /\.cover-preview-card \{[^}]*width:\s*80vmin;[^}]*height:\s*80vmin;/);
   assert.match(styles, /\.cover-preview-image \{[^}]*object-fit:\s*contain;/);
-  assert.match(styles, /\.cover-preview-close \{[^}]*top:\s*8px;[^}]*left:\s*8px;/);
+  assert.match(styles, /\.cover-preview-close,\s*\.cover-preview-action \{[^}]*top:\s*8px;/);
+  assert.match(styles, /\.cover-preview-close \{[^}]*left:\s*8px;/);
+  assert.match(styles, /\.cover-preview-action \{[^}]*right:\s*8px;/);
 });
 
 test("the cover preview closes from its button, backdrop, or Escape", async () => {
@@ -28,4 +33,23 @@ test("the cover preview closes from its button, backdrop, or Escape", async () =
   assert.match(frontend, /\$\("#close-cover-preview"\)\.onclick = closeCoverPreview/);
   assert.match(frontend, /event\.target === coverPreviewModal\) closeCoverPreview\(\)/);
   assert.match(frontend, /event\.key !== "Escape" \|\| coverPreviewModal\.classList\.contains\("hidden"\)/);
+});
+
+test("cover art extraction shares the current full-quality artwork path", async () => {
+  const [frontend, native] = await Promise.all([
+    readFile(path.join(projectRoot, "main.js"), "utf8"),
+    readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8"),
+  ]);
+
+  assert.match(frontend, /async function extractCoverArt\(track, existingPath = null\)/);
+  assert.match(frontend, /path = existingPath \|\| track\.coverPath \|\| await ensureTrackCover\(track\)/);
+  assert.match(frontend, /retained = retainActiveTempCoverPath\(path\)/);
+  assert.match(frontend, /invoke\("extract_cover_art", \{ sourcePath: path \}\)/);
+  assert.match(frontend, /if \(retained\) releaseActiveTempCoverPath\(path, false\)/);
+  assert.match(frontend, /extractCoverArt\(activeCoverPreviewTrack, activeCoverPreviewPath\)/);
+  assert.match(frontend, /if \(destination\) status\("Extracted cover art\."\)/);
+  assert.match(native, /fn extract_cover_art\(source_path: String\)/);
+  assert.match(native, /set_file_name\(format!\("cover\.\{extension\}"\)\)/);
+  assert.match(native, /add_filter\(filter_name, &\[extension\]\)/);
+  assert.match(native, /select_cover_art,\s*extract_cover_art,/);
 });

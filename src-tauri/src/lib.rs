@@ -734,6 +734,36 @@ fn read_artwork_file(path: impl AsRef<Path>) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn session_cover_source(path: impl AsRef<Path>) -> Result<PathBuf, String> {
+    let run_dir = covers_dir()?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let source = path
+        .as_ref()
+        .canonicalize()
+        .map_err(|error| format!("Could not find cover art: {error}"))?;
+    if !source.starts_with(run_dir) || !source.is_file() {
+        return Err("Cover art must belong to the current Vauta session".to_string());
+    }
+    Ok(source)
+}
+
+fn export_cover_art_to_path(
+    source: impl AsRef<Path>,
+    destination: impl AsRef<Path>,
+) -> Result<(), String> {
+    let source = session_cover_source(source)?;
+    let bytes = read_artwork_file(source)?;
+    inspect_artwork(&bytes)?;
+    image_extension(&bytes).ok_or("Could not identify the artwork format")?;
+    fs::write(destination.as_ref(), bytes).map_err(|error| {
+        format!(
+            "Could not save cover art to '{}': {error}",
+            destination.as_ref().display()
+        )
+    })
+}
+
 fn artwork_decode_limits() -> Limits {
     let mut limits = Limits::default();
     // The pixel-count check below is the tighter constraint for normal images.
@@ -1790,6 +1820,31 @@ fn select_cover_art() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+fn extract_cover_art(source_path: String) -> Result<Option<String>, String> {
+    let source = session_cover_source(&source_path)?;
+    let bytes = read_artwork_file(&source)?;
+    inspect_artwork(&bytes)?;
+    let extension = image_extension(&bytes).ok_or("Could not identify the artwork format")?;
+    let filter_name = match extension {
+        "jpg" => "JPEG image",
+        "png" => "PNG image",
+        "webp" => "WebP image",
+        "gif" => "GIF image",
+        "bmp" => "BMP image",
+        _ => "Image",
+    };
+    let Some(destination) = FileDialog::new()
+        .set_file_name(format!("cover.{extension}"))
+        .add_filter(filter_name, &[extension])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    export_cover_art_to_path(source, &destination)?;
+    Ok(Some(destination.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 async fn save_temp_image_from_bytes(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let bytes = artwork_bytes_from_ipc(request.body())?;
     tauri::async_runtime::spawn_blocking(move || convert_to_jpeg(&bytes))
@@ -2826,6 +2881,7 @@ pub fn run() {
             select_audio_files,
             select_music_paths,
             select_cover_art,
+            extract_cover_art,
             copy_cover_art_to_clipboard,
             write_text_to_clipboard,
             read_text_from_clipboard,
@@ -2884,17 +2940,17 @@ mod tests {
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        inspect_artwork, is_ignored_discovered_entry, is_jpeg, launch_open_paths,
-        original_image_from_tag, parsed_tag_from_cache, parsed_tag_from_cache_with,
-        portable_path_key, prepare_save, preserves_original_extension, read_artwork_file,
-        read_parsed_tag, record_import_issue, recover_save_transactions, remove_temp_cover_images,
-        rename_without_replace, retained_audio_metadata_bytes, retained_tag_bytes,
-        stage_rename_only_with, sync_transaction_directories, temp_jpeg_path, track_info,
-        transaction_failure_result, unsupported_file_reason, valid_filename,
-        validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
-        ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache,
-        TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
-        MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        export_cover_art_to_path, inspect_artwork, is_ignored_discovered_entry, is_jpeg,
+        launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
+        parsed_tag_from_cache_with, portable_path_key, prepare_save, preserves_original_extension,
+        read_artwork_file, read_parsed_tag, record_import_issue, recover_save_transactions,
+        remove_temp_cover_images, rename_without_replace, retained_audio_metadata_bytes,
+        retained_tag_bytes, stage_rename_only_with, sync_transaction_directories, temp_image_path,
+        temp_jpeg_path, track_info, transaction_failure_result, unsupported_file_reason,
+        valid_filename, validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator,
+        ImportRequest, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
+        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
+        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
         MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
         MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
         THUMBNAIL_DIMENSION,
@@ -4794,6 +4850,40 @@ mod tests {
             read_artwork_file(path).unwrap_err(),
             "Artwork is larger than 32 MB"
         );
+    }
+
+    #[test]
+    fn cover_art_export_preserves_exact_bytes() {
+        let source = temp_image_path("jpg").unwrap();
+        let destination_root = TestDirectory::new();
+        let destination = destination_root.0.join("exported.jpg");
+        let bytes = jpeg_bytes(3, 2);
+        fs::write(&source, &bytes).unwrap();
+
+        export_cover_art_to_path(&source, &destination).unwrap();
+
+        assert_eq!(fs::read(destination).unwrap(), bytes);
+        fs::remove_file(source).unwrap();
+    }
+
+    #[test]
+    fn cover_art_export_rejects_non_session_sources_and_write_failures() {
+        let outside_root = TestDirectory::new();
+        let outside_source = outside_root.0.join("outside.jpg");
+        fs::write(&outside_source, jpeg_bytes(2, 2)).unwrap();
+        let destination_root = TestDirectory::new();
+        let destination = destination_root.0.join("exported.jpg");
+
+        assert_eq!(
+            export_cover_art_to_path(&outside_source, &destination).unwrap_err(),
+            "Cover art must belong to the current Vauta session"
+        );
+
+        let session_source = temp_image_path("jpg").unwrap();
+        fs::write(&session_source, jpeg_bytes(2, 2)).unwrap();
+        let error = export_cover_art_to_path(&session_source, &destination_root.0).unwrap_err();
+        assert!(error.contains("Could not save cover art"), "{error}");
+        fs::remove_file(session_source).unwrap();
     }
 
     #[test]

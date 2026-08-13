@@ -131,6 +131,7 @@ const replaceUndoModal = $("#replace-undo-modal");
 let findReturnFocus = null;
 let pendingReplacement = null;
 const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
+const extractCoverContextAction = contextMenu.querySelector('[data-action="extract-cover"]');
 const copyContextAction = contextMenu.querySelector('[data-action="copy"]');
 const pasteContextAction = contextMenu.querySelector('[data-action="paste"]');
 const revertContextAction = contextMenu.querySelector('[data-action="revert"]');
@@ -2001,6 +2002,7 @@ body.addEventListener("contextmenu", e => {
   contextCell = targetTrack ? { trackId: targetTrack.id, key: target.key } : null;
   contextMenuReturnFocus = grid;
   previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
+  extractCoverContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
   updateSelectionControls();
   updateContextMenuActions();
   contextMenu.style.left = `${Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
@@ -2027,6 +2029,9 @@ contextMenu.addEventListener("click", e => {
   else if (action === "preview") {
     const track = state.tracks[target.row];
     if (track?.hasArtwork) void previewCoverArt(track);
+  } else if (action === "extract-cover") {
+    const track = state.tracks[target.row];
+    if (track?.hasArtwork) void extractCoverArt(track);
   }
 });
 const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
@@ -2057,8 +2062,10 @@ contextMenu.addEventListener("keydown", event => {
 const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewImage = $("#cover-preview-image");
 const coverPreviewLoading = $("#cover-preview-loading");
+const extractCoverPreviewAction = $("#extract-cover-preview");
 let coverPreviewRequest = 0;
 let activeCoverPreviewPath = null;
+let activeCoverPreviewTrack = null;
 function releaseCoverPreviewPath() {
   if (!activeCoverPreviewPath) return;
   releaseActiveTempCoverPath(activeCoverPreviewPath);
@@ -2068,12 +2075,32 @@ function closeCoverPreview() {
   coverPreviewRequest += 1;
   coverPreviewImage.removeAttribute("src");
   releaseCoverPreviewPath();
+  activeCoverPreviewTrack = null;
+  extractCoverPreviewAction.disabled = true;
   hideModal(coverPreviewModal);
+}
+async function extractCoverArt(track, existingPath = null) {
+  if (!track?.hasArtwork) return;
+  let path = null;
+  let retained = false;
+  try {
+    path = existingPath || track.coverPath || await ensureTrackCover(track);
+    if (!path) return status("This cover art could not be loaded.");
+    retained = retainActiveTempCoverPath(path);
+    const destination = await invoke("extract_cover_art", { sourcePath: path });
+    if (destination) status("Extracted cover art.");
+  } catch (error) {
+    status(`Could not extract cover art: ${error}`);
+  } finally {
+    if (retained) releaseActiveTempCoverPath(path, false);
+  }
 }
 async function previewCoverArt(track) {
   const request = ++coverPreviewRequest;
   coverPreviewImage.removeAttribute("src");
   releaseCoverPreviewPath();
+  activeCoverPreviewTrack = null;
+  extractCoverPreviewAction.disabled = true;
   coverPreviewImage.classList.add("hidden");
   coverPreviewLoading.classList.remove("hidden");
   coverPreviewImage.alt = track.album ? `Cover art for ${track.album}` : `Cover art for ${track.filename}`;
@@ -2085,6 +2112,8 @@ async function previewCoverArt(track) {
     return status("This cover art could not be loaded.");
   }
   if (retainActiveTempCoverPath(path)) activeCoverPreviewPath = path;
+  activeCoverPreviewTrack = track;
+  extractCoverPreviewAction.disabled = !activeCoverPreviewPath;
   coverPreviewImage.onload = () => {
     if (request !== coverPreviewRequest) return;
     coverPreviewLoading.classList.add("hidden");
@@ -2098,6 +2127,11 @@ async function previewCoverArt(track) {
   coverPreviewImage.src = assetUrl(path);
 }
 $("#close-cover-preview").onclick = closeCoverPreview;
+extractCoverPreviewAction.onclick = () => {
+  if (activeCoverPreviewTrack && activeCoverPreviewPath) {
+    void extractCoverArt(activeCoverPreviewTrack, activeCoverPreviewPath);
+  }
+};
 coverPreviewModal.addEventListener("pointerdown", event => {
   if (event.target === coverPreviewModal) closeCoverPreview();
 });

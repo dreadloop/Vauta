@@ -158,6 +158,7 @@ JavaScript invokes these Rust commands:
 | `select_music_paths` | On macOS, show one native picker that accepts supported audio files and folders |
 | `select_directories` / `select_audio_files` | Show native open dialogs |
 | `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
+| `extract_cover_art` | Save the current full-quality artwork bytes through a native Save dialog |
 | `save_temp_image_from_bytes` | Accept pasted artwork over raw binary IPC |
 | `save_temp_image_from_path` | Validate a dropped image path and normalize it |
 | `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |

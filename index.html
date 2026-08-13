@@ -137,6 +137,7 @@
       <li class="context-separator" data-section="clear" role="separator"></li>
       <button type="button" data-action="clear"><span class="context-command"><svg class="context-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4-4c-1.1-1.1-1.1-2.9 0-4L13.5 2.5c1.1-1.1 2.9-1.1 4 0l4 4c1.1 1.1 1.1 2.9 0 4L12 20" /><path d="M7 21h13" /></svg><span data-label>Clear value</span></span><kbd data-shortcut="clear">Backspace</kbd></button>
       <li class="context-separator" role="separator"></li>
+      <button type="button" data-action="extract-cover" class="hidden"><span class="context-command"><svg class="context-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg><span data-label>Extract cover art</span></span></button>
       <button type="button" data-action="remove"><span class="context-command"><svg class="context-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></svg><span data-label>Remove track from list</span></span></button>
     </menu>
     <div id="cover-preview-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Cover art preview">
@@ -144,6 +145,7 @@
         <img id="cover-preview-image" class="cover-preview-image hidden" alt="" />
         <p id="cover-preview-loading" class="cover-preview-loading">Loading cover art…</p>
         <button id="close-cover-preview" class="cover-preview-close" type="button" aria-label="Close cover art preview">×</button>
+        <button id="extract-cover-preview" class="cover-preview-action" type="button" title="Extract cover art" aria-label="Extract cover art" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg></button>
       </div>
     </div>
     <div id="progress-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card"><h2>Saving tags</h2><p id="progress-text">Preparing changes…</p><div class="progress"><i id="progress-bar"></i></div></div></div>

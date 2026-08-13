@@ -198,9 +198,11 @@ Click or edit a cover cell to choose PNG, JPEG, or WebP artwork. You can also dr
 an image onto a cover cell or paste an image into one or more selected cover cells.
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 
-Right-click a cover cell to preview it. Select exactly one cover cell and use
-Copy or **Ctrl/Cmd+C** to copy its image to the system clipboard. Select one or
-more cover cells and use Paste or **Ctrl/Cmd+V** to paste clipboard artwork.
+Right-click a cover cell to preview or extract it. The preview's download button
+also saves the full-quality current artwork through a native Save dialog. Select
+exactly one cover cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
+system clipboard. Select one or more cover cells and use Paste or **Ctrl/Cmd+V**
+to paste clipboard artwork.
 Clearing a cover cell removes embedded artwork from that file when saved. If you never
 change a track's artwork,
 all existing embedded artwork is preserved. If you do change it, Vauta replaces
