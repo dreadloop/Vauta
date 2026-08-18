@@ -43,8 +43,9 @@ export function normalizeTrackNumber(value) {
   if (!text) return { valid: true, value: "" };
   if (!/^[0-9]+$/.test(text)) return { valid: false, error: "Track # must be blank or a positive whole number." };
   const number = BigInt(text);
-  if (number < 1n || number > 4_294_967_295n) {
-    return { valid: false, error: "Track # must be between 1 and 4,294,967,295." };
+  if (number < 1n) return { valid: true, value: "" };
+  if (number > 4_294_967_295n) {
+    return { valid: false, error: "Track # must be blank or a positive whole number." };
   }
   return { valid: true, value: number.toString() };
 }

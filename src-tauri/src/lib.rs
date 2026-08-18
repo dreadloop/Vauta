@@ -1135,6 +1135,7 @@ fn track_info(path: PathBuf) -> TrackInfo {
         track_number: metadata
             .as_ref()
             .and_then(AudioMetadata::track_number)
+            .filter(|number| *number != 0)
             .map(|number| number.to_string())
             .unwrap_or_default(),
         // Embedded artwork is extracted only when its virtualized row becomes
@@ -2371,9 +2372,9 @@ fn requested_track_number(value: &str) -> Result<Option<u32>, String> {
     }
     let number = value
         .parse::<u32>()
-        .map_err(|_| "Track # must be between 1 and 4,294,967,295".to_string())?;
+        .map_err(|_| "Track # must be blank or a positive whole number".to_string())?;
     if number == 0 {
-        return Err("Track # must be between 1 and 4,294,967,295".to_string());
+        return Ok(None);
     }
     Ok(Some(number))
 }
@@ -3648,6 +3649,36 @@ mod tests {
         assert_eq!(track.album_artist, "Compilation artist");
         assert_eq!(track.genre, "Alternative");
         assert_eq!(track.track_number, "3");
+    }
+
+    #[test]
+    fn importing_a_track_number_of_zero_is_treated_as_blank() {
+        let root = TestDirectory::new();
+        let path = root.0.join("zero.mp3");
+        fs::write(&path, test_audio_payload()).unwrap();
+        let mut tag = Tag::new();
+        tag.set_track(0);
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+
+        let track = track_info(path);
+
+        assert_eq!(track.track_number, "");
+    }
+
+    #[test]
+    fn saving_a_track_number_of_zero_clears_it_without_erroring() {
+        let root = TestDirectory::new();
+        let path = root.0.join("zero.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let mut track = track_to_save(&root.0, "zero.mp3");
+        track.title = "Updated title".to_string();
+        track.track_number = "0".to_string();
+
+        let prepared = prepare_save(0, &track).expect("a track number of 0 must not fail staging");
+
+        let staged = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged.title(), Some("Updated title"));
+        assert_eq!(staged.track(), None);
     }
 
     #[test]

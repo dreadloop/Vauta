@@ -30,6 +30,8 @@ when appropriate, and this document together.
     fields, or history. Hidden dirty fields remain part of Save all.
 13. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
     validation is repeated natively, and changing its number preserves an existing total.
+    A track number of `0` read from a source file or requested on save is treated as a
+    blank Track # (the format's unset sentinel) rather than rejected.
 14. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
     container data, and every AAC/ALAC `mdat` payload byte remain unchanged.
 15. M4A accepts track numbers only through 65,535. Untouched `covr` images remain

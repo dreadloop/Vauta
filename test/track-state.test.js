@@ -65,7 +65,7 @@ test("Apple Music column layout sizes new fields and keeps filename as the resid
 test("track numbers normalize safely without accepting partial or overflowing values", () => {
   assert.deepEqual(normalizeTrackNumber(""), { valid: true, value: "" });
   assert.deepEqual(normalizeTrackNumber(" 0003 "), { valid: true, value: "3" });
-  assert.equal(normalizeTrackNumber("0").valid, false);
+  assert.deepEqual(normalizeTrackNumber("0"), { valid: true, value: "" });
   assert.equal(normalizeTrackNumber("3/12").valid, false);
   assert.equal(normalizeTrackNumber("4294967296").valid, false);
 });

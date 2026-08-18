@@ -85,7 +85,10 @@ or `.flac` extension, including its capitalization, and does not support changin
 
 Track # is blank or a positive whole number. If imported track metadata also
 contains a total—for example `3/12`—the grid displays `3`; changing it preserves
-the existing total, while clearing it removes the track number. M4A track numbers
+the existing total, while clearing it removes the track number. A track number of
+`0` read from a source file is the format's "unset" sentinel and is imported as a
+blank Track #, so it never blocks saving unrelated edits. Typing `0` in the grid
+has the same effect and clears the track number. M4A track numbers
 are limited to 65,535 by the container format.
 FLAC reads `TRACKNUMBER` values written as either a number or `number/total`; it
 also preserves totals stored in `TRACKTOTAL` or `TOTALTRACKS` when the number changes.
