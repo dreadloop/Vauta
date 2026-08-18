@@ -1,8 +1,9 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    create_durable_file, create_transaction_marker, is_ignored_discovered_entry, portable_path_key,
-    remove_file_if_exists, rename_without_replace, sync_directory, transaction_marker_path,
-    transaction_path, valid_filename, ExitApproval, FileMutationCoordinator, MAX_IMPORTED_TRACKS,
+    create_durable_file, create_transaction_marker, describe_filename_problem,
+    is_ignored_discovered_entry, portable_path_key, remove_file_if_exists, rename_without_replace,
+    sync_directory, transaction_marker_path, transaction_path, ExitApproval,
+    FileMutationCoordinator, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -372,8 +373,8 @@ fn plan_one(path: PathBuf, parts: &[PatternPart], preview_index: usize) -> Renam
     if proposed_filename.len() > 255 || proposed_filename.encode_utf16().count() > 255 {
         return fail("The generated filename is too long".to_string());
     }
-    if !valid_filename(&proposed_filename) {
-        return fail("The generated filename is reserved or not portable".to_string());
+    if let Some(reason) = describe_filename_problem(&proposed_filename) {
+        return fail(format!("The generated filename {reason}"));
     }
     let parent = match path.parent() {
         Some(parent) => parent,

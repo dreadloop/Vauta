@@ -1965,7 +1965,7 @@ fn portable_text_key(value: &str) -> String {
     value.chars().nfkc().case_fold().nfkc().collect::<String>()
 }
 
-fn valid_filename(filename: &str) -> bool {
+fn describe_filename_problem(filename: &str) -> Option<String> {
     let supported_extension = Path::new(filename)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -1988,16 +1988,37 @@ fn valid_filename(filename: &str) -> bool {
         "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
         "LPT7", "LPT8", "LPT9",
     ];
-    !filename.trim().is_empty()
-        && filename == trimmed
-        && filename == filename.trim()
-        && filename.len() <= 255
-        && filename.encode_utf16().count() <= 255
-        && !filename.chars().any(|character| character <= '\u{1f}')
-        && !filename.contains(['/', '\\', '<', '>', ':', '"', '|', '?', '*'])
-        && supported_extension
-        && stem.is_some_and(|stem| !stem.is_empty() && stem == stem.trim_end_matches('.').trim())
-        && !reserved.contains(&portable_stem.as_str())
+    if filename.trim().is_empty() {
+        return Some("is empty or only whitespace".to_string());
+    }
+    if filename != trimmed {
+        return Some("has a trailing space or dot".to_string());
+    }
+    if filename != filename.trim() {
+        return Some("has leading or trailing whitespace".to_string());
+    }
+    if filename.len() > 255 || filename.encode_utf16().count() > 255 {
+        return Some("is longer than 255 characters".to_string());
+    }
+    if filename.chars().any(|character| character <= '\u{1f}') {
+        return Some("contains a control character".to_string());
+    }
+    if let Some(invalid) = filename
+        .chars()
+        .find(|character| ['/', '\\', '<', '>', ':', '"', '|', '?', '*'].contains(character))
+    {
+        return Some(format!("contains a forbidden character: '{invalid}'"));
+    }
+    if !supported_extension {
+        return Some("must end in .mp3, .m4a, or .flac".to_string());
+    }
+    if !stem.is_some_and(|stem| !stem.is_empty() && stem == stem.trim_end_matches('.').trim()) {
+        return Some("has no name before the extension or a trailing dot in the name".to_string());
+    }
+    if reserved.contains(&portable_stem.as_str()) {
+        return Some("uses a reserved Windows name such as CON or COM1".to_string());
+    }
+    None
 }
 
 fn preserves_original_extension(original: &Path, filename: &str) -> bool {
@@ -2392,8 +2413,8 @@ where
 fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
-    if !valid_filename(&track.filename) {
-        return Err(format!("Invalid filename: {}", track.filename));
+    if let Some(reason) = describe_filename_problem(&track.filename) {
+        return Err(reason);
     }
     if !preserves_original_extension(&original, &track.filename) {
         return Err("Changing a file extension is not supported".to_string());
@@ -2940,20 +2961,20 @@ mod tests {
         artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        export_cover_art_to_path, inspect_artwork, is_ignored_discovered_entry, is_jpeg,
-        launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
-        parsed_tag_from_cache_with, portable_path_key, prepare_save, preserves_original_extension,
-        read_artwork_file, read_parsed_tag, record_import_issue, recover_save_transactions,
-        remove_temp_cover_images, rename_without_replace, retained_audio_metadata_bytes,
-        retained_tag_bytes, stage_rename_only_with, sync_transaction_directories, temp_image_path,
-        temp_jpeg_path, track_info, transaction_failure_result, unsupported_file_reason,
-        valid_filename, validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator,
-        ImportRequest, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
-        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
-        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
-        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
-        MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER,
-        THUMBNAIL_DIMENSION,
+        describe_filename_problem, export_cover_art_to_path, inspect_artwork,
+        is_ignored_discovered_entry, is_jpeg, launch_open_paths, original_image_from_tag,
+        parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
+        preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
+        recover_save_transactions, remove_temp_cover_images, rename_without_replace,
+        retained_audio_metadata_bytes, retained_tag_bytes, stage_rename_only_with,
+        sync_transaction_directories, temp_image_path, temp_jpeg_path, track_info,
+        transaction_failure_result, unsupported_file_reason, validate_artwork_byte_length,
+        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
+        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
+        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
+        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -3388,13 +3409,13 @@ mod tests {
 
     #[test]
     fn accepts_supported_audio_extensions_without_regard_to_case() {
-        assert!(valid_filename("Track.MP3"));
-        assert!(valid_filename("Track.mP3"));
-        assert!(valid_filename("Singer's Song.mp3"));
-        assert!(valid_filename("Track.M4A"));
-        assert!(valid_filename("Track.m4a"));
-        assert!(valid_filename("Track.FLAC"));
-        assert!(valid_filename("Track.flac"));
+        assert!(describe_filename_problem("Track.MP3").is_none());
+        assert!(describe_filename_problem("Track.mP3").is_none());
+        assert!(describe_filename_problem("Singer's Song.mp3").is_none());
+        assert!(describe_filename_problem("Track.M4A").is_none());
+        assert!(describe_filename_problem("Track.m4a").is_none());
+        assert!(describe_filename_problem("Track.FLAC").is_none());
+        assert!(describe_filename_problem("Track.flac").is_none());
     }
 
     #[test]
@@ -3413,8 +3434,68 @@ mod tests {
             "song\u{a0}.mp3",
             "song\nname.mp3",
         ] {
-            assert!(!valid_filename(filename), "{filename} should be rejected");
+            assert!(
+                describe_filename_problem(filename).is_some(),
+                "{filename} should be rejected"
+            );
         }
+    }
+
+    #[test]
+    fn describes_why_a_filename_is_rejected() {
+        let reason =
+            |filename: &str| describe_filename_problem(filename).expect("expected a reason");
+        assert!(reason("").contains("empty"), "{}", reason(""));
+        assert!(
+            reason("song.wav").contains(".mp3, .m4a, or .flac"),
+            "{}",
+            reason("song.wav")
+        );
+        assert!(
+            reason("CON.mp3").contains("reserved Windows name"),
+            "{}",
+            reason("CON.mp3")
+        );
+        assert!(
+            reason("song?.mp3").contains("forbidden character: '?'"),
+            "{}",
+            reason("song?.mp3")
+        );
+        assert!(
+            reason("song.mp3.").contains("trailing space or dot"),
+            "{}",
+            reason("song.mp3.")
+        );
+        assert!(
+            reason("song.mp3 ").contains("trailing space or dot"),
+            "{}",
+            reason("song.mp3 ")
+        );
+        assert!(
+            reason("a.mp3.mp3 ").contains("trailing space or dot"),
+            "{}",
+            reason("a.mp3.mp3 ")
+        );
+        assert!(
+            reason("..mp3").contains("no name before the extension"),
+            "{}",
+            reason("..mp3")
+        );
+        assert!(
+            reason("song\nname.mp3").contains("control character"),
+            "{}",
+            reason("song\nname.mp3")
+        );
+        assert!(
+            reason("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp3")
+                .contains("longer than 255"),
+            "over-long filename should be rejected"
+        );
+        assert_eq!(
+            describe_filename_problem("Track.mp3"),
+            None,
+            "a valid filename has no reason"
+        );
     }
 
     #[test]
