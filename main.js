@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -204,8 +204,29 @@ function rebuildTrackIndexes({ trackPaths = true } = {}) {
 
 let columnElements = new Map();
 const columnResizers = new Map();
+
+const cellFont = "13px -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", system-ui, sans-serif";
+let measureCanvas = null;
+let measureContext = null;
+function measureFilenameContentWidth() {
+  if (state.tracks.length === 0) return 0;
+  if (!measureCanvas) {
+    measureCanvas = document.createElement("canvas");
+    measureContext = measureCanvas.getContext("2d");
+    measureContext.font = cellFont;
+  }
+  let maxWidth = 0;
+  for (const track of state.tracks) {
+    const stem = filenameStem(track.filename || "");
+    const width = measureContext.measureText(stem).width;
+    if (width > maxWidth) maxWidth = width;
+  }
+  return maxWidth + 24;
+}
+
 function applyColumnWidths() {
-  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable });
+  const contentWidth = measureFilenameContentWidth();
+  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable, filenameContentWidth: contentWidth });
   columnElements.forEach((element, column) => { element.style.width = `${layout.widths[column]}px`; });
   table.style.width = `${layout.tableWidth}px`;
   columnResizers.forEach((handle, column) => handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column])));
@@ -664,6 +685,7 @@ async function revertSelection() {
     );
     if (!reverted || !updateTracks(updates)) return status("The selected cells already match their last saved values.");
     render();
+    applyColumnWidths();
     status(reverted === 1
       ? "Reverted 1 selected value to its last saved value."
       : `Reverted ${reverted} selected values to their last saved values.`);
@@ -1641,6 +1663,7 @@ function appendTracks(incoming) {
     selectionControlsCacheValid = false;
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
+  applyColumnWidths();
   return { addedTracks: newTracks, duplicateIssues };
 }
 async function addPaths(paths) {
@@ -2658,6 +2681,7 @@ tauri.event.listen("filename-rename-finished", event => {
     dirtyCounter.bump();
     selectionControlsCacheValid = false;
     refreshFindResults({ preserveViewport: true, reveal: false });
+    applyColumnWidths();
   }
   filenameRenameInProgress = false;
   status(updated.length

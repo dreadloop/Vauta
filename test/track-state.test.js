@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -108,6 +108,26 @@ test("column layout uses defaults when hidden and clamps adjustable minima", () 
     filename: 255,
   });
   assert.equal(layout.tableWidth, 769);
+});
+
+test("column layout accommodates filename content width over residual", () => {
+  const layout = columnLayout({ availableWidth: 1240, filenameContentWidth: 800 });
+
+  assert.equal(layout.widths.filename, 800);
+  assert.equal(layout.tableWidth, 42 + 62 + 240 + 200 + 200 + 800);
+});
+
+test("column layout caps filename content width at maximum", () => {
+  const layout = columnLayout({ availableWidth: 1240, filenameContentWidth: 5000 });
+
+  assert.equal(layout.widths.filename, columnWidthMaximums.filename);
+});
+
+test("column layout uses residual when it exceeds content width", () => {
+  const layout = columnLayout({ availableWidth: 1240, filenameContentWidth: 300 });
+
+  assert.equal(layout.widths.filename, 496);
+  assert.equal(layout.tableWidth, 1240);
 });
 
 test("saved column widths ignore derived and malformed legacy values", () => {

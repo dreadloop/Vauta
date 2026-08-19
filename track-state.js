@@ -25,6 +25,7 @@ export const filenameSchemeFields = ["Artist", "Title", "Album"];
 export const adjustableColumnNames = ["row", "title", "artist", "album_artist", "album", "genre", "track_number"];
 export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 90, filename: 255 });
 export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album_artist: 110, album: 110, genre: 110, track_number: 70, filename: 110 });
+export const columnWidthMaximums = Object.freeze({ filename: 2000 });
 
 export function sanitizeTagLayout(value) {
   return Object.hasOwn(tagLayoutPresets, value) ? value : "spotify";
@@ -158,7 +159,7 @@ export function sanitizeAdjustableColumnWidths(saved) {
   }));
 }
 
-export function columnLayout({ adjustableWidths = {}, availableWidth = 0, fields = editableTrackFields } = {}) {
+export function columnLayout({ adjustableWidths = {}, availableWidth = 0, fields = editableTrackFields, filenameContentWidth = 0 } = {}) {
   const columns = fields.map(field => tagFieldDefinitions[field]?.column).filter(Boolean);
   const widths = { row: Number.isFinite(adjustableWidths.row)
     ? Math.max(columnWidthMinimums.row, adjustableWidths.row)
@@ -175,7 +176,10 @@ export function columnLayout({ adjustableWidths = {}, availableWidth = 0, fields
   const viewportWidth = Number.isFinite(availableWidth) && availableWidth > 0
     ? availableWidth
     : fallbackWidth;
-  if (columns.includes("filename")) widths.filename = Math.max(columnWidthMinimums.filename, viewportWidth - fixedWidth);
+  if (columns.includes("filename")) {
+    const contentWidth = Math.min(Number(filenameContentWidth) || 0, columnWidthMaximums.filename);
+    widths.filename = Math.max(columnWidthMinimums.filename, viewportWidth - fixedWidth, contentWidth);
+  }
   return { widths, tableWidth: Object.values(widths).reduce((total, width) => total + width, 0) };
 }
 
