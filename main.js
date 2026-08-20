@@ -2457,24 +2457,6 @@ window.addEventListener("copy", e => {
   e.preventDefault();
   void copySelection(e.clipboardData);
 }, true);
-async function clipboardImage(event) {
-  const imageItem = [...event.clipboardData.items].find(item => item.type.startsWith("image/"));
-  const eventFile = imageItem?.getAsFile() || [...event.clipboardData.files].find(item => item.type.startsWith("image/"));
-  if (eventFile) return eventFile;
-  if (!navigator.clipboard?.read) return null;
-  for (const item of await navigator.clipboard.read()) {
-    const type = item.types.find(candidate => candidate.startsWith("image/"));
-    if (type) return new File([await item.getType(type)], "clipboard-image", { type });
-  }
-  return null;
-}
-async function clipboardImageBytes(file) {
-  try {
-    return await file.arrayBuffer();
-  } catch {
-    throw new Error("Could not read the clipboard artwork.");
-  }
-}
 async function installPastedCover(path, snapshot) {
   let installed = false;
   path = registerActiveTempCoverPath(path);
@@ -2510,15 +2492,7 @@ async function pasteSelection(clipboardData = null) {
   try {
     if (coverOnly) {
       status("Processing pasted artwork…");
-      let path;
-      if (clipboardData) {
-        const file = await clipboardImage({ clipboardData });
-        if (!file) throw new Error("No image was found on the clipboard.");
-        if (file.size > 32 * 1024 * 1024) throw new Error("Clipboard artwork is larger than 32 MB.");
-        path = await invoke("save_temp_image_from_bytes", await clipboardImageBytes(file));
-      } else {
-        path = await invoke("paste_cover_art_from_clipboard");
-      }
+      const path = await invoke("paste_cover_art_from_clipboard");
       await installPastedCover(path, snapshot);
       return;
     }

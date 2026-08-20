@@ -159,7 +159,6 @@ JavaScript invokes these Rust commands:
 | `select_directories` / `select_audio_files` | Show native open dialogs |
 | `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
 | `extract_cover_art` | Save the current full-quality artwork bytes through a native Save dialog |
-| `save_temp_image_from_bytes` | Accept pasted artwork over raw binary IPC |
 | `save_temp_image_from_path` | Validate a dropped image path and normalize it |
 | `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |
 | `write_text_to_clipboard` / `read_text_from_clipboard` | Provide explicit toolbar and context-menu text clipboard operations |
@@ -255,11 +254,14 @@ clipboard so sorting or incremental imports cannot redirect an asynchronous edit
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 
-All artwork reads are capped at 32 MB. Dimension inspection is capped at 40
-megapixels and decoder allocation at 160 MB. User-supplied BMP, JPEG, PNG, or WebP
-can be decoded; safe compliant JPEG is preserved, otherwise the image is
-re-encoded at quality 88 and resized to fit within 3000×3000. GIF decoding is not
-compiled in; a safe embedded GIF may be exposed unchanged to the webview.
+Encoded artwork files and embedded images are capped at 32 MB. Dimension inspection
+and decoded native clipboard images are capped at 40 megapixels, with decoder and
+clipboard RGBA allocation capped at 160 MB. Clipboard artwork is read and normalized
+entirely by the native backend instead of round-tripping through a webview-generated
+image representation. User-supplied BMP, JPEG, PNG, or WebP can be decoded; safe
+compliant JPEG is preserved, otherwise the image is re-encoded at quality 88 and
+resized to fit within 3000×3000. GIF decoding is not compiled in; a safe embedded
+GIF may be exposed unchanged to the webview.
 
 Temporary full-quality images live under the current session's child of
 `$TEMP/vauta_covers`. Ownership is tracked across live tracks, undo/redo history,
@@ -433,7 +435,7 @@ included in a normal development or production build.
 | Parsed-tag cache entries | 512 |
 | Parsed-tag cache retained bytes | 128 MiB |
 | Thumbnail size | 96 px |
-| Artwork bytes | 32 MB |
+| Encoded artwork bytes | 32 MB |
 | Artwork pixels | 40,000,000 |
 | Artwork decode allocation | 160 MB |
 | Normalized artwork maximum axis | 3000 px |

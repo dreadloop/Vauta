@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 
 const coverSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="coverPath"]';
+const coverAtRow = row => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="coverPath"]`;
 
-async function dropArtwork(browser, artworkPath) {
-  const initialCellValue = await browser.attribute(coverSelector, "data-value");
-  const rect = await browser.rect(coverSelector);
+async function dropArtwork(browser, artworkPath, selector = coverSelector) {
+  const initialCellValue = await browser.attribute(selector, "data-value");
+  const rect = await browser.rect(selector);
   const dropError = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];
     window.__TAURI__.event.emit("tauri://drag-drop", {
@@ -14,9 +15,67 @@ async function dropArtwork(browser, artworkPath) {
   `, [artworkPath, rect.x + rect.width / 2, rect.y + rect.height / 2]);
   assert.equal(dropError, null);
   await browser.waitUntil(
-    async () => await browser.attribute(coverSelector, "data-value") !== initialCellValue,
+    async () => await browser.attribute(selector, "data-value") !== initialCellValue,
     15_000,
     "Expected the dropped artwork to appear in the grid",
+  );
+}
+
+export async function runArtworkClipboardPaste(browser, fixture) {
+  await browser.waitForText("#track-count", "2 tracks");
+  const sourceCover = coverAtRow(0);
+  const destinationCover = coverAtRow(1);
+  const initialDestinationValue = await browser.attribute(destinationCover, "data-value");
+
+  await dropArtwork(browser, fixture.replacementArtworkPath, sourceCover);
+  const sourceValue = await browser.attribute(sourceCover, "data-value");
+  assert.equal(await browser.attribute(destinationCover, "data-value"), initialDestinationValue);
+
+  await browser.click(sourceCover);
+  await browser.click("#copy-selected");
+  await browser.waitForText("#status", "Copied cover art.");
+  await browser.click(destinationCover);
+  const pasteDispatched = await browser.executeSync(`
+    document.querySelector("#grid-wrap").dispatchEvent(
+      new Event("paste", { bubbles: true, cancelable: true })
+    );
+    return true;
+  `);
+  assert.equal(pasteDispatched, true);
+  await browser.waitForText("#status", "Pasted cover art.");
+  await browser.waitUntil(
+    async () => await browser.attribute(destinationCover, "data-value") !== initialDestinationValue,
+    15_000,
+    "Expected keyboard paste to install native clipboard artwork",
+  );
+  assert.notEqual(await browser.attribute(destinationCover, "data-value"), sourceValue);
+
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 2 tracks.");
+  const saved = fixture.trackFixtures.map(track => fixture.read(track.path));
+  assert.equal(saved[0].artwork.length, 1);
+  assert.equal(saved[1].artwork.length, 1);
+  for (const track of saved) {
+    assert.equal(track.artwork[0].mimeType, "image/jpeg");
+    assert.deepEqual(track.artwork[0].dimensions, { width: 96, height: 96 });
+  }
+  for (let index = 0; index < saved.length; index += 1) {
+    assert.equal(saved[index].audioHash, fixture.trackFixtures[index].audioHash);
+  }
+
+  await browser.click("#clean-list");
+  await browser.waitForText("#track-count", "0 tracks");
+  const reopenError = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.event.emit("open-paths", arguments[0])
+      .then(() => done(null), error => done(String(error)));
+  `, [fixture.fixturePaths]);
+  assert.equal(reopenError, null);
+  await browser.waitForText("#track-count", "2 tracks");
+  await browser.waitForElement(`${destinationCover} img.cover`);
+  assert.deepEqual(
+    fixture.trackFixtures.map(track => fixture.read(track.path).artwork),
+    saved.map(track => track.artwork),
   );
 }
 

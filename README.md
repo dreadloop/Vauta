@@ -106,8 +106,9 @@ of irreplaceable music.
 - Artwork selection/drop: PNG, JPEG, or WebP. Embedded BMP and GIF artwork can be
   recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
 - One session: at most 50,000 unique tracks and 32 queued import requests.
-- Artwork: at most 32 MB and 40 megapixels. User-supplied images larger than
-  3000 pixels on either axis are resized to fit.
+- Encoded artwork files and embedded images: at most 32 MB. Decoded clipboard
+  images: at most 40 megapixels and 160 MB. Accepted user-supplied images are
+  normalized to JPEG and resized to fit within 3000×3000.
 
 See [Architecture](docs/ARCHITECTURE.md) for the exact runtime limits and ownership
 model.

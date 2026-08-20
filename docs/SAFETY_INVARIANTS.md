@@ -103,9 +103,12 @@ without Tauri or a DOM.
 2. A deliberate artwork change owns one slot: remove all pictures, then add at most
    one front cover.
 3. Import must not extract full-size artwork eagerly.
-4. All byte, dimension, pixel, and decoder-allocation limits must apply on every
-   ingress and egress path, not only the file picker.
-5. Pasted artwork stays binary across IPC; do not introduce Base64 expansion.
+4. Format-appropriate byte, dimension, pixel, and decoder-allocation limits must
+   apply on every ingress and egress path, not only the file picker. Encoded files
+   use the encoded-byte limit; native clipboard images use the decoded-pixel and
+   allocation limits.
+5. Pasted artwork is read and normalized by the native clipboard pipeline; do not
+   round-trip it through frontend binary IPC or introduce Base64 expansion.
 6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
    action, preview, clipboard copy, save, or other active async operation.
 7. Cleanup may delete only paths inside the current process's cover directory.
@@ -120,8 +123,8 @@ without Tauri or a DOM.
    reads cannot be served data older than the latest successful save for that path.
 10. Clipboard text and parsed cell counts are bounded before paste updates are
     constructed.
-11. Toolbar and context-menu clipboard reads snapshot stable track targets before
-    awaiting native data.
+11. Keyboard, toolbar, and context-menu clipboard reads snapshot stable track
+    targets before awaiting native data.
 
 ## Imports and responsiveness
 

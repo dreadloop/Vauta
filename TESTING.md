@@ -137,12 +137,14 @@ alignment, and the mixed-folder import report. A separate mixed MP3/M4A/FLAC jou
 proves partial preparation failure isolation followed by a successful three-format
 commit. A narrow ALAC journey edits, saves, and reopens the independently encoded
 ALAC fixture while verifying its `mdat`; the full M4A matrix uses AAC. The complete
-suite therefore runs 32 real-desktop journeys.
+suite therefore runs 33 real-desktop journeys.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
-context menu using the native system clipboard. It also verifies that context
-clearing follows a multi-cell selection and that context removal reports the
-number of selected tracks before confirmation.
+context menu using the native system clipboard. A separate artwork journey copies
+one track's cover through the toolbar, pastes it onto another with the keyboard,
+and verifies the normalized image after save and reopen. It also verifies that
+context clearing follows a multi-cell selection and that context removal reports
+the number of selected tracks before confirmation.
 The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture

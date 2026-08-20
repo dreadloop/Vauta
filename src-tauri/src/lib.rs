@@ -18,7 +18,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{ipc::InvokeBody, Emitter, Manager};
+use tauri::{Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
@@ -833,37 +833,6 @@ fn decode_artwork_with_format(bytes: &[u8], format: ImageFormat) -> Result<Dynam
 fn decode_artwork(bytes: &[u8]) -> Result<DynamicImage, String> {
     let (format, _, _) = inspect_artwork(bytes)?;
     decode_artwork_with_format(bytes, format)
-}
-
-fn artwork_bytes_from_ipc(body: &InvokeBody) -> Result<Vec<u8>, String> {
-    match body {
-        InvokeBody::Raw(bytes) => {
-            // Validate before cloning so an oversized IPC request does not create a
-            // second oversized allocation just to report the error.
-            validate_artwork_byte_length(bytes.len())?;
-            Ok(bytes.clone())
-        }
-        // Tauri's postMessage fallback represents a nested ArrayBuffer as a JSON
-        // byte array. The CSP enables the faster raw protocol, but accepting this
-        // form keeps paste functional if a platform has to use the fallback.
-        InvokeBody::Json(serde_json::Value::Array(values)) => {
-            validate_artwork_byte_length(values.len())?;
-            values
-                .iter()
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .and_then(|byte| u8::try_from(byte).ok())
-                        .ok_or_else(|| {
-                            "Could not receive clipboard artwork as binary data".to_string()
-                        })
-                })
-                .collect()
-        }
-        InvokeBody::Json(_) => {
-            Err("Could not receive clipboard artwork as binary data".to_string())
-        }
-    }
 }
 
 fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
@@ -1843,14 +1812,6 @@ fn extract_cover_art(source_path: String) -> Result<Option<String>, String> {
     };
     export_cover_art_to_path(source, &destination)?;
     Ok(Some(destination.to_string_lossy().to_string()))
-}
-
-#[tauri::command]
-async fn save_temp_image_from_bytes(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let bytes = artwork_bytes_from_ipc(request.body())?;
-    tauri::async_runtime::spawn_blocking(move || convert_to_jpeg(&bytes))
-        .await
-        .map_err(|error| format!("Artwork processing task failed: {error}"))?
 }
 
 fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
@@ -2910,7 +2871,6 @@ pub fn run() {
             paste_cover_art_from_clipboard,
             take_pending_open_paths,
             reveal_window,
-            save_temp_image_from_bytes,
             save_temp_image_from_path,
             remove_temp_cover_images,
             save_tracks,
@@ -2959,7 +2919,7 @@ pub fn run() {
 mod tests {
     use super::audio_metadata::{is_supported_audio, AudioMetadata};
     use super::{
-        artwork_bytes_from_ipc, artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
+        artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
         describe_filename_problem, export_cover_art_to_path, inspect_artwork,
@@ -4892,12 +4852,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_raw_artwork_without_text_encoding() {
-        let body = tauri::ipc::InvokeBody::Raw(vec![1, 2, 3]);
-        assert_eq!(artwork_bytes_from_ipc(&body).unwrap(), vec![1, 2, 3]);
-    }
-
-    #[test]
     fn clipboard_text_is_explicitly_bounded() {
         assert!(validate_clipboard_text("Title\tArtist").is_ok());
         assert_eq!(
@@ -4922,23 +4876,27 @@ mod tests {
     }
 
     #[test]
-    fn rejects_json_artwork_payloads() {
-        let body = tauri::ipc::InvokeBody::Json(serde_json::Value::Null);
-        assert_eq!(
-            artwork_bytes_from_ipc(&body).unwrap_err(),
-            "Could not receive clipboard artwork as binary data"
-        );
+    fn oversized_clipboard_rgba_is_resized_within_the_normalized_limit() {
+        let width = MAX_ARTWORK_DIMENSION + 1;
+        let height = 2;
+        let rgba = vec![127; width as usize * height as usize * 4];
+        let path = convert_clipboard_rgba_to_jpeg(&rgba, width, height).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let (output_width, output_height) =
+            ImageReader::open(&path).unwrap().into_dimensions().unwrap();
+
+        assert!(is_jpeg(&bytes));
+        assert!(output_width <= MAX_ARTWORK_DIMENSION);
+        assert!(output_height <= MAX_ARTWORK_DIMENSION);
+        assert_eq!(output_width, MAX_ARTWORK_DIMENSION);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
-    fn accepts_tauris_json_byte_array_fallback() {
-        let body = tauri::ipc::InvokeBody::Json(serde_json::json!([1, 2, 255]));
-        assert_eq!(artwork_bytes_from_ipc(&body).unwrap(), vec![1, 2, 255]);
-
-        let invalid = tauri::ipc::InvokeBody::Json(serde_json::json!([256]));
+    fn clipboard_rgba_rejects_images_above_the_pixel_limit_before_buffer_validation() {
         assert_eq!(
-            artwork_bytes_from_ipc(&invalid).unwrap_err(),
-            "Could not receive clipboard artwork as binary data"
+            convert_clipboard_rgba_to_jpeg(&[], 10_000, 4_001).unwrap_err(),
+            "Artwork exceeds the 40-megapixel decoding limit"
         );
     }
 

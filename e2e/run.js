@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 
-import { runArtworkReplacement } from "./artwork.e2e.js";
+import { runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
@@ -116,6 +116,11 @@ await runFormatMatrix(
   "Vauta reverted and restored replacement artwork, then saved and reopened it without changing audio.",
   runArtworkReplacement,
   { withArtwork: true },
+);
+await runJourney(
+  "Vauta copied cover art through the native clipboard and keyboard-pasted it onto another track.",
+  runArtworkClipboardPaste,
+  { batchSize: 2 },
 );
 await runFormatMatrix(
   "Vauta undid, redid, and selectively reverted edits before reopening the isolated audio file.",
