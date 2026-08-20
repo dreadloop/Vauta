@@ -150,7 +150,9 @@ without Tauri or a DOM.
 
 1. The single-instance plugin remains the first production plugin because rejected
    secondary launches must not run startup cleanup.
-2. OS-opened paths received before frontend readiness are queued and drained once.
+2. Frontend readiness and queued OS-opened paths change under one lock: paths before
+   readiness are drained once, and paths after readiness are emitted without loss or duplication.
+   The frontend installs both path and import-progress listeners before declaring readiness.
 3. Every unapproved exit route passes through the frontend's unsaved-change flow.
 4. Close requests during a save or filename rename wait until the result is known.
 5. The normal app must never expose the end-to-end WebDriver server.

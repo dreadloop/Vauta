@@ -8,6 +8,16 @@ function delay(milliseconds) {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
+export function formatTrackCountDiagnostics(snapshot) {
+  return [
+    `actual track count: ${JSON.stringify(snapshot.trackCount)}`,
+    `status: ${JSON.stringify(snapshot.status)}`,
+    `import appears active: ${snapshot.importAppearsActive}`,
+    `import issues available: ${snapshot.importIssuesAvailable}`,
+    `import issue summary: ${JSON.stringify(snapshot.importIssueSummary)}`,
+  ].join("; ");
+}
+
 export class WebDriverClient {
   constructor(port, sessionId) {
     this.baseUrl = `http://127.0.0.1:${port}`;
@@ -158,14 +168,41 @@ export class WebDriverClient {
   }
 
   async waitForText(selector, expected, timeout = 15_000) {
-    await this.waitUntil(async () => {
+    try {
+      await this.waitUntil(async () => {
+        try {
+          return await this.text(selector) === expected;
+        } catch (error) {
+          if (error.code === "no such element" || error.code === "stale element reference") return false;
+          throw error;
+        }
+      }, timeout, `Expected "${selector}" to display "${expected}"`);
+    } catch (error) {
+      if (selector !== "#track-count") throw error;
       try {
-        return await this.text(selector) === expected;
-      } catch (error) {
-        if (error.code === "no such element" || error.code === "stale element reference") return false;
-        throw error;
+        const snapshot = await this.executeSync(`
+          const trackCount = document.querySelector("#track-count")?.textContent ?? null;
+          const status = document.querySelector("#status")?.textContent ?? null;
+          const details = document.querySelector("#import-details");
+          const importIssuesAvailable = Boolean(details && !details.classList.contains("hidden"));
+          return {
+            trackCount,
+            status,
+            importAppearsActive: typeof status === "string" && (
+              status === "Scanning folders and reading audio metadata…"
+              || status === "Added files to the import queue."
+              || /^Loaded .*; scanned .*…$/.test(status)
+            ),
+            importIssuesAvailable,
+            importIssueSummary: importIssuesAvailable ? status : null,
+          };
+        `);
+        error.message += ` (${formatTrackCountDiagnostics(snapshot)})`;
+      } catch (diagnosticError) {
+        error.message += ` (startup diagnostics unavailable: ${diagnosticError.message})`;
       }
-    }, timeout, `Expected "${selector}" to display "${expected}"`);
+      throw error;
+    }
   }
 
   async executeAsync(script, args = []) {

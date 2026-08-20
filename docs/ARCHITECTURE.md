@@ -164,7 +164,7 @@ JavaScript invokes these Rust commands:
 | `write_text_to_clipboard` / `read_text_from_clipboard` | Provide explicit toolbar and context-menu text clipboard operations |
 | `paste_cover_art_from_clipboard` | Read native RGBA clipboard artwork, validate it, and persist a normalized temporary JPEG |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
-| `take_pending_open_paths` | Mark the frontend ready and drain OS-opened paths |
+| `take_pending_open_paths` | Atomically mark the frontend ready and drain OS-opened paths |
 | `reveal_window` | Reveal the current Vauta window after its themed frame is ready |
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
@@ -189,6 +189,9 @@ Rust emits:
 
 Payload structs use Serde `camelCase`. Job IDs prevent late events from one
 operation affecting another.
+Import progress is coalesced into a microtask rather than an animation frame, so a
+hidden or backgrounded native window still commits completed startup imports to
+frontend state.
 
 ## Import pipeline
 
@@ -381,7 +384,12 @@ the rename-started event.
 ## Native lifecycle and security
 
 Production builds register a single-instance plugin first. Later launches forward
-supported audio/folder arguments to the active window. The native window starts
+supported audio/folder arguments to the active window. Frontend readiness and the
+pending path queue share one mutex-protected transition: paths accepted before the
+transition are returned once by `take_pending_open_paths`, while paths accepted
+after it are emitted through `open-paths`. The frontend does not make that transition
+until both the `open-paths` and `track-load-progress` listeners are installed, so a
+fast startup import cannot finish before its result listener exists. The native window starts
 hidden and the pre-paint theme initializer reveals it only in the task after
 document load, avoiding both an unstyled frame and a system-theme flash. On
 macOS, this uses the window reveal's built-in key-window transition rather than

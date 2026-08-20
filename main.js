@@ -1680,9 +1680,9 @@ async function addPaths(paths) {
   }
 }
 const pendingLoadProgress = new Map();
-let loadProgressFrame = null;
+let loadProgressScheduled = false;
 function flushLoadProgress() {
-  loadProgressFrame = null;
+  loadProgressScheduled = false;
   let added = 0;
   pendingLoadProgress.forEach(progress => {
     pendingLoadProgress.delete(progress.jobId);
@@ -1728,7 +1728,7 @@ function flushLoadProgress() {
   });
   if (added) render();
 }
-tauri.event.listen("track-load-progress", event => {
+const trackLoadProgressListenerReady = tauri.event.listen("track-load-progress", event => {
   const { jobId, tracks, scanned, loaded, finished, limitReached = false, issueCounts = emptyImportIssueCounts(), issues = [] } = event.payload;
   if (!state.loadingJobs.has(jobId)) return;
   const pending = pendingLoadProgress.get(jobId);
@@ -1741,7 +1741,10 @@ tauri.event.listen("track-load-progress", event => {
     pending.issueCounts = issueCounts;
     if (issues.length) pending.issues = [...issues];
   } else pendingLoadProgress.set(jobId, { jobId, tracks: [...tracks], scanned, loaded, finished, limitReached, issueCounts, issues: [...issues] });
-  if (loadProgressFrame === null) loadProgressFrame = requestAnimationFrame(flushLoadProgress);
+  if (!loadProgressScheduled) {
+    loadProgressScheduled = true;
+    queueMicrotask(flushLoadProgress);
+  }
 });
 
 const importDetailsModal = $("#import-details-modal");
@@ -2519,11 +2522,14 @@ $("#revert-selected").onclick = () => { void revertSelection(); };
 $("#clear-selection-action").onclick = clearSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
-tauri.event.listen("open-paths", event => {
+const openPathsListenerReady = tauri.event.listen("open-paths", event => {
   if (filenameRenameInProgress) return status("Finish renaming files before importing more music.");
   addPaths(event.payload);
 });
-void invoke("take_pending_open_paths").then(paths => { if (paths.length) addPaths(paths); }).catch(error => console.error("Could not receive files opened by the operating system", error));
+void Promise.all([trackLoadProgressListenerReady, openPathsListenerReady])
+  .then(() => invoke("take_pending_open_paths"))
+  .then(paths => { if (paths.length) addPaths(paths); })
+  .catch(error => console.error("Could not initialize operating-system file opening", error));
 getCurrentWindow().onDragDropEvent(async event => {
   const blocked = savingChanges || revertingSelection || filenameRenameInProgress;
   document.body.classList.toggle("drop-active", event.payload.type === "over" && !blocked);

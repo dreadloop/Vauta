@@ -295,9 +295,35 @@ impl ParsedTagCache {
 }
 
 #[derive(Default)]
+struct OpenPathHandoff {
+    frontend_ready: bool,
+    pending: Vec<String>,
+}
+
+#[derive(Default)]
 struct OpenPathState {
-    frontend_ready: AtomicBool,
-    pending: Mutex<Vec<String>>,
+    handoff: Mutex<OpenPathHandoff>,
+}
+
+impl OpenPathState {
+    fn accept(&self, paths: Vec<String>) -> Option<Vec<String>> {
+        if paths.is_empty() {
+            return None;
+        }
+        let mut handoff = self.handoff.lock().expect("open path state is poisoned");
+        if handoff.frontend_ready {
+            Some(paths)
+        } else {
+            handoff.pending.extend(paths);
+            None
+        }
+    }
+
+    fn mark_frontend_ready_and_take_pending(&self) -> Vec<String> {
+        let mut handoff = self.handoff.lock().expect("open path state is poisoned");
+        handoff.frontend_ready = true;
+        std::mem::take(&mut handoff.pending)
+    }
 }
 
 const MAX_IMPORTED_TRACKS: usize = 50_000;
@@ -380,18 +406,9 @@ fn launch_open_paths(args: &[String], cwd: &Path) -> Vec<String> {
 }
 
 fn forward_open_paths(app: &tauri::AppHandle, paths: Vec<String>) {
-    if paths.is_empty() {
-        return;
-    }
     let state = app.state::<OpenPathState>();
-    if state.frontend_ready.load(Ordering::Acquire) {
+    if let Some(paths) = state.accept(paths) {
         let _ = app.emit("open-paths", paths);
-    } else {
-        state
-            .pending
-            .lock()
-            .expect("open path state is poisoned")
-            .extend(paths);
     }
 }
 
@@ -1888,8 +1905,7 @@ async fn paste_cover_art_from_clipboard(app: tauri::AppHandle) -> Result<String,
 
 #[tauri::command]
 fn take_pending_open_paths(state: tauri::State<'_, OpenPathState>) -> Vec<String> {
-    state.frontend_ready.store(true, Ordering::Release);
-    std::mem::take(&mut *state.pending.lock().expect("open path state is poisoned"))
+    state.mark_frontend_ready_and_take_pending()
 }
 
 #[tauri::command]
@@ -2930,8 +2946,8 @@ mod tests {
         retained_audio_metadata_bytes, retained_tag_bytes, stage_rename_only_with,
         sync_transaction_directories, temp_image_path, temp_jpeg_path, track_info,
         transaction_failure_result, unsupported_file_reason, validate_artwork_byte_length,
-        validate_clipboard_text, ImportCoordinator, ImportRequest, ParsedTagCache, PreparedSave,
-        SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
+        validate_clipboard_text, ImportCoordinator, ImportRequest, OpenPathState, ParsedTagCache,
+        PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
         MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
         MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
         MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
@@ -2983,6 +2999,30 @@ mod tests {
 
     fn empty_cached_metadata() -> Arc<AudioMetadata> {
         Arc::new(AudioMetadata::Mp3(Some(Tag::new())))
+    }
+
+    #[test]
+    fn open_paths_before_frontend_readiness_are_drained_exactly_once() {
+        let state = OpenPathState::default();
+
+        assert_eq!(state.accept(vec!["before.mp3".into()]), None);
+        assert_eq!(
+            state.mark_frontend_ready_and_take_pending(),
+            vec!["before.mp3"]
+        );
+        assert!(state.mark_frontend_ready_and_take_pending().is_empty());
+    }
+
+    #[test]
+    fn open_paths_after_frontend_readiness_are_forwarded_not_queued() {
+        let state = OpenPathState::default();
+
+        assert!(state.mark_frontend_ready_and_take_pending().is_empty());
+        assert_eq!(
+            state.accept(vec!["after.flac".into()]),
+            Some(vec!["after.flac".into()])
+        );
+        assert!(state.mark_frontend_ready_and_take_pending().is_empty());
     }
 
     fn decode_hex_fixture(contents: &str) -> Vec<u8> {

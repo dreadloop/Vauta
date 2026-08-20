@@ -149,6 +149,11 @@ The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture
 directories are cleaned up whether the journey passes or fails.
+Track-count timeouts retain the existing 15-second assertion while reporting the
+actual count, status text, apparent import activity, and any available import-issue
+summary so startup handoff failures can be distinguished from slow or failed imports.
+Structural coverage also keeps startup listener installation ahead of the pending-path
+drain and prevents import-state flushing from depending on a visible animation frame.
 
 `VAUTA_E2E_FILTER="[FLAC]" npm run test:e2e` can select named journeys during
 iteration; final verification always uses the unfiltered suite.

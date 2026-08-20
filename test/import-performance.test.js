@@ -52,7 +52,7 @@ test("background import arrivals preserve the user's active selection", async ()
   assert(handler, "track-load-progress handler was not found");
   assert.doesNotMatch(handler, /clearSelection\(\)/);
   assert.doesNotMatch(handler, /cancelSelectionDrag\(\)/);
-  assert.match(handler, /requestAnimationFrame\(flushLoadProgress\)/);
+  assert.match(handler, /queueMicrotask\(flushLoadProgress\)/);
 });
 
 test("sorted incremental imports never rebuild the path dedupe set wholesale per batch", async () => {
