@@ -11,6 +11,7 @@
     <header id="app-toolbar" class="toolbar" data-tauri-drag-region>
       <div class="toolbar-leading" data-tauri-drag-region>
         <button id="open-directory" class="toolbar-open"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l1.65 2h8.75A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19h-14A1.75 1.75 0 0 1 3.5 17.25V6.75Z" /></svg><span class="button-label">Open</span></button>
+        <button id="remove-rows" class="toolbar-remove" disabled title="Remove selected tracks from the list; files are not deleted" aria-label="Remove selected tracks from the list; files are not deleted"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></svg><span class="button-label">Remove</span></button>
       </div>
       <div class="toolbar-center" data-tauri-drag-region>
         <div id="selection-toolbar" class="selection-toolbar" role="toolbar" aria-label="Selection actions">
@@ -19,7 +20,6 @@
           <button id="copy-selected" disabled title="Copy selected cells" aria-label="Copy selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-10A1.5 1.5 0 0 0 3 5.5v10A1.5 1.5 0 0 0 4.5 17H8" /></svg><span class="button-label">Copy</span></button>
           <button id="paste-selected" disabled title="Paste into selected cells" aria-label="Paste into selected cells"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7H9V5.5Z" /><path d="M8 6H6.5A1.5 1.5 0 0 0 5 7.5v12A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 17.5 6H16" /></svg><span class="button-label">Paste</span></button>
           <button id="clear-tag" disabled title="Clear selected metadata fields" aria-label="Clear selected metadata fields"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15 5 5 11-11-5-5L4 15Z" /><path d="m12 7 5 5M3 20h8" /></svg><span class="button-label">Clear</span></button>
-          <button id="remove-rows" disabled title="Remove selected tracks from the list; files are not deleted" aria-label="Remove selected tracks from the list; files are not deleted"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></svg><span class="button-label">Remove tracks</span></button>
           <button id="clear-selection-action" class="clear-selection-action" type="button" disabled title="Clear selection" aria-label="Clear selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
         </div>
       </div>

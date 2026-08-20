@@ -34,12 +34,15 @@ test("the primary toolbar is a fixed command row without duplicate window brandi
   assert.doesNotMatch(trackState, /toolbarLayoutIndex/);
 });
 
-test("Find and the complete selection action set stay fixed in the primary toolbar", () => {
+test("Remove follows Open while the remaining selection actions stay centered", () => {
+  assert.match(html, /class="toolbar-leading"[\s\S]+?id="open-directory"[\s\S]+?id="remove-rows" class="toolbar-remove"[\s\S]+?class="toolbar-center"/);
   assert.match(html, /class="toolbar-center"[\s\S]+?id="selection-toolbar" class="selection-toolbar" role="toolbar"[\s\S]+?class="toolbar-actions"/);
   assert.match(html, /class="toolbar-actions"[\s\S]+?id="undo-action"[\s\S]+?id="redo-action"[\s\S]+?id="find-action"[\s\S]+?id="tools-menu-action"[\s\S]+?id="save-all"[\s\S]+?id="settings-action"/);
-  for (const id of ["selection-count", "revert-selected", "copy-selected", "paste-selected", "clear-tag", "remove-rows", "clear-selection-action"]) {
+  const selectionToolbar = html.match(/id="selection-toolbar" class="selection-toolbar" role="toolbar"[\s\S]+?<\/div>/)?.[0] ?? "";
+  for (const id of ["selection-count", "revert-selected", "copy-selected", "paste-selected", "clear-tag", "clear-selection-action"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
+  assert.doesNotMatch(selectionToolbar, /id="remove-rows"/);
   assert.doesNotMatch(source, /showSelectionTools|selectionToolbar\.classList\.toggle\("hidden"/);
   assert.match(source, /\$\("#clear-selection-action"\)\.disabled = selectedCount === 0 \|\| blocked;/);
   assert.doesNotMatch(source, /findToolbar\.classList\.toggle/);
@@ -69,10 +72,10 @@ test("secondary maintenance actions live in Tools while history and saving stay 
 });
 
 test("narrow windows compact labels without hiding interaction points", () => {
-  assert.match(stylesheet, /@media \(max-width: 1100px\) \{[\s\S]+?\.selection-toolbar \.button-label \{\s*display:\s*none;/);
+  assert.match(stylesheet, /@media \(max-width: 1100px\) \{[\s\S]+?\.toolbar-remove \.button-label,[\s\S]+?\.selection-toolbar \.button-label \{\s*display:\s*none;/);
   assert.match(stylesheet, /@media \(max-width: 940px\) \{[\s\S]+?\.toolbar-open \.button-label,[\s\S]+?\.toolbar-save #save-label \{\s*display:\s*none;/);
   assert.doesNotMatch(stylesheet, /\.toolbar-item-hidden|\.toolbar-item-compact/);
-  for (const id of ["open-directory", "find-action", "find-menu-action", "tools-menu-action", "undo-action", "redo-action", "save-all", "settings-action"]) {
+  for (const id of ["open-directory", "remove-rows", "find-action", "find-menu-action", "tools-menu-action", "undo-action", "redo-action", "save-all", "settings-action"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
 });

@@ -62,8 +62,8 @@ Use:
   The active heading is highlighted and shows the current direction; focus the
   button and press **Enter** or **Space** to sort without a mouse.
 
-The primary toolbar remains fixed: Open is at the left; Revert, Copy, Paste,
-Clear, Remove tracks, and clear selection remain in the center; and Undo, Redo,
+The primary toolbar remains fixed: Open and Remove are at the left; Revert,
+Copy, Paste, Clear, and clear selection remain in the center; and Undo, Redo,
 Find, Tools, Save, and Settings remain at the right. Selection actions stay
 visible even when no cells are selected and are enabled only when the corresponding action is
 available, and opening Find does not hide them. Revert restores only the selected

@@ -22,7 +22,7 @@ async function toolbarSnapshot(browser, width) {
       const centerRect = document.querySelector(".toolbar-center").getBoundingClientRect();
       const actionsRect = document.querySelector(".toolbar-actions").getBoundingClientRect();
       const statusRect = document.querySelector("body > footer").getBoundingClientRect();
-      const persistentIds = ["open-directory", "undo-action", "redo-action", "find-action", "find-menu-action", "tools-menu-action", "save-all", "settings-action"];
+      const persistentIds = ["open-directory", "remove-rows", "undo-action", "redo-action", "find-action", "find-menu-action", "tools-menu-action", "save-all", "settings-action"];
       const persistent = persistentIds
         .map(id => document.querySelector("#" + id));
       const inside = element => {
@@ -39,8 +39,10 @@ async function toolbarSnapshot(browser, width) {
           && statusRect.top >= toolbarRect.bottom && statusRect.bottom <= innerHeight,
         groupsNonOverlapping: leadingRect.right <= centerRect.left && centerRect.right <= actionsRect.left,
         commandOrder: persistentIds.map(id => document.querySelector("#" + id).getBoundingClientRect().left),
+        leadingOrder: ["open-directory", "remove-rows"].map(id => document.querySelector("#" + id).getBoundingClientRect().left),
         selectionVisible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),
         selectionDisabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
+        removeCompact: getComputedStyle(document.querySelector(".toolbar-remove .button-label")).display === "none",
         compactLabels: getComputedStyle(document.querySelector(".toolbar-open .button-label")).display === "none"
           && getComputedStyle(document.querySelector("#save-label")).display === "none",
       });
@@ -102,12 +104,15 @@ export async function runResponsiveToolbar(browser) {
     assert(snapshot.statusBarInside, `status bar left the window at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.groupsNonOverlapping, `toolbar groups overlapped at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.commandOrder.every((left, index, order) => index === 0 || left >= order[index - 1]), `toolbar commands changed order at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
+    assert(snapshot.leadingOrder[0] < snapshot.leadingOrder[1], `Remove did not follow Open at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.selectionVisible, `selection tools disappeared without a selection at ${snapshot.width}px`);
     assert(snapshot.selectionDisabled, `a selection action was enabled without a selection at ${snapshot.width}px`);
   }
 
   const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
   assert.equal(defaultLayout?.compactLabels, false);
+  assert.equal(defaultLayout?.removeCompact, false);
+  assert.equal(snapshots.find(snapshot => snapshot.width === 1040)?.removeCompact, true);
   assert.equal(snapshots.at(-1).compactLabels, true);
 
   await browser.click('tbody td.cell[data-key="title"]');
@@ -116,6 +121,7 @@ export async function runResponsiveToolbar(browser) {
     const selection = document.querySelector("#selection-toolbar");
     const selectionRect = selection.getBoundingClientRect();
     const actions = [...selection.querySelectorAll("button")];
+    const remove = document.querySelector("#remove-rows");
     return {
       findVisible: getComputedStyle(document.querySelector("#find-action")).display !== "none",
       selectionVisible: !selection.classList.contains("hidden"),
@@ -128,6 +134,8 @@ export async function runResponsiveToolbar(browser) {
           && rect.top >= selectionRect.top && rect.bottom <= selectionRect.bottom;
       }),
       enabled: Object.fromEntries(actions.map(action => [action.id, !action.disabled])),
+      removeEnabled: !remove.disabled,
+      removeOutsideSelection: !selection.contains(remove),
     };
   `);
   assert.equal(selectionLayout.findVisible, true);
@@ -137,7 +145,8 @@ export async function runResponsiveToolbar(browser) {
   assert(selectionLayout.actionsInside, `selection actions overflowed: ${JSON.stringify(selectionLayout)}`);
   assert.equal(selectionLayout.enabled["copy-selected"], true);
   assert.equal(selectionLayout.enabled["clear-tag"], true);
-  assert.equal(selectionLayout.enabled["remove-rows"], true);
+  assert.equal(selectionLayout.removeEnabled, true);
+  assert.equal(selectionLayout.removeOutsideSelection, true);
   await browser.click("#clear-selection-action");
   const clearedSelection = await browser.executeSync(`return {
     visible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),

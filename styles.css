@@ -206,6 +206,16 @@ button[aria-pressed="true"] {
   box-shadow: 0 1px 2px rgb(25 27 24 / 0.06);
 }
 
+.toolbar-remove {
+  border-color: transparent;
+  background: transparent;
+}
+
+.toolbar-remove:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
 .toolbar-save:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent);
@@ -1333,14 +1343,17 @@ body > footer #track-count {
 /* Compact toolbar presentation */
 
 @media (max-width: 1100px) {
+  .toolbar-remove .button-label,
   .selection-toolbar .button-label {
     display: none;
   }
 
+  .toolbar-remove .button-icon,
   .selection-toolbar .button-icon {
     margin-right: 0;
   }
 
+  .toolbar-remove,
   .selection-toolbar button {
     width: 28px;
     padding-right: 0;
