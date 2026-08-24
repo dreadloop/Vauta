@@ -917,7 +917,7 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
     let mut rgb = Vec::new();
     rgb.try_reserve_exact(rgb_bytes)
         .map_err(|_| "There is not enough memory to process clipboard artwork")?;
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         rgb.extend_from_slice(&pixel[..3]);
     }
     let path = temp_jpeg_path()?;
@@ -3032,7 +3032,9 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(digits.len() % 2, 0);
         digits
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let digit = |byte: u8| match byte {
                     b'0'..=b'9' => byte - b'0',

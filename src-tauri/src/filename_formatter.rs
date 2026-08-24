@@ -1273,7 +1273,9 @@ mod tests {
             .filter(|byte| !byte.is_ascii_whitespace())
             .collect::<Vec<_>>();
         let bytes = digits
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let digit = |byte: u8| match byte {
                     b'0'..=b'9' => byte - b'0',
@@ -1293,7 +1295,9 @@ mod tests {
             .filter(|byte| !byte.is_ascii_whitespace())
             .collect::<Vec<_>>();
         let bytes = digits
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let digit = |byte: u8| match byte {
                     b'0'..=b'9' => byte - b'0',
