@@ -882,3 +882,21 @@ export function createDirtyCounter() {
     },
   };
 }
+
+export function createFilenameContentWidthCache(measureText) {
+  let valid = false;
+  let cachedWidth = 0;
+  return {
+    invalidate() {
+      valid = false;
+    },
+    widthOf(tracks) {
+      if (valid) return cachedWidth;
+      let maximum = 0;
+      for (const track of tracks) maximum = Math.max(maximum, measureText(filenameStem(track.filename || "")));
+      cachedWidth = tracks.length ? maximum + 24 : 0;
+      valid = true;
+      return cachedWidth;
+    },
+  };
+}

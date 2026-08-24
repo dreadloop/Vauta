@@ -15,6 +15,7 @@ It runs:
 
 ```sh
 npm run format:rust
+npm run check:frontend:syntax
 npm run test:frontend
 npm run test:rust
 npm run lint:rust

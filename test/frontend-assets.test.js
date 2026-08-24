@@ -25,3 +25,16 @@ test("every local frontend module is included in Tauri's asset allowlist", async
     }
   }
 });
+
+test("the standard quality gate syntax-checks every packaged JavaScript asset", async () => {
+  const [config, manifest] = await Promise.all([
+    readFile(path.join(tauriRoot, "tauri.conf.json"), "utf8").then(JSON.parse),
+    readFile(path.join(projectRoot, "package.json"), "utf8").then(JSON.parse),
+  ]);
+  const syntaxCommand = manifest.scripts["check:frontend:syntax"];
+  assert.equal(typeof syntaxCommand, "string");
+  for (const asset of config.build.frontendDist.filter(asset => asset.endsWith(".js"))) {
+    assert.match(syntaxCommand, new RegExp(`(?:^| )node --check ${path.basename(asset)}(?: |$)`));
+  }
+  assert.match(manifest.scripts.check, /npm run check:frontend:syntax/);
+});

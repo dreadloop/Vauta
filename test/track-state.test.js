@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -128,6 +128,25 @@ test("column layout uses residual when it exceeds content width", () => {
 
   assert.equal(layout.widths.filename, 496);
   assert.equal(layout.tableWidth, 1240);
+});
+
+test("filename content width is measured once until a relevant mutation invalidates it", () => {
+  const measured = [];
+  const cache = createFilenameContentWidthCache(value => {
+    measured.push(value);
+    return value.length * 10;
+  });
+  const tracks = [track({ filename: "short.mp3" }), track({ id: 2, filename: "longer.flac" })];
+
+  assert.equal(cache.widthOf(tracks), 84);
+  assert.deepEqual(measured, ["short", "longer"]);
+  assert.equal(cache.widthOf([...tracks].reverse()), 84);
+  assert.deepEqual(measured, ["short", "longer"], "sorting must reuse the cached maximum");
+
+  tracks[0].filename = "longest-name.m4a";
+  cache.invalidate();
+  assert.equal(cache.widthOf(tracks), 144);
+  assert.deepEqual(measured, ["short", "longer", "longest-name", "longer"]);
 });
 
 test("saved column widths ignore derived and malformed legacy values", () => {

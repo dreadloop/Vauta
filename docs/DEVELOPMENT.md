@@ -24,7 +24,8 @@ the lockfile.
 | `npm run dev` | Start the Tauri development app |
 | `npm run build` | Build platform distributables |
 | `npm test` | Run JavaScript and Rust tests |
-| `npm run check` | Check Rust formatting, then run JavaScript tests, Rust tests, and strict Rust clippy |
+| `npm run check` | Check Rust formatting and packaged JavaScript syntax, then run JavaScript tests, Rust tests, and strict Rust clippy |
+| `npm run check:frontend:syntax` | Parse every packaged JavaScript module with Node without executing it |
 | `npm run test:frontend` | Run Node tests |
 | `npm run test:frontend:coverage` | Run Node tests with coverage |
 | `npm run benchmark:performance` | Run diagnostic 50,000-track frontend measurements |

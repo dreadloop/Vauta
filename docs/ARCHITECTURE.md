@@ -97,7 +97,9 @@ the saved Row number and visible metadata widths remain explicit, and Filename
 receives all residual viewport width down to a 110-pixel minimum. The table then
 grows beyond the viewport instead of redistributing another column, producing
 horizontal scrolling. Legacy saved Artwork and Filename widths are ignored because
-those columns are derived rather than user-controlled.
+those columns are derived rather than user-controlled. The maximum measured
+filename width is cached across resize events and sorting, then invalidated only
+when tracks are added or removed or a filename value changes.
 The session-wide unsaved-track count is derived from current values and cached
 against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.

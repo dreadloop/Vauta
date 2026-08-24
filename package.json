@@ -7,6 +7,7 @@
     "test": "npm run test:all",
     "test:all": "npm run test:frontend && npm run test:rust",
     "test:frontend": "node --test",
+    "check:frontend:syntax": "node --check main.js && node --check formatter.js && node --check theme-init.js && node --check track-state.js",
     "test:frontend:coverage": "node --test --experimental-test-coverage",
     "benchmark:performance": "node --expose-gc benchmark/performance.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
@@ -14,7 +15,7 @@
     "test:e2e": "npm run build:e2e && node e2e/run.js",
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check",
     "lint:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "check": "npm run format:rust && npm run test:all && npm run lint:rust",
+    "check": "npm run format:rust && npm run check:frontend:syntax && npm run test:all && npm run lint:rust",
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build"

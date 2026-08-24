@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -208,21 +208,15 @@ const columnResizers = new Map();
 const cellFont = "13px -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", system-ui, sans-serif";
 let measureCanvas = null;
 let measureContext = null;
-function measureFilenameContentWidth() {
-  if (state.tracks.length === 0) return 0;
+const filenameContentWidthCache = createFilenameContentWidthCache(stem => {
   if (!measureCanvas) {
     measureCanvas = document.createElement("canvas");
     measureContext = measureCanvas.getContext("2d");
     measureContext.font = cellFont;
   }
-  let maxWidth = 0;
-  for (const track of state.tracks) {
-    const stem = filenameStem(track.filename || "");
-    const width = measureContext.measureText(stem).width;
-    if (width > maxWidth) maxWidth = width;
-  }
-  return maxWidth + 24;
-}
+  return measureContext.measureText(stem).width;
+});
+function measureFilenameContentWidth() { return filenameContentWidthCache.widthOf(state.tracks); }
 
 function applyColumnWidths() {
   const contentWidth = measureFilenameContentWidth();
@@ -458,6 +452,7 @@ function clearHistory() {
   updateHistoryControls();
 }
 function applyAction(action, forward) {
+  let touchesFilenames = action.type === "remove";
   if (action.type === "patch") {
     action.changes.forEach(change => {
       const track = state.tracksById.get(change.id);
@@ -466,6 +461,7 @@ function applyAction(action, forward) {
         invalidateCells(change.id, Object.keys(forward ? change.after : change.before));
       }
       const changedKeys = Object.keys(forward ? change.after : change.before);
+      if (changedKeys.includes("filename")) touchesFilenames = true;
       if (changedKeys.some(key => tagFieldDefinitions[key]?.searchable)) findSearchIndex.delete(change.id);
     });
   }
@@ -476,6 +472,7 @@ function applyAction(action, forward) {
     } else state.tracks = restoreTracksForAction(state.tracks, action.removed);
     rebuildTrackIndexes();
   }
+  if (touchesFilenames) filenameContentWidthCache.invalidate();
   const touchesSearchableFields = action.type === "remove"
     || action.changes.some(change => Object.keys(forward ? change.after : change.before).some(key => tagFieldDefinitions[key]?.searchable));
   if (touchesSearchableFields) refreshFindResults({ preserveViewport: true, reveal: false });
@@ -1644,6 +1641,7 @@ function appendTracks(incoming) {
     newTracks.push(next);
   }
   if (!newTracks.length) return { addedTracks: newTracks, duplicateIssues };
+  filenameContentWidthCache.invalidate();
   const sorting = state.sort.column && state.sort.direction !== 0;
   if (!sorting) {
     const start = state.tracks.length;
@@ -2659,6 +2657,7 @@ tauri.event.listen("filename-rename-finished", event => {
   if (updated.length) {
     state.trackPaths = new Set(state.tracks.map(track => track.path));
     dirtyCounter.bump();
+    filenameContentWidthCache.invalidate();
     selectionControlsCacheValid = false;
     refreshFindResults({ preserveViewport: true, reveal: false });
     applyColumnWidths();
