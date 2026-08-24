@@ -138,7 +138,7 @@ alignment, and the mixed-folder import report. A separate mixed MP3/M4A/FLAC jou
 proves partial preparation failure isolation followed by a successful three-format
 commit. A narrow ALAC journey edits, saves, and reopens the independently encoded
 ALAC fixture while verifying its `mdat`; the full M4A matrix uses AAC. The complete
-suite therefore runs 33 real-desktop journeys.
+suite runs the format matrix and the additional journeys described above.
 
 The batch-editing journey copies through the toolbar and pastes through the cell
 context menu using the native system clipboard. A separate artwork journey copies
