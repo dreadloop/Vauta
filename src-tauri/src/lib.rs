@@ -705,7 +705,7 @@ fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARTWORK_DIMENSION: u32 = 3000;
 const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
 const MAX_ARTWORK_DECODE_BYTES: u64 = MAX_ARTWORK_PIXELS * 4;
@@ -715,7 +715,7 @@ const THUMBNAIL_DIMENSION: u32 = 96;
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
 const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
 const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512;
-const MAX_PARSED_TAG_CACHE_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const MAX_PARSED_TAG_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const PARSED_TAG_CACHE_ENTRY_OVERHEAD: usize = 512;
 
 fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {

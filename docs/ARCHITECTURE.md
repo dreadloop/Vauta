@@ -304,16 +304,21 @@ track numbers are bounded to the format's 16-bit field. FLAC recognizes
 `number/total`, `TRACKTOTAL`, and `TOTALTRACKS`; clearing Track # removes its total.
 
 The M4A adapter reads iTunes-style metadata items and `covr` artwork through
-`mp4ameta`. Metadata saves write only that item list, leaving chapter atoms,
-unknown container data, and AAC/ALAC `mdat` payloads untouched. Untouched artwork
-is retained; an explicit artwork change replaces all `covr` images with at most
-one JPEG, PNG, or BMP image.
+`mp4ameta`. Before that dependency parses retained item payloads, a seek-only
+container preflight validates top-level and metadata atom bounds, rejects an
+individual `covr` payload above 32 MB, and rejects more than 128 MB of cumulative
+item-list data. It does not read or count `mdat` audio payloads. Metadata saves
+write only that item list, leaving chapter atoms, unknown container data, and
+AAC/ALAC `mdat` payloads untouched. Untouched artwork is retained; an explicit
+artwork change replaces all `covr` images with at most one JPEG, PNG, or BMP image.
 
 The FLAC adapter uses `metaflac` for native metadata blocks and edits Vorbis
 Comments and PICTURE blocks only. The first value of a supported multi-valued
 field is displayed; editing that field replaces its values with the grid's single
 value, while unrelated comments, vendor text, seek tables, cue sheets,
 application/unknown blocks, padding, and untouched pictures remain preserved.
+The validation pass bounds a declared Vorbis Comment count by the bytes that can
+actually encode that many entries before reserving its entry vector.
 Metadata rewrites stream-copy the encoded frames into a sibling preparation file,
 so every frame byte is retained without buffering the audio payload. A front-cover
 picture is preferred for display; an explicit artwork edit replaces every picture
@@ -444,6 +449,7 @@ included in a normal development or production build.
 | Parsed-tag cache retained bytes | 128 MiB |
 | Thumbnail size | 96 px |
 | Encoded artwork bytes | 32 MB |
+| Retained M4A item-list data | 128 MB cumulative |
 | Artwork pixels | 40,000,000 |
 | Artwork decode allocation | 160 MB |
 | Normalized artwork maximum axis | 3000 px |

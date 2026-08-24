@@ -1,3 +1,4 @@
+use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
     no_tag_ok, Tag as Id3Tag, TagLike, Version,
@@ -61,6 +62,7 @@ impl AudioMetadata {
                 .map(Self::Mp3)
                 .map_err(|error| format!("Could not read ID3 tags: {error}")),
             Some(AudioFormat::M4a) => {
+                validate_m4a_metadata_allocations(path)?;
                 let config = ReadConfig {
                     read_meta_items: true,
                     read_image_data: true,
@@ -481,6 +483,152 @@ fn flac_u32_be(data: &[u8], offset: &mut usize) -> Result<usize, String> {
     Ok(u32::from_be_bytes(take_flac_bytes(data, offset, 4)?.try_into().unwrap()) as usize)
 }
 
+#[derive(Clone, Copy)]
+struct M4aAtom {
+    kind: [u8; 4],
+    content_start: u64,
+    end: u64,
+}
+
+fn read_m4a_atom(file: &mut File, start: u64, parent_end: u64) -> Result<M4aAtom, String> {
+    let invalid = || "Could not read M4A metadata: malformed atom bounds".to_string();
+    if parent_end.saturating_sub(start) < 8 {
+        return Err(invalid());
+    }
+    file.seek(SeekFrom::Start(start)).map_err(|_| invalid())?;
+    let mut header = [0_u8; 8];
+    file.read_exact(&mut header).map_err(|_| invalid())?;
+    let short_size = u32::from_be_bytes(header[..4].try_into().unwrap());
+    let kind = header[4..].try_into().unwrap();
+    let (size, header_size) = match short_size {
+        0 => (parent_end.checked_sub(start).ok_or_else(invalid)?, 8_u64),
+        1 => {
+            if parent_end.saturating_sub(start) < 16 {
+                return Err(invalid());
+            }
+            let mut extended = [0_u8; 8];
+            file.read_exact(&mut extended).map_err(|_| invalid())?;
+            (u64::from_be_bytes(extended), 16_u64)
+        }
+        size => (u64::from(size), 8_u64),
+    };
+    if size < header_size {
+        return Err(invalid());
+    }
+    let end = start
+        .checked_add(size)
+        .filter(|end| *end <= parent_end)
+        .ok_or_else(invalid)?;
+    Ok(M4aAtom {
+        kind,
+        content_start: start + header_size,
+        end,
+    })
+}
+
+fn scan_m4a_item(file: &mut File, item: M4aAtom) -> Result<(), String> {
+    let mut position = item.content_start;
+    while position < item.end {
+        let child = read_m4a_atom(file, position, item.end)?;
+        if item.kind == *b"covr" && child.kind == *b"data" {
+            let content_length = child.end - child.content_start;
+            if content_length < 8 {
+                return Err("Could not read M4A metadata: malformed artwork data atom".to_string());
+            }
+            let image_length = content_length - 8;
+            if image_length > MAX_ARTWORK_BYTES as u64 {
+                return Err(format!(
+                    "Could not read M4A metadata: embedded artwork exceeds the {} MB limit",
+                    MAX_ARTWORK_BYTES / (1024 * 1024)
+                ));
+            }
+        }
+        position = child.end;
+    }
+    Ok(())
+}
+
+fn scan_m4a_ilst(
+    file: &mut File,
+    ilst: M4aAtom,
+    retained_metadata_bytes: &mut u64,
+) -> Result<(), String> {
+    let content_length = ilst.end - ilst.content_start;
+    *retained_metadata_bytes = retained_metadata_bytes
+        .checked_add(content_length)
+        .ok_or_else(|| "Could not read M4A metadata: metadata size overflow".to_string())?;
+    if *retained_metadata_bytes > MAX_PARSED_TAG_CACHE_BYTES as u64 {
+        return Err(format!(
+            "Could not read M4A metadata: retained metadata exceeds the {} MB limit",
+            MAX_PARSED_TAG_CACHE_BYTES / (1024 * 1024)
+        ));
+    }
+    let mut position = ilst.content_start;
+    while position < ilst.end {
+        let item = read_m4a_atom(file, position, ilst.end)?;
+        scan_m4a_item(file, item)?;
+        position = item.end;
+    }
+    Ok(())
+}
+
+fn scan_m4a_meta(
+    file: &mut File,
+    meta: M4aAtom,
+    retained_metadata_bytes: &mut u64,
+) -> Result<(), String> {
+    let mut position = meta
+        .content_start
+        .checked_add(4)
+        .filter(|position| *position <= meta.end)
+        .ok_or_else(|| "Could not read M4A metadata: malformed meta atom".to_string())?;
+    while position < meta.end {
+        let child = read_m4a_atom(file, position, meta.end)?;
+        if child.kind == *b"ilst" {
+            scan_m4a_ilst(file, child, retained_metadata_bytes)?;
+        }
+        position = child.end;
+    }
+    Ok(())
+}
+
+fn scan_m4a_container(
+    file: &mut File,
+    container: M4aAtom,
+    retained_metadata_bytes: &mut u64,
+) -> Result<(), String> {
+    let mut position = container.content_start;
+    while position < container.end {
+        let child = read_m4a_atom(file, position, container.end)?;
+        match child.kind {
+            kind if kind == *b"udta" => scan_m4a_container(file, child, retained_metadata_bytes)?,
+            kind if kind == *b"meta" => scan_m4a_meta(file, child, retained_metadata_bytes)?,
+            _ => {}
+        }
+        position = child.end;
+    }
+    Ok(())
+}
+
+fn validate_m4a_metadata_allocations(path: &Path) -> Result<(), String> {
+    let mut file =
+        File::open(path).map_err(|error| format!("Could not read M4A metadata: {error}"))?;
+    let file_length = file
+        .metadata()
+        .map_err(|error| format!("Could not read M4A metadata: {error}"))?
+        .len();
+    let mut retained_metadata_bytes = 0_u64;
+    let mut position = 0_u64;
+    while position < file_length {
+        let atom = read_m4a_atom(&mut file, position, file_length)?;
+        if atom.kind == *b"moov" {
+            scan_m4a_container(&mut file, atom, &mut retained_metadata_bytes)?;
+        }
+        position = atom.end;
+    }
+    Ok(())
+}
+
 fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
     let invalid = || "Could not read FLAC metadata: malformed Vorbis Comment".to_string();
     let mut offset = 0;
@@ -489,6 +637,11 @@ fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
         .map_err(|_| invalid())?
         .to_string();
     let count = flac_u32_le(data, &mut offset)?;
+    // Every encoded comment needs at least a four-byte length and one byte for
+    // the required '=' separator. Validate that lower bound before reserving.
+    if count > data.len().saturating_sub(offset) / 5 {
+        return Err(invalid());
+    }
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
         let length = flac_u32_le(data, &mut offset)?;
@@ -757,4 +910,119 @@ fn supported_image_data(data: &[u8]) -> bool {
         || data.starts_with(b"GIF87a")
         || data.starts_with(b"GIF89a")
         || data.starts_with(b"BM")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_raw_vorbis_comment, validate_m4a_metadata_allocations};
+    use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
+    use std::{
+        fs::{self, File},
+        io::{Seek, SeekFrom, Write},
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static TEST_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TestFile(PathBuf);
+
+    impl TestFile {
+        fn new(extension: &str) -> Self {
+            let sequence = TEST_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            Self(std::env::temp_dir().join(format!(
+                "vauta-audio-metadata-{}-{sequence}.{extension}",
+                std::process::id()
+            )))
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    fn write_atom_header(file: &mut File, size: u64, kind: &[u8; 4]) {
+        assert!(u32::try_from(size).is_ok());
+        file.write_all(&(size as u32).to_be_bytes()).unwrap();
+        file.write_all(kind).unwrap();
+    }
+
+    fn sparse_m4a_with_artwork(image_length: usize) -> TestFile {
+        let data_size = 16_u64 + image_length as u64;
+        let covr_size = 8 + data_size;
+        let ilst_size = 8 + covr_size;
+        let meta_size = 12 + ilst_size;
+        let udta_size = 8 + meta_size;
+        let moov_size = 8 + udta_size;
+        let test_file = TestFile::new("m4a");
+        let mut file = File::create(&test_file.0).unwrap();
+        write_atom_header(&mut file, moov_size, b"moov");
+        write_atom_header(&mut file, udta_size, b"udta");
+        write_atom_header(&mut file, meta_size, b"meta");
+        file.write_all(&[0; 4]).unwrap();
+        write_atom_header(&mut file, ilst_size, b"ilst");
+        write_atom_header(&mut file, covr_size, b"covr");
+        write_atom_header(&mut file, data_size, b"data");
+        file.write_all(&[0; 8]).unwrap();
+        file.set_len(moov_size).unwrap();
+        test_file
+    }
+
+    #[test]
+    fn m4a_preflight_accepts_artwork_at_the_byte_limit_without_reading_it() {
+        let file = sparse_m4a_with_artwork(MAX_ARTWORK_BYTES);
+        validate_m4a_metadata_allocations(&file.0).unwrap();
+    }
+
+    #[test]
+    fn m4a_preflight_rejects_oversized_artwork_before_reading_it() {
+        let file = sparse_m4a_with_artwork(MAX_ARTWORK_BYTES + 1);
+        let error = validate_m4a_metadata_allocations(&file.0).unwrap_err();
+        assert!(error.contains("embedded artwork exceeds"));
+    }
+
+    #[test]
+    fn m4a_preflight_rejects_excessive_retained_metadata() {
+        let ilst_size = 8_u64 + MAX_PARSED_TAG_CACHE_BYTES as u64 + 1;
+        let meta_size = 12 + ilst_size;
+        let moov_size = 8 + meta_size;
+        let test_file = TestFile::new("m4a");
+        let mut file = File::create(&test_file.0).unwrap();
+        write_atom_header(&mut file, moov_size, b"moov");
+        write_atom_header(&mut file, meta_size, b"meta");
+        file.write_all(&[0; 4]).unwrap();
+        write_atom_header(&mut file, ilst_size, b"ilst");
+        file.set_len(moov_size).unwrap();
+        let error = validate_m4a_metadata_allocations(&test_file.0).unwrap_err();
+        assert!(error.contains("retained metadata exceeds"));
+    }
+
+    #[test]
+    fn m4a_preflight_rejects_atom_bounds_past_end_of_file() {
+        let test_file = TestFile::new("m4a");
+        let mut file = File::create(&test_file.0).unwrap();
+        write_atom_header(&mut file, 64, b"moov");
+        file.seek(SeekFrom::Start(8)).unwrap();
+        file.set_len(8).unwrap();
+        let error = validate_m4a_metadata_allocations(&test_file.0).unwrap_err();
+        assert!(error.contains("malformed atom bounds"));
+    }
+
+    #[test]
+    fn vorbis_comment_count_is_bounded_by_the_encoded_block() {
+        let mut malformed = Vec::new();
+        malformed.extend(0_u32.to_le_bytes());
+        malformed.extend(u32::MAX.to_le_bytes());
+        assert!(parse_raw_vorbis_comment(&malformed).is_err());
+
+        let mut valid = Vec::new();
+        valid.extend(0_u32.to_le_bytes());
+        valid.extend(1_u32.to_le_bytes());
+        valid.extend(3_u32.to_le_bytes());
+        valid.extend(b"A=x");
+        let parsed = parse_raw_vorbis_comment(&valid).unwrap();
+        assert_eq!(parsed.entries, vec![("A".to_string(), "x".to_string())]);
+    }
 }

@@ -42,6 +42,9 @@ when appropriate, and this document together.
 17. Untouched FLAC multi-value fields remain multi-valued. Editing a supported
     field replaces its values with one canonical grid value. Track totals survive
     number changes and are removed when Track # is cleared.
+18. M4A item-list bounds and artwork size are validated without reading media
+    payloads before retained metadata is allocated. FLAC Vorbis Comment counts
+    must be possible within the validated block bytes before reserving entries.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
