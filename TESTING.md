@@ -114,7 +114,10 @@ metadata result and unchanged audio payload, and remove the directory at complet
 
 `npm run test:e2e` builds with the Cargo `e2e` feature, which replaces the
 single-instance plugin with an embedded WebDriver server. Normal development and
-production binaries never register that server.
+production binaries never register that server. The test-only WebDriver plugin is
+pinned exactly to 1.3.0 so clean builds cannot resolve the incompatible 1.2.0
+macOS source. Update that pin only after a clean macOS E2E build and the complete
+suite both pass.
 
 The runner creates isolated MP3/M4A/FLAC files in the operating system's temporary
 directory and starts the real Tauri binary. Format-bearing journeys use an
