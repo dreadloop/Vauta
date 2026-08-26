@@ -89,7 +89,13 @@ comparison key; this avoids depending on an expired temporary path.
 
 The table is virtualized at a fixed 52-pixel row height beneath a 36-pixel sticky
 header. Only the visible range plus overscan is mounted. Cell invalidation allows
-small edits to patch mounted rows without rebuilding the table. The viewport
+small edits to patch mounted rows without rebuilding the table. Pending renders,
+selection-toolbar refreshes, and drag-selection painting are coalesced onto
+`requestAnimationFrame`, raced against a 100-millisecond watchdog timeout (a
+zero-delay timeout while the page is hidden). WebKit can suspend animation
+frames indefinitely for an occluded or backgrounded window, so the watchdog
+guarantees coalesced updates always commit regardless of window visibility.
+The viewport
 height is cached from the grid's `ResizeObserver` and shared by the scroll path,
 so a scroll event does not re-read layout metrics for every range calculation.
 The same observer feeds a deterministic column layout: Artwork remains 62 pixels,
@@ -438,8 +444,12 @@ WebDriver server. It also registers `force_activate_window`, which activates the
 native window (makeKeyAndOrderFront plus activateIgnoringOtherApps). macOS may
 deny the launch-time activation of a programmatically spawned binary, leaving
 `:focus-within` styling dormant; journeys call `force_activate_window` before
-asserting focus-dependent presentation. Neither the command nor the feature is
-included in a normal development or production build.
+asserting focus-dependent presentation. The harness also activates the window
+through that command immediately after opening each WebDriver session and waits
+until it owns focus, because WebKit suspends animation frames for occluded
+windows and journeys assert on DOM state produced by scheduled renders. Neither
+the command nor the feature is included in a normal development or production
+build.
 
 ## Runtime limits
 

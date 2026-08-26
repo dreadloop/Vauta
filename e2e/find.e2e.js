@@ -60,19 +60,11 @@ async function reopenTracks(browser, paths) {
 
 // The app retains button focus after a sort click, and the reset sort indicator
 // depends on :focus-within. WebKit only applies that styling while the native
-// window is the active one, which the e2e harness does not always preserve
-// across back-to-back journeys. Force the native window to activate and wait
-// until it actually owns focus before asserting focus-dependent presentation.
+// window is the active one. The harness activates the window before every
+// journey; re-assert focus here because back-to-back journeys may have let the
+// window lose it again before asserting focus-dependent presentation.
 async function revealMainWindow(browser) {
-  const revealError = await browser.executeAsync(`
-    const done = arguments[arguments.length - 1];
-    window.__TAURI__.core.invoke("force_activate_window")
-      .then(() => done(null), error => done(String(error)));
-  `);
-  assert.equal(revealError, null);
-  await browser.waitUntil(async () => (
-    await browser.executeSync("return document.hasFocus();") === true
-  ), 5_000, "Expected Vauta's window to be active");
+  await browser.activateWindow();
 }
 
 export async function runFind(browser, fixture) {

@@ -18,6 +18,14 @@ export function formatTrackCountDiagnostics(snapshot) {
   ].join("; ");
 }
 
+export function formatCoverCellDiagnostics(snapshot) {
+  return [
+    `cell data-value: ${JSON.stringify(snapshot.cellValue)}`,
+    `cell content: ${JSON.stringify(snapshot.cellContent)}`,
+    `status: ${JSON.stringify(snapshot.status)}`,
+  ].join("; ");
+}
+
 export class WebDriverClient {
   constructor(port, sessionId) {
     this.baseUrl = `http://127.0.0.1:${port}`;
@@ -151,6 +159,34 @@ export class WebDriverClient {
     return this.request("POST", this.sessionPath("/window/rect"), { width, height });
   }
 
+  async activateWindow(timeout = 5_000) {
+    const deadline = Date.now() + timeout;
+    let lastError = null;
+    while (Date.now() < deadline) {
+      try {
+        const activateError = await this.executeAsync(`
+          const done = arguments[arguments.length - 1];
+          if (!window.__TAURI__?.core?.invoke) { done("the Tauri IPC bridge is not ready"); return; }
+          window.__TAURI__.core.invoke("force_activate_window")
+            .then(() => done(null), error => done(String(error)));
+        `);
+        if (activateError === null) {
+          await this.waitUntil(
+            async () => await this.executeSync("return document.hasFocus();") === true,
+            deadline - Date.now(),
+            "Expected Vauta's window to be active",
+          );
+          return;
+        }
+        lastError = new Error(`force_activate_window failed: ${activateError}`);
+      } catch (error) {
+        lastError = error;
+      }
+      await delay(Math.min(100, Math.max(deadline - Date.now(), 0)));
+    }
+    throw lastError ?? new Error("Could not activate Vauta's window.");
+  }
+
   async currentWindowHandle() {
     return this.request("GET", this.sessionPath("/window"));
   }
@@ -207,6 +243,35 @@ export class WebDriverClient {
 
   async executeAsync(script, args = []) {
     return this.request("POST", this.sessionPath("/execute/async"), { script, args });
+  }
+
+  async coverCellDiagnostics(selector) {
+    return this.executeSync(`
+      const cell = document.querySelector(${JSON.stringify(selector)});
+      return {
+        cellValue: cell?.dataset.value ?? null,
+        cellContent: cell?.innerHTML ?? null,
+        status: document.querySelector("#status")?.textContent ?? null,
+      };
+    `);
+  }
+
+  async waitForCoverCellValue(selector, predicate, message, timeout = 15_000) {
+    try {
+      await this.waitUntil(
+        async () => predicate(await this.attribute(selector, "data-value")),
+        timeout,
+        message,
+      );
+    } catch (error) {
+      try {
+        const snapshot = await this.coverCellDiagnostics(selector);
+        error.message += ` (${formatCoverCellDiagnostics(snapshot)})`;
+      } catch (diagnosticError) {
+        error.message += ` (cover diagnostics unavailable: ${diagnosticError.message})`;
+      }
+      throw error;
+    }
   }
 
   async executeSync(script, args = []) {

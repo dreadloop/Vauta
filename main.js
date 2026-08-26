@@ -700,9 +700,9 @@ function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
   selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
   selectionDragStartScrollTop = null;
-  if (selectionPaintFrame !== null) cancelAnimationFrame(selectionPaintFrame);
+  if (selectionPaintFrame !== null) cancelUiCallback(selectionPaintFrame);
   selectionPaintFrame = null;
-  if (selectionControlsFrame !== null) cancelAnimationFrame(selectionControlsFrame);
+  if (selectionControlsFrame !== null) cancelUiCallback(selectionControlsFrame);
   selectionControlsFrame = null;
 }
 function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
@@ -867,7 +867,7 @@ function patchInvalidatedCells() {
   });
 }
 function render() {
-  if (virtualRenderFrame !== null) cancelAnimationFrame(virtualRenderFrame);
+  cancelUiCallback(virtualRenderFrame);
   virtualRenderFrame = null;
   updateControls();
   const hasTracks = state.tracks.length > 0;
@@ -1414,9 +1414,30 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
   $("#cancel-replace-without-undo").click();
 });
+const UI_WATCHDOG_MS = 100;
+function scheduleUiCallback(callback) {
+  let fired = false;
+  const fire = () => {
+    if (fired) return;
+    fired = true;
+    if (scheduled.frame !== null) cancelAnimationFrame(scheduled.frame);
+    clearTimeout(scheduled.timeout);
+    callback();
+  };
+  const scheduled = {
+    frame: document.hidden ? null : requestAnimationFrame(fire),
+    timeout: setTimeout(fire, document.hidden ? 0 : UI_WATCHDOG_MS),
+  };
+  return scheduled;
+}
+function cancelUiCallback(scheduled) {
+  if (!scheduled) return;
+  if (scheduled.frame !== null) cancelAnimationFrame(scheduled.frame);
+  clearTimeout(scheduled.timeout);
+}
 function scheduleVirtualRender() {
   if (virtualRenderFrame !== null) return;
-  virtualRenderFrame = requestAnimationFrame(() => {
+  virtualRenderFrame = scheduleUiCallback(() => {
     virtualRenderFrame = null;
     render();
   });
@@ -1432,7 +1453,7 @@ function handleVirtualScroll() {
     if (shouldRefreshVisibleRange(renderedRange, viewportRange, state.tracks.length, guardRows)) scheduleVirtualRender();
     return;
   }
-  if (virtualRenderFrame !== null) cancelAnimationFrame(virtualRenderFrame);
+  if (virtualRenderFrame !== null) cancelUiCallback(virtualRenderFrame);
   virtualRenderFrame = null;
   render();
 }
@@ -1463,7 +1484,7 @@ function clearSelectionClasses() {
 }
 function scheduleSelectionControlsRefresh() {
   if (selectionControlsFrame !== null) return;
-  selectionControlsFrame = requestAnimationFrame(() => {
+  selectionControlsFrame = scheduleUiCallback(() => {
     selectionControlsFrame = null;
     updateSelectionControls();
   });
@@ -1924,14 +1945,14 @@ function paintDragSelectionFrame() {
     render();
   }
   updateDragSelection(selectionPointer.x, selectionPointer.y, autoScrolling);
-  if (autoScrolling) selectionPaintFrame = requestAnimationFrame(paintDragSelectionFrame);
+  if (autoScrolling) selectionPaintFrame = scheduleUiCallback(paintDragSelectionFrame);
 }
 function scheduleSelectionPaint() {
-  if (selectionPaintFrame === null) selectionPaintFrame = requestAnimationFrame(paintDragSelectionFrame);
+  if (selectionPaintFrame === null) selectionPaintFrame = scheduleUiCallback(paintDragSelectionFrame);
 }
 function flushSelectionPaint() {
   if (!selectionPointer) return;
-  if (selectionPaintFrame !== null) cancelAnimationFrame(selectionPaintFrame);
+  if (selectionPaintFrame !== null) cancelUiCallback(selectionPaintFrame);
   selectionPaintFrame = null;
   const rect = grid.getBoundingClientRect();
   const selectionTop = selectionViewportTop();
@@ -1989,7 +2010,7 @@ function finishSelectionDrag(event) {
   if (selectionPointer && (event?.type === "pointerup" || event?.type === "mouseup")) selectionPointer = { x: event.clientX, y: event.clientY };
   flushSelectionPaint();
   if (selectionAdditiveDrag && !selectionDragMoved && selectionAnchor) toggleCell(selectionAnchor.row, selectionAnchor.key);
-  if (selectionControlsFrame !== null) cancelAnimationFrame(selectionControlsFrame);
+  if (selectionControlsFrame !== null) cancelUiCallback(selectionControlsFrame);
   selectionControlsFrame = null;
   updateSelectionControls();
   const gridScrolled = grid.scrollTop !== selectionDragStartScrollTop;

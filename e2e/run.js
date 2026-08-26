@@ -86,6 +86,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
     app.stderr.on("data", chunk => { appOutput += chunk; });
     await waitForDriver(port, app);
     browser = await WebDriverClient.connect(port);
+    await browser.activateWindow();
     await journey(browser, fixture, { app });
     console.log(`✓ ${name}`);
   } catch (error) {

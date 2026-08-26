@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 
+import { formatCoverCellDiagnostics } from "./webdriver-client.js";
+
 const coverSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="coverPath"]';
 const coverAtRow = row => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="coverPath"]`;
+
+async function waitForStatus(browser, expected) {
+  try {
+    await browser.waitForText("#status", expected);
+  } catch (error) {
+    try {
+      const snapshot = await browser.coverCellDiagnostics(coverSelector);
+      error.message += ` (${formatCoverCellDiagnostics(snapshot)})`;
+    } catch (diagnosticError) {
+      error.message += ` (status diagnostics unavailable: ${diagnosticError.message})`;
+    }
+    throw error;
+  }
+}
 
 async function dropArtwork(browser, artworkPath, selector = coverSelector) {
   const initialCellValue = await browser.attribute(selector, "data-value");
@@ -14,9 +30,9 @@ async function dropArtwork(browser, artworkPath, selector = coverSelector) {
     }).then(() => done(null), error => done(String(error)));
   `, [artworkPath, rect.x + rect.width / 2, rect.y + rect.height / 2]);
   assert.equal(dropError, null);
-  await browser.waitUntil(
-    async () => await browser.attribute(selector, "data-value") !== initialCellValue,
-    15_000,
+  await browser.waitForCoverCellValue(
+    selector,
+    value => value !== initialCellValue,
     "Expected the dropped artwork to appear in the grid",
   );
 }
@@ -33,7 +49,7 @@ export async function runArtworkClipboardPaste(browser, fixture) {
 
   await browser.click(sourceCover);
   await browser.click("#copy-selected");
-  await browser.waitForText("#status", "Copied cover art.");
+  await waitForStatus(browser, "Copied cover art.");
   await browser.click(destinationCover);
   const pasteDispatched = await browser.executeSync(`
     document.querySelector("#grid-wrap").dispatchEvent(
@@ -42,16 +58,16 @@ export async function runArtworkClipboardPaste(browser, fixture) {
     return true;
   `);
   assert.equal(pasteDispatched, true);
-  await browser.waitForText("#status", "Pasted cover art.");
-  await browser.waitUntil(
-    async () => await browser.attribute(destinationCover, "data-value") !== initialDestinationValue,
-    15_000,
+  await waitForStatus(browser, "Pasted cover art.");
+  await browser.waitForCoverCellValue(
+    destinationCover,
+    value => value !== initialDestinationValue,
     "Expected keyboard paste to install native clipboard artwork",
   );
   assert.notEqual(await browser.attribute(destinationCover, "data-value"), sourceValue);
 
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 2 tracks.");
+  await waitForStatus(browser, "Saved 2 tracks.");
   const saved = fixture.trackFixtures.map(track => fixture.read(track.path));
   assert.equal(saved[0].artwork.length, 1);
   assert.equal(saved[1].artwork.length, 1);
@@ -97,7 +113,7 @@ export async function runArtworkReplacement(browser, fixture) {
   if (fixture.seedArtwork) {
     await dropArtwork(browser, fixture.originalArtworkPath);
     await browser.click("#save-all");
-    await browser.waitForText("#status", "Saved 1 track.");
+    await waitForStatus(browser, "Saved 1 track.");
     fixture.originalArtworkHash = fixture.read(fixture.fixturePath).artwork[0].hash;
   }
 
@@ -111,10 +127,10 @@ export async function runArtworkReplacement(browser, fixture) {
 
   await browser.click(coverSelector);
   await browser.click("#revert-selected");
-  await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
-  await browser.waitUntil(
-    async () => await browser.attribute(coverSelector, "data-value") !== replacementCellValue,
-    15_000,
+  await waitForStatus(browser, "Reverted 1 selected value to its last saved value.");
+  await browser.waitForCoverCellValue(
+    coverSelector,
+    value => value !== replacementCellValue,
     "Expected revert to restore the saved cover artwork",
   );
   const reverted = fixture.read(fixture.fixturePath);
@@ -122,14 +138,14 @@ export async function runArtworkReplacement(browser, fixture) {
   assert.equal(reverted.audioHash, fixture.audioHash);
 
   await browser.click("#undo-action");
-  await browser.waitUntil(
-    async () => await browser.attribute(coverSelector, "data-value") === replacementCellValue,
-    15_000,
+  await browser.waitForCoverCellValue(
+    coverSelector,
+    value => value === replacementCellValue,
     "Expected undo to restore the replacement cover artwork",
   );
 
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 1 track.");
+  await waitForStatus(browser, "Saved 1 track.");
 
   const saved = fixture.read(fixture.fixturePath);
   assert.equal(saved.artwork.length, 1);

@@ -72,7 +72,7 @@ stable edit targets, asset packaging, bounded imports and thumbnails, scan error
 native clipboard/file associations, guarded removal, background saves,
 single-instance ordering, startup paint, theme initialization, Automatic Filename
 Formatter packaging/menu/lifecycle contracts, the shared visual-system and
-responsive-toolbar structure, and test-only WebDriver isolation.
+responsive-toolbar structure, hidden-window UI scheduling, and test-only WebDriver isolation.
 
 Some are source/configuration assertions. They protect architecture, not complete
 user behavior. Prefer an executable state or desktop test when practical; use a
@@ -118,6 +118,20 @@ production binaries never register that server. The test-only WebDriver plugin i
 pinned exactly to 1.3.0 so clean builds cannot resolve the incompatible 1.2.0
 macOS source. Update that pin only after a clean macOS E2E build and the complete
 suite both pass.
+
+The harness activates the native window through `force_activate_window` right
+after opening each WebDriver session, retrying until the Tauri IPC bridge is
+injected, and waits until it owns focus. WebKit suspends animation frames for
+occluded windows, which would otherwise stall the scheduled renders and
+selection-control updates that journeys assert on, so journeys must never assume
+a minimum window visibility beyond this activation. The frontend mirrors that
+contract by racing scheduled UI updates against a watchdog timeout so
+animation-frame starvation in an occluded window can never indefinitely withhold
+the state that journeys assert on. When a startup or cover-cell wait times out,
+the journey appends a live DOM snapshot to the failure message so environmental
+interference is distinguishable from product regressions. Because each journey
+spawns a real focused window, run the suite without interacting with Vauta; an
+accidental quit surfaces as a connection refusal rather than an assertion error.
 
 The runner creates isolated MP3/M4A/FLAC files in the operating system's temporary
 directory and starts the real Tauri binary. Format-bearing journeys use an

@@ -49,11 +49,11 @@ test("Remove follows Open while the remaining selection actions stay centered", 
   assert.match(source, /\$\("#clear-selection-action"\)\.onclick = clearSelection;/);
 });
 
-test("drag-select defers selection toolbar refreshes to one rAF and flushes on release", () => {
-  assert.match(source, /function scheduleSelectionControlsRefresh\(\) \{[\s\S]+?selectionControlsFrame = requestAnimationFrame\(\(\) => \{\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);\s+\}\);/);
+test("drag-select defers selection toolbar refreshes to one scheduled frame and flushes on release", () => {
+  assert.match(source, /function scheduleSelectionControlsRefresh\(\) \{[\s\S]+?selectionControlsFrame = scheduleUiCallback\(\(\) => \{\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);\s+\}\);/);
   assert.match(source, /selectRange\(selectionAnchor, target, selectionAdditiveDrag, false, true\);/);
   assert.match(source, /if \(deferControls\) scheduleSelectionControlsRefresh\(\);\s+else updateSelectionControls\(\);/);
-  assert.match(source, /selectionControlsFrame !== null\) cancelAnimationFrame\(selectionControlsFrame\);\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);/);
+  assert.match(source, /selectionControlsFrame !== null\) cancelUiCallback\(selectionControlsFrame\);\s+selectionControlsFrame = null;\s+updateSelectionControls\(\);/);
 });
 
 test("selection drag records the starting scroll offset and re-renders only after the grid scrolled", () => {
