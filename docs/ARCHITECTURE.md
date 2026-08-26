@@ -273,6 +273,12 @@ Temporary full-quality images live under the current session's child of
 and active async operations. Only unreferenced, current-session paths can be
 deleted. Stale prior-session directories are removed at startup.
 
+Cover-art selection, drop normalization, and export run as Tauri async commands.
+Their native dialogs are awaited through rfd's async API so no async-runtime
+thread is pinned while a dialog is open, and validation, decoding, normalization,
+and export run on blocking workers. Artwork file I/O therefore never blocks the
+UI thread or the async workers.
+
 ## Save transaction
 
 Only dirty tracks are sent to Rust. Saving has two failure domains.

@@ -3,7 +3,7 @@ use id3::{
     Tag, TagLike,
 };
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader, Limits};
-use rfd::FileDialog;
+use rfd::{AsyncFileDialog, FileDialog};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -1796,39 +1796,64 @@ fn select_music_paths() -> Result<Option<Vec<String>>, String> {
 }
 
 #[tauri::command]
-fn select_cover_art() -> Result<Option<String>, String> {
-    match FileDialog::new()
+async fn select_cover_art() -> Result<Option<String>, String> {
+    // The async dialog suspends this task instead of pinning a runtime thread
+    // while the native window is open; only the bounded decode work blocks.
+    let Some(path) = AsyncFileDialog::new()
         .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
         .pick_file()
-    {
-        Some(path) => Ok(Some(convert_to_jpeg(&read_artwork_file(path)?)?)),
-        None => Ok(None),
-    }
-}
-
-#[tauri::command]
-fn extract_cover_art(source_path: String) -> Result<Option<String>, String> {
-    let source = session_cover_source(&source_path)?;
-    let bytes = read_artwork_file(&source)?;
-    inspect_artwork(&bytes)?;
-    let extension = image_extension(&bytes).ok_or("Could not identify the artwork format")?;
-    let filter_name = match extension {
-        "jpg" => "JPEG image",
-        "png" => "PNG image",
-        "webp" => "WebP image",
-        "gif" => "GIF image",
-        "bmp" => "BMP image",
-        _ => "Image",
-    };
-    let Some(destination) = FileDialog::new()
-        .set_file_name(format!("cover.{extension}"))
-        .add_filter(filter_name, &[extension])
-        .save_file()
+        .await
+        .map(|file| file.path().to_path_buf())
     else {
         return Ok(None);
     };
-    export_cover_art_to_path(source, &destination)?;
-    Ok(Some(destination.to_string_lossy().to_string()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = read_artwork_file(path)?;
+        convert_to_jpeg(&bytes).map(Some)
+    })
+    .await
+    .map_err(|error| format!("Cover-art selection worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn extract_cover_art(source_path: String) -> Result<Option<String>, String> {
+    let (source, filter_name, extension) = tauri::async_runtime::spawn_blocking(move || {
+        let source = session_cover_source(&source_path)?;
+        let bytes = read_artwork_file(&source)?;
+        inspect_artwork(&bytes)?;
+        let extension = image_extension(&bytes).ok_or("Could not identify the artwork format")?;
+        let filter_name = match extension {
+            "jpg" => "JPEG image",
+            "png" => "PNG image",
+            "webp" => "WebP image",
+            "gif" => "GIF image",
+            "bmp" => "BMP image",
+            _ => "Image",
+        };
+        Ok::<_, String>((source, filter_name, extension))
+    })
+    .await
+    .map_err(|error| format!("Cover-art extraction inspection failed: {error}"))??;
+
+    // Awaiting the async Save dialog keeps the task suspended while the user
+    // chooses a destination instead of holding a runtime thread.
+    let destination = AsyncFileDialog::new()
+        .set_file_name(format!("cover.{extension}"))
+        .add_filter(filter_name, &[extension])
+        .save_file()
+        .await
+        .map(|file| file.path().to_path_buf());
+
+    let Some(destination) = destination else {
+        return Ok(None);
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        export_cover_art_to_path(source, &destination)?;
+        Ok(Some(destination.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|error| format!("Cover-art export worker failed: {error}"))?
 }
 
 fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
@@ -1858,9 +1883,13 @@ fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-fn save_temp_image_from_path(path: String) -> Result<String, String> {
-    let path = validated_dropped_image_path(path)?;
-    convert_to_jpeg(&read_artwork_file(path)?)
+async fn save_temp_image_from_path(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = validated_dropped_image_path(path)?;
+        convert_to_jpeg(&read_artwork_file(path)?)
+    })
+    .await
+    .map_err(|error| format!("Dropped cover-art worker failed: {error}"))?
 }
 
 #[tauri::command]
