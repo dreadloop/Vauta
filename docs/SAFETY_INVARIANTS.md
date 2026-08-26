@@ -14,35 +14,41 @@ when appropriate, and this document together.
    track or retain enough durable recovery state to retry on startup.
 5. A committed replacement must not be reported as failed only because cleanup
    failed.
-6. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving pure audio payload bytes.
-7. Audio payload bytes must survive tag and artwork changes.
-8. A partial preparation failure may coexist with a successful transaction for the
+6. Startup must attempt every pending save and filename-rename recovery, then fail
+   closed if any transaction remains unresolved. The editor must not accept new
+   file mutations while durable transaction state is ambiguous.
+7. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or
+   malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites
+   for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving
+   pure audio payload bytes.
+8. Audio payload bytes must survive tag and artwork changes.
+9. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported
    successes.
-9. Filename validation and collision comparison must stay portable across
+10. Filename validation and collision comparison must stay portable across
    case-insensitive and Unicode-normalizing filesystems.
-10. Filename swaps within one prepared batch must remain possible.
-11. A filename-only save (all supported metadata and artwork unchanged) may stage a
+11. Filename swaps within one prepared batch must remain possible.
+12. A filename-only save (all supported metadata and artwork unchanged) may stage a
     sibling hard link instead of a rewritten copy. It must preserve the original
     bytes and tag version, apply only to regular files, and still pass through the
     recoverable transaction, including swaps and interrupted-rename recovery.
-12. Changing tag layouts must not discard hidden values, saved baselines, dirty
+13. Changing tag layouts must not discard hidden values, saved baselines, dirty
     fields, or history. Hidden dirty fields remain part of Save all.
-13. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
+14. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
     validation is repeated natively, and changing its number preserves an existing total.
     A track number of `0` read from a source file or requested on save is treated as a
     blank Track # (the format's unset sentinel) rather than rejected.
-14. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
+15. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
     container data, and every AAC/ALAC `mdat` payload byte remain unchanged.
-15. M4A accepts track numbers only through 65,535. Untouched `covr` images remain
+16. M4A accepts track numbers only through 65,535. Untouched `covr` images remain
     intact; an explicit artwork change replaces them with at most one supported image.
-16. FLAC saves change only supported Vorbis Comments and, when requested, PICTURE
+17. FLAC saves change only supported Vorbis Comments and, when requested, PICTURE
     blocks. Encoded frames, STREAMINFO, vendor text, unrelated comments, seek
     tables, cue sheets, application/unknown blocks, and padding remain intact.
-17. Untouched FLAC multi-value fields remain multi-valued. Editing a supported
+18. Untouched FLAC multi-value fields remain multi-valued. Editing a supported
     field replaces its values with one canonical grid value. Track totals survive
     number changes and are removed when Track # is cleared.
-18. M4A item-list bounds and artwork size are validated without reading media
+19. M4A item-list bounds and artwork size are validated without reading media
     payloads before retained metadata is allocated. FLAC Vorbis Comment counts
     must be possible within the validated block bytes before reserving entries.
 

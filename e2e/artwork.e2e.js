@@ -21,18 +21,20 @@ async function waitForStatus(browser, expected) {
 
 async function dropArtwork(browser, artworkPath, selector = coverSelector) {
   const initialCellValue = await browser.attribute(selector, "data-value");
-  const rect = await browser.rect(selector);
   const dropError = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];
+    const cell = document.querySelector(arguments[1]);
+    if (!cell) { done("the target cover cell is not mounted"); return; }
+    const rect = cell.getBoundingClientRect();
     window.__TAURI__.event.emit("tauri://drag-drop", {
       paths: [arguments[0]],
-      position: { x: arguments[1], y: arguments[2] }
+      position: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
     }).then(() => done(null), error => done(String(error)));
-  `, [artworkPath, rect.x + rect.width / 2, rect.y + rect.height / 2]);
+  `, [artworkPath, selector]);
   assert.equal(dropError, null);
   await browser.waitForCoverCellValue(
     selector,
-    value => value !== initialCellValue,
+    value => value !== initialCellValue && !value?.startsWith("embedded-artwork|"),
     "Expected the dropped artwork to appear in the grid",
   );
 }

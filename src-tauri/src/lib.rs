@@ -2313,6 +2313,21 @@ fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
     }
 }
 
+fn recover_startup_transactions(app_data_dir: &Path) -> Result<(), String> {
+    let mut errors = Vec::new();
+    if let Err(error) = recover_save_transactions(app_data_dir) {
+        errors.push(format!("Save recovery failed: {error}"));
+    }
+    if let Err(error) = filename_formatter::recover_filename_rename_transactions(app_data_dir) {
+        errors.push(format!("Filename recovery failed: {error}"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
 fn abort_save_transaction(journal_path: &Path, journal: &SaveJournal, error: String) -> String {
     match rollback_save_transaction(journal_path, journal) {
         Ok(()) => error,
@@ -2889,14 +2904,7 @@ pub fn run() {
         .setup(|app| {
             cleanup_stale_cover_dirs();
             let app_data_dir = app.path().app_data_dir()?;
-            if let Err(error) = recover_save_transactions(&app_data_dir) {
-                eprintln!("Startup save recovery encountered errors: {error}");
-            }
-            if let Err(error) =
-                filename_formatter::recover_filename_rename_transactions(&app_data_dir)
-            {
-                eprintln!("Startup filename recovery encountered errors: {error}");
-            }
+            recover_startup_transactions(&app_data_dir).map_err(std::io::Error::other)?;
             let args = std::env::args().collect::<Vec<_>>();
             let cwd = std::env::current_dir().unwrap_or_default();
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
@@ -2976,16 +2984,17 @@ mod tests {
         is_ignored_discovered_entry, is_jpeg, launch_open_paths, original_image_from_tag,
         parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
         preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
-        recover_save_transactions, remove_temp_cover_images, rename_without_replace,
-        retained_audio_metadata_bytes, retained_tag_bytes, stage_rename_only_with,
-        sync_transaction_directories, temp_image_path, temp_jpeg_path, track_info,
-        transaction_failure_result, unsupported_file_reason, validate_artwork_byte_length,
-        validate_clipboard_text, ImportCoordinator, ImportRequest, OpenPathState, ParsedTagCache,
-        PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, ThumbnailCache, TrackSaveInfo,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
-        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
-        MAX_THUMBNAIL_CACHE_ENTRIES, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        recover_save_transactions, recover_startup_transactions, remove_temp_cover_images,
+        rename_without_replace, retained_audio_metadata_bytes, retained_tag_bytes,
+        stage_rename_only_with, sync_transaction_directories, temp_image_path, temp_jpeg_path,
+        track_info, transaction_failure_result, unsupported_file_reason,
+        validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
+        OpenPathState, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
+        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
+        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
+        MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_TRANSACTION_DIR,
+        TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -5501,6 +5510,29 @@ mod tests {
         assert!(!journal.entries[0].backup.exists());
         assert!(!journal.entries[0].staged.exists());
         assert!(!valid_journal_path.exists());
+    }
+
+    #[test]
+    fn startup_recovery_fails_closed_after_attempting_each_transaction_protocol() {
+        let root = TestDirectory::new();
+        let app_data = root.0.join("app-data");
+        let save_directory = app_data.join(SAVE_TRANSACTION_DIR);
+        let rename_directory = app_data.join("filename-rename-transactions");
+        fs::create_dir_all(&save_directory).unwrap();
+        fs::create_dir_all(&rename_directory).unwrap();
+        fs::write(save_directory.join("broken.journal"), b"{broken save").unwrap();
+        fs::write(rename_directory.join("broken.journal"), b"{broken rename").unwrap();
+
+        let error = recover_startup_transactions(&app_data).unwrap_err();
+
+        assert!(
+            error.contains("Save recovery failed"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("Filename recovery failed"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

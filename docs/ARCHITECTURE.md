@@ -361,7 +361,10 @@ The remaining prepared tracks form one recoverable transaction:
 Any failure before commit rolls back the entire prepared batch. Startup inspects
 remaining journals: committed transactions finish cleanup; uncommitted
 transactions restore originals. A cleanup error after commit is logged and retried
-at startup, but does not falsely report the already-durable save as failed.
+at startup, but does not falsely report the already-durable save as failed. Startup
+attempts both save and automatic-rename recovery, then refuses to open the editor
+if either protocol remains unresolved; new file mutations cannot begin while
+durable transaction state is ambiguous.
 
 ## Automatic filename formatting
 

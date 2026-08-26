@@ -163,6 +163,9 @@ one track's cover through the toolbar, pastes it onto another with the keyboard,
 and verifies the normalized image after save and reopen. It also verifies that
 context clearing follows a multi-cell selection and that context removal reports
 the number of selected tracks before confirmation.
+Artwork-drop waits distinguish a newly installed temporary cover from asynchronous
+preview-state changes on the prior embedded cover, so lazy thumbnail completion
+cannot satisfy the drop condition early.
 The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture
