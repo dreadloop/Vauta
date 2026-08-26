@@ -173,6 +173,9 @@ JavaScript invokes these Rust commands:
 | `paste_cover_art_from_clipboard` | Read native RGBA clipboard artwork, validate it, and persist a normalized temporary JPEG |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Atomically mark the frontend ready and drain OS-opened paths |
+| `startup_recovery_status` | Return the bounded recovery state before the window is revealed |
+| `retry_startup_recovery` | Serialize and retry both transaction recovery protocols |
+| `show_startup_recovery_files` | Reveal Vauta's recovery directory in the platform file manager |
 | `reveal_window` | Reveal the current Vauta window after its themed frame is ready |
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
@@ -362,9 +365,12 @@ Any failure before commit rolls back the entire prepared batch. Startup inspects
 remaining journals: committed transactions finish cleanup; uncommitted
 transactions restore originals. A cleanup error after commit is logged and retried
 at startup, but does not falsely report the already-durable save as failed. Startup
-attempts both save and automatic-rename recovery, then refuses to open the editor
-if either protocol remains unresolved; new file mutations cannot begin while
-durable transaction state is ambiguous.
+attempts both save and automatic-rename recovery and records a bounded status. If
+either protocol remains unresolved, the main window still opens into a dedicated
+recovery screen while imports and all native mutation entry points remain locked.
+Retry runs under the shared file-mutation lock. A successful retry unlocks the
+editor and drains queued launch/file-association paths exactly once; corrupt or
+unresolved journals are never ignored or removed automatically.
 
 ## Automatic filename formatting
 
@@ -412,8 +418,11 @@ transition are returned once by `take_pending_open_paths`, while paths accepted
 after it are emitted through `open-paths`. The frontend does not make that transition
 until both the `open-paths` and `track-load-progress` listeners are installed, so a
 fast startup import cannot finish before its result listener exists. The native window starts
-hidden and the pre-paint theme initializer reveals it only in the task after
-document load, avoiding both an unstyled frame and a system-theme flash. On
+hidden. Before revealing it, the pre-paint initializer obtains the native recovery
+status and selects the editor or recovery presentation, avoiding an unstyled,
+wrong-state, or system-theme flash. End-to-end builds use an isolated transaction
+directory supplied through `VAUTA_E2E_APP_DATA_DIR`; production always uses the
+platform application-data directory. On
 macOS, this uses the window reveal's built-in key-window transition rather than
 following it with a second focus transition that could visibly adjust placement.
 It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main

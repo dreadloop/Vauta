@@ -12,6 +12,20 @@ discard them, or cancel.
 
 ## Open music
 
+### Recovery after an interrupted operation
+
+If Vauta or the computer stops during the brief installation phase of a save or
+automatic filename rename, Vauta checks its recovery records the next time it
+starts. Recovery normally completes before the window appears.
+
+If recovery cannot finish safely, Vauta still opens and shows a dedicated recovery
+screen instead of the editor. No music is imported or changed in this state. Use
+**Retry recovery** after fixing a temporary filesystem problem, **Show recovery
+files** to inspect Vauta's retained records, or **Copy details** when asking for
+help. Files opened through the operating system remain queued and load
+automatically after recovery succeeds. Vauta never discards or ignores an
+unresolved recovery record automatically.
+
 On macOS, **Open…** and **Cmd+O** go directly to one native picker that accepts
 one or more MP3, M4A, or FLAC files, folders, or a mixture of them. On Windows and Linux,
 **Open…** and **Ctrl+O** show a compact choice between files and folders. The

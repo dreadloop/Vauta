@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
@@ -65,13 +66,15 @@ async function stopApp(app) {
   if (app.exitCode === null) app.kill("SIGKILL");
 }
 
-async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture) {
+async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture, prepareAppData = null) {
   if (journeyFilter && !name.toLowerCase().includes(journeyFilter)) return;
   const fixture = fixtureFactory(fixtureOptions);
   let app = null;
   let browser = null;
   let appOutput = "";
   const port = await availablePort();
+  const appDataDirectory = path.join(fixture.directory, "app-data");
+  prepareAppData?.(appDataDirectory);
   try {
     app = spawn(appBinaryPath, fixture.fixturePaths, {
       cwd: process.cwd(),
@@ -79,6 +82,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
         ...process.env,
         TAURI_WEBDRIVER_PORT: String(port),
         WDIO_EMBEDDED_SERVER: "true",
+        VAUTA_E2E_APP_DATA_DIR: appDataDirectory,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -87,7 +91,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
     await waitForDriver(port, app);
     browser = await WebDriverClient.connect(port);
     await browser.activateWindow();
-    await journey(browser, fixture, { app });
+    await journey(browser, fixture, { app, appDataDirectory });
     console.log(`✓ ${name}`);
   } catch (error) {
     if (appOutput.trim()) console.error(appOutput.trim());
@@ -99,6 +103,48 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
   }
 }
 
+async function runStartupRecovery(browser, fixture, { appDataDirectory }) {
+  await browser.waitForText("#startup-recovery-summary", "One recovery problem still needs attention.");
+  assert.equal(await browser.executeSync("return document.documentElement.dataset.startupMode;"), "recovery");
+  assert.equal(await browser.executeSync("return document.querySelector('#track-count').textContent;"), "0 tracks");
+  await browser.waitUntil(
+    async () => await browser.executeSync("return document.activeElement?.id;") === "retry-startup-recovery",
+    5_000,
+    "Expected recovery to focus its primary action",
+  );
+
+  await browser.click("#retry-startup-recovery");
+  await browser.waitUntil(
+    async () => await browser.attribute("#startup-recovery", "data-retry-count") === "1",
+    5_000,
+    "Expected failed recovery retry to finish",
+  );
+  assert.equal(await browser.executeSync("return document.documentElement.dataset.startupMode;"), "recovery");
+
+  await browser.click("#copy-startup-recovery-details");
+  await browser.waitForText("#startup-recovery-summary", "Copied recovery details.");
+  const copied = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.core.invoke("read_text_from_clipboard")
+      .then(value => done(value), error => done(String(error)));
+  `);
+  assert.match(copied, /broken\.journal/);
+
+  unlinkSync(path.join(appDataDirectory, "save-transactions", "broken.journal"));
+  await browser.click("#retry-startup-recovery");
+  await browser.waitUntil(
+    async () => await browser.executeSync("return document.documentElement.dataset.startupMode;") === "editor",
+    5_000,
+    "Expected successful recovery retry to unlock the editor",
+  );
+  await browser.waitUntil(
+    async () => await browser.executeSync("return document.activeElement?.id;") === "open-directory",
+    5_000,
+    "Expected recovery success to focus the editor's primary entry point",
+  );
+  await browser.waitForText("#track-count", "1 track");
+}
+
 async function runFormatMatrix(name, journey, fixtureOptions) {
   for (const [format, fixtureFactory] of [
     ["MP3", createFixture],
@@ -108,6 +154,18 @@ async function runFormatMatrix(name, journey, fixtureOptions) {
     await runJourney(`[${format}] ${name}`, journey, fixtureOptions, fixtureFactory);
   }
 }
+
+await runJourney(
+  "Vauta opened a safe recovery screen, retried, and imported queued launch paths only after recovery succeeded.",
+  runStartupRecovery,
+  undefined,
+  createFixture,
+  appDataDirectory => {
+    const directory = path.join(appDataDirectory, "save-transactions");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, "broken.journal"), "{broken journal");
+  },
+);
 
 await runFormatMatrix(
   "Vauta imported, edited, saved, reopened, then renamed an isolated audio file without rewriting its bytes.",

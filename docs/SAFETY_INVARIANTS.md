@@ -14,9 +14,11 @@ when appropriate, and this document together.
    track or retain enough durable recovery state to retry on startup.
 5. A committed replacement must not be reported as failed only because cleanup
    failed.
-6. Startup must attempt every pending save and filename-rename recovery, then fail
-   closed if any transaction remains unresolved. The editor must not accept new
-   file mutations while durable transaction state is ambiguous.
+6. Startup must attempt every pending save and filename-rename recovery. If any
+   transaction remains unresolved, Vauta must still reveal a recovery screen but
+   must not drain imports or accept native file mutations. Only a successful,
+   serialized retry may unlock the editor; no journal is ignored or deleted as an
+   override.
 7. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or
    malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites
    for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving

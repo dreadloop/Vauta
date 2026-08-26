@@ -11,6 +11,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufWriter, Cursor, ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
@@ -422,6 +423,78 @@ struct FileMutationCoordinator {
     inner: Arc<Mutex<()>>,
     filename_rename_active: Arc<AtomicBool>,
     exit_after_filename_rename: Arc<AtomicBool>,
+}
+
+const MAX_STARTUP_RECOVERY_MESSAGE_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupRecoveryIssue {
+    workflow: &'static str,
+    message: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupRecoveryStatus {
+    blocked: bool,
+    issues: Vec<StartupRecoveryIssue>,
+    omitted_issue_count: usize,
+    recovery_directory: String,
+}
+
+#[derive(Clone, Default)]
+struct StartupRecoveryState {
+    inner: Arc<Mutex<Option<(PathBuf, StartupRecoveryStatus)>>>,
+}
+
+impl StartupRecoveryState {
+    fn initialize(&self, directory: PathBuf, status: StartupRecoveryStatus) -> Result<(), String> {
+        *self
+            .inner
+            .lock()
+            .map_err(|_| "Startup recovery state is unavailable".to_string())? =
+            Some((directory, status));
+        Ok(())
+    }
+
+    fn status(&self) -> Result<StartupRecoveryStatus, String> {
+        self.inner
+            .lock()
+            .map_err(|_| "Startup recovery state is unavailable".to_string())?
+            .as_ref()
+            .map(|(_, status)| status.clone())
+            .ok_or_else(|| "Startup recovery has not been initialized".to_string())
+    }
+
+    fn directory(&self) -> Result<PathBuf, String> {
+        self.inner
+            .lock()
+            .map_err(|_| "Startup recovery state is unavailable".to_string())?
+            .as_ref()
+            .map(|(directory, _)| directory.clone())
+            .ok_or_else(|| "Startup recovery has not been initialized".to_string())
+    }
+
+    fn replace_status(&self, status: StartupRecoveryStatus) -> Result<(), String> {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| "Startup recovery state is unavailable".to_string())?;
+        let (_, current) = inner
+            .as_mut()
+            .ok_or_else(|| "Startup recovery has not been initialized".to_string())?;
+        *current = status;
+        Ok(())
+    }
+
+    pub(crate) fn ensure_ready(&self) -> Result<(), String> {
+        if self.status()?.blocked {
+            Err("Resolve the interrupted file operation before using Vauta.".to_string())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1716,7 +1789,9 @@ fn load_tracks_incrementally(
     job_id: String,
     app: tauri::AppHandle,
     coordinator: tauri::State<'_, ImportCoordinator>,
+    recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<bool, String> {
+    recovery.ensure_ready()?;
     let coordinator = coordinator.inner().clone();
     let started = coordinator.enqueue(ImportRequest { paths, job_id })?;
     if started {
@@ -2053,6 +2128,7 @@ struct PreparedSave {
 }
 
 const SAVE_TRANSACTION_DIR: &str = "save-transactions";
+const MAX_STARTUP_RECOVERY_ISSUES: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SaveJournalEntry {
@@ -2313,19 +2389,100 @@ fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
     }
 }
 
-fn recover_startup_transactions(app_data_dir: &Path) -> Result<(), String> {
-    let mut errors = Vec::new();
+fn bounded_recovery_message(message: String) -> String {
+    if message.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES {
+        return message;
+    }
+    let mut end = MAX_STARTUP_RECOVERY_MESSAGE_BYTES.saturating_sub(1);
+    while !message.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    format!("{}…", &message[..end])
+}
+
+fn recover_startup_transactions(app_data_dir: &Path) -> StartupRecoveryStatus {
+    let mut issues = Vec::new();
     if let Err(error) = recover_save_transactions(app_data_dir) {
-        errors.push(format!("Save recovery failed: {error}"));
+        issues.push(StartupRecoveryIssue {
+            workflow: "save",
+            message: bounded_recovery_message(error),
+        });
     }
     if let Err(error) = filename_formatter::recover_filename_rename_transactions(app_data_dir) {
-        errors.push(format!("Filename recovery failed: {error}"));
+        issues.push(StartupRecoveryIssue {
+            workflow: "filenameRename",
+            message: bounded_recovery_message(error),
+        });
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
+    let omitted_issue_count = issues.len().saturating_sub(MAX_STARTUP_RECOVERY_ISSUES);
+    issues.truncate(MAX_STARTUP_RECOVERY_ISSUES);
+    StartupRecoveryStatus {
+        blocked: !issues.is_empty() || omitted_issue_count > 0,
+        issues,
+        omitted_issue_count,
+        recovery_directory: app_data_dir.to_string_lossy().to_string(),
     }
+}
+
+fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    #[cfg(feature = "e2e")]
+    if let Some(path) = std::env::var_os("VAUTA_E2E_APP_DATA_DIR") {
+        return Ok(PathBuf::from(path));
+    }
+    app.path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate application data: {error}"))
+}
+
+#[tauri::command]
+fn startup_recovery_status(
+    recovery: tauri::State<'_, StartupRecoveryState>,
+) -> Result<StartupRecoveryStatus, String> {
+    recovery.status()
+}
+
+#[tauri::command]
+async fn retry_startup_recovery(
+    recovery: tauri::State<'_, StartupRecoveryState>,
+    mutations: tauri::State<'_, FileMutationCoordinator>,
+) -> Result<StartupRecoveryStatus, String> {
+    let recovery = recovery.inner().clone();
+    let mutations = mutations.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = mutations
+            .lock()
+            .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
+        let directory = recovery.directory()?;
+        let status = recover_startup_transactions(&directory);
+        recovery.replace_status(status.clone())?;
+        Ok(status)
+    })
+    .await
+    .map_err(|error| format!("Startup recovery worker failed: {error}"))?
+}
+
+fn open_directory_in_file_manager(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = Command::new("explorer");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not show the recovery folder: {error}"))
+}
+
+#[tauri::command]
+fn show_startup_recovery_files(
+    recovery: tauri::State<'_, StartupRecoveryState>,
+) -> Result<(), String> {
+    let directory = recovery.directory()?;
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create the recovery folder: {error}"))?;
+    open_directory_in_file_manager(&directory)
 }
 
 fn abort_save_transaction(journal_path: &Path, journal: &SaveJournal, error: String) -> String {
@@ -2664,10 +2821,7 @@ fn save_tracks_blocking(
         },
     );
     let journal = SaveJournal::from_prepared(&prepared);
-    let journal_path = match app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("Could not locate application data: {error}"))
+    let journal_path = match transaction_data_dir(&app)
         .and_then(|directory| create_save_journal(&directory, &journal))
     {
         Ok(path) => path,
@@ -2799,7 +2953,9 @@ async fn save_tracks(
     job_id: String,
     app: tauri::AppHandle,
     mutations: tauri::State<'_, FileMutationCoordinator>,
+    recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<SaveResult, String> {
+    recovery.ensure_ready()?;
     let mutations = mutations.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = mutations
@@ -2812,7 +2968,11 @@ async fn save_tracks(
 }
 
 #[tauri::command]
-async fn open_filename_formatter(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_filename_formatter(
+    app: tauri::AppHandle,
+    recovery: tauri::State<'_, StartupRecoveryState>,
+) -> Result<(), String> {
+    recovery.ensure_ready()?;
     if let Some(window) = app.get_webview_window("filename-formatter") {
         window.show().map_err(|error| error.to_string())?;
         window.unminimize().map_err(|error| error.to_string())?;
@@ -2894,6 +3054,7 @@ pub fn run() {
         .manage(ImportCoordinator::default())
         .manage(ExitApproval::default())
         .manage(FileMutationCoordinator::default())
+        .manage(StartupRecoveryState::default())
         .manage(FilenameRenamePlanStore::default())
         .on_menu_event(|app, event| {
             #[cfg(target_os = "macos")]
@@ -2903,8 +3064,11 @@ pub fn run() {
         })
         .setup(|app| {
             cleanup_stale_cover_dirs();
-            let app_data_dir = app.path().app_data_dir()?;
-            recover_startup_transactions(&app_data_dir).map_err(std::io::Error::other)?;
+            let app_data_dir = transaction_data_dir(app.handle()).map_err(std::io::Error::other)?;
+            let recovery_status = recover_startup_transactions(&app_data_dir);
+            app.state::<StartupRecoveryState>()
+                .initialize(app_data_dir, recovery_status)
+                .map_err(std::io::Error::other)?;
             let args = std::env::args().collect::<Vec<_>>();
             let cwd = std::env::current_dir().unwrap_or_default();
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
@@ -2928,6 +3092,9 @@ pub fn run() {
             read_text_from_clipboard,
             paste_cover_art_from_clipboard,
             take_pending_open_paths,
+            startup_recovery_status,
+            retry_startup_recovery,
+            show_startup_recovery_files,
             reveal_window,
             save_temp_image_from_path,
             remove_temp_cover_images,
@@ -2977,7 +3144,7 @@ pub fn run() {
 mod tests {
     use super::audio_metadata::{is_supported_audio, AudioMetadata};
     use super::{
-        artwork_cache_key, artwork_decode_limits, cached_artwork_preview,
+        artwork_cache_key, artwork_decode_limits, bounded_recovery_message, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
         convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
         describe_filename_problem, export_cover_art_to_path, inspect_artwork,
@@ -2990,10 +3157,11 @@ mod tests {
         track_info, transaction_failure_result, unsupported_file_reason,
         validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
         OpenPathState, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
-        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
-        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
-        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
-        MAX_PENDING_IMPORT_REQUESTS, MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_TRANSACTION_DIR,
+        StartupRecoveryState, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
+        MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
+        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
+        MAX_STARTUP_RECOVERY_MESSAGE_BYTES, MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_TRANSACTION_DIR,
         TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{
@@ -5523,16 +5691,56 @@ mod tests {
         fs::write(save_directory.join("broken.journal"), b"{broken save").unwrap();
         fs::write(rename_directory.join("broken.journal"), b"{broken rename").unwrap();
 
-        let error = recover_startup_transactions(&app_data).unwrap_err();
+        let status = recover_startup_transactions(&app_data);
 
-        assert!(
-            error.contains("Save recovery failed"),
-            "unexpected error: {error}"
-        );
-        assert!(
-            error.contains("Filename recovery failed"),
-            "unexpected error: {error}"
-        );
+        assert!(status.blocked);
+        assert_eq!(status.issues.len(), 2);
+        assert_eq!(status.issues[0].workflow, "save");
+        assert!(status.issues[0]
+            .message
+            .contains("Could not decode save transaction"));
+        assert_eq!(status.issues[1].workflow, "filenameRename");
+        assert!(status.issues[1]
+            .message
+            .contains("Could not decode filename transaction"));
+        assert!(save_directory.join("broken.journal").exists());
+        assert!(rename_directory.join("broken.journal").exists());
+    }
+
+    #[test]
+    fn startup_recovery_state_unlocks_only_after_a_clean_retry() {
+        let root = TestDirectory::new();
+        let app_data = root.0.join("app-data");
+        let save_directory = app_data.join(SAVE_TRANSACTION_DIR);
+        fs::create_dir_all(&save_directory).unwrap();
+        let journal_path = save_directory.join("broken.journal");
+        fs::write(&journal_path, b"{broken save").unwrap();
+        let recovery = StartupRecoveryState::default();
+        recovery
+            .initialize(app_data.clone(), recover_startup_transactions(&app_data))
+            .unwrap();
+
+        assert!(recovery.ensure_ready().is_err());
+        let still_blocked = recover_startup_transactions(&app_data);
+        recovery.replace_status(still_blocked).unwrap();
+        assert!(recovery.ensure_ready().is_err());
+
+        fs::remove_file(journal_path).unwrap();
+        let recovered = recover_startup_transactions(&app_data);
+        assert!(!recovered.blocked);
+        recovery.replace_status(recovered).unwrap();
+        recovery.ensure_ready().unwrap();
+    }
+
+    #[test]
+    fn startup_recovery_messages_are_utf8_safe_and_bounded() {
+        let message = "é".repeat(MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
+
+        let bounded = bounded_recovery_message(message);
+
+        assert!(bounded.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES + "…".len());
+        assert!(bounded.ends_with('…'));
+        assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
     }
 
     #[test]

@@ -22,9 +22,22 @@ document.documentElement.classList.toggle("dark", darkModeEnabled);
 window.addEventListener("load", () => {
   setTimeout(async () => {
     try {
+      const recovery = await window.__TAURI__.core.invoke("startup_recovery_status");
+      window.__VAUTA_STARTUP_RECOVERY__ = recovery;
+      document.documentElement.dataset.startupMode = recovery.blocked ? "recovery" : "editor";
+      window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: recovery }));
       await window.__TAURI__.core.invoke("reveal_window");
     } catch (error) {
+      document.documentElement.dataset.startupMode = "recovery";
+      window.__VAUTA_STARTUP_RECOVERY__ = {
+        blocked: true,
+        issues: [{ workflow: "startup", message: String(error) }],
+        omittedIssueCount: 0,
+        recoveryDirectory: "Unavailable",
+      };
+      window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: window.__VAUTA_STARTUP_RECOVERY__ }));
       console.error("Could not reveal Vauta after startup", error);
+      try { await window.__TAURI__.core.invoke("reveal_window"); } catch {}
     }
   }, 0);
 }, { once: true });

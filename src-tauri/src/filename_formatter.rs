@@ -2,8 +2,8 @@ use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
     create_durable_file, create_transaction_marker, describe_filename_problem,
     is_ignored_discovered_entry, portable_path_key, remove_file_if_exists, rename_without_replace,
-    sync_directory, transaction_marker_path, transaction_path, ExitApproval,
-    FileMutationCoordinator, MAX_IMPORTED_TRACKS,
+    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path, ExitApproval,
+    FileMutationCoordinator, StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -675,7 +675,9 @@ pub(crate) async fn plan_filename_renames(
     job_id: String,
     app: tauri::AppHandle,
     store: tauri::State<'_, FilenameRenamePlanStore>,
+    recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<FilenameRenamePreview, String> {
+    recovery.ensure_ready()?;
     if paths.is_empty() {
         return Err("Add files or folders before reviewing names".to_string());
     }
@@ -1032,10 +1034,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
             })
             .collect(),
     };
-    let journal_path = match app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("Could not locate application data: {error}"))
+    let journal_path = match transaction_data_dir(app)
         .and_then(|directory| create_rename_journal(&directory, &journal))
     {
         Ok(path) => path,
@@ -1138,7 +1137,9 @@ pub(crate) async fn apply_filename_rename_plan(
     app: tauri::AppHandle,
     store: tauri::State<'_, FilenameRenamePlanStore>,
     mutations: tauri::State<'_, FileMutationCoordinator>,
+    recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<FilenameRenameResult, String> {
+    recovery.ensure_ready()?;
     let plan = {
         let mut stored = store
             .plan

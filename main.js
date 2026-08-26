@@ -62,6 +62,9 @@ let selectionPaintFrame = null;
 let selectionControlsFrame = null;
 let activeCell = null;
 let filenameRenameInProgress = false;
+let startupRecoveryBlocked = true;
+let startupRecoveryPresented = false;
+let editorStartupActivated = false;
 let selectionBoundsCache = null;
 let selectionBoundsCacheValid = false;
 let selectionControlsCache = null;
@@ -118,6 +121,14 @@ const grid = $("#grid-wrap");
 const table = $("#track-grid");
 const contextMenu = $("#cell-context-menu");
 const findBar = $("#find-bar");
+const startupRecovery = $("#startup-recovery");
+const startupRecoverySummary = $("#startup-recovery-summary");
+const startupRecoveryDirectory = $("#startup-recovery-directory");
+const startupRecoveryIssues = $("#startup-recovery-issues");
+const retryStartupRecovery = $("#retry-startup-recovery");
+const showStartupRecoveryFiles = $("#show-startup-recovery-files");
+const copyStartupRecoveryDetails = $("#copy-startup-recovery-details");
+const quitStartupRecovery = $("#quit-startup-recovery");
 const findQuery = $("#find-query");
 const findResults = $("#find-results");
 const findPrevious = $("#find-previous");
@@ -1686,7 +1697,7 @@ function appendTracks(incoming) {
   return { addedTracks: newTracks, duplicateIssues };
 }
 async function addPaths(paths) {
-  if (!paths.length) return;
+  if (startupRecoveryBlocked || !paths.length) return;
   const jobId = `${Date.now()}-${crypto.randomUUID()}`;
   state.loadingJobs.set(jobId, { loaded: 0, issueCounts: emptyImportIssueCounts(), localIssues: [] });
   status("Scanning folders and reading audio metadata…");
@@ -1826,7 +1837,7 @@ $("#macos-empty-actions").classList.toggle("hidden", !isMacOS);
 $("#other-platform-empty-actions").classList.toggle("hidden", isMacOS);
 let nativePickerOpen = false;
 async function selectImportPaths(command, failureMessage) {
-  if (nativePickerOpen) return;
+  if (startupRecoveryBlocked || nativePickerOpen) return;
   if (filenameRenameInProgress) return;
   nativePickerOpen = true;
   try {
@@ -2545,12 +2556,84 @@ const openPathsListenerReady = tauri.event.listen("open-paths", event => {
   if (filenameRenameInProgress) return status("Finish renaming files before importing more music.");
   addPaths(event.payload);
 });
-void Promise.all([trackLoadProgressListenerReady, openPathsListenerReady])
-  .then(() => invoke("take_pending_open_paths"))
-  .then(paths => { if (paths.length) addPaths(paths); })
-  .catch(error => console.error("Could not initialize operating-system file opening", error));
+async function activateEditorStartup() {
+  if (editorStartupActivated) return;
+  editorStartupActivated = true;
+  try {
+    await Promise.all([trackLoadProgressListenerReady, openPathsListenerReady]);
+    const paths = await invoke("take_pending_open_paths");
+    if (paths.length) addPaths(paths);
+  } catch (error) {
+    editorStartupActivated = false;
+    console.error("Could not initialize operating-system file opening", error);
+    status(`Could not initialize file opening: ${error}`);
+  }
+}
+function startupRecoveryDetails(statusValue) {
+  const issueLines = statusValue.issues.map(issue => `${issue.workflow}: ${issue.message}`);
+  if (statusValue.omittedIssueCount) issueLines.push(`${statusValue.omittedIssueCount} additional issue(s) omitted.`);
+  return [`Recovery directory: ${statusValue.recoveryDirectory}`, ...issueLines].join("\n");
+}
+function presentStartupRecovery(statusValue) {
+  startupRecoveryBlocked = Boolean(statusValue.blocked);
+  if (!startupRecoveryBlocked) {
+    document.documentElement.dataset.startupMode = "editor";
+    void activateEditorStartup();
+    if (startupRecoveryPresented) scheduleUiCallback(() => openDirectory.focus());
+    return;
+  }
+  startupRecoveryPresented = true;
+  document.documentElement.dataset.startupMode = "recovery";
+  const count = statusValue.issues.length + (statusValue.omittedIssueCount || 0);
+  startupRecoverySummary.textContent = count === 1
+    ? "One recovery problem still needs attention."
+    : `${count} recovery problems still need attention.`;
+  startupRecoveryDirectory.textContent = `Recovery directory: ${statusValue.recoveryDirectory}`;
+  startupRecoveryIssues.replaceChildren(...statusValue.issues.map(issue => {
+    const item = document.createElement("li");
+    const workflow = issue.workflow === "filenameRename" ? "Filename rename" : issue.workflow === "save" ? "Save" : "Startup";
+    item.textContent = `${workflow}: ${issue.message}`;
+    return item;
+  }));
+  startupRecovery.dataset.details = startupRecoveryDetails(statusValue);
+  scheduleUiCallback(() => retryStartupRecovery.focus());
+}
+retryStartupRecovery.onclick = async () => {
+  const retryCount = Number(startupRecovery.dataset.retryCount || 0) + 1;
+  retryStartupRecovery.disabled = true;
+  retryStartupRecovery.setAttribute("aria-busy", "true");
+  startupRecoverySummary.textContent = "Retrying recovery…";
+  try {
+    presentStartupRecovery(await invoke("retry_startup_recovery"));
+  } catch (error) {
+    startupRecoverySummary.textContent = `Recovery could not be retried: ${error}`;
+  } finally {
+    startupRecovery.dataset.retryCount = String(retryCount);
+    retryStartupRecovery.disabled = false;
+    retryStartupRecovery.removeAttribute("aria-busy");
+  }
+};
+showStartupRecoveryFiles.onclick = async () => {
+  try {
+    await invoke("show_startup_recovery_files");
+    startupRecoverySummary.textContent = "Opened Vauta’s recovery folder.";
+  } catch (error) {
+    startupRecoverySummary.textContent = `Could not show recovery files: ${error}`;
+  }
+};
+copyStartupRecoveryDetails.onclick = async () => {
+  try {
+    await invoke("write_text_to_clipboard", { text: startupRecovery.dataset.details || "" });
+    startupRecoverySummary.textContent = "Copied recovery details.";
+  } catch (error) {
+    startupRecoverySummary.textContent = `Could not copy recovery details: ${error}`;
+  }
+};
+quitStartupRecovery.onclick = () => { void invoke("quit_application"); };
+window.addEventListener("vauta-startup-ready", event => presentStartupRecovery(event.detail), { once: true });
+if (window.__VAUTA_STARTUP_RECOVERY__) presentStartupRecovery(window.__VAUTA_STARTUP_RECOVERY__);
 getCurrentWindow().onDragDropEvent(async event => {
-  const blocked = savingChanges || revertingSelection || filenameRenameInProgress;
+  const blocked = startupRecoveryBlocked || savingChanges || revertingSelection || filenameRenameInProgress;
   document.body.classList.toggle("drop-active", event.payload.type === "over" && !blocked);
   if (event.payload.type !== "drop" || blocked) return;
   try {

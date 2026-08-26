@@ -134,7 +134,13 @@ spawns a real focused window, run the suite without interacting with Vauta; an
 accidental quit surfaces as a connection refusal rather than an assertion error.
 
 The runner creates isolated MP3/M4A/FLAC files in the operating system's temporary
-directory and starts the real Tauri binary. Format-bearing journeys use an
+directory and starts the real Tauri binary. Every journey also receives an isolated
+transaction-data directory, so tests never inspect or modify a user's real recovery
+records. A startup-recovery journey launches with a corrupt isolated journal,
+verifies that the recovery screen opens without importing the launch fixture,
+retries while still blocked, removes the test fault, and proves that a successful
+retry unlocks the editor and drains the queued fixture exactly once.
+Format-bearing journeys use an
 explicit matrix so a new workflow cannot quietly exercise only one writer:
 
 | Desktop workflow | MP3 | M4A | FLAC |

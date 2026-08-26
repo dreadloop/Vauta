@@ -53,6 +53,6 @@ test("empty state uses Vauta's identity, a clear instruction, and direct local p
 
 test("native picker requests are guarded against overlapping dialogs", () => {
   assert.match(source, /let nativePickerOpen = false/);
-  assert.match(source, /if \(nativePickerOpen\) return/);
+  assert.match(source, /if \(startupRecoveryBlocked \|\| nativePickerOpen\) return/);
   assert.match(source, /finally \{\s+nativePickerOpen = false/);
 });
