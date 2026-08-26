@@ -2860,9 +2860,14 @@ pub fn run() {
         .setup(|app| {
             cleanup_stale_cover_dirs();
             let app_data_dir = app.path().app_data_dir()?;
-            recover_save_transactions(&app_data_dir).map_err(std::io::Error::other)?;
-            filename_formatter::recover_filename_rename_transactions(&app_data_dir)
-                .map_err(std::io::Error::other)?;
+            if let Err(error) = recover_save_transactions(&app_data_dir) {
+                eprintln!("Startup save recovery encountered errors: {error}");
+            }
+            if let Err(error) =
+                filename_formatter::recover_filename_rename_transactions(&app_data_dir)
+            {
+                eprintln!("Startup filename recovery encountered errors: {error}");
+            }
             let args = std::env::args().collect::<Vec<_>>();
             let cwd = std::env::current_dir().unwrap_or_default();
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
@@ -5241,6 +5246,117 @@ mod tests {
             fs::read_to_string(&journal.entries[0].backup).unwrap(),
             "original"
         );
+        assert!(journal_path.exists());
+    }
+
+    #[test]
+    fn recovery_returns_error_for_a_truncated_journal() {
+        // Simulates a torn write: power loss mid-write leaves a partial JSON
+        // file that serde_json::from_slice rejects.  The function must return
+        // Err (not panic) and must not delete the corrupt file so a future
+        // startup can still inspect or retry it.
+        let root = TestDirectory::new();
+        let app_data = root.0.join("app-data");
+        let txn_dir = app_data.join("save-transactions");
+        fs::create_dir_all(&txn_dir).unwrap();
+        // Write a truncated / invalid JSON payload – no valid SaveJournal here.
+        let journal_path = txn_dir.join("0000000000000.journal");
+        fs::write(&journal_path, b"{\"entries\":[{").unwrap();
+
+        let error = recover_save_transactions(&app_data).unwrap_err();
+
+        assert!(
+            error.contains("Could not decode save transaction"),
+            "unexpected error: {error}"
+        );
+        // The corrupt file must be retained for manual inspection / next-startup retry.
+        assert!(journal_path.exists());
+    }
+
+    #[test]
+    fn recovery_continues_past_a_corrupt_journal_to_clean_up_a_valid_one() {
+        // A truncated journal must not stop the recovery loop.  A second,
+        // well-formed committed journal in the same directory must still be
+        // cleaned up, proving per-journal error collection works end-to-end.
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+
+        // Journal 1: corrupt (sorts before .vauta-... by name in ASCII).
+        let txn_dir = app_data.join("save-transactions");
+        fs::create_dir_all(&txn_dir).unwrap();
+        let corrupt_path = txn_dir.join(".a-corrupt.journal");
+        fs::write(&corrupt_path, b"{bad json}").unwrap();
+
+        // Journal 2: a cleanly committed transaction (sorts after journal 1).
+        let entry = SaveJournalEntry {
+            original: music.join("B.mp3"),
+            target: music.join("B.mp3"),
+            staged: music.join(".b.staged"),
+            backup: music.join(".b.backup"),
+        };
+        let journal = SaveJournal {
+            entries: vec![entry],
+        };
+        // Simulate the committed state: target exists, backup + staged linger.
+        write(&journal.entries[0].target, "replacement");
+        write(&journal.entries[0].backup, "original");
+        write(&journal.entries[0].staged, "replacement");
+        let valid_journal_path = create_save_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&valid_journal_path, "commit").unwrap();
+        assert!(
+            corrupt_path < valid_journal_path,
+            "corrupt journal must sort before valid journal to test continuation"
+        );
+
+        // Recovery must fail overall (corrupt journal) but still clean up the
+        // valid committed transaction.
+        let error = recover_save_transactions(&app_data).unwrap_err();
+
+        assert!(
+            error.contains("Could not decode save transaction"),
+            "unexpected error: {error}"
+        );
+        // The corrupt journal stays on disk.
+        assert!(corrupt_path.exists());
+        // The valid journal and its leftover files were cleaned up.
+        assert!(!journal.entries[0].backup.exists());
+        assert!(!journal.entries[0].staged.exists());
+        assert!(!valid_journal_path.exists());
+    }
+
+    #[test]
+    fn recovery_returns_error_when_a_committed_target_is_missing() {
+        // If a committed transaction's target file has been deleted before
+        // cleanup runs, recovery must return Err and retain the journal so the
+        // next startup can inspect the situation rather than silently losing
+        // information.
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&music).unwrap();
+        let entry = SaveJournalEntry {
+            original: music.join("A.mp3"),
+            target: music.join("A.mp3"),
+            staged: music.join(".a.staged"),
+            backup: music.join(".a.backup"),
+        };
+        let journal = SaveJournal {
+            entries: vec![entry],
+        };
+        // Write everything a committed transaction would leave behind, but
+        // deliberately omit the target file to simulate it having been moved.
+        write(&journal.entries[0].backup, "original");
+        write(&journal.entries[0].staged, "replacement");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&journal_path, "commit").unwrap();
+        // target is absent – not written here.
+
+        let error = recover_save_transactions(&app_data).unwrap_err();
+
+        assert!(error.contains("missing"), "unexpected error: {error}");
+        // The journal must be retained for the next startup to retry.
         assert!(journal_path.exists());
     }
 }
