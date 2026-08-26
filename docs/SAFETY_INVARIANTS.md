@@ -14,7 +14,7 @@ when appropriate, and this document together.
    track or retain enough durable recovery state to retry on startup.
 5. A committed replacement must not be reported as failed only because cleanup
    failed.
-6. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or malformed ID3/M4A/FLAC metadata is not silently replaced.
+6. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving pure audio payload bytes.
 7. Audio payload bytes must survive tag and artwork changes.
 8. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported

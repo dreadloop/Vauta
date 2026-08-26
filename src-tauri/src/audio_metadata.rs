@@ -1,7 +1,7 @@
 use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
-    no_tag_ok, Tag as Id3Tag, TagLike, Version,
+    no_tag_ok, v1v2, Tag as Id3Tag, TagLike, Version,
 };
 use metaflac::{
     block::{PictureType as FlacPictureType, SeekPoint},
@@ -58,7 +58,7 @@ pub(crate) enum AudioMetadata {
 impl AudioMetadata {
     pub(crate) fn read_from_path(path: &Path) -> Result<Self, String> {
         match AudioFormat::from_path(path) {
-            Some(AudioFormat::Mp3) => no_tag_ok(Id3Tag::read_from_path(path))
+            Some(AudioFormat::Mp3) => no_tag_ok(v1v2::read_from_path(path))
                 .map(Self::Mp3)
                 .map_err(|error| format!("Could not read ID3 tags: {error}")),
             Some(AudioFormat::M4a) => {
@@ -302,8 +302,7 @@ impl AudioMetadata {
 
     pub(crate) fn write_to_path(&self, path: &Path) -> Result<(), String> {
         match self {
-            Self::Mp3(Some(tag)) => tag
-                .write_to_path(path, Version::Id3v24)
+            Self::Mp3(Some(tag)) => v1v2::write_to_path(path, tag, Version::Id3v24)
                 .map_err(|error| format!("Could not write ID3 tags: {error}")),
             Self::Mp3(None) => Ok(()),
             Self::M4a(tag) => {

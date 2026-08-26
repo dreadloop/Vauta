@@ -2960,7 +2960,7 @@ mod tests {
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
-        Frame, Tag, TagLike, Version,
+        v1, v1v2, Frame, Tag, TagLike, Version,
     };
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use metaflac::{
@@ -3140,14 +3140,52 @@ mod tests {
 
     fn audio_payload(path: &Path) -> Vec<u8> {
         let contents = fs::read(path).expect("test MP3 should be readable");
-        if contents.len() < 10 || &contents[..3] != b"ID3" {
-            return contents;
+        let without_v2 = if contents.len() >= 10 && &contents[..3] == b"ID3" {
+            let tag_size = contents[6..10]
+                .iter()
+                .fold(0usize, |size, byte| (size << 7) | usize::from(byte & 0x7f));
+            let footer_size = if contents[5] & 0x10 == 0x10 { 10 } else { 0 };
+            &contents[10 + tag_size + footer_size..]
+        } else {
+            &contents[..]
+        };
+        if without_v2.len() >= 128
+            && &without_v2[without_v2.len() - 128..without_v2.len() - 125] == b"TAG"
+        {
+            without_v2[..without_v2.len() - 128].to_vec()
+        } else {
+            without_v2.to_vec()
         }
-        let tag_size = contents[6..10]
-            .iter()
-            .fold(0usize, |size, byte| (size << 7) | usize::from(byte & 0x7f));
-        let footer_size = if contents[5] & 0x10 == 0x10 { 10 } else { 0 };
-        contents[10 + tag_size + footer_size..].to_vec()
+    }
+
+    fn id3v1_tag_bytes(
+        title: &str,
+        artist: &str,
+        album: &str,
+        year: &str,
+        comment: &str,
+        track: Option<u8>,
+        genre_id: u8,
+    ) -> [u8; 128] {
+        let mut bytes = [0u8; 128];
+        bytes[0..3].copy_from_slice(b"TAG");
+        let write_str = |dest: &mut [u8], src: &str| {
+            let len = src.len().min(dest.len());
+            dest[..len].copy_from_slice(&src.as_bytes()[..len]);
+        };
+        write_str(&mut bytes[3..33], title);
+        write_str(&mut bytes[33..63], artist);
+        write_str(&mut bytes[63..93], album);
+        write_str(&mut bytes[93..97], year);
+        if let Some(track) = track {
+            write_str(&mut bytes[97..125], comment);
+            bytes[125] = 0;
+            bytes[126] = track;
+        } else {
+            write_str(&mut bytes[97..127], comment);
+        }
+        bytes[127] = genre_id;
+        bytes
     }
 
     fn write_tagged_mp3(path: &Path, pictures: Vec<Picture>) -> Vec<u8> {
@@ -3686,6 +3724,31 @@ mod tests {
         let staged = Tag::read_from_path(&prepared.staged).unwrap();
         assert_eq!(staged.title(), Some("Updated title"));
         assert_eq!(staged.track(), None);
+    }
+
+    #[test]
+    fn importing_mp3_with_id3v1_only_reads_metadata() {
+        let root = TestDirectory::new();
+        let path = root.0.join("v1_only.mp3");
+        let mut file_bytes = test_audio_payload();
+        file_bytes.extend_from_slice(&id3v1_tag_bytes(
+            "Legacy Title",
+            "Legacy Artist",
+            "Legacy Album",
+            "2001",
+            "Legacy Comment",
+            Some(5),
+            17, // Rock
+        ));
+        fs::write(&path, file_bytes).unwrap();
+
+        let track = track_info(path);
+
+        assert_eq!(track.title, "Legacy Title");
+        assert_eq!(track.artist, "Legacy Artist");
+        assert_eq!(track.album, "Legacy Album");
+        assert_eq!(track.genre, "Rock");
+        assert_eq!(track.track_number, "5");
     }
 
     #[test]
@@ -4351,6 +4414,91 @@ mod tests {
         let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
         assert_eq!(staged_tag.title(), Some("Updated title"));
         assert_eq!(audio_payload(&prepared.staged), test_audio_payload());
+    }
+
+    #[test]
+    fn preparing_save_removes_id3v1_trailer_without_changing_audio() {
+        let root = TestDirectory::new();
+        let path = root.0.join("v1_and_v2.mp3");
+        let audio = test_audio_payload();
+        fs::write(&path, &audio).unwrap();
+
+        let mut tag = Tag::new();
+        tag.set_title("Old V2 Title");
+        tag.set_artist("Old V2 Artist");
+        tag.set_album("Old V2 Album");
+        tag.write_to_path(&path, Version::Id3v23).unwrap();
+
+        let v1_bytes = id3v1_tag_bytes(
+            "Old V1 Title",
+            "Old V1 Artist",
+            "Old V1 Album",
+            "1999",
+            "",
+            Some(1),
+            12,
+        );
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&v1_bytes).unwrap();
+        drop(file);
+
+        assert_eq!(
+            v1v2::is_candidate_path(&path).unwrap(),
+            v1v2::FormatVersion::Both
+        );
+
+        let mut track = track_to_save(&root.0, "v1_and_v2.mp3");
+        track.title = "Updated Title".to_string();
+        track.artist = "Updated Artist".to_string();
+        track.album = "Updated Album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be prepared");
+
+        assert_eq!(
+            v1v2::is_candidate_path(&prepared.staged).unwrap(),
+            v1v2::FormatVersion::Id3v2
+        );
+        assert!(!v1::Tag::is_candidate(fs::File::open(&prepared.staged).unwrap()).unwrap());
+
+        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged_tag.title(), Some("Updated Title"));
+        assert_eq!(staged_tag.artist(), Some("Updated Artist"));
+        assert_eq!(staged_tag.album(), Some("Updated Album"));
+
+        assert_eq!(audio_payload(&prepared.staged), audio);
+    }
+
+    #[test]
+    fn rename_only_save_preserves_id3v1_bytes() {
+        let root = TestDirectory::new();
+        let path = root.0.join("v1_track.mp3");
+        let mut file_bytes = test_audio_payload();
+        file_bytes.extend_from_slice(&id3v1_tag_bytes(
+            "Original Title",
+            "Original Artist",
+            "Original Album",
+            "2000",
+            "",
+            Some(2),
+            1,
+        ));
+        fs::write(&path, &file_bytes).unwrap();
+
+        let mut track = track_to_save(&root.0, "v1_track.mp3");
+        track.filename = "renamed_v1.mp3".to_string();
+        track.title = "Original Title".to_string();
+        track.artist = "Original Artist".to_string();
+        track.album = "Original Album".to_string();
+        track.track_number = "2".to_string();
+        track.genre = "Classic Rock".to_string();
+
+        let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
+
+        assert_eq!(fs::read(&prepared.staged).unwrap(), file_bytes);
+        assert_eq!(
+            v1v2::is_candidate_path(&prepared.staged).unwrap(),
+            v1v2::FormatVersion::Id3v1
+        );
     }
 
     #[cfg(unix)]

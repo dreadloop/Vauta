@@ -215,7 +215,7 @@ Within a request:
 6. Rust emits at most every 100 ms or after a 512-track batch; JavaScript coalesces
    events again to animation frames.
 
-An absent ID3 tag or FLAC Vorbis Comment block becomes empty editable metadata. Any other ID3,
+An absent ID3 tag or FLAC Vorbis Comment block becomes empty editable metadata (an ID3v1-only MP3 is read and normalized into ID3v2 fields). Any other ID3,
 M4A, or FLAC metadata read error is
 attached to the row, blocks saving it, and appears as a loaded-with-warning import
 issue. Directory traversal continues after access errors. The final frontend
@@ -285,7 +285,7 @@ For every submitted track with metadata changes, Rust:
 2. reads the existing ID3, M4A, or FLAC metadata (an absent MP3 tag or FLAC Vorbis Comment block is allowed; malformed data is not);
 3. applies Title, Artist, Album, the requested Apple Music fields, and—only when changed—artwork;
 4. copies the original to a unique sibling `.staged` file;
-5. writes ID3v2.4 for MP3, only the iTunes metadata-item list for M4A, or native Vorbis Comments and PICTURE blocks for FLAC; and
+5. writes ID3v2.4 for MP3 and removes any legacy ID3v1 trailer, only the iTunes metadata-item list for M4A, or native Vorbis Comments and PICTURE blocks for FLAC; and
 6. flushes the staged file.
 
 When no metadata changes (all supported fields match the file on disk and
