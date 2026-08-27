@@ -236,6 +236,12 @@ issues are sent only with the finished event so normal progress events stay ligh
 Stopping at the session safety limit remains a separate condition because paths
 not visited after the stop cannot be classified.
 
+Every accepted audio path is also canonicalized into a native session registry.
+Save commands must match that registry independently of frontend state; committed
+editor and formatter renames move an existing authorization to the new canonical
+path. A panic in one import request is caught at the queue boundary, reported as a
+terminal bounded issue, and cannot leave the FIFO queue marked permanently active.
+
 ## Artwork pipeline
 
 Embedded artwork is not extracted during import. The first supported
@@ -280,7 +286,9 @@ GIF may be exposed unchanged to the webview.
 Temporary full-quality images live under the current session's child of
 `$TEMP/vauta_covers`. Ownership is tracked across live tracks, undo/redo history,
 and active async operations. Only unreferenced, current-session paths can be
-deleted. Stale prior-session directories are removed at startup.
+deleted. History replay is held while one of its artwork paths is being deleted.
+Cleanup retains at most 256 failures and tries each path at most three times;
+stale prior-session directories remain the final cleanup path at startup.
 
 Cover-art selection, drop normalization, and export run as Tauri async commands.
 Their native dialogs are awaited through rfd's async API so no async-runtime
@@ -291,6 +299,10 @@ UI thread or the async workers.
 ## Save transaction
 
 Only dirty tracks are sent to Rust. Saving has two failure domains.
+After native session authorization and before any worker can create a staging
+file, Rust durably records every allocated sibling `.staged` path in one
+preparation manifest. Normal error paths remove the recorded artifacts and
+manifest; startup performs the same exact-path cleanup after a crash.
 
 ### Per-track preparation
 
@@ -354,16 +366,19 @@ non-source paths are excluded; legal filename swaps remain eligible.
 
 The remaining prepared tracks form one recoverable transaction:
 
-1. A durable JSON journal is written under the application's data directory.
-2. Every original is renamed to a unique sibling `.backup`.
-3. Directories are flushed, then an `installing` marker is persisted.
-4. Every staged file is moved to its target with a no-overwrite primitive.
-5. Directories are flushed, then a `commit` marker is persisted.
-6. Backups, staging files, journal, and markers are removed.
+1. A durable JSON transaction journal is written.
+2. The preparation manifest is removed only after the transaction journal exists.
+3. Every original is renamed to a unique sibling `.backup`.
+4. Directories are flushed, then an `installing` marker is persisted.
+5. Every staged file is moved to its target with a no-overwrite primitive.
+6. Directories are flushed, then a `commit` marker is persisted.
+7. Backups, staging files, journal, and markers are removed.
 
 Any failure before commit rolls back the entire prepared batch. Startup inspects
 remaining journals: committed transactions finish cleanup; uncommitted
-transactions restore originals. A cleanup error after commit is logged and retried
+transactions restore originals. Only after journal recovery is clean does startup
+remove exact staging paths recorded by leftover preparation manifests; it never
+sweeps unknown `.vauta-*` names. A cleanup error after commit is logged and retried
 at startup, but does not falsely report the already-durable save as failed. Startup
 attempts both save and automatic-rename recovery and records a bounded status. If
 either protocol remains unresolved, the main window still opens into a dedicated
@@ -417,14 +432,21 @@ pending path queue share one mutex-protected transition: paths accepted before t
 transition are returned once by `take_pending_open_paths`, while paths accepted
 after it are emitted through `open-paths`. The frontend does not make that transition
 until both the `open-paths` and `track-load-progress` listeners are installed, so a
-fast startup import cannot finish before its result listener exists. The native window starts
-hidden. Before revealing it, the pre-paint initializer obtains the native recovery
+fast startup import cannot finish before its result listener exists. Listener
+registration is retried once, and persistent integration failures are reported in
+the status bar. The native window starts hidden. Before revealing it, the pre-paint initializer obtains the native recovery
 status and selects the editor or recovery presentation, avoiding an unstyled,
-wrong-state, or system-theme flash. End-to-end builds use an isolated transaction
+wrong-state, or system-theme flash. Frontend reveal is retried after a short delay;
+a native two-second watchdog reveals any window that remains hidden. End-to-end builds use an isolated transaction
 directory supplied through `VAUTA_E2E_APP_DATA_DIR`; production always uses the
 platform application-data directory. On
 macOS, this uses the window reveal's built-in key-window transition rather than
 following it with a second focus transition that could visibly adjust placement.
+
+File and transaction contents are flushed on every platform. Parent-directory
+flushes are additionally performed on macOS and Linux; Rust's standard filesystem
+API cannot open Windows directories for flushing, so that step is an explicit
+best-effort no-op on Windows rather than an equivalent durability guarantee.
 It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main
 window uses the standard native title bar with the Vauta title and standard traffic-light
 behavior. Below it, the toolbar is one fixed 48-pixel row: Open aligns left,

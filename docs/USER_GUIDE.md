@@ -94,12 +94,13 @@ the preserved selection: reverting restores the selected fields from disk,
 clearing affects the selected fields, while removing from the list affects every
 track represented by the selected cells.
 
-The filename cell displays only the stem. Vauta keeps the original `.mp3`, `.m4a`,
-or `.flac` extension, including its capitalization, and does not support changing it.
+The filename cell displays only the stem. Vauta keeps the original audio format and
+does not allow changing between `.mp3`, `.m4a`, and `.flac`; a case-only extension
+change is allowed.
 
 Track # is blank or a positive whole number. If imported track metadata also
 contains a total—for example `3/12`—the grid displays `3`; changing it preserves
-the existing total, while clearing it removes the track number. A track number of
+the existing total, while clearing it removes both the track number and total. A track number of
 `0` read from a source file is the format's "unset" sentinel and is imported as a
 blank Track #, so it never blocks saving unrelated edits. Typing `0` in the grid
 has the same effect and clears the track number. M4A track numbers

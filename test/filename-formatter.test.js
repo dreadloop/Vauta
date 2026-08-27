@@ -51,14 +51,14 @@ test("every formatter close route uses the guarded native close command", async 
   assert.match(source, /async function requestFormatterClose\(\)[\s\S]+?state\.applying[\s\S]+?invoke\("close_filename_formatter"\)/);
   assert.match(source, /onCloseRequested\(event => \{[\s\S]+?event\.preventDefault\(\);[\s\S]+?requestFormatterClose\(\)/);
   assert.match(source, /cancel-warning"\)\.onclick = \(\) => \{ void requestFormatterClose\(\); \}/);
-  assert.match(rust, /fn close_filename_formatter\([\s\S]+?filename_rename_active\.load\(Ordering::Acquire\)[\s\S]+?get_webview_window\("filename-formatter"\)[\s\S]+?\.destroy\(\)/);
+  assert.match(rust, /fn close_filename_formatter\([\s\S]+?is_active\(FileMutationKind::FilenameRename\)[\s\S]+?get_webview_window\("filename-formatter"\)[\s\S]+?\.destroy\(\)/);
 });
 
 test("open editor tracks synchronize after a committed external rename", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  assert.match(source, /listen\("formatter-paths-request"[\s\S]+?state\.tracks\.map\(track => track\.path\)/);
-  assert.match(source, /listen\("filename-rename-started"[\s\S]+?filenameRenameInProgress = true/);
-  assert.match(source, /listen\("filename-rename-finished"[\s\S]+?applyFilenameRenameMappings/);
+  assert.match(source, /listenWithRetry\("formatter-paths-request"[\s\S]+?state\.tracks\.map\(track => track\.path\)/);
+  assert.match(source, /listenWithRetry\("filename-rename-started"[\s\S]+?filenameRenameInProgress = true/);
+  assert.match(source, /listenWithRetry\("filename-rename-finished"[\s\S]+?applyFilenameRenameMappings/);
   assert.match(source, /if \(filenameRenameInProgress\) \{[\s\S]+?Finishing filename changes before closing/);
 });
 

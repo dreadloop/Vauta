@@ -32,15 +32,15 @@ test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening
 test("startup installs path and import-progress listeners before draining launch paths", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
 
-  assert.match(frontend, /const trackLoadProgressListenerReady = tauri\.event\.listen\("track-load-progress"/);
-  assert.match(frontend, /const openPathsListenerReady = tauri\.event\.listen\("open-paths"/);
+  assert.match(frontend, /const trackLoadProgressListenerReady = listenWithRetry\("track-load-progress"/);
+  assert.match(frontend, /const openPathsListenerReady = listenWithRetry\("open-paths"/);
   assert.match(frontend, /Promise\.all\(\[trackLoadProgressListenerReady, openPathsListenerReady\]\)[\s\S]+?invoke\("take_pending_open_paths"\)/);
 });
 
 test("import progress flushing does not depend on a visible animation frame", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
   const progressListener = frontend.slice(
-    frontend.indexOf('const trackLoadProgressListenerReady = tauri.event.listen("track-load-progress"'),
+    frontend.indexOf('const trackLoadProgressListenerReady = listenWithRetry("track-load-progress"'),
     frontend.indexOf("const importDetailsModal"),
   );
 

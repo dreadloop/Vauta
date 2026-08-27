@@ -12,7 +12,8 @@ test("startup recovery chooses the visible surface before revealing the window",
   assert.match(theme, /invoke\("startup_recovery_status"\)/);
   assert.match(theme, /dataset\.startupMode = recovery\.blocked \? "recovery" : "editor"/);
   assert.match(theme, /dispatchEvent\(new CustomEvent\("vauta-startup-ready"/);
-  assert.ok(theme.indexOf('invoke("startup_recovery_status")') < theme.indexOf('invoke("reveal_window")'));
+  const startupHandler = theme.slice(theme.indexOf('window.addEventListener("load"'));
+  assert.ok(startupHandler.indexOf('invoke("startup_recovery_status")') < startupHandler.indexOf("await revealWithRetry()"));
 });
 
 test("the recovery screen offers safe resolution actions without an override", () => {

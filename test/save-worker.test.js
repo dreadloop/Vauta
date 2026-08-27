@@ -34,5 +34,5 @@ test("save staging runs on bounded worker threads while keeping result order", a
   assert.match(saveWorker, /std::thread::scope/);
   assert.match(saveWorker, /std::thread::available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
   assert.match(saveWorker, /\(0\.\.tracks\.len\(\)\)\.map\(\|_\| None\)\.collect::<Vec<_>>\(\)/);
-  assert.match(saveWorker, /results\.lock\(\)\.unwrap\(\)\[index\] = Some\(result\)/);
+  assert.match(saveWorker, /results[\s\S]+?\.lock\(\)[\s\S]+?unwrap_or_else\(std::sync::PoisonError::into_inner\)\[index\] = Some\(result\)/);
 });

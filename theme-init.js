@@ -19,6 +19,19 @@ document.documentElement.classList.toggle("dark", darkModeEnabled);
 // Move the reveal into the task after the document load so the browser has an
 // opportunity to present the saved theme. Animation frames are not used here
 // because hidden native windows may throttle them indefinitely.
+async function revealWithRetry() {
+  try {
+    await window.__TAURI__.core.invoke("reveal_window");
+  } catch (firstError) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      await window.__TAURI__.core.invoke("reveal_window");
+    } catch (error) {
+      console.error("Could not reveal Vauta after startup", error || firstError);
+    }
+  }
+}
+
 window.addEventListener("load", () => {
   setTimeout(async () => {
     try {
@@ -26,7 +39,6 @@ window.addEventListener("load", () => {
       window.__VAUTA_STARTUP_RECOVERY__ = recovery;
       document.documentElement.dataset.startupMode = recovery.blocked ? "recovery" : "editor";
       window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: recovery }));
-      await window.__TAURI__.core.invoke("reveal_window");
     } catch (error) {
       document.documentElement.dataset.startupMode = "recovery";
       window.__VAUTA_STARTUP_RECOVERY__ = {
@@ -36,8 +48,8 @@ window.addEventListener("load", () => {
         recoveryDirectory: "Unavailable",
       };
       window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: window.__VAUTA_STARTUP_RECOVERY__ }));
-      console.error("Could not reveal Vauta after startup", error);
-      try { await window.__TAURI__.core.invoke("reveal_window"); } catch {}
+      console.error("Could not determine Vauta startup recovery state", error);
     }
+    await revealWithRetry();
   }, 0);
 }, { once: true });

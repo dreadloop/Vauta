@@ -47,7 +47,7 @@ test("cover previews are deduplicated, bounded thumbnails while original artwork
 
 test("background import arrivals preserve the user's active selection", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const handler = frontend.match(/tauri\.event\.listen\("track-load-progress"[\s\S]+?\n\}\);/)?.[0];
+  const handler = frontend.match(/listenWithRetry\("track-load-progress"[\s\S]+?\n\}\);/)?.[0];
 
   assert(handler, "track-load-progress handler was not found");
   assert.doesNotMatch(handler, /clearSelection\(\)/);

@@ -19,6 +19,8 @@ when appropriate, and this document together.
    must not drain imports or accept native file mutations. Only a successful,
    serialized retry may unlock the editor; no journal is ignored or deleted as an
    override.
+   Pre-journal staging files are recoverable only through exact durable preparation
+   manifests; unknown `.vauta-*` siblings are never deleted heuristically.
 7. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or
    malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites
    for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving
@@ -37,7 +39,8 @@ when appropriate, and this document together.
 13. Changing tag layouts must not discard hidden values, saved baselines, dirty
     fields, or history. Hidden dirty fields remain part of Save all.
 14. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
-    validation is repeated natively, and changing its number preserves an existing total.
+    validation is repeated natively, changing its number preserves an existing total,
+    and clearing it removes both number and total on every supported format.
     A track number of `0` read from a source file or requested on save is treated as a
     blank Track # (the format's unset sentinel) rather than rejected.
 15. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
@@ -156,6 +159,8 @@ without Tauri or a DOM.
 10. Replacement input and retained Undo data stay explicitly bounded. An
     over-budget plan must not mutate state before the user confirms the
     non-undoable operation.
+11. A panic in one import request must produce a terminal issue, release queue
+    running state, and permit later requests to execute.
 
 ## Native lifecycle and security
 
@@ -165,11 +170,16 @@ without Tauri or a DOM.
    readiness are drained once, and paths after readiness are emitted without loss or duplication.
    The frontend installs both path and import-progress listeners before declaring readiness.
 3. Every unapproved exit route passes through the frontend's unsaved-change flow.
-4. Close requests during a save or filename rename wait until the result is known.
+4. Frontend and native close requests during a save or filename rename wait until
+   the result is known; claiming an operation and requesting exit are one serialized
+   lifecycle transition.
 5. The normal app must never expose the end-to-end WebDriver server.
 6. New frontend assets must be added to Tauri's packaged asset list.
 7. New native capabilities, CSP sources, asset scopes, or IPC commands should be as
    narrow as the feature allows and documented in `docs/ARCHITECTURE.md`.
+8. Native saves accept only canonical audio paths registered by the current import
+   session and current-session artwork paths. Successful editor or formatter
+   renames move, but never create, file authorization.
 
 ## Change checklists
 

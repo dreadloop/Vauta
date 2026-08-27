@@ -95,6 +95,8 @@ static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
 static PARSED_TAG_CACHE: OnceLock<Mutex<ParsedTagCache>> = OnceLock::new();
+#[cfg(feature = "e2e")]
+static E2E_SAVE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
 
 type ThumbnailResult = Result<PathBuf, String>;
 
@@ -311,7 +313,10 @@ impl OpenPathState {
         if paths.is_empty() {
             return None;
         }
-        let mut handoff = self.handoff.lock().expect("open path state is poisoned");
+        let mut handoff = self
+            .handoff
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if handoff.frontend_ready {
             Some(paths)
         } else {
@@ -321,7 +326,10 @@ impl OpenPathState {
     }
 
     fn mark_frontend_ready_and_take_pending(&self) -> Vec<String> {
-        let mut handoff = self.handoff.lock().expect("open path state is poisoned");
+        let mut handoff = self
+            .handoff
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         handoff.frontend_ready = true;
         std::mem::take(&mut handoff.pending)
     }
@@ -339,6 +347,62 @@ struct ImportQueueState {
 }
 
 #[derive(Clone, Default)]
+pub(crate) struct SessionFileRegistry {
+    paths: Arc<Mutex<HashSet<PathBuf>>>,
+}
+
+impl SessionFileRegistry {
+    fn register(&self, path: &Path) -> Result<(), String> {
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| format!("Could not authorize imported file: {error}"))?;
+        self.paths
+            .lock()
+            .map_err(|_| "Session file registry is unavailable".to_string())?
+            .insert(canonical);
+        Ok(())
+    }
+
+    fn authorize(&self, path: &Path) -> Result<PathBuf, String> {
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| format!("Could not find imported file: {error}"))?;
+        let registered = self
+            .paths
+            .lock()
+            .map_err(|_| "Session file registry is unavailable".to_string())?
+            .contains(&canonical);
+        if registered {
+            Ok(canonical)
+        } else {
+            Err("The save target does not belong to the current Vauta session".to_string())
+        }
+    }
+
+    fn unregister(&self, path: &Path) -> Result<(), String> {
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| format!("Could not inspect imported file: {error}"))?;
+        self.paths
+            .lock()
+            .map_err(|_| "Session file registry is unavailable".to_string())?
+            .remove(&canonical);
+        Ok(())
+    }
+
+    pub(crate) fn replace(&self, original: &Path, target: &Path) -> Result<(), String> {
+        let mut paths = self
+            .paths
+            .lock()
+            .map_err(|_| "Session file registry is unavailable".to_string())?;
+        if paths.remove(original) {
+            paths.insert(target.to_path_buf());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
 struct ImportCoordinator {
     inner: Arc<Mutex<ImportQueueState>>,
 }
@@ -350,7 +414,10 @@ struct ImportRequest {
 
 impl ImportCoordinator {
     fn enqueue(&self, request: ImportRequest) -> Result<bool, String> {
-        let mut state = self.inner.lock().expect("import coordinator is poisoned");
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|_| "Import coordinator is unavailable".to_string())?;
         if state.pending.len() >= MAX_PENDING_IMPORT_REQUESTS {
             return Err(
                 "Too many import requests are already queued. Please wait and try again."
@@ -366,25 +433,61 @@ impl ImportCoordinator {
         }
     }
 
-    fn next_request(&self) -> Option<ImportRequest> {
-        let mut state = self.inner.lock().expect("import coordinator is poisoned");
+    fn next_request(&self) -> Result<Option<ImportRequest>, String> {
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|_| "Import coordinator is unavailable".to_string())?;
         let request = state.pending.pop_front();
         if request.is_none() {
             state.running = false;
         }
-        request
+        Ok(request)
     }
 
-    fn reserve_track(&self, path: PathBuf) -> bool {
-        let mut state = self.inner.lock().expect("import coordinator is poisoned");
+    fn reserve_track(&self, path: PathBuf) -> Result<bool, String> {
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|_| "Import coordinator is unavailable".to_string())?;
         if state.counted_paths.contains(&path) {
-            return true;
+            return Ok(true);
         }
         if state.counted_paths.len() >= MAX_IMPORTED_TRACKS {
-            return false;
+            return Ok(false);
         }
         state.counted_paths.insert(path);
-        true
+        Ok(true)
+    }
+
+    fn reset_running_after_failure(&self) {
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.running = false;
+    }
+}
+
+fn reserve_import_candidate(
+    registry: &SessionFileRegistry,
+    coordinator: &ImportCoordinator,
+    candidate: &Path,
+) -> Result<bool, String> {
+    registry.register(candidate)?;
+    match coordinator.reserve_track(candidate.to_path_buf()) {
+        Ok(true) => Ok(true),
+        Ok(false) => {
+            let _ = registry.unregister(candidate);
+            Ok(false)
+        }
+        Err(error) => {
+            // Registration and queue admission form one ownership step. If the
+            // coordinator is unavailable, do not retain authority for a track
+            // that the import queue never accepted.
+            let _ = registry.unregister(candidate);
+            Err(error)
+        }
     }
 }
 
@@ -418,11 +521,102 @@ struct ExitApproval {
     approved: AtomicBool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileMutationKind {
+    Save,
+    FilenameRename,
+}
+
+#[derive(Default)]
+struct FileMutationLifecycle {
+    active: Option<FileMutationKind>,
+    exit_requested: bool,
+}
+
 #[derive(Clone, Default)]
-struct FileMutationCoordinator {
+pub(crate) struct FileMutationCoordinator {
     inner: Arc<Mutex<()>>,
-    filename_rename_active: Arc<AtomicBool>,
-    exit_after_filename_rename: Arc<AtomicBool>,
+    lifecycle: Arc<Mutex<FileMutationLifecycle>>,
+}
+
+impl FileMutationCoordinator {
+    pub(crate) fn begin(&self, kind: FileMutationKind) -> Result<(), String> {
+        let mut lifecycle = self
+            .lifecycle
+            .lock()
+            .map_err(|_| "File mutation lifecycle is unavailable".to_string())?;
+        if lifecycle.active.is_some() {
+            return Err("Another file operation is already in progress".to_string());
+        }
+        lifecycle.active = Some(kind);
+        Ok(())
+    }
+
+    pub(crate) fn is_active(&self, kind: FileMutationKind) -> Result<bool, String> {
+        self.lifecycle
+            .lock()
+            .map(|lifecycle| lifecycle.active == Some(kind))
+            .map_err(|_| "File mutation lifecycle is unavailable".to_string())
+    }
+
+    fn request_exit(&self) -> Result<bool, String> {
+        let mut lifecycle = self
+            .lifecycle
+            .lock()
+            .map_err(|_| "File mutation lifecycle is unavailable".to_string())?;
+        if lifecycle.active.is_some() {
+            lifecycle.exit_requested = true;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn finish(&self, kind: FileMutationKind) -> bool {
+        // Completion is invariant-restoring cleanup. Even if another lifecycle
+        // caller panicked while holding the mutex, clear the active operation
+        // and preserve a deferred quit request instead of wedging shutdown.
+        let mut lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if lifecycle.active == Some(kind) {
+            lifecycle.active = None;
+        }
+        std::mem::take(&mut lifecycle.exit_requested)
+    }
+}
+
+pub(crate) struct FileMutationGuard {
+    coordinator: FileMutationCoordinator,
+    kind: FileMutationKind,
+    app: tauri::AppHandle,
+}
+
+impl FileMutationGuard {
+    pub(crate) fn new(
+        coordinator: FileMutationCoordinator,
+        kind: FileMutationKind,
+        app: tauri::AppHandle,
+    ) -> Self {
+        Self {
+            coordinator,
+            kind,
+            app,
+        }
+    }
+}
+
+impl Drop for FileMutationGuard {
+    fn drop(&mut self) {
+        if self.coordinator.finish(self.kind) {
+            self.app
+                .state::<ExitApproval>()
+                .approved
+                .store(true, Ordering::Release);
+            self.app.exit(0);
+        }
+    }
 }
 
 const MAX_STARTUP_RECOVERY_MESSAGE_BYTES: usize = 16 * 1024;
@@ -1367,7 +1561,9 @@ where
         return Ok((Arc::new(read_tag(path)?), None));
     };
     let (cached, generation) = {
-        let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+        let mut cache = cache
+            .lock()
+            .map_err(|_| "Parsed tag cache is unavailable".to_string())?;
         let generation = cache.generation;
         (cache.lookup(path, length, modified), generation)
     };
@@ -1380,7 +1576,9 @@ where
     let retained_bytes = parsed_tag_cache_entry_bytes(path, &tag, artwork_key.as_deref());
     if let Some(retained_bytes) = retained_bytes {
         if file_fingerprint(path) == Some((length, modified)) {
-            let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+            let mut cache = cache
+                .lock()
+                .map_err(|_| "Parsed tag cache is unavailable".to_string())?;
             if cache.generation == generation {
                 cache.insert(
                     path.to_owned(),
@@ -1403,7 +1601,9 @@ fn parsed_tag_from_cache(path: &str) -> Result<(Arc<AudioMetadata>, Option<Strin
 
 fn invalidate_parsed_tag_cache(paths: &[PathBuf]) {
     if let Some(cache) = PARSED_TAG_CACHE.get() {
-        let mut cache = cache.lock().expect("parsed tag cache is poisoned");
+        let mut cache = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for path in paths {
             cache.invalidate(&path.to_string_lossy());
         }
@@ -1497,6 +1697,7 @@ fn process_import_request(
     job_id: String,
     app: &tauri::AppHandle,
     coordinator: &ImportCoordinator,
+    registry: &SessionFileRegistry,
 ) {
     const BATCH_SIZE: usize = 512;
     const SCAN_SIGNAL_INTERVAL: usize = 256;
@@ -1528,6 +1729,7 @@ fn process_import_request(
         let producer_messages = message_sender.clone();
         let producer_progress = Arc::clone(&reorder_progress);
         let producer_coordinator = coordinator.clone();
+        let producer_registry = registry.clone();
         scope.spawn(move || {
             let mut scanned = 0;
             let mut tracks = 0;
@@ -1617,16 +1819,36 @@ fn process_import_request(
                             &mut issues,
                         );
                     } else {
-                        if !producer_coordinator.reserve_track(candidate.clone()) {
-                            limit_reached = true;
-                            break 'scan;
+                        match reserve_import_candidate(
+                            &producer_registry,
+                            &producer_coordinator,
+                            &candidate,
+                        ) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                limit_reached = true;
+                                break 'scan;
+                            }
+                            Err(error) => {
+                                issue_counts.access += 1;
+                                record_import_issue(
+                                    candidate,
+                                    error,
+                                    "access",
+                                    &mut issue_details,
+                                    &mut issues,
+                                );
+                                continue;
+                            }
                         }
                         let (completed, changed) = &*producer_progress;
-                        let mut completed = completed.lock().expect("import progress is poisoned");
+                        let mut completed = completed
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         while tracks >= *completed + reorder_window {
                             completed = changed
                                 .wait(completed)
-                                .expect("import progress is poisoned");
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                         }
                         drop(completed);
                         if work_sender.send((tracks, candidate)).is_err() {
@@ -1655,7 +1877,7 @@ fn process_import_request(
             scope.spawn(move || loop {
                 let work = receiver
                     .lock()
-                    .expect("import work queue is poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .recv();
                 let Ok((index, path)) = work else { break };
                 if worker_messages
@@ -1697,7 +1919,9 @@ fn process_import_request(
                     }
                     if next_track != previous_next {
                         let (completed, changed) = &*reorder_progress;
-                        *completed.lock().expect("import progress is poisoned") = next_track;
+                        *completed
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = next_track;
                         changed.notify_all();
                     }
                     progress_changed = true;
@@ -1777,9 +2001,61 @@ fn process_import_request(
     });
 }
 
-fn run_import_queue(coordinator: ImportCoordinator, app: tauri::AppHandle) {
-    while let Some(request) = coordinator.next_request() {
-        process_import_request(request.paths, request.job_id, &app, &coordinator);
+fn run_import_queue(
+    coordinator: ImportCoordinator,
+    registry: SessionFileRegistry,
+    app: tauri::AppHandle,
+) {
+    drain_import_queue(
+        &coordinator,
+        |request| {
+            process_import_request(request.paths, request.job_id, &app, &coordinator, &registry);
+        },
+        |job_id| {
+            emit_load_progress(
+                &app,
+                job_id,
+                Vec::new(),
+                TrackLoadProgressUpdate {
+                    finished: true,
+                    issue_counts: ImportIssueCounts {
+                        access: 1,
+                        ..Default::default()
+                    },
+                    issues: vec![ImportIssue {
+                        path: String::new(),
+                        reason: "The import worker stopped unexpectedly. Try importing again."
+                            .to_string(),
+                        category: "access".to_string(),
+                    }],
+                    ..Default::default()
+                },
+            );
+        },
+    );
+}
+
+fn drain_import_queue<F, P>(coordinator: &ImportCoordinator, mut process: F, mut report_panic: P)
+where
+    F: FnMut(ImportRequest),
+    P: FnMut(&str),
+{
+    loop {
+        let request = match coordinator.next_request() {
+            Ok(Some(request)) => request,
+            Ok(None) => break,
+            Err(_) => {
+                coordinator.reset_running_after_failure();
+                break;
+            }
+        };
+        let job_id = request.job_id.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            process(request);
+        }));
+        if result.is_err() {
+            report_panic(&job_id);
+        }
     }
 }
 
@@ -1789,6 +2065,7 @@ fn load_tracks_incrementally(
     job_id: String,
     app: tauri::AppHandle,
     coordinator: tauri::State<'_, ImportCoordinator>,
+    registry: tauri::State<'_, SessionFileRegistry>,
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<bool, String> {
     recovery.ensure_ready()?;
@@ -1796,7 +2073,8 @@ fn load_tracks_incrementally(
     let started = coordinator.enqueue(ImportRequest { paths, job_id })?;
     if started {
         let worker_coordinator = coordinator.clone();
-        std::thread::spawn(move || run_import_queue(worker_coordinator, app));
+        let registry = registry.inner().clone();
+        std::thread::spawn(move || run_import_queue(worker_coordinator, registry, app));
     }
     Ok(started)
 }
@@ -2026,6 +2304,15 @@ fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn schedule_window_reveal_watchdog(window: tauri::WebviewWindow) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        if window.is_visible().is_ok_and(|visible| !visible) {
+            let _ = window.show();
+        }
+    });
+}
+
 #[cfg(feature = "e2e")]
 #[tauri::command]
 fn force_activate_window(window: tauri::WebviewWindow) -> Result<(), String> {
@@ -2036,6 +2323,16 @@ fn force_activate_window(window: tauri::WebviewWindow) -> Result<(), String> {
     // set_focus performs makeKeyAndOrderFront plus activateIgnoringOtherApps,
     // the same activation path tao uses at launch.
     window.set_focus().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[cfg(feature = "e2e")]
+#[tauri::command]
+fn set_e2e_save_delay(milliseconds: u64) -> Result<(), String> {
+    if milliseconds > 2_000 {
+        return Err("The end-to-end save delay is too long".to_string());
+    }
+    E2E_SAVE_DELAY_MS.store(milliseconds, Ordering::Release);
     Ok(())
 }
 
@@ -2112,7 +2409,9 @@ fn preserves_original_extension(original: &Path, filename: &str) -> bool {
                 .extension()
                 .and_then(|extension| extension.to_str()),
         )
-        .is_some_and(|(original_extension, new_extension)| original_extension == new_extension)
+        .is_some_and(|(original_extension, new_extension)| {
+            original_extension.eq_ignore_ascii_case(new_extension)
+        })
 }
 
 fn portable_path_key(path: &Path) -> String {
@@ -2128,6 +2427,7 @@ struct PreparedSave {
 }
 
 const SAVE_TRANSACTION_DIR: &str = "save-transactions";
+const SAVE_PREPARATION_DIR: &str = "save-preparations";
 const MAX_STARTUP_RECOVERY_ISSUES: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2141,6 +2441,129 @@ struct SaveJournalEntry {
 #[derive(Debug, Serialize, Deserialize)]
 struct SaveJournal {
     entries: Vec<SaveJournalEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavePreparationManifest {
+    staged: Vec<PathBuf>,
+}
+
+fn create_save_preparation_manifest(
+    app_data_dir: &Path,
+    staged: Vec<PathBuf>,
+) -> Result<PathBuf, String> {
+    let directory = app_data_dir.join(SAVE_PREPARATION_DIR);
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create save preparation directory: {error}"))?;
+    sync_directory(app_data_dir)?;
+    let path = transaction_path(&directory, ".preparation")?;
+    let contents = serde_json::to_vec(&SavePreparationManifest { staged })
+        .map_err(|error| format!("Could not serialize save preparation: {error}"))?;
+    create_durable_file(&path, &contents)?;
+    Ok(path)
+}
+
+fn finish_save_preparation_manifest(path: &Path) -> Result<(), String> {
+    remove_file_if_exists(path)?;
+    if let Some(parent) = path.parent() {
+        sync_directory(parent)?;
+    }
+    Ok(())
+}
+
+struct SavePreparationGuard(Option<PathBuf>);
+
+impl SavePreparationGuard {
+    fn finish(&mut self) -> Result<(), String> {
+        if let Some(path) = self.0.take() {
+            finish_save_preparation_manifest(&path)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for SavePreparationGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        if let Some(path) = self.0.take() {
+            let _ = finish_save_preparation_manifest(&path);
+        }
+    }
+}
+
+fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
+    let directory = app_data_dir.join(SAVE_PREPARATION_DIR);
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Could not inspect save preparations: {error}")),
+    };
+    let mut paths = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry)
+                if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "preparation") =>
+            {
+                paths.push(entry.path());
+            }
+            Ok(_) => {}
+            Err(error) => errors.push(format!("Could not inspect a save preparation: {error}")),
+        }
+    }
+    paths.sort();
+    for path in paths {
+        let result = fs::read(&path)
+            .map_err(|error| {
+                format!(
+                    "Could not read save preparation '{}': {error}",
+                    path.display()
+                )
+            })
+            .and_then(|contents| {
+                serde_json::from_slice::<SavePreparationManifest>(&contents).map_err(|error| {
+                    format!(
+                        "Could not parse save preparation '{}': {error}",
+                        path.display()
+                    )
+                })
+            })
+            .and_then(|manifest| {
+                for staged in manifest.staged {
+                    let valid_name = staged
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name.starts_with(".vauta-") && name.ends_with(".staged")
+                        });
+                    if !staged.is_absolute() || !valid_name {
+                        return Err(format!(
+                            "Save preparation '{}' contains an invalid staging path",
+                            path.display()
+                        ));
+                    }
+                    remove_file_if_exists(&staged)?;
+                    if let Some(parent) = staged.parent() {
+                        sync_directory(parent)?;
+                    }
+                }
+                finish_save_preparation_manifest(&path)
+            });
+        if let Err(error) = result {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 impl SaveJournal {
@@ -2402,9 +2825,15 @@ fn bounded_recovery_message(message: String) -> String {
 
 fn recover_startup_transactions(app_data_dir: &Path) -> StartupRecoveryStatus {
     let mut issues = Vec::new();
-    if let Err(error) = recover_save_transactions(app_data_dir) {
+    let save_recovery = recover_save_transactions(app_data_dir);
+    if let Err(error) = &save_recovery {
         issues.push(StartupRecoveryIssue {
             workflow: "save",
+            message: bounded_recovery_message(error.clone()),
+        });
+    } else if let Err(error) = recover_save_preparations(app_data_dir) {
+        issues.push(StartupRecoveryIssue {
+            workflow: "savePreparation",
             message: bounded_recovery_message(error),
         });
     }
@@ -2589,7 +3018,12 @@ where
         .map_err(|error| format!("Could not persist staged file: {error}"))
 }
 
-fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
+fn prepare_save_at(
+    index: usize,
+    track: &TrackSaveInfo,
+    staged: PathBuf,
+    backup: PathBuf,
+) -> Result<PreparedSave, String> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
     if let Some(reason) = describe_filename_problem(&track.filename) {
@@ -2600,7 +3034,6 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
     }
     let track_number = requested_track_number(&track.track_number)?;
     let target = parent.join(&track.filename);
-    let staged = transaction_path(&parent, ".staged")?;
 
     // A tagless MP3 or FLAC can safely receive native metadata. Malformed metadata
     // remains an error so Vauta never discards data it could not read.
@@ -2622,7 +3055,7 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
             original,
             target,
             staged,
-            backup: transaction_path(&parent, ".backup")?,
+            backup,
         });
     }
 
@@ -2679,8 +3112,20 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
         original,
         target,
         staged,
-        backup: transaction_path(&parent, ".backup")?,
+        backup,
     })
+}
+
+#[cfg(test)]
+fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
+    let original = Path::new(&track.path);
+    let parent = original.parent().ok_or("Invalid track path")?;
+    prepare_save_at(
+        index,
+        track,
+        transaction_path(parent, ".staged")?,
+        transaction_path(parent, ".backup")?,
+    )
 }
 
 fn save_tracks_blocking(
@@ -2688,8 +3133,85 @@ fn save_tracks_blocking(
     job_id: String,
     app: tauri::AppHandle,
 ) -> SaveResult {
+    #[cfg(feature = "e2e")]
+    {
+        let delay = E2E_SAVE_DELAY_MS.swap(0, Ordering::AcqRel);
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+    }
     let mut failed = Vec::new();
     let mut prepared = Vec::new();
+    let app_data_dir = match transaction_data_dir(&app) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return SaveResult {
+                successful: Vec::new(),
+                failed: tracks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, track)| SaveFailure {
+                        index,
+                        filename: track.filename.clone(),
+                        error: format!("Could not begin recoverable staging: {error}"),
+                    })
+                    .collect(),
+            }
+        }
+    };
+    let planned_paths = tracks
+        .iter()
+        .map(|track| {
+            let parent = Path::new(&track.path)
+                .parent()
+                .ok_or("Invalid track path")?;
+            Ok::<_, String>((
+                transaction_path(parent, ".staged")?,
+                transaction_path(parent, ".backup")?,
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>();
+    let planned_paths = match planned_paths {
+        Ok(paths) => paths,
+        Err(error) => {
+            return SaveResult {
+                successful: Vec::new(),
+                failed: tracks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, track)| SaveFailure {
+                        index,
+                        filename: track.filename.clone(),
+                        error: format!("Could not reserve recoverable staging: {error}"),
+                    })
+                    .collect(),
+            }
+        }
+    };
+    let preparation_path = match create_save_preparation_manifest(
+        &app_data_dir,
+        planned_paths
+            .iter()
+            .map(|(staged, _)| staged.clone())
+            .collect(),
+    ) {
+        Ok(path) => path,
+        Err(error) => {
+            return SaveResult {
+                successful: Vec::new(),
+                failed: tracks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, track)| SaveFailure {
+                        index,
+                        filename: track.filename.clone(),
+                        error: format!("Could not begin recoverable staging: {error}"),
+                    })
+                    .collect(),
+            }
+        }
+    };
+    let mut preparation_guard = SavePreparationGuard(Some(preparation_path));
 
     // Stage each file before moving its original. A failure here affects only that
     // track; the remaining safely staged tracks can still be saved. Staging is
@@ -2711,16 +3233,22 @@ fn save_tracks_blocking(
                         break;
                     }
                     let track = &tracks[index];
-                    let result = prepare_save(index, track).map_err(|error| SaveFailure {
-                        index,
-                        filename: track.filename.clone(),
-                        error,
-                    });
-                    results.lock().unwrap()[index] = Some(result);
+                    let (staged, backup) = &planned_paths[index];
+                    let result = prepare_save_at(index, track, staged.clone(), backup.clone())
+                        .map_err(|error| SaveFailure {
+                            index,
+                            filename: track.filename.clone(),
+                            error,
+                        });
+                    results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)[index] = Some(result);
                 });
             }
         });
-        results.into_inner().unwrap()
+        results
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     for result in staged.into_iter().flatten() {
         match result {
@@ -2821,9 +3349,7 @@ fn save_tracks_blocking(
         },
     );
     let journal = SaveJournal::from_prepared(&prepared);
-    let journal_path = match transaction_data_dir(&app)
-        .and_then(|directory| create_save_journal(&directory, &journal))
-    {
+    let journal_path = match create_save_journal(&app_data_dir, &journal) {
         Ok(path) => path,
         Err(error) => {
             for save in &prepared {
@@ -2838,6 +3364,19 @@ fn save_tracks_blocking(
             );
         }
     };
+    if let Err(error) = preparation_guard.finish() {
+        let _ = remove_file_if_exists(&journal_path);
+        for save in &prepared {
+            let _ = remove_file_if_exists(&save.staged);
+        }
+        return transaction_failure_result(
+            &tracks,
+            &prepared,
+            failed,
+            None,
+            format!("Could not finish recoverable staging: {error}"),
+        );
+    }
 
     // From this point the transaction can replace originals or install new
     // targets. Every exit path must stop serving cached tags for those paths so
@@ -2949,19 +3488,54 @@ fn save_tracks_blocking(
 
 #[tauri::command]
 async fn save_tracks(
-    tracks: Vec<TrackSaveInfo>,
+    mut tracks: Vec<TrackSaveInfo>,
     job_id: String,
     app: tauri::AppHandle,
     mutations: tauri::State<'_, FileMutationCoordinator>,
+    registry: tauri::State<'_, SessionFileRegistry>,
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<SaveResult, String> {
     recovery.ensure_ready()?;
-    let mutations = mutations.inner.clone();
+    let registry = registry.inner().clone();
+    for track in &mut tracks {
+        track.path = registry
+            .authorize(Path::new(&track.path))?
+            .to_string_lossy()
+            .to_string();
+        if track.cover_changed {
+            if let Some(cover) = track
+                .cover_path
+                .as_mut()
+                .filter(|cover| !cover.trim().is_empty())
+            {
+                *cover = session_cover_source(&*cover)?.to_string_lossy().to_string();
+            }
+        }
+    }
+    let original_paths = tracks
+        .iter()
+        .map(|track| PathBuf::from(&track.path))
+        .collect::<Vec<_>>();
+    let mutation_coordinator = mutations.inner().clone();
+    mutation_coordinator.begin(FileMutationKind::Save)?;
+    let mutation_lock = mutation_coordinator.inner.clone();
+    let guard_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = mutations
+        let _lifecycle_guard =
+            FileMutationGuard::new(mutation_coordinator, FileMutationKind::Save, guard_app);
+        let _guard = mutation_lock
             .lock()
             .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
-        Ok::<_, String>(save_tracks_blocking(tracks, job_id, app))
+        let result = save_tracks_blocking(tracks, job_id, app);
+        for success in &result.successful {
+            if let (Some(original), Ok(target)) = (
+                original_paths.get(success.index),
+                PathBuf::from(&success.path).canonicalize(),
+            ) {
+                registry.replace(original, &target)?;
+            }
+        }
+        Ok::<_, String>(result)
     })
     .await
     .map_err(|error| format!("Save worker failed: {error}"))?
@@ -2980,7 +3554,7 @@ async fn open_filename_formatter(
         return Ok(());
     }
 
-    tauri::WebviewWindowBuilder::new(
+    let window = tauri::WebviewWindowBuilder::new(
         &app,
         "filename-formatter",
         tauri::WebviewUrl::App("formatter.html".into()),
@@ -2991,8 +3565,9 @@ async fn open_filename_formatter(
     .center()
     .visible(false)
     .build()
-    .map(|_| ())
-    .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))
+    .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
+    schedule_window_reveal_watchdog(window);
+    Ok(())
 }
 
 #[tauri::command]
@@ -3000,7 +3575,7 @@ fn close_filename_formatter(
     app: tauri::AppHandle,
     mutations: tauri::State<'_, FileMutationCoordinator>,
 ) -> Result<(), String> {
-    if mutations.filename_rename_active.load(Ordering::Acquire) {
+    if mutations.is_active(FileMutationKind::FilenameRename)? {
         return Err(
             "Wait for filename formatting to finish before closing this window.".to_string(),
         );
@@ -3019,10 +3594,7 @@ fn quit_application(
     exit_approval: tauri::State<'_, ExitApproval>,
     mutations: tauri::State<'_, FileMutationCoordinator>,
 ) -> Result<(), String> {
-    if mutations.filename_rename_active.load(Ordering::Acquire) {
-        mutations
-            .exit_after_filename_rename
-            .store(true, Ordering::Release);
+    if mutations.request_exit()? {
         return Ok(());
     }
     exit_approval.approved.store(true, Ordering::Release);
@@ -3052,6 +3624,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(OpenPathState::default())
         .manage(ImportCoordinator::default())
+        .manage(SessionFileRegistry::default())
         .manage(ExitApproval::default())
         .manage(FileMutationCoordinator::default())
         .manage(StartupRecoveryState::default())
@@ -3072,6 +3645,9 @@ pub fn run() {
             let args = std::env::args().collect::<Vec<_>>();
             let cwd = std::env::current_dir().unwrap_or_default();
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
+            if let Some(window) = app.get_webview_window("main") {
+                schedule_window_reveal_watchdog(window);
+            }
             #[cfg(target_os = "macos")]
             {
                 replace_quit_menu(app.handle())?;
@@ -3107,7 +3683,9 @@ pub fn run() {
             provide_editor_paths,
             quit_application,
             #[cfg(feature = "e2e")]
-            force_activate_window
+            force_activate_window,
+            #[cfg(feature = "e2e")]
+            set_e2e_save_delay
         ])
         .build(tauri::generate_context!())
         .map(|app| {
@@ -3146,23 +3724,25 @@ mod tests {
     use super::{
         artwork_cache_key, artwork_decode_limits, bounded_recovery_message, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
-        convert_to_jpeg, create_save_journal, create_thumbnail, create_transaction_marker,
-        describe_filename_problem, export_cover_art_to_path, inspect_artwork,
-        is_ignored_discovered_entry, is_jpeg, launch_open_paths, original_image_from_tag,
-        parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
-        preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
+        convert_to_jpeg, create_save_journal, create_save_preparation_manifest, create_thumbnail,
+        create_transaction_marker, describe_filename_problem, drain_import_queue,
+        export_cover_art_to_path, inspect_artwork, is_ignored_discovered_entry, is_jpeg,
+        launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
+        parsed_tag_from_cache_with, portable_path_key, prepare_save, preserves_original_extension,
+        read_artwork_file, read_parsed_tag, record_import_issue, recover_save_preparations,
         recover_save_transactions, recover_startup_transactions, remove_temp_cover_images,
-        rename_without_replace, retained_audio_metadata_bytes, retained_tag_bytes,
-        stage_rename_only_with, sync_transaction_directories, temp_image_path, temp_jpeg_path,
-        track_info, transaction_failure_result, unsupported_file_reason,
-        validate_artwork_byte_length, validate_clipboard_text, ImportCoordinator, ImportRequest,
-        OpenPathState, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
-        StartupRecoveryState, ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES,
-        MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
+        rename_without_replace, reserve_import_candidate, retained_audio_metadata_bytes,
+        retained_tag_bytes, stage_rename_only_with, sync_transaction_directories, temp_image_path,
+        temp_jpeg_path, track_info, transaction_failure_result, unsupported_file_reason,
+        validate_artwork_byte_length, validate_clipboard_text, FileMutationCoordinator,
+        FileMutationKind, ImportCoordinator, ImportRequest, OpenPathState, ParsedTagCache,
+        PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, SavePreparationGuard,
+        SessionFileRegistry, StartupRecoveryState, ThumbnailCache, TrackSaveInfo,
+        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
         MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
         MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
-        MAX_STARTUP_RECOVERY_MESSAGE_BYTES, MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_TRANSACTION_DIR,
-        TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        MAX_STARTUP_RECOVERY_MESSAGE_BYTES, MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_PREPARATION_DIR,
+        SAVE_TRANSACTION_DIR, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -3521,15 +4101,48 @@ mod tests {
             })
             .unwrap());
 
-        assert_eq!(coordinator.next_request().unwrap().job_id, "first");
-        assert_eq!(coordinator.next_request().unwrap().job_id, "second");
-        assert!(coordinator.next_request().is_none());
+        assert_eq!(coordinator.next_request().unwrap().unwrap().job_id, "first");
+        assert_eq!(
+            coordinator.next_request().unwrap().unwrap().job_id,
+            "second"
+        );
+        assert!(coordinator.next_request().unwrap().is_none());
         assert!(coordinator
             .enqueue(ImportRequest {
                 paths: vec!["third".to_string()],
                 job_id: "third".to_string(),
             })
             .unwrap());
+    }
+
+    #[test]
+    fn import_queue_reports_a_panic_and_continues_with_later_requests() {
+        let coordinator = ImportCoordinator::default();
+        for job_id in ["panic", "later"] {
+            coordinator
+                .enqueue(ImportRequest {
+                    paths: Vec::new(),
+                    job_id: job_id.to_string(),
+                })
+                .unwrap();
+        }
+        let processed = Mutex::new(Vec::new());
+        let panics = Mutex::new(Vec::new());
+
+        drain_import_queue(
+            &coordinator,
+            |request| {
+                if request.job_id == "panic" {
+                    panic!("injected import failure");
+                }
+                processed.lock().unwrap().push(request.job_id);
+            },
+            |job_id| panics.lock().unwrap().push(job_id.to_string()),
+        );
+
+        assert_eq!(*panics.lock().unwrap(), ["panic"]);
+        assert_eq!(*processed.lock().unwrap(), ["later"]);
+        assert!(!coordinator.inner.lock().unwrap().running);
     }
 
     #[test]
@@ -3559,11 +4172,17 @@ mod tests {
     fn import_coordinator_caps_unique_tracks_but_allows_known_paths() {
         let coordinator = ImportCoordinator::default();
         for index in 0..MAX_IMPORTED_TRACKS {
-            assert!(coordinator.reserve_track(PathBuf::from(format!("track-{index}.mp3"))));
+            assert!(coordinator
+                .reserve_track(PathBuf::from(format!("track-{index}.mp3")))
+                .unwrap());
         }
 
-        assert!(coordinator.reserve_track(PathBuf::from("track-0.mp3")));
-        assert!(!coordinator.reserve_track(PathBuf::from("one-too-many.mp3")));
+        assert!(coordinator
+            .reserve_track(PathBuf::from("track-0.mp3"))
+            .unwrap());
+        assert!(!coordinator
+            .reserve_track(PathBuf::from("one-too-many.mp3"))
+            .unwrap());
     }
 
     #[test]
@@ -3821,11 +4440,11 @@ mod tests {
     fn requires_the_original_extension_to_be_preserved() {
         assert!(preserves_original_extension(
             Path::new("/music/Track.MP3"),
-            "Renamed.MP3"
+            "Renamed.mp3"
         ));
         assert!(!preserves_original_extension(
             Path::new("/music/Track.MP3"),
-            "Renamed.mp3"
+            "Renamed.flac"
         ));
     }
 
@@ -4015,6 +4634,12 @@ mod tests {
         assert_eq!(staged.strings_of(&custom_ident).next(), Some("keep me"));
         assert_eq!(staged.chapter_list().len(), 1);
         assert_eq!(staged.chapter_list()[0].title, "Chapter");
+
+        track.track_number.clear();
+        let cleared = prepare_save(1, &track).expect("M4A Track # should clear");
+        let cleared = Mp4Tag::read_from_path(&cleared.staged).unwrap();
+        assert_eq!(cleared.track_number(), None);
+        assert_eq!(cleared.total_tracks(), None);
     }
 
     #[test]
@@ -5741,6 +6366,140 @@ mod tests {
         assert!(bounded.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES + "…".len());
         assert!(bounded.ends_with('…'));
         assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn preparation_recovery_removes_only_recorded_staging_files() {
+        let root = TestDirectory::new();
+        let app_data = root.0.join("app-data");
+        let music = root.0.join("music");
+        fs::create_dir_all(&music).unwrap();
+        let recorded = music.join(".vauta-recorded.staged");
+        let unknown = music.join(".vauta-unknown.staged");
+        write(&recorded, "recorded");
+        write(&unknown, "unknown");
+        let manifest = create_save_preparation_manifest(&app_data, vec![recorded.clone()]).unwrap();
+
+        recover_save_preparations(&app_data).unwrap();
+
+        assert!(!recorded.exists());
+        assert!(unknown.exists());
+        assert!(!manifest.exists());
+    }
+
+    #[test]
+    fn preparation_guard_retains_recovery_authority_during_a_panic() {
+        let root = TestDirectory::new();
+        let manifest = create_save_preparation_manifest(&root.0, Vec::new()).unwrap();
+
+        let _ = std::panic::catch_unwind({
+            let manifest = manifest.clone();
+            move || {
+                let _guard = SavePreparationGuard(Some(manifest));
+                panic!("injected staging panic");
+            }
+        });
+
+        assert!(manifest.exists());
+    }
+
+    #[test]
+    fn corrupt_preparation_manifest_blocks_startup_recovery() {
+        let root = TestDirectory::new();
+        let directory = root.0.join("app-data").join(SAVE_PREPARATION_DIR);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("broken.preparation"), b"{broken").unwrap();
+
+        let status = recover_startup_transactions(&root.0.join("app-data"));
+
+        assert!(status.blocked);
+        assert_eq!(status.issues[0].workflow, "savePreparation");
+    }
+
+    #[test]
+    fn session_registry_rejects_unknown_files_and_follows_renames() {
+        let root = TestDirectory::new();
+        let original = root.0.join("original.mp3");
+        let renamed = root.0.join("renamed.mp3");
+        fs::write(&original, b"audio").unwrap();
+        fs::write(&renamed, b"audio").unwrap();
+        let registry = SessionFileRegistry::default();
+
+        assert!(registry.authorize(&original).is_err());
+        registry.register(&original).unwrap();
+        let canonical_original = registry.authorize(&original).unwrap();
+        let canonical_renamed = renamed.canonicalize().unwrap();
+        registry
+            .replace(&canonical_original, &canonical_renamed)
+            .unwrap();
+
+        assert!(registry.authorize(&original).is_err());
+        assert_eq!(registry.authorize(&renamed).unwrap(), canonical_renamed);
+    }
+
+    #[test]
+    fn mutation_lifecycle_defers_exit_until_the_active_operation_finishes() {
+        let coordinator = FileMutationCoordinator::default();
+        coordinator.begin(FileMutationKind::Save).unwrap();
+        assert!(coordinator.request_exit().unwrap());
+        assert!(coordinator.finish(FileMutationKind::Save));
+        assert!(!coordinator.request_exit().unwrap());
+    }
+
+    #[test]
+    fn import_reservation_failure_revokes_session_authority() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        fs::write(&path, b"audio").unwrap();
+        let registry = SessionFileRegistry::default();
+        let coordinator = ImportCoordinator::default();
+        let poisoned = coordinator.inner.clone();
+
+        let _ = std::panic::catch_unwind(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("poison import coordinator");
+        });
+
+        assert!(reserve_import_candidate(&registry, &coordinator, &path).is_err());
+        assert!(registry.authorize(&path).is_err());
+    }
+
+    #[test]
+    fn mutation_completion_preserves_deferred_exit_after_poison() {
+        let coordinator = FileMutationCoordinator::default();
+        let poisoned = coordinator.lifecycle.clone();
+        let _ = std::panic::catch_unwind(move || {
+            let mut lifecycle = poisoned.lock().unwrap();
+            lifecycle.active = Some(FileMutationKind::Save);
+            lifecycle.exit_requested = true;
+            panic!("poison mutation lifecycle");
+        });
+
+        assert!(coordinator.finish(FileMutationKind::Save));
+        let lifecycle = coordinator
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(lifecycle.active, None);
+        assert!(!lifecycle.exit_requested);
+    }
+
+    #[test]
+    fn clearing_mp3_text_removes_frames_without_changing_audio() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_tagged_mp3(&path, Vec::new());
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title.clear();
+        track.artist.clear();
+        track.album.clear();
+
+        let prepared = prepare_save(0, &track).unwrap();
+        let tag = Tag::read_from_path(&prepared.staged).unwrap();
+        assert!(tag.title().is_none());
+        assert!(tag.artist().is_none());
+        assert!(tag.album().is_none());
+        assert_eq!(audio_payload(&prepared.staged), audio);
     }
 
     #[test]

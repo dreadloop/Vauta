@@ -39,7 +39,8 @@ let activeCoverLoads = 0;
 const ownedTempCoverPaths = new Set();
 const activeTempCoverPaths = new Map();
 const pendingTempCoverCleanup = new Set();
-const failedTempCoverCleanup = new Set();
+const failedTempCoverCleanup = new Map();
+const inFlightTempCoverCleanup = new Set();
 let tempCoverCleanupScheduled = false;
 let tempCoverCleanupRunning = false;
 const MAX_CONCURRENT_COVER_LOADS = 4;
@@ -47,6 +48,9 @@ const MAX_PENDING_COVER_LOADS = 128;
 const MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS = 4;
 const MAX_SESSION_TRACKS = 50_000;
 const TEMP_COVER_CLEANUP_DELAY_MS = 100;
+const MAX_TEMP_COVER_CLEANUP_ATTEMPTS = 3;
+const MAX_FAILED_TEMP_COVER_CLEANUP = 256;
+let tempCoverCleanupFailureReported = false;
 const CANCELLED_COVER_LOAD = Symbol("cancelled-cover-load");
 let selectionAnchor = null;
 let selectionRect = null;
@@ -159,6 +163,18 @@ const status = (text) => {
   importIssueReport = null;
   importDetailsButton.classList.add("hidden");
 };
+async function listenWithRetry(eventName, handler) {
+  try {
+    return await tauri.event.listen(eventName, handler);
+  } catch (firstError) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    try {
+      return await tauri.event.listen(eventName, handler);
+    } catch (error) {
+      throw new Error(`Could not listen for ${eventName}: ${error || firstError}`);
+    }
+  }
+}
 function statusWithImportIssues(text, counts, issues) {
   status(text);
   importIssueReport = { counts: { ...counts }, issues: issues.slice(0, MAX_IMPORT_ISSUE_DETAILS) };
@@ -244,7 +260,11 @@ function persistColumnWidths() {
   const activeWidths = Object.fromEntries(
     [...activeColumns].map(column => [column, adjustableColumnWidths[column]]),
   );
-  localStorage.setItem("vauta-column-widths", JSON.stringify({ ...savedColumnWidths(), ...activeWidths }));
+  try {
+    localStorage.setItem("vauta-column-widths", JSON.stringify({ ...savedColumnWidths(), ...activeWidths }));
+  } catch (error) {
+    console.warn("Could not save column widths", error);
+  }
 }
 function resizeColumn(column, width, { persist = false } = {}) {
   adjustableColumnWidths[column] = Math.max(columnWidthMinimums[column], width);
@@ -402,20 +422,36 @@ async function runTempCoverCleanup() {
   tempCoverCleanupScheduled = false;
   if (tempCoverCleanupRunning) return;
   tempCoverCleanupRunning = true;
-  const candidates = new Set([...failedTempCoverCleanup, ...pendingTempCoverCleanup]);
-  failedTempCoverCleanup.clear();
+  const candidates = new Set([...failedTempCoverCleanup.keys(), ...pendingTempCoverCleanup]);
   pendingTempCoverCleanup.clear();
   const ownedCandidates = [...candidates].filter(path => ownedTempCoverPaths.has(path));
   const unused = [...unreferencedCoverPaths(ownedCandidates, state.tracks, state.undo, state.redo, activeTempCoverPaths.keys())];
   try {
     if (unused.length) {
+      unused.forEach(path => inFlightTempCoverCleanup.add(path));
       await invoke("remove_temp_cover_images", { paths: unused });
-      unused.forEach(path => ownedTempCoverPaths.delete(path));
+      unused.forEach(path => {
+        ownedTempCoverPaths.delete(path);
+        failedTempCoverCleanup.delete(path);
+      });
     }
   } catch (error) {
-    unused.forEach(path => failedTempCoverCleanup.add(path));
+    for (const path of unused) {
+      const attempts = (failedTempCoverCleanup.get(path) || 0) + 1;
+      if (attempts < MAX_TEMP_COVER_CLEANUP_ATTEMPTS
+          && failedTempCoverCleanup.size < MAX_FAILED_TEMP_COVER_CLEANUP) {
+        failedTempCoverCleanup.set(path, attempts);
+      } else {
+        failedTempCoverCleanup.delete(path);
+        if (!tempCoverCleanupFailureReported) {
+          tempCoverCleanupFailureReported = true;
+          status("Some temporary artwork could not be cleaned up. Vauta will try again next launch.");
+        }
+      }
+    }
     console.error("Could not remove temporary cover art", error);
   } finally {
+    unused.forEach(path => inFlightTempCoverCleanup.delete(path));
     tempCoverCleanupRunning = false;
     if (pendingTempCoverCleanup.size) {
       tempCoverCleanupScheduled = true;
@@ -716,8 +752,21 @@ function cancelSelectionDrag() {
   if (selectionControlsFrame !== null) cancelUiCallback(selectionControlsFrame);
   selectionControlsFrame = null;
 }
-function undo() { const action = state.undo.pop(); if (!action) return status("Nothing to undo."); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change."); }
-function redo() { const action = state.redo.pop(); if (!action) return status("Nothing to redo."); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change."); }
+function historyActionTouchesDeletingCover(action) {
+  return action && [...coverPathsInAction(action)].some(path => inFlightTempCoverCleanup.has(path));
+}
+function undo() {
+  const action = state.undo.at(-1);
+  if (!action) return status("Nothing to undo.");
+  if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Undo…");
+  state.undo.pop(); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change.");
+}
+function redo() {
+  const action = state.redo.at(-1);
+  if (!action) return status("Nothing to redo.");
+  if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Redo…");
+  state.redo.pop(); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change.");
+}
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateHistoryControls() {
   const blocked = savingChanges || revertingSelection || filenameRenameInProgress || state.editing !== null;
@@ -1758,7 +1807,7 @@ function flushLoadProgress() {
   });
   if (added) render();
 }
-const trackLoadProgressListenerReady = tauri.event.listen("track-load-progress", event => {
+const trackLoadProgressListenerReady = listenWithRetry("track-load-progress", event => {
   const { jobId, tracks, scanned, loaded, finished, limitReached = false, issueCounts = emptyImportIssueCounts(), issues = [] } = event.payload;
   if (!state.loadingJobs.has(jobId)) return;
   const pending = pendingLoadProgress.get(jobId);
@@ -2269,14 +2318,14 @@ function flushSaveProgress() {
   progressBar.style.width = `${percent}%`;
   progressText.textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
 }
-tauri.event.listen("track-save-progress", event => {
+void listenWithRetry("track-save-progress", event => {
   const { jobId, completed, total } = event.payload;
   if (jobId !== activeSaveJob || !total) return;
   pendingSaveProgress.jobId = jobId;
   pendingSaveProgress.completed = completed;
   pendingSaveProgress.total = total;
   if (saveProgressFrame === null) saveProgressFrame = requestAnimationFrame(flushSaveProgress);
-});
+}).catch(error => status(`Save progress is unavailable: ${error}`));
 async function saveAll(tracksToSave = state.tracks) {
   if (savingChanges || revertingSelection || filenameRenameInProgress) return false;
   const changed = tracksToSave.filter(track => track.dirty);
@@ -2552,7 +2601,7 @@ $("#revert-selected").onclick = () => { void revertSelection(); };
 $("#clear-selection-action").onclick = clearSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
-const openPathsListenerReady = tauri.event.listen("open-paths", event => {
+const openPathsListenerReady = listenWithRetry("open-paths", event => {
   if (filenameRenameInProgress) return status("Finish renaming files before importing more music.");
   addPaths(event.payload);
 });
@@ -2737,21 +2786,22 @@ getCurrentWindow().onCloseRequested(async event => {
   event.preventDefault();
   requestAppClose();
 });
-tauri.event.listen("exit-requested", requestAppClose);
-tauri.event.listen("formatter-paths-request", event => {
+void listenWithRetry("exit-requested", requestAppClose)
+  .catch(error => status(`Application Quit integration is unavailable: ${error}`));
+void listenWithRetry("formatter-paths-request", event => {
   const requestId = event.payload?.requestId;
   if (!requestId) return;
   void invoke("provide_editor_paths", {
     requestId,
     paths: state.tracks.map(track => track.path),
   }).catch(error => console.error("Could not provide open files to the filename formatter", error));
-});
-tauri.event.listen("filename-rename-started", () => {
+}).catch(error => status(`Automatic Filename Formatter integration is unavailable: ${error}`));
+const filenameRenameStartedListenerReady = listenWithRetry("filename-rename-started", () => {
   filenameRenameInProgress = true;
   status("Renaming files from tags…");
   updateControls();
 });
-tauri.event.listen("filename-rename-finished", event => {
+const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-finished", event => {
   const mappings = Array.isArray(event.payload?.renamed) ? event.payload.renamed : [];
   const updated = applyFilenameRenameMappings(state.tracks, mappings);
   updated.forEach(trackId => {
@@ -2773,3 +2823,8 @@ tauri.event.listen("filename-rename-finished", event => {
   render();
   continueQueuedClose();
 });
+void Promise.all([filenameRenameStartedListenerReady, filenameRenameFinishedListenerReady])
+  .catch(error => {
+    toolsMenu.querySelector('[data-tool="filename-formatter"]').disabled = true;
+    status(`Automatic Filename Formatter integration is unavailable: ${error}`);
+  });

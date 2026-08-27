@@ -161,6 +161,11 @@ impl AudioMetadata {
 
     pub(crate) fn set_title(&mut self, value: &str) {
         match self {
+            Self::Mp3(tag) if value.is_empty() => {
+                if let Some(tag) = tag.as_mut() {
+                    tag.remove_title();
+                }
+            }
             Self::Mp3(tag) => Self::mp3_tag(tag).set_title(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_title(),
             Self::M4a(tag) => tag.set_title(value),
@@ -170,6 +175,11 @@ impl AudioMetadata {
 
     pub(crate) fn set_artist(&mut self, value: &str) {
         match self {
+            Self::Mp3(tag) if value.is_empty() => {
+                if let Some(tag) = tag.as_mut() {
+                    tag.remove_artist();
+                }
+            }
             Self::Mp3(tag) => Self::mp3_tag(tag).set_artist(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_artists(),
             Self::M4a(tag) => tag.set_artist(value),
@@ -195,6 +205,11 @@ impl AudioMetadata {
 
     pub(crate) fn set_album(&mut self, value: &str) {
         match self {
+            Self::Mp3(tag) if value.is_empty() => {
+                if let Some(tag) = tag.as_mut() {
+                    tag.remove_album();
+                }
+            }
             Self::Mp3(tag) => Self::mp3_tag(tag).set_album(value),
             Self::M4a(tag) if value.is_empty() => tag.remove_album(),
             Self::M4a(tag) => tag.set_album(value),
@@ -232,7 +247,7 @@ impl AudioMetadata {
                         .map_err(|_| "M4A Track # must be between 1 and 65,535".to_string())?;
                     tag.set_track_number(number);
                 } else {
-                    tag.remove_track_number();
+                    tag.remove_track();
                 }
                 Ok(())
             }

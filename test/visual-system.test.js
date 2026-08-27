@@ -62,7 +62,7 @@ test("every track-mutation choke point invalidates the cached dirty count", () =
   const removeRows = source.match(/function removeRowsUnchecked\(rows\) \{[\s\S]+?\n\}/)?.[0];
   const appendTracks = source.match(/function appendTracks\(incoming\) \{[\s\S]+?\n\}/)?.[0];
   const saveAll = source.match(/async function saveAll\([\s\S]+?\n\}/)?.[0];
-  const renameListener = source.match(/tauri\.event\.listen\("filename-rename-finished", event => \{[\s\S]+?\n\}\);/)?.[0];
+  const renameListener = source.match(/listenWithRetry\("filename-rename-finished", event => \{[\s\S]+?\n\}\);/)?.[0];
 
   assert(applyAction, "applyAction was not found");
   assert(removeRows, "removeRowsUnchecked was not found");

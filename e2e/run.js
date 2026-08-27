@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
@@ -21,7 +21,7 @@ import { runMixedSave } from "./mixed-save.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
-import { runUnsavedClose } from "./unsaved-close.e2e.js";
+import { runCloseDuringSave, runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
 
 const binaryName = process.platform === "win32" ? "vauta.exe" : "vauta";
@@ -74,7 +74,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
   let appOutput = "";
   const port = await availablePort();
   const appDataDirectory = path.join(fixture.directory, "app-data");
-  prepareAppData?.(appDataDirectory);
+  prepareAppData?.(appDataDirectory, fixture);
   try {
     app = spawn(appBinaryPath, fixture.fixturePaths, {
       cwd: process.cwd(),
@@ -145,6 +145,12 @@ async function runStartupRecovery(browser, fixture, { appDataDirectory }) {
   await browser.waitForText("#track-count", "1 track");
 }
 
+async function runStartupPreparationRecovery(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  assert.equal(await browser.executeSync("return document.documentElement.dataset.startupMode;"), "editor");
+  assert.equal(fixture.preparationArtifactExists(), false);
+}
+
 async function runFormatMatrix(name, journey, fixtureOptions) {
   for (const [format, fixtureFactory] of [
     ["MP3", createFixture],
@@ -164,6 +170,24 @@ await runJourney(
     const directory = path.join(appDataDirectory, "save-transactions");
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, "broken.journal"), "{broken journal");
+  },
+);
+
+await runJourney(
+  "Vauta removed an exactly recorded pre-journal staging artifact before importing launch paths.",
+  runStartupPreparationRecovery,
+  undefined,
+  createFixture,
+  (appDataDirectory, fixture) => {
+    const directory = path.join(appDataDirectory, "save-preparations");
+    mkdirSync(directory, { recursive: true });
+    const staged = path.join(fixture.directory, ".vauta-e2e.staged");
+    writeFileSync(staged, "orphaned staging file");
+    writeFileSync(
+      path.join(directory, "orphan.preparation"),
+      JSON.stringify({ staged: [staged] }),
+    );
+    fixture.preparationArtifactExists = () => existsSync(staged);
   },
 );
 
@@ -197,6 +221,10 @@ await runFormatMatrix(
 await runFormatMatrix(
   "Vauta prompted before closing, respected cancellation, and discarded only after confirmation.",
   runUnsavedClose,
+);
+await runJourney(
+  "Vauta deferred a native close request until an in-flight save committed.",
+  runCloseDuringSave,
 );
 await runFormatMatrix(
   "Vauta batch-edited, copied, pasted, saved, and reopened three isolated audio files.",

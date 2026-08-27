@@ -69,3 +69,23 @@ export async function runUnsavedClose(browser, fixture, { app }) {
   assert.equal(unchanged.tags.TIT2, "Original title");
   assert.equal(unchanged.audioHash, fixture.audioHash);
 }
+
+export async function runCloseDuringSave(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "1 track");
+  await editTitle(browser, "Saved before close");
+  const delayError = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.core.invoke("set_e2e_save_delay", { milliseconds: 300 })
+      .then(() => done(null), error => done(String(error)));
+  `);
+  assert.equal(delayError, null);
+
+  await browser.click("#save-all");
+  await requestAppExit(browser);
+  await waitForAppExit(app);
+
+  assert.equal(app.exitCode, 0);
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.tags.TIT2, "Saved before close");
+  assert.equal(saved.audioHash, fixture.audioHash);
+}

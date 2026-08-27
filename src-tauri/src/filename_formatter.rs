@@ -2,8 +2,9 @@ use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
     create_durable_file, create_transaction_marker, describe_filename_problem,
     is_ignored_discovered_entry, portable_path_key, remove_file_if_exists, rename_without_replace,
-    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path, ExitApproval,
-    FileMutationCoordinator, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path,
+    FileMutationCoordinator, FileMutationGuard, FileMutationKind, SessionFileRegistry,
+    StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,7 +18,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 use walkdir::WalkDir;
 
 const RENAME_TRANSACTION_DIR: &str = "filename-rename-transactions";
@@ -201,14 +202,6 @@ struct RenameJournal {
 struct PreparedRename {
     planned: PlannedRename,
     temporary: PathBuf,
-}
-
-struct ActiveRenameGuard(Arc<std::sync::atomic::AtomicBool>);
-
-impl Drop for ActiveRenameGuard {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
 }
 
 fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
@@ -609,7 +602,9 @@ fn plan_filename_renames_blocking(
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 let Some(path) = paths.get(index) else { break };
                 let candidate = plan_one(path.clone(), &parts, index);
-                results.lock().expect("rename results are poisoned")[index] = Some(candidate);
+                results
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)[index] = Some(candidate);
                 let finished = completed.fetch_add(1, Ordering::Relaxed) + 1;
                 if finished == total || finished.is_multiple_of(PLAN_PROGRESS_INTERVAL) {
                     let _ = app.emit(
@@ -1137,6 +1132,7 @@ pub(crate) async fn apply_filename_rename_plan(
     app: tauri::AppHandle,
     store: tauri::State<'_, FilenameRenamePlanStore>,
     mutations: tauri::State<'_, FileMutationCoordinator>,
+    registry: tauri::State<'_, SessionFileRegistry>,
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<FilenameRenameResult, String> {
     recovery.ensure_ready()?;
@@ -1162,31 +1158,29 @@ pub(crate) async fn apply_filename_rename_plan(
             }
         }
     };
-    if mutations
-        .filename_rename_active
-        .swap(true, Ordering::AcqRel)
-    {
-        return Err("Another filename transaction is already in progress".to_string());
-    }
-    let active = ActiveRenameGuard(mutations.filename_rename_active.clone());
-    let exit_after_rename = mutations.exit_after_filename_rename.clone();
-    let mutations = mutations.inner.clone();
+    let mutation_coordinator = mutations.inner().clone();
+    mutation_coordinator.begin(FileMutationKind::FilenameRename)?;
+    let mutation_lock = mutation_coordinator.inner.clone();
+    let registry = registry.inner().clone();
+    let guard_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let active = active;
-        let guard = mutations
+        let _active = FileMutationGuard::new(
+            mutation_coordinator,
+            FileMutationKind::FilenameRename,
+            guard_app,
+        );
+        let guard = mutation_lock
             .lock()
             .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
         let _ = app.emit("filename-rename-started", ());
         let result = apply_plan_blocking(plan, &app);
+        for mapping in &result.renamed {
+            if let Ok(target) = PathBuf::from(&mapping.new_path).canonicalize() {
+                let _ = registry.replace(Path::new(&mapping.old_path), &target);
+            }
+        }
         let _ = app.emit("filename-rename-finished", result.clone());
         drop(guard);
-        drop(active);
-        if exit_after_rename.swap(false, Ordering::AcqRel) {
-            app.state::<ExitApproval>()
-                .approved
-                .store(true, Ordering::Release);
-            app.exit(0);
-        }
         Ok::<_, String>(result)
     })
     .await

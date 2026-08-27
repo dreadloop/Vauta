@@ -25,8 +25,8 @@ test("close requests also wait for an external filename transaction", async () =
   const formatter = await readFile(path.join(projectRoot, "src-tauri", "src", "filename_formatter.rs"), "utf8");
   const closeHandler = source.match(/function requestAppClose\(\) \{[\s\S]+?\n\}/)?.[0];
   assert.match(closeHandler, /if \(filenameRenameInProgress\) \{[\s\S]+?closeRequestedAfterSave = true;[\s\S]+?Finishing filename changes before closing/);
-  assert.match(source, /listen\("filename-rename-finished"[\s\S]+?filenameRenameInProgress = false;[\s\S]+?continueQueuedClose\(\)/);
-  assert.match(rust, /filename_rename_active[\s\S]+?exit_after_filename_rename/);
-  assert.match(rust, /if mutations\.filename_rename_active\.load\(Ordering::Acquire\)[\s\S]+?exit_after_filename_rename[\s\S]+?return Ok\(\(\)\)/);
-  assert.match(formatter, /exit_after_rename\.swap\(false, Ordering::AcqRel\)[\s\S]+?approved[\s\S]+?app\.exit\(0\)/);
+  assert.match(source, /listenWithRetry\("filename-rename-finished"[\s\S]+?filenameRenameInProgress = false;[\s\S]+?continueQueuedClose\(\)/);
+  assert.match(rust, /struct FileMutationLifecycle[\s\S]+?active: Option<FileMutationKind>[\s\S]+?exit_requested: bool/);
+  assert.match(rust, /fn request_exit\([\s\S]+?lifecycle\.active\.is_some\(\)[\s\S]+?lifecycle\.exit_requested = true/);
+  assert.match(formatter, /FileMutationGuard::new\([\s\S]+?FileMutationKind::FilenameRename/);
 });

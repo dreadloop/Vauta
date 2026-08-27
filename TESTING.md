@@ -90,7 +90,8 @@ covering:
 - no-overwrite renames and legal filename swaps;
 - artwork format, byte, dimension, resize, cache, and IPC constraints;
 - tagless and malformed-tag behavior;
-- Album Artist, Genre, and Track # import/write/clear behavior, including retained track totals;
+- Album Artist, Genre, and Track # import/write/clear behavior, including totals
+  retained on number changes and removed on clear;
 - preservation/replacement/removal of pictures and audio payloads;
 - M4A AAC/ALAC metadata, `covr` artwork, track limits, unknown-item/chapter
   preservation, and byte-identical `mdat` payloads;
@@ -102,6 +103,9 @@ covering:
 - per-track preparation and partial failures;
 - transaction abort semantics;
 - crash recovery before installation, during installation, and after commit;
+- exact-path recovery of staging files left before a transaction journal exists;
+- native session authorization for save targets and artwork sources;
+- import panic containment and native exit deferral during file mutations;
 - filename-scheme parsing/sanitization, missing fields and conflicts; and
 - byte-preserving swap-safe rename installation and interrupted-rename recovery.
 
@@ -136,12 +140,18 @@ accidental quit surfaces as a connection refusal rather than an assertion error.
 The runner creates isolated MP3/M4A/FLAC files in the operating system's temporary
 directory and starts the real Tauri binary. Every journey also receives an isolated
 transaction-data directory, so tests never inspect or modify a user's real recovery
-records. A startup-recovery journey launches with a corrupt isolated journal,
+records. Startup coverage removes an exactly recorded pre-journal staging artifact.
+A separate recovery journey launches with a corrupt isolated journal,
 verifies that the recovery screen opens without importing the launch fixture,
 retries while still blocked, removes the test fault, and proves that a successful
 retry unlocks the editor and drains the queued fixture exactly once.
 Format-bearing journeys use an
 explicit matrix so a new workflow cannot quietly exercise only one writer:
+
+An end-to-end-only bounded save delay makes the close-during-save journey
+deterministic; that command is not compiled into production builds. Native file
+mutations are single-flight, so the process-global one-shot delay can only be
+consumed by the admitted save operation.
 
 | Desktop workflow | MP3 | M4A | FLAC |
 | --- | --- | --- | --- |
