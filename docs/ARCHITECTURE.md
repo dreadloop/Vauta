@@ -287,8 +287,10 @@ Temporary full-quality images live under the current session's child of
 `$TEMP/vauta_covers`. Ownership is tracked across live tracks, undo/redo history,
 and active async operations. Only unreferenced, current-session paths can be
 deleted. History replay is held while one of its artwork paths is being deleted.
-Cleanup retains at most 256 failures and tries each path at most three times;
-stale prior-session directories remain the final cleanup path at startup.
+Cleanup retains at most 256 failures and tries each path at most three times.
+At startup, prior-session directories at least 24 hours old are treated as stale;
+newer directories are preserved so another active process or parallel test run
+keeps ownership of its artwork.
 
 Cover-art selection, drop normalization, and export run as Tauri async commands.
 Their native dialogs are awaited through rfd's async API so no async-runtime
@@ -443,10 +445,10 @@ platform application-data directory. On
 macOS, this uses the window reveal's built-in key-window transition rather than
 following it with a second focus transition that could visibly adjust placement.
 
-File and transaction contents are flushed on every platform. Parent-directory
-flushes are additionally performed on macOS and Linux; Rust's standard filesystem
-API cannot open Windows directories for flushing, so that step is an explicit
-best-effort no-op on Windows rather than an equivalent durability guarantee.
+File and transaction contents are flushed on every platform. Parent directories
+are also flushed: macOS and Linux use the standard file API, while Windows opens a
+directory handle with `FILE_FLAG_BACKUP_SEMANTICS` and calls `FlushFileBuffers`.
+Failure to open or flush any directory is reported as a transaction error.
 It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main
 window uses the standard native title bar with the Vauta title and standard traffic-light
 behavior. Below it, the toolbar is one fixed 48-pixel row: Open aligns left,

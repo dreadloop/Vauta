@@ -93,6 +93,7 @@ fn copy_cover_to_system_clipboard(app: &tauri::AppHandle, path: &str) -> Result<
 
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static PROCESS_START_STAMP: OnceLock<u128> = OnceLock::new();
 static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
 static PARSED_TAG_CACHE: OnceLock<Mutex<ParsedTagCache>> = OnceLock::new();
 #[cfg(feature = "e2e")]
@@ -114,20 +115,6 @@ struct ThumbnailCache {
 
 impl ThumbnailCache {
     fn acquire(&mut self, key: &str) -> (Arc<OnceLock<ThumbnailResult>>, Vec<PathBuf>) {
-        let stale = self
-            .entries
-            .get(key)
-            .and_then(|entry| entry.result.get())
-            .is_some_and(|result| match result {
-                Ok(path) => !path.exists(),
-                Err(_) => true,
-            });
-        if stale {
-            if let Some(old) = self.entries.remove(key) {
-                self.lru.remove(&old.last_used);
-            }
-        }
-
         self.clock = self.clock.wrapping_add(1);
         let last_used = self.clock;
         let result = {
@@ -180,6 +167,22 @@ impl ThumbnailCache {
             }
         }
         (result, evicted)
+    }
+
+    fn remove_if_same(&mut self, key: &str, result: &Arc<OnceLock<ThumbnailResult>>) -> bool {
+        let matches = self
+            .entries
+            .get(key)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.result, result));
+        if !matches {
+            return false;
+        }
+        let old = self
+            .entries
+            .remove(key)
+            .expect("matching thumbnail entry must exist");
+        self.lru.remove(&old.last_used);
+        true
     }
 }
 
@@ -820,18 +823,27 @@ fn covers_dir() -> Result<PathBuf, String> {
 }
 
 fn cleanup_stale_cover_dirs() {
+    const STALE_COVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+    let now = SystemTime::now();
     let root = std::env::temp_dir().join("vauta_covers");
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
-        // Each run gets a unique child directory. No directory present before
-        // this process starts belongs to us, so remove it immediately instead
-        // of retaining crash leftovers for an arbitrary 24-hour period.
-        if entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
+        let old_enough = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .is_some_and(|modified| cover_dir_is_stale(modified, now, STALE_COVER_AGE));
+        if old_enough && entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+}
+
+fn cover_dir_is_stale(modified: SystemTime, now: SystemTime, minimum_age: Duration) -> bool {
+    now.duration_since(modified)
+        .is_ok_and(|age| age >= minimum_age)
 }
 
 #[tauri::command]
@@ -869,18 +881,16 @@ fn temp_image_path(extension: &str) -> Result<PathBuf, String> {
 }
 
 fn transaction_path(parent: &Path, suffix: &str) -> Result<PathBuf, String> {
-    for _ in 0..100 {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos();
-        let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(".vauta-{stamp}-{count}{suffix}"));
-        if !path.exists() {
-            return Ok(path);
-        }
-    }
-    Err("Could not reserve a temporary save path".to_string())
+    let current_stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let process_stamp = *PROCESS_START_STAMP.get_or_init(|| current_stamp);
+    let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    Ok(parent.join(format!(
+        ".vauta-{}-{process_stamp}-{count}{suffix}",
+        std::process::id()
+    )))
 }
 
 fn sync_directory(path: &Path) -> Result<(), String> {
@@ -892,8 +902,47 @@ fn sync_directory(path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        // Windows does not support opening directories through std::fs::File.
-        let _ = path;
+        use std::os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle},
+        };
+        use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FlushFileBuffers, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+
+        let wide = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(format!(
+                "Could not open directory '{}' for syncing: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        let directory = unsafe { fs::File::from_raw_handle(handle) };
+        if unsafe { FlushFileBuffers(directory.as_raw_handle()) } == 0 {
+            return Err(format!(
+                "Could not sync directory '{}': {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
         Ok(())
     }
 }
@@ -1290,17 +1339,37 @@ fn cached_artwork_preview(
         .map(str::to_owned)
         .unwrap_or_else(|| artwork_cache_key(data));
     let cache = THUMBNAIL_CACHE.get_or_init(|| Mutex::new(ThumbnailCache::default()));
-    let (result, evicted) = cache
-        .lock()
-        .map_err(|_| "Artwork thumbnail cache is unavailable".to_string())?
-        .acquire(&key);
-    for path in evicted {
-        let _ = remove_file_if_exists(&path);
+    loop {
+        let (result, evicted) = cache
+            .lock()
+            .map_err(|_| "Artwork thumbnail cache is unavailable".to_string())?
+            .acquire(&key);
+        for path in evicted {
+            let _ = remove_file_if_exists(&path);
+        }
+
+        let initialized = result.get().cloned();
+        let stale = match initialized.as_ref() {
+            Some(Ok(path)) => !path.exists(),
+            Some(Err(_)) => true,
+            None => false,
+        };
+        if stale {
+            cache
+                .lock()
+                .map_err(|_| "Artwork thumbnail cache is unavailable".to_string())?
+                .remove_if_same(&key, &result);
+            continue;
+        }
+
+        let path = match initialized {
+            Some(result) => result?,
+            None => result
+                .get_or_init(|| create_thumbnail(data, &key))
+                .clone()?,
+        };
+        return Ok(Some(path.to_string_lossy().to_string()));
     }
-    let path = result
-        .get_or_init(|| create_thumbnail(data, &key))
-        .clone()?;
-    Ok(Some(path.to_string_lossy().to_string()))
 }
 
 fn original_image_from_tag(metadata: &AudioMetadata) -> Result<Option<String>, String> {
@@ -2164,7 +2233,7 @@ async fn select_cover_art() -> Result<Option<String>, String> {
     // The async dialog suspends this task instead of pinning a runtime thread
     // while the native window is open; only the bounded decode work blocks.
     let Some(path) = AsyncFileDialog::new()
-        .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
         .pick_file()
         .await
         .map(|file| file.path().to_path_buf())
@@ -2230,18 +2299,6 @@ fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
     }
     if metadata.len() > 32 * 1024 * 1024 {
         return Err("Dropped cover art is larger than 32 MB".to_string());
-    }
-    let supported = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "webp"
-            )
-        });
-    if !supported {
-        return Err("Dropped cover art must be a PNG, JPEG, or WebP image".to_string());
     }
     Ok(path)
 }
@@ -3741,8 +3798,8 @@ mod tests {
     use super::{
         artwork_cache_key, artwork_decode_limits, bounded_recovery_message, cached_artwork_preview,
         cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
-        convert_to_jpeg, create_save_journal, create_save_preparation_manifest, create_thumbnail,
-        create_transaction_marker, describe_filename_problem, drain_import_queue,
+        convert_to_jpeg, cover_dir_is_stale, create_save_journal, create_save_preparation_manifest,
+        create_thumbnail, create_transaction_marker, describe_filename_problem, drain_import_queue,
         export_cover_art_to_path, inspect_artwork, is_ignored_discovered_entry, is_jpeg,
         launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
         parsed_tag_from_cache_with, portable_path_key, prepare_save, preserves_original_extension,
@@ -3751,12 +3808,13 @@ mod tests {
         rename_without_replace, replace_registered_file_after_commit, reserve_import_candidate,
         retained_audio_metadata_bytes, retained_tag_bytes, stage_rename_only_with,
         sync_transaction_directories, temp_image_path, temp_jpeg_path, track_info,
-        transaction_failure_result, unsupported_file_reason, validate_artwork_byte_length,
-        validate_clipboard_text, FileMutationCoordinator, FileMutationKind, ImportCoordinator,
-        ImportRequest, OpenPathState, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal,
-        SaveJournalEntry, SavePreparationGuard, SessionFileRegistry, StartupRecoveryState,
-        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
-        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        transaction_failure_result, transaction_path, unsupported_file_reason,
+        validate_artwork_byte_length, validate_clipboard_text, validated_dropped_image_path,
+        FileMutationCoordinator, FileMutationKind, ImportCoordinator, ImportRequest, OpenPathState,
+        ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
+        SavePreparationGuard, SessionFileRegistry, StartupRecoveryState, ThumbnailCache,
+        TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
+        MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
         MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
         MAX_PENDING_IMPORT_REQUESTS, MAX_STARTUP_RECOVERY_MESSAGE_BYTES,
         MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_PREPARATION_DIR, SAVE_TRANSACTION_DIR, TEMP_FILE_COUNTER,
@@ -4024,6 +4082,14 @@ mod tests {
             .encode_image(&image)
             .expect("test JPEG should encode");
         bytes
+    }
+
+    fn bmp_bytes(width: u32, height: u32) -> Vec<u8> {
+        let mut output = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(width, height)
+            .write_to(&mut output, image::ImageFormat::Bmp)
+            .unwrap();
+        output.into_inner()
     }
 
     fn prepared_save(root: &Path, index: usize, filename: &str) -> PreparedSave {
@@ -5603,6 +5669,73 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_cache_removes_stale_results_only_when_identity_still_matches() {
+        let mut cache = ThumbnailCache::default();
+        let (stale, _) = cache.acquire("artwork");
+        stale.set(Ok(PathBuf::from("missing.jpg"))).unwrap();
+
+        assert!(cache.remove_if_same("artwork", &stale));
+        let (replacement, _) = cache.acquire("artwork");
+        assert!(!Arc::ptr_eq(&stale, &replacement));
+        assert!(!cache.remove_if_same("artwork", &stale));
+        assert!(Arc::ptr_eq(
+            &replacement,
+            &cache.entries.get("artwork").unwrap().result
+        ));
+    }
+
+    #[test]
+    fn transaction_candidates_are_process_scoped_and_do_not_probe_occupancy() {
+        let root = TestDirectory::new();
+        let first = transaction_path(&root.0, ".staged").unwrap();
+        fs::write(&first, b"occupied").unwrap();
+        let second = transaction_path(&root.0, ".staged").unwrap();
+
+        assert_ne!(first, second);
+        assert!(first
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(&format!(".vauta-{}-", std::process::id())));
+        assert_eq!(fs::read(first).unwrap(), b"occupied");
+        assert!(!second.exists());
+    }
+
+    #[test]
+    fn cover_directory_staleness_requires_the_full_minimum_age() {
+        let now = UNIX_EPOCH + Duration::from_secs(200_000);
+        let minimum_age = Duration::from_secs(24 * 60 * 60);
+
+        assert!(!cover_dir_is_stale(
+            now - minimum_age + Duration::from_secs(1),
+            now,
+            minimum_age
+        ));
+        assert!(cover_dir_is_stale(now - minimum_age, now, minimum_age));
+        assert!(!cover_dir_is_stale(
+            now + Duration::from_secs(1),
+            now,
+            minimum_age
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_directory_sync_flushes_an_openable_directory() {
+        let root = TestDirectory::new();
+        super::sync_directory(&root.0).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_directory_sync_reports_a_missing_directory() {
+        let root = TestDirectory::new();
+        let missing = root.0.join("missing");
+        let error = super::sync_directory(&missing).unwrap_err();
+        assert!(error.contains("Could not open directory"), "{error}");
+    }
+
+    #[test]
     fn parsed_tag_cache_serves_repeated_lookups_from_memory() {
         let mut cache = ParsedTagCache::default();
         let tag = empty_cached_metadata();
@@ -6026,6 +6159,32 @@ mod tests {
         assert_eq!(limits.max_alloc, Some(MAX_ARTWORK_DECODE_BYTES));
         assert_eq!(limits.max_image_width, Some(MAX_ARTWORK_PIXELS as u32));
         assert_eq!(limits.max_image_height, Some(MAX_ARTWORK_PIXELS as u32));
+    }
+
+    #[test]
+    fn dropped_bmp_and_content_validated_spoofed_extensions_are_normalized() {
+        let root = TestDirectory::new();
+        let bmp = root.0.join("cover.bmp");
+        let spoofed = root.0.join("cover.txt");
+        let bytes = bmp_bytes(3, 2);
+        fs::write(&bmp, &bytes).unwrap();
+        fs::write(&spoofed, &bytes).unwrap();
+
+        for source in [bmp, spoofed] {
+            let validated = validated_dropped_image_path(source.to_string_lossy().into()).unwrap();
+            let output =
+                PathBuf::from(convert_to_jpeg(&read_artwork_file(validated).unwrap()).unwrap());
+            assert!(is_jpeg(&fs::read(&output).unwrap()));
+            fs::remove_file(output).unwrap();
+        }
+    }
+
+    #[test]
+    fn user_supplied_gif_remains_unsupported_for_normalization() {
+        let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00";
+        assert!(convert_to_jpeg(gif)
+            .unwrap_err()
+            .contains("Could not read image"));
     }
 
     #[test]

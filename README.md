@@ -103,7 +103,7 @@ of irreplaceable music.
 
 - Audio input: files whose extension is `.mp3`, `.m4a`, or `.flac`, case-insensitively. M4A
   containers may carry AAC or ALAC audio; Vauta never transcodes either codec.
-- Artwork selection/drop: PNG, JPEG, or WebP. Embedded BMP and GIF artwork can be
+- Artwork selection/drop: BMP, PNG, JPEG, or WebP. Embedded GIF artwork can be
   recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
 - One session: at most 50,000 unique tracks and 32 queued import requests.
 - Encoded artwork files and embedded images: at most 32 MB. Decoded clipboard

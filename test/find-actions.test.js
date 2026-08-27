@@ -20,7 +20,7 @@ test("find and replace exposes an accessible keyboard-operated search surface", 
   assert.match(html, /id="replace-query"[^>]*maxlength="256"[^>]*aria-keyshortcuts="Control\+Shift\+F Meta\+Shift\+F"/);
   assert.match(html, /id="replace-current"[^>]*disabled[^>]*>Replace &amp; next<\/button>/);
   assert.match(html, /id="replace-all"[^>]*disabled[^>]*>Replace all<\/button>/);
-  assert.match(html, /id="find-results"[^>]*role="status"[^>]*aria-live="polite"/);
+  assert.match(html, /id="find-results"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/);
   assert.match(source, /if \(key === "f"\) \{\s+event\.preventDefault\(\);\s+openFind\(\{ replace: event\.shiftKey \}\)/);
   assert.match(source, /event\.target\.closest\?\.\("input, textarea"\) && \["a", "c", "v", "x", "z"\]\.includes\(key\)/);
   assert.match(source, /data-find-mode="replace"] kbd'\)\.textContent = `\$\{shortcutModifier\}⇧F`/);

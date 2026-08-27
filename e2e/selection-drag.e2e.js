@@ -143,4 +143,34 @@ export async function runSelectionDrag(browser) {
   assert.equal(drag.click.row, 39, "click after the drag should land on the last row");
   assert.equal(drag.click.key, "title");
   assert.equal(drag.click.count, "1 cell", "click after the drag should select exactly one cell");
+
+  const keyboard = await browser.executeSync(`
+    const grid = document.querySelector("#grid-wrap");
+    const press = (key, shiftKey = false) => grid.dispatchEvent(new KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, key, shiftKey,
+    }));
+    press("ArrowRight", true);
+    const extended = [...document.querySelectorAll("td.cell.selected")].map(cell => ({
+      key: cell.dataset.key,
+      selected: cell.getAttribute("aria-selected"),
+    }));
+    press("Tab", true);
+    const reverseGrid = document.querySelector("td.cell.selected")?.dataset.key;
+    press("Enter");
+    const input = document.querySelector("td.cell input");
+    input?.dispatchEvent(new KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, key: "Tab", shiftKey: true,
+    }));
+    const reverseEdit = document.querySelector("td.cell.selected")?.dataset.key;
+    press("Tab");
+    const forwardGrid = document.querySelector("td.cell.selected")?.dataset.key;
+    return { extended, reverseGrid, reverseEdit, forwardGrid };
+  `);
+  assert.deepEqual(keyboard.extended, [
+    { key: "title", selected: "true" },
+    { key: "artist", selected: "true" },
+  ]);
+  assert.equal(keyboard.reverseGrid, "title", "Shift+Tab should move backward in the grid");
+  assert.equal(keyboard.reverseEdit, "coverPath", "Shift+Tab should move backward after committing an edit");
+  assert.equal(keyboard.forwardGrid, "title", "Tab should move forward in the grid");
 }

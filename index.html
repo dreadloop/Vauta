@@ -106,7 +106,7 @@
           </select>
           <button id="find-match-case" class="find-option" type="button" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
           <button id="toggle-replace" class="find-replace-toggle" type="button" title="Show Replace" aria-label="Show Replace" aria-controls="replace-row" aria-expanded="false">Replace</button>
-          <span id="find-results" class="find-results" role="status" aria-live="polite">Type to search</span>
+          <span id="find-results" class="find-results" role="status" aria-live="polite" aria-atomic="true">Type to search</span>
           <button id="find-previous" class="find-navigation" type="button" disabled title="Previous match (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5" /></svg></button>
           <button id="find-next" class="find-navigation" type="button" disabled title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
           <button id="close-find" class="find-navigation" type="button" title="Close find (Escape)" aria-label="Close find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
@@ -127,7 +127,7 @@
         <div id="other-platform-empty-actions" class="empty-actions hidden"><button id="pick-files-empty" class="empty-picker-button">File(s)</button><button id="pick-folders-empty" class="empty-picker-button">Folder(s)</button></div>
       </section>
       <section id="grid-wrap" class="grid-wrap hidden" tabindex="0">
-        <table id="track-grid">
+        <table id="track-grid" role="grid" aria-multiselectable="true">
           <colgroup>
             <col data-column="row" /><col data-column="cover_path" /><col data-column="title" /><col data-column="artist" /><col data-column="album" /><col data-column="filename" />
           </colgroup>

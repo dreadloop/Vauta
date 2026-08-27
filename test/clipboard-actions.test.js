@@ -41,3 +41,13 @@ test("right-click preserves a selected range and stores a stable context target"
   assert.match(handler, /if \(!state\.selected\.hasCell\(targetTrack\.id, target\.key\)\) selectCell/);
   assert.match(handler, /contextCell = targetTrack \? \{ trackId: targetTrack\.id, key: target\.key \}/);
 });
+
+test("text editors retain their native context menu while cells keep Vauta actions", async () => {
+  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
+  const cellHandler = source.match(/body\.addEventListener\("contextmenu",[\s\S]+?\n\}\);/)?.[0];
+  const documentHandler = source.match(/document\.addEventListener\("contextmenu",[\s\S]+?\n\}\);/)?.[0];
+
+  assert.match(cellHandler, /e\.target\.closest\("input, textarea, \[contenteditable=true\]"\)\) return/);
+  assert.match(documentHandler, /e\.target\.closest\("input, textarea, \[contenteditable=true\]"\)\) return/);
+  assert.match(documentHandler, /e\.preventDefault\(\)/);
+});

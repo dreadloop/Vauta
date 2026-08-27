@@ -126,6 +126,8 @@ without Tauri or a DOM.
 6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
    action, preview, clipboard copy, save, or other active async operation.
 7. Cleanup may delete only paths inside the current process's cover directory.
+   Startup cleanup must also preserve recent sibling run directories that may
+   belong to another active process.
 8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
    growth is bounded.
 9. The parsed-tag cache keys by path plus a length/modification-time fingerprint,

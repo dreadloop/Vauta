@@ -63,8 +63,8 @@ orders Artwork, Title, Artist, Album Artist, Album, Genre, Track #, and Filename
 Use:
 
 - **Enter**, double-click, typing, or the context menu to edit a text cell;
-- arrow keys to move between cells;
-- **Tab** to move to the next cell;
+- arrow keys to move between cells, or **Shift+Arrow** to extend the selection;
+- **Tab** and **Shift+Tab** to move to the next or previous cell;
 - **Delete** or **Backspace** to clear selected editable cells;
 - **Ctrl/Cmd+F** to find track values;
 - **Ctrl/Cmd+Shift+F** to find and replace track values;
@@ -212,7 +212,7 @@ temporary artwork file still being available.
 
 ## Cover artwork
 
-Click or edit a cover cell to choose PNG, JPEG, or WebP artwork. You can also drop
+Click or edit a cover cell to choose BMP, PNG, JPEG, or WebP artwork. You can also drop
 an image onto a cover cell or paste an image into one or more selected cover cells.
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 

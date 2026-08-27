@@ -812,8 +812,15 @@ function setSpacerHeight(spacer, height) {
 }
 function createTrackRow() {
   const row = document.createElement("tr");
-  row.append(document.createElement("td"));
-  editable.forEach(() => row.append(document.createElement("td")));
+  row.setAttribute("role", "row");
+  const rowHeader = document.createElement("td");
+  rowHeader.setAttribute("role", "rowheader");
+  row.append(rowHeader);
+  editable.forEach(() => {
+    const cell = document.createElement("td");
+    cell.setAttribute("role", "gridcell");
+    row.append(cell);
+  });
   return row;
 }
 function updateTrackCell(cell, track, row, key) {
@@ -821,7 +828,7 @@ function updateTrackCell(cell, track, row, key) {
   cell.dataset.row = row;
   cell.dataset.key = key;
   cell.tabIndex = 0;
-  if (state.selected.size && state.selected.hasCell(track.id, key)) cell.classList.add("selected");
+  setCellSelected(cell, state.selected.size > 0 && state.selected.hasCell(track.id, key));
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
   if (findState.open) {
     const findId = `${track.id}:${key}`;
@@ -934,6 +941,7 @@ function render() {
   dropZone.classList.toggle("hidden", hasTracks);
   grid.classList.toggle("hidden", !hasTracks);
   table.setAttribute("aria-rowcount", String(state.tracks.length + 1));
+  table.setAttribute("aria-colcount", String(editable.length + 1));
   if (!hasTracks) {
     cancelStaleCoverPreviewLoads({ start: 0, end: 0 });
     body.replaceChildren();
@@ -965,7 +973,7 @@ function refreshSelection() {
   selectionRect = null;
   renderedRowsByIndex.forEach((rowElement, row) => {
     editable.forEach((key, column) => {
-      rowElement.cells[column + 1].classList.toggle("selected", state.selected.hasCell(state.tracks[row]?.id, key));
+      setCellSelected(rowElement.cells[column + 1], state.selected.hasCell(state.tracks[row]?.id, key));
     });
   });
   updateSelectionControls();
@@ -1528,7 +1536,7 @@ function setRangeCell(row, column, selected) {
   if (!track) return;
   const key = editable[column];
   if (selected) state.selected.addCell(track.id, key); else state.selected.deleteCell(track.id, key);
-  cellAt(row, column)?.classList.toggle("selected", selected);
+  setCellSelected(cellAt(row, column), selected);
 }
 function paintSelectionRectangles(rectangles, selected) {
   if (!rectangles.length) return;
@@ -1540,7 +1548,12 @@ function paintSelectionRectangles(rectangles, selected) {
   });
 }
 function clearSelectionClasses() {
-  body.querySelectorAll("td.cell.selected").forEach(cell => cell.classList.remove("selected"));
+  body.querySelectorAll("td.cell").forEach(cell => setCellSelected(cell, false));
+}
+function setCellSelected(cell, selected) {
+  if (!cell) return;
+  cell.classList.toggle("selected", selected);
+  cell.setAttribute("aria-selected", String(selected));
 }
 function scheduleSelectionControlsRefresh() {
   if (selectionControlsFrame !== null) return;
@@ -1576,7 +1589,7 @@ function selectCell(row, key, additive = false) {
   selectionAnchor = { row, key };
   activeCell = { row, key };
   if (revealRow(row)) render();
-  cellAt(row, editable.indexOf(key))?.classList.add("selected");
+  setCellSelected(cellAt(row, editable.indexOf(key)), true);
   updateSelectionControls();
   $("#grid-wrap").focus();
 }
@@ -1608,7 +1621,7 @@ function toggleCell(row, key) {
   if (!track) return;
   const selected = !state.selected.hasCell(track.id, key);
   if (selected) state.selected.addCell(track.id, key); else state.selected.deleteCell(track.id, key);
-  cellAt(row, editable.indexOf(key))?.classList.toggle("selected", selected);
+  setCellSelected(cellAt(row, editable.indexOf(key)), selected);
   invalidateSelectionBounds();
   selectionAnchor = { row, key };
   activeCell = { row, key };
@@ -1642,6 +1655,11 @@ function nextCellInRowOrder(row, column) {
   if (row < state.tracks.length - 1) return { row: row + 1, key: editable[0] };
   return null;
 }
+function previousCellInRowOrder(row, column) {
+  if (column > 0) return { row, key: editable[column - 1] };
+  if (row > 0) return { row: row - 1, key: editable.at(-1) };
+  return null;
+}
 function commitInputBlur(value) {
   const pending = pendingCellSelection;
   pendingCellSelection = null;
@@ -1662,13 +1680,15 @@ function editCell(row, key, preserveSelection = false) {
   state.editing = { trackId: track.id, key }; render();
   const td = cellAt(row, editable.indexOf(key));
   if (!td) { stopEditing(); render(); return; }
-  td.classList.add("selected");
+  setCellSelected(td, true);
   const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
       e.preventDefault(); e.stopPropagation();
       const current = editingTarget();
-      const next = current ? nextCellInRowOrder(current.row, editable.indexOf(key)) : null;
+      const next = current
+        ? (e.shiftKey ? previousCellInRowOrder(current.row, editable.indexOf(key)) : nextCellInRowOrder(current.row, editable.indexOf(key)))
+        : null;
       commitEdit(input.value, false);
       if (next) selectCell(next.row, next.key); else $("#grid-wrap").focus();
     } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stopEditing(); render(); $("#grid-wrap").focus(); }
@@ -2089,6 +2109,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) finis
 body.addEventListener("click", e => { const td = e.target.closest("td.cell"); if (!td) return; if (ignoreGridClick) { ignoreGridClick = false; return; } const editing = editingTarget(); if (editing && +td.dataset.row === editing.row && td.dataset.key === editing.key) return; selectCell(+td.dataset.row, td.dataset.key, e.metaKey || e.ctrlKey); });
 body.addEventListener("dblclick", e => { const td = e.target.closest("td.cell"); if (td && !state.editing) { e.preventDefault(); editCell(+td.dataset.row, td.dataset.key); } });
 body.addEventListener("contextmenu", e => {
+  if (e.target.closest("input, textarea, [contenteditable=true]")) return;
   const td = e.target.closest("td.cell");
   if (!td || savingChanges || revertingSelection) return;
   e.preventDefault();
@@ -2115,7 +2136,10 @@ body.addEventListener("contextmenu", e => {
   requestAnimationFrame(() => contextMenu.querySelector("button:not(.hidden):not([disabled])")?.focus());
 });
 // Tauri's WebView otherwise exposes its built-in Reload menu outside a cell.
-document.addEventListener("contextmenu", e => e.preventDefault());
+document.addEventListener("contextmenu", e => {
+  if (e.target.closest("input, textarea, [contenteditable=true]")) return;
+  e.preventDefault();
+});
 contextMenu.addEventListener("click", e => {
   const action = e.target.closest("button")?.dataset.action;
   const target = contextCell ? targetForTrackId(contextCell.trackId, contextCell.key) : null;
@@ -2390,13 +2414,18 @@ $("#grid-wrap").addEventListener("keydown", e => {
     editCell(r, key, preserveSelection);
     e.preventDefault();
   } else if (e.key === "Tab") {
-    const next = nextCellInRowOrder(r, col);
+    const next = e.shiftKey ? previousCellInRowOrder(r, col) : nextCellInRowOrder(r, col);
     if (next) selectCell(next.row, next.key);
     e.preventDefault();
   } else if (e.key.startsWith("Arrow")) {
     const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0)));
     const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0)));
-    selectCell(nextRow, editable[nextCol]);
+    const target = { row: nextRow, key: editable[nextCol] };
+    if (e.shiftKey) {
+      selectRange(selectionAnchor || { row: r, key }, target, false, true);
+      activeCell = target;
+      if (revealRow(nextRow)) render();
+    } else selectCell(nextRow, target.key);
     e.preventDefault();
   } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) {
     editCell(r, key, preserveSelection);
