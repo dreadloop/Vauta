@@ -1,4 +1,4 @@
-import { filenameSchemeFields, insertFilenameSchemeField } from "./track-state.js";
+import { filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Automatic Filename Formatter must run inside Vauta.");
@@ -117,15 +117,7 @@ $("#use-open-files").onclick = async () => {
 
 const schemeInput = $("#filename-scheme");
 function updateSchemeExample() {
-  const example = schemeInput.value
-    .replaceAll("{{", "\u0000")
-    .replaceAll("}}", "\u0001")
-    .replaceAll("{Artist}", "Example Artist")
-    .replaceAll("{Title}", "Example Title")
-    .replaceAll("{Album}", "Example Album")
-    .replaceAll("\u0000", "{")
-    .replaceAll("\u0001", "}");
-  $("#scheme-example").textContent = `${example || "Example filename"} (extension preserved)`;
+  $("#scheme-example").textContent = formatSchemeExample(schemeInput.value);
 }
 schemeInput.addEventListener("input", () => {
   updateSchemeExample();
@@ -150,19 +142,15 @@ document.querySelectorAll("[data-field]").forEach(button => {
 });
 
 function statusLabel(status) {
-  return ({ ready: "Ready", renamed: "Renamed", unchanged: "Unchanged", failed: "Problem" })[status] || status;
+  return formatterStatusLabel(status);
 }
 
 function entryMatchesFilter(entry) {
-  if (state.filter === "all") return true;
-  if (state.filter === "ready") return entry.status === "ready" || entry.status === "renamed";
-  return entry.status === state.filter;
+  return formatterEntryMatchesFilter(entry, state.filter);
 }
 
 function counts() {
-  const result = { ready: 0, renamed: 0, unchanged: 0, failed: 0 };
-  for (const entry of state.preview?.entries || []) result[entry.status] = (result[entry.status] || 0) + 1;
-  return result;
+  return formatterCounts(state.preview?.entries);
 }
 
 function refreshCounts() {

@@ -58,8 +58,10 @@ covers:
 - scalar, horizontal, and multi-row paste;
 - selective revert against imported and latest-save baselines;
 - targeted cell invalidation;
-- dirty-state derivation through save, partial failure, undo, and redo; and
-- artwork identity and temporary-path reachability.
+- dirty-state derivation through save, partial failure, undo, and redo;
+- artwork identity and temporary-path reachability;
+- theme resolution with legacy-key fallback and dark-mode computation; and
+- formatter display logic (scheme example rendering, status labels, filter predicates, counts).
 
 New deterministic state transitions should generally start here.
 

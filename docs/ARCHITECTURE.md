@@ -36,10 +36,10 @@ controls do not depend on duplicated height calculations.
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
-| `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal |
+| `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
 | `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
-| `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, and artwork-reference logic |
+| `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
@@ -455,9 +455,13 @@ Tools, save, and settings actions align right. Find's chevron menu opens
 either Find or Find and Replace without displacing the selection controls. Narrow
 widths hide labels but not interaction points. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
-theme selector uses the pre-paint `vauta-theme` storage contract, migrates the
-legacy boolean `vauta-dark-mode` key on the next choice, and tracks the
-operating system's appearance live while Auto is selected.
+theme selector uses the pre-paint `vauta-theme` storage contract, falls back to
+the legacy boolean `vauta-dark-mode` key when `vauta-theme` is absent or
+unrecognized (cleaning the legacy key on the next explicit choice), and tracks
+the operating system's appearance live while Auto is selected. The canonical
+resolution (`resolveTheme` / `isDarkTheme`) lives in `track-state.js`;
+`theme-init.js` keeps a minimal synchronous copy to guarantee the theme class is
+applied before `styles.css` paints.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

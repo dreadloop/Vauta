@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -1918,18 +1918,14 @@ $("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders();
 const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
 function storedTheme() {
   try {
-    const stored = localStorage.getItem("vauta-theme");
-    if (stored === "auto" || stored === "light" || stored === "dark") return stored;
-    const legacy = localStorage.getItem("vauta-dark-mode");
-    if (legacy === "true") return "dark";
-    if (legacy === "false") return "light";
+    return resolveTheme(localStorage.getItem("vauta-theme"), localStorage.getItem("vauta-dark-mode"));
   } catch {
     // Fall through to the automatic theme when storage is unavailable.
+    return "auto";
   }
-  return "auto";
 }
 function applyTheme(theme) {
-  document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "auto" && systemDarkTheme.matches));
+  document.documentElement.classList.toggle("dark", isDarkTheme(theme, systemDarkTheme.matches));
 }
 darkMode.querySelector(`input[value="${storedTheme()}"]`).checked = true;
 darkMode.addEventListener("change", event => {

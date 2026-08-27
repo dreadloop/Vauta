@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, insertFilenameSchemeField, invalidateTrackCells, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -1072,4 +1072,100 @@ test("dirty counter matches a recompute across the full editing lifecycle", () =
   applyFilenameRenameMappings(tracks, []);
   counter.bump();
   assertMatchesRecompute();
+});
+
+test("theme resolution prefers stored value, falls back to legacy boolean, then auto", () => {
+  assert.deepEqual(themeValues, ["auto", "light", "dark"]);
+  assert.equal(resolveTheme("auto", null), "auto");
+  assert.equal(resolveTheme("light", "true"), "light");
+  assert.equal(resolveTheme("dark", "false"), "dark");
+  assert.equal(resolveTheme("dark", null), "dark");
+  // Stored wins over legacy.
+  assert.equal(resolveTheme("light", "true"), "light");
+  assert.equal(resolveTheme("auto", "true"), "auto");
+  // Legacy fallback when stored is missing or invalid.
+  assert.equal(resolveTheme(null, "true"), "dark");
+  assert.equal(resolveTheme(undefined, "false"), "light");
+  assert.equal(resolveTheme("", "true"), "dark");
+  assert.equal(resolveTheme("custom", "true"), "dark");
+  assert.equal(resolveTheme("custom", "false"), "light");
+  // Unrecognized legacy stays automatic.
+  assert.equal(resolveTheme(null, null), "auto");
+  assert.equal(resolveTheme(null, ""), "auto");
+  assert.equal(resolveTheme("invalid", "yes"), "auto");
+  assert.equal(resolveTheme("invalid", undefined), "auto");
+  // Case-sensitive stored check.
+  assert.equal(resolveTheme("Dark", "false"), "light");
+  assert.equal(resolveTheme("AUTO", null), "auto");
+});
+
+test("dark-mode resolution respects explicit dark/light and auto with system preference", () => {
+  assert.equal(isDarkTheme("dark", false), true);
+  assert.equal(isDarkTheme("dark", true), true);
+  assert.equal(isDarkTheme("light", true), false);
+  assert.equal(isDarkTheme("light", false), false);
+  assert.equal(isDarkTheme("auto", true), true);
+  assert.equal(isDarkTheme("auto", false), false);
+  // Falsy/truthy coercion for prefersDark.
+  assert.equal(isDarkTheme("auto", 1), true);
+  assert.equal(isDarkTheme("auto", 0), false);
+  assert.equal(isDarkTheme("auto", null), false);
+  // Invalid theme is not dark even with prefersDark.
+  assert.equal(isDarkTheme("custom", true), false);
+  assert.equal(isDarkTheme("", true), false);
+});
+
+test("scheme example renders tokens and preserves escaped braces with extension note", () => {
+  assert.equal(formatSchemeExample(""), "Example filename (extension preserved)");
+  assert.equal(formatSchemeExample(null), "Example filename (extension preserved)");
+  assert.equal(formatSchemeExample(undefined), "Example filename (extension preserved)");
+  assert.equal(formatSchemeExample("{Artist} - {Title}"), "Example Artist - Example Title (extension preserved)");
+  assert.equal(formatSchemeExample("{Album}"), "Example Album (extension preserved)");
+  assert.equal(formatSchemeExample("My {Title}"), "My Example Title (extension preserved)");
+  assert.equal(formatSchemeExample("Prefix {{Artist}}"), "Prefix {Artist} (extension preserved)");
+  assert.equal(formatSchemeExample("Suffix {{"), "Suffix { (extension preserved)");
+  assert.equal(formatSchemeExample("Suffix }}"), "Suffix } (extension preserved)");
+  assert.equal(formatSchemeExample("{{}}"), "{} (extension preserved)");
+  assert.equal(formatSchemeExample("{{ {Title} }}"), "{ Example Title } (extension preserved)");
+  assert.equal(formatSchemeExample("{Unknown}"), "{Unknown} (extension preserved)");
+  assert.equal(formatSchemeExample("{Artist}{Title}{Album}"), "Example ArtistExample TitleExample Album (extension preserved)");
+});
+
+test("formatter status labels map known statuses and pass through unknown", () => {
+  assert.equal(formatterStatusLabel("ready"), "Ready");
+  assert.equal(formatterStatusLabel("renamed"), "Renamed");
+  assert.equal(formatterStatusLabel("unchanged"), "Unchanged");
+  assert.equal(formatterStatusLabel("failed"), "Problem");
+  assert.equal(formatterStatusLabel("custom"), "custom");
+  assert.equal(formatterStatusLabel(""), "");
+  assert.equal(formatterStatusLabel(null), null);
+});
+
+test("formatter filter predicates handle all, ready group, and exact statuses", () => {
+  const ready = { status: "ready" };
+  const renamed = { status: "renamed" };
+  const unchanged = { status: "unchanged" };
+  const failed = { status: "failed" };
+  assert.equal(formatterEntryMatchesFilter(ready, "all"), true);
+  assert.equal(formatterEntryMatchesFilter(failed, "all"), true);
+  assert.equal(formatterEntryMatchesFilter(ready, "ready"), true);
+  assert.equal(formatterEntryMatchesFilter(renamed, "ready"), true);
+  assert.equal(formatterEntryMatchesFilter(unchanged, "ready"), false);
+  assert.equal(formatterEntryMatchesFilter(failed, "ready"), false);
+  assert.equal(formatterEntryMatchesFilter(failed, "failed"), true);
+  assert.equal(formatterEntryMatchesFilter(ready, "failed"), false);
+  assert.equal(formatterEntryMatchesFilter(unchanged, "unchanged"), true);
+  assert.equal(formatterEntryMatchesFilter(renamed, "renamed"), true);
+  assert.equal(formatterEntryMatchesFilter({ status: "unknown" }, "unknown"), true);
+  assert.equal(formatterEntryMatchesFilter({ status: "ready" }, "unknown"), false);
+});
+
+test("formatter counts tally entries by status and handle missing input", () => {
+  assert.deepEqual(formatterCounts([]), { ready: 0, renamed: 0, unchanged: 0, failed: 0 });
+  assert.deepEqual(formatterCounts(null), { ready: 0, renamed: 0, unchanged: 0, failed: 0 });
+  assert.deepEqual(formatterCounts(undefined), { ready: 0, renamed: 0, unchanged: 0, failed: 0 });
+  assert.deepEqual(formatterCounts([{ status: "ready" }, { status: "ready" }, { status: "failed" }]), { ready: 2, renamed: 0, unchanged: 0, failed: 1 });
+  assert.deepEqual(formatterCounts([{ status: "ready" }, { status: "renamed" }, { status: "unchanged" }, { status: "failed" }]), { ready: 1, renamed: 1, unchanged: 1, failed: 1 });
+  // Unknown statuses accumulate as their own key (matches prior inline logic).
+  assert.deepEqual(formatterCounts([{ status: "custom" }]), { ready: 0, renamed: 0, unchanged: 0, failed: 0, custom: 1 });
 });

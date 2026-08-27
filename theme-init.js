@@ -1,9 +1,15 @@
+// This file must remain a blocking plain script (no `type="module"` or imports)
+// so it runs synchronously before `styles.css` and before the first paint.
+// It intentionally duplicates the canonical resolution in `track-state.js`
+// (`resolveTheme` / `isDarkTheme`). Keep the two in sync; the structural test
+// `test/startup-paint.test.js` and the behavioral tests for the helpers guard
+// the contract.
 let theme = "auto";
 try {
   const stored = localStorage.getItem("vauta-theme");
   if (stored === "auto" || stored === "light" || stored === "dark") theme = stored;
   else {
-    // Migrate the legacy boolean setting; anything unrecognized stays automatic.
+    // Fall back to the legacy boolean key; anything unrecognized stays automatic.
     const legacy = localStorage.getItem("vauta-dark-mode");
     if (legacy === "true") theme = "dark";
     else if (legacy === "false") theme = "light";

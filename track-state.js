@@ -27,6 +27,51 @@ export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, titl
 export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album_artist: 110, album: 110, genre: 110, track_number: 70, filename: 110 });
 export const columnWidthMaximums = Object.freeze({ filename: 2000 });
 
+export const themeValues = Object.freeze(["auto", "light", "dark"]);
+
+// Canonical theme resolution for the app. `theme-init.js` intentionally keeps a
+// minimal inline copy so the theme class is applied synchronously before the
+// first paint (before `styles.css`). See `index.html` ordering and
+// `test/startup-paint.test.js`. Keep the two implementations aligned.
+export function resolveTheme(stored, legacy) {
+  if (stored === "auto" || stored === "light" || stored === "dark") return stored;
+  if (legacy === "true") return "dark";
+  if (legacy === "false") return "light";
+  return "auto";
+}
+
+export function isDarkTheme(theme, prefersDark) {
+  return theme === "dark" || (theme === "auto" && Boolean(prefersDark));
+}
+
+export function formatSchemeExample(scheme) {
+  const example = String(scheme ?? "")
+    .replaceAll("{{", "\u0000")
+    .replaceAll("}}", "\u0001")
+    .replaceAll("{Artist}", "Example Artist")
+    .replaceAll("{Title}", "Example Title")
+    .replaceAll("{Album}", "Example Album")
+    .replaceAll("\u0000", "{")
+    .replaceAll("\u0001", "}");
+  return `${example || "Example filename"} (extension preserved)`;
+}
+
+export function formatterStatusLabel(status) {
+  return ({ ready: "Ready", renamed: "Renamed", unchanged: "Unchanged", failed: "Problem" })[status] || status;
+}
+
+export function formatterEntryMatchesFilter(entry, filter) {
+  if (filter === "all") return true;
+  if (filter === "ready") return entry.status === "ready" || entry.status === "renamed";
+  return entry.status === filter;
+}
+
+export function formatterCounts(entries) {
+  const result = { ready: 0, renamed: 0, unchanged: 0, failed: 0 };
+  for (const entry of entries || []) result[entry.status] = (result[entry.status] || 0) + 1;
+  return result;
+}
+
 export function sanitizeTagLayout(value) {
   return Object.hasOwn(tagLayoutPresets, value) ? value : "spotify";
 }
