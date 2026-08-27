@@ -15,7 +15,8 @@ npm ci
 The only npm development dependency is the Tauri CLI. Rust dependencies are
 declared in `src-tauri/Cargo.toml` and locked in `src-tauri/Cargo.lock`.
 Use `npm install` instead when intentionally changing JavaScript dependencies and
-the lockfile.
+the lockfile. Routine Cargo test, build, and lint scripts pass `--locked`; update
+the Rust lockfile explicitly when intentionally changing Rust dependencies.
 
 ## Common commands
 

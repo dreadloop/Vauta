@@ -269,8 +269,11 @@ receive priority.
 
 Keyboard clipboard events and explicit toolbar/context-menu actions share the same
 frontend copy/paste commands. Explicit actions use the native clipboard plugin on
-a blocking worker. Paste snapshots the selected track objects before reading the
-clipboard so sorting or incremental imports cannot redirect an asynchronous edit.
+a blocking worker. Text copy measures encoded UTF-8 bytes while serializing and
+aborts without writing partial text above 4 MB. Paste snapshots the selected track
+objects before reading the clipboard so sorting or incremental imports cannot
+redirect an asynchronous edit. Parsed input and the resulting update plan are both
+limited to 250,000 cells before update objects or history are constructed.
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 
@@ -512,7 +515,7 @@ build.
 | Artwork decode allocation | 160 MB |
 | Normalized artwork maximum axis | 3000 px |
 | Clipboard text | 4 MB |
-| Parsed clipboard cells | 250,000 |
+| Parsed clipboard cells or planned paste updates | 250,000 |
 | Find query length | 256 UTF-16 code units |
 | Replacement text length | 256 UTF-16 code units |
 | Retained find matches | 200,000 (4 fields × 50,000 tracks) |

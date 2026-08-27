@@ -24,6 +24,18 @@ test("copying a selection spanning multiple rows is blocked", async () => {
   assert.match(source, /write_text_to_clipboard/);
 });
 
+test("text copy rejects an oversized serialization before writing clipboard data", async () => {
+  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
+  const copyCommand = source.match(/async function copySelection\([\s\S]+?\n\}/)?.[0];
+
+  assert(copyCommand, "copy command was not found");
+  assert.match(source, /return serializeSelectedText\(state\.tracks, state\.selected, editable, bounds\)/);
+  const limitGuard = copyCommand.indexOf("if (!serialized.ok)");
+  assert(limitGuard >= 0, "copy must handle a bounded serialization failure");
+  assert(limitGuard < copyCommand.indexOf('clipboardData.setData("text/plain", text)'), "copy must reject before browser clipboard writes");
+  assert(limitGuard < copyCommand.indexOf('invoke("write_text_to_clipboard", { text })'), "copy must reject before native clipboard writes");
+});
+
 test("text pasting delegates behavior to the tested track-state workflow", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
   const pasteCommand = source.match(/function pasteText\([\s\S]+?\n\}/)?.[0];

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -786,6 +786,45 @@ test("clipboard text parsing preserves TSV structure and bounds bytes and cells"
   );
   assert.throws(
     () => parseClipboardText(`${"\t".repeat(maxClipboardCells)}`),
+    /more than 250,000 cells/,
+  );
+});
+
+test("selected text serialization stops before allocating an oversized clipboard result", () => {
+  const selection = createCellSelection(["title"]);
+  selection.addCell(1, "title");
+  const bounds = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 };
+
+  const exactAscii = serializeSelectedText(
+    [{ id: 1, title: "x".repeat(maxClipboardTextBytes) }], selection, ["title"], bounds,
+  );
+  assert.equal(exactAscii.ok, true);
+  assert.equal(exactAscii.text.length, maxClipboardTextBytes);
+
+  const exactUnicode = serializeSelectedText(
+    [{ id: 1, title: "é".repeat(maxClipboardTextBytes / 2) }], selection, ["title"], bounds,
+  );
+  assert.equal(exactUnicode.ok, true);
+  assert.equal(Buffer.byteLength(exactUnicode.text), maxClipboardTextBytes);
+
+  assert.deepEqual(
+    serializeSelectedText(
+      [{ id: 1, title: `${"é".repeat(maxClipboardTextBytes / 2)}x` }], selection, ["title"], bounds,
+    ),
+    { ok: false, error: "Selected text is larger than 4 MB." },
+  );
+});
+
+test("paste planning bounds resulting updates before constructing them", () => {
+  const tracks = Array.from({ length: 50_000 }, (_, id) => ({ id }));
+  const targets = tracks.map((_, row) => ({ row, key: "one" }));
+  const fields = ["one", "two", "three", "four", "five", "six"];
+  const bounds = { firstRow: 0, lastRow: 49_999, firstColumn: 0, lastColumn: 5 };
+  const exact = pasteTrackUpdates(tracks, targets, fields, bounds, [["1", "2", "3", "4", "5"]]);
+  assert.equal(exact.length, maxClipboardCells);
+
+  assert.throws(
+    () => pasteTrackUpdates(tracks, targets, fields, bounds, [["1", "2", "3", "4", "5", "6"]]),
     /more than 250,000 cells/,
   );
 });

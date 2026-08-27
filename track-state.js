@@ -484,6 +484,36 @@ export function parseClipboardText(text) {
   return matrix;
 }
 
+export function serializeSelectedText(tracks, selection, fields, bounds) {
+  if (!bounds) return { ok: true, text: "" };
+  const fragments = [];
+  let bytes = 0;
+  const append = value => {
+    const text = String(value ?? "");
+    const remaining = maxClipboardTextBytes - bytes;
+    const addedBytes = utf8ByteLength(text, remaining);
+    if (addedBytes > remaining) return false;
+    fragments.push(text);
+    bytes += addedBytes;
+    return true;
+  };
+
+  for (let row = bounds.firstRow; row <= bounds.lastRow; row++) {
+    if (row > bounds.firstRow && !append("\n")) return { ok: false, error: "Selected text is larger than 4 MB." };
+    for (let column = bounds.firstColumn; column <= bounds.lastColumn; column++) {
+      if (column > bounds.firstColumn && !append("\t")) return { ok: false, error: "Selected text is larger than 4 MB." };
+      const track = tracks[row];
+      const key = fields[column];
+      const selected = track && key && selection.hasCell(track.id, key);
+      const value = selected && key !== "coverPath"
+        ? (key === "filename" ? filenameStem(track.filename || "") : track[key] || "")
+        : "";
+      if (!append(value)) return { ok: false, error: "Selected text is larger than 4 MB." };
+    }
+  }
+  return { ok: true, text: fragments.join("") };
+}
+
 export function filenameExtension(filename) {
   const dot = filename.lastIndexOf(".");
   return dot > 0 ? filename.slice(dot + 1) : "mp3";
@@ -505,21 +535,15 @@ export function filenameForTrack(track, stem) {
   return `${base}${suffix}`;
 }
 
-export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
-  if (!bounds || !matrix.length) return [];
+function* pasteUpdateEntries(tracks, targets, fields, bounds, matrix) {
   const scalar = matrix.length === 1 && matrix[0].length === 1;
-  const updates = [];
   if (scalar) {
     for (const { row, key } of targets) {
       const track = tracks[row];
       if (!track || key === "coverPath") continue;
-      const pasted = matrix[0][0];
-      updates.push({
-        track,
-        values: { [key]: key === "filename" ? filenameForTrack(track, pasted) : pasted, dirty: true },
-      });
+      yield { track, key, value: matrix[0][0] };
     }
-    return updates;
+    return;
   }
 
   const targetRows = [...new Set(targets.map(({ row }) => row))].sort((left, right) => left - right);
@@ -527,15 +551,28 @@ export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
     ? targetRows.map(row => ({ row, values: matrix[0] }))
     : matrix.map((values, rowOffset) => ({ row: bounds.firstRow + rowOffset, values }));
   for (const { row, values } of pasteRows) {
-    values.forEach((value, columnOffset) => {
+    for (let columnOffset = 0; columnOffset < values.length; columnOffset++) {
       const column = bounds.firstColumn + columnOffset;
       const key = fields[column];
       const track = tracks[row];
-      if (!track || !key || key === "coverPath") return;
-      updates.push({
-        track,
-        values: { [key]: key === "filename" ? filenameForTrack(track, value) : value, dirty: true },
-      });
+      if (!track || !key || key === "coverPath") continue;
+      yield { track, key, value: values[columnOffset] };
+    }
+  }
+}
+
+export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
+  if (!bounds || !matrix.length) return [];
+  let updateCount = 0;
+  for (const _entry of pasteUpdateEntries(tracks, targets, fields, bounds, matrix)) {
+    updateCount += 1;
+    if (updateCount > maxClipboardCells) throw new Error("Paste would update more than 250,000 cells.");
+  }
+  const updates = [];
+  for (const { track, key, value } of pasteUpdateEntries(tracks, targets, fields, bounds, matrix)) {
+    updates.push({
+      track,
+      values: { [key]: key === "filename" ? filenameForTrack(track, value) : value, dirty: true },
     });
   }
   return updates;

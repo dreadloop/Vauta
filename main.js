@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -2461,14 +2461,7 @@ function selectionControls() {
 }
 function selectedText() {
   const bounds = selectedCellBounds();
-  if (!bounds) return "";
-  const selected = state.selected;
-  return Array.from({ length: bounds.lastRow - bounds.firstRow + 1 }, (_, rowOffset) =>
-    Array.from({ length: bounds.lastColumn - bounds.firstColumn + 1 }, (_, columnOffset) => {
-      const row = bounds.firstRow + rowOffset, key = editable[bounds.firstColumn + columnOffset];
-      return selected.hasCell(state.tracks[row].id, key) && key !== "coverPath" ? displayValue(state.tracks[row], key) : "";
-    }).join("\t")
-  ).join("\n");
+  return serializeSelectedText(state.tracks, state.selected, editable, bounds);
 }
 function selectionClipboardKind() {
   if (!state.selected.size || state.editing || savingChanges || revertingSelection) return null;
@@ -2546,7 +2539,9 @@ async function copySelection(clipboardData = null) {
     await copyCoverToSystemClipboard(track);
     return;
   }
-  const text = selectedText();
+  const serialized = selectedText();
+  if (!serialized.ok) return status(`Could not copy selected cells: ${serialized.error}`);
+  const text = serialized.text;
   try {
     parseClipboardText(text);
     if (clipboardData) clipboardData.setData("text/plain", text);

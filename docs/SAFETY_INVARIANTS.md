@@ -137,8 +137,9 @@ without Tauri or a DOM.
    invalidated for every path a save can rewrite. An in-flight miss must verify its
    pre-read generation and post-read fingerprint before insertion so subsequent
    reads cannot be served data older than the latest successful save for that path.
-10. Clipboard text and parsed cell counts are bounded before paste updates are
-    constructed.
+10. Generated clipboard text is byte-bounded before it is joined or written.
+    Parsed clipboard cells and the resulting writable paste targets are bounded
+    before update objects or history are constructed; rejection applies nothing.
 11. Keyboard, toolbar, and context-menu clipboard reads snapshot stable track
     targets before awaiting native data.
 
