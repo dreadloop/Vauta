@@ -3532,7 +3532,13 @@ async fn save_tracks(
                 original_paths.get(success.index),
                 PathBuf::from(&success.path).canonicalize(),
             ) {
-                registry.replace(original, &target)?;
+                if let Err(error) = registry.replace(original, &target) {
+                    eprintln!(
+                        "Could not update session registry after save '{}' -> '{}': {error}",
+                        original.display(),
+                        target.display()
+                    );
+                }
             }
         }
         Ok::<_, String>(result)

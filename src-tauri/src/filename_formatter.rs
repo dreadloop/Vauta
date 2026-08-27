@@ -1176,7 +1176,12 @@ pub(crate) async fn apply_filename_rename_plan(
         let result = apply_plan_blocking(plan, &app);
         for mapping in &result.renamed {
             if let Ok(target) = PathBuf::from(&mapping.new_path).canonicalize() {
-                let _ = registry.replace(Path::new(&mapping.old_path), &target);
+                if let Err(error) = registry.replace(Path::new(&mapping.old_path), &target) {
+                    eprintln!(
+                        "Could not update session registry after rename '{}' -> '{}': {error}",
+                        mapping.old_path, mapping.new_path
+                    );
+                }
             }
         }
         let _ = app.emit("filename-rename-finished", result.clone());
