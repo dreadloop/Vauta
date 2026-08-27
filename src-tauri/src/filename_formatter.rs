@@ -2,9 +2,9 @@ use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
     create_durable_file, create_transaction_marker, describe_filename_problem,
     is_ignored_discovered_entry, portable_path_key, remove_file_if_exists, rename_without_replace,
-    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path,
-    FileMutationCoordinator, FileMutationGuard, FileMutationKind, SessionFileRegistry,
-    StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    replace_registered_file_after_commit, sync_directory, transaction_data_dir,
+    transaction_marker_path, transaction_path, FileMutationCoordinator, FileMutationGuard,
+    FileMutationKind, SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1175,13 +1175,15 @@ pub(crate) async fn apply_filename_rename_plan(
         let _ = app.emit("filename-rename-started", ());
         let result = apply_plan_blocking(plan, &app);
         for mapping in &result.renamed {
-            if let Ok(target) = PathBuf::from(&mapping.new_path).canonicalize() {
-                if let Err(error) = registry.replace(Path::new(&mapping.old_path), &target) {
-                    eprintln!(
-                        "Could not update session registry after rename '{}' -> '{}': {error}",
-                        mapping.old_path, mapping.new_path
-                    );
-                }
+            if let Err(error) = replace_registered_file_after_commit(
+                &registry,
+                Path::new(&mapping.old_path),
+                Path::new(&mapping.new_path),
+            ) {
+                eprintln!(
+                    "Could not update session registry after rename '{}' -> '{}': {error}",
+                    mapping.old_path, mapping.new_path
+                );
             }
         }
         let _ = app.emit("filename-rename-finished", result.clone());

@@ -402,6 +402,17 @@ impl SessionFileRegistry {
     }
 }
 
+pub(crate) fn replace_registered_file_after_commit(
+    registry: &SessionFileRegistry,
+    original: &Path,
+    target: &Path,
+) -> Result<(), String> {
+    let canonical_target = target
+        .canonicalize()
+        .map_err(|error| format!("Could not inspect committed file: {error}"))?;
+    registry.replace(original, &canonical_target)
+}
+
 #[derive(Clone, Default)]
 struct ImportCoordinator {
     inner: Arc<Mutex<ImportQueueState>>,
@@ -3528,15 +3539,15 @@ async fn save_tracks(
             .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
         let result = save_tracks_blocking(tracks, job_id, app);
         for success in &result.successful {
-            if let (Some(original), Ok(target)) = (
-                original_paths.get(success.index),
-                PathBuf::from(&success.path).canonicalize(),
-            ) {
-                if let Err(error) = registry.replace(original, &target) {
+            if let Some(original) = original_paths.get(success.index) {
+                let target = Path::new(&success.path);
+                if let Err(error) =
+                    replace_registered_file_after_commit(&registry, original, target)
+                {
                     eprintln!(
                         "Could not update session registry after save '{}' -> '{}': {error}",
                         original.display(),
-                        target.display()
+                        target.display(),
                     );
                 }
             }
@@ -3737,18 +3748,19 @@ mod tests {
         parsed_tag_from_cache_with, portable_path_key, prepare_save, preserves_original_extension,
         read_artwork_file, read_parsed_tag, record_import_issue, recover_save_preparations,
         recover_save_transactions, recover_startup_transactions, remove_temp_cover_images,
-        rename_without_replace, reserve_import_candidate, retained_audio_metadata_bytes,
-        retained_tag_bytes, stage_rename_only_with, sync_transaction_directories, temp_image_path,
-        temp_jpeg_path, track_info, transaction_failure_result, unsupported_file_reason,
-        validate_artwork_byte_length, validate_clipboard_text, FileMutationCoordinator,
-        FileMutationKind, ImportCoordinator, ImportRequest, OpenPathState, ParsedTagCache,
-        PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry, SavePreparationGuard,
-        SessionFileRegistry, StartupRecoveryState, ThumbnailCache, TrackSaveInfo,
-        MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS,
-        MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS, MAX_IMPORT_ISSUE_DETAILS,
-        MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES, MAX_PENDING_IMPORT_REQUESTS,
-        MAX_STARTUP_RECOVERY_MESSAGE_BYTES, MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_PREPARATION_DIR,
-        SAVE_TRANSACTION_DIR, TEMP_FILE_COUNTER, THUMBNAIL_DIMENSION,
+        rename_without_replace, replace_registered_file_after_commit, reserve_import_candidate,
+        retained_audio_metadata_bytes, retained_tag_bytes, stage_rename_only_with,
+        sync_transaction_directories, temp_image_path, temp_jpeg_path, track_info,
+        transaction_failure_result, unsupported_file_reason, validate_artwork_byte_length,
+        validate_clipboard_text, FileMutationCoordinator, FileMutationKind, ImportCoordinator,
+        ImportRequest, OpenPathState, ParsedTagCache, PreparedSave, SaveFailure, SaveJournal,
+        SaveJournalEntry, SavePreparationGuard, SessionFileRegistry, StartupRecoveryState,
+        ThumbnailCache, TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES,
+        MAX_ARTWORK_DIMENSION, MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
+        MAX_IMPORT_ISSUE_DETAILS, MAX_PARSED_TAG_CACHE_BYTES, MAX_PARSED_TAG_CACHE_ENTRIES,
+        MAX_PENDING_IMPORT_REQUESTS, MAX_STARTUP_RECOVERY_MESSAGE_BYTES,
+        MAX_THUMBNAIL_CACHE_ENTRIES, SAVE_PREPARATION_DIR, SAVE_TRANSACTION_DIR, TEMP_FILE_COUNTER,
+        THUMBNAIL_DIMENSION,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -6435,12 +6447,30 @@ mod tests {
         registry.register(&original).unwrap();
         let canonical_original = registry.authorize(&original).unwrap();
         let canonical_renamed = renamed.canonicalize().unwrap();
-        registry
-            .replace(&canonical_original, &canonical_renamed)
-            .unwrap();
+        replace_registered_file_after_commit(&registry, &canonical_original, &renamed).unwrap();
 
         assert!(registry.authorize(&original).is_err());
         assert_eq!(registry.authorize(&renamed).unwrap(), canonical_renamed);
+    }
+
+    #[test]
+    fn committed_registry_update_reports_a_missing_target_without_revoking_the_original() {
+        let root = TestDirectory::new();
+        let original = root.0.join("original.mp3");
+        let missing = root.0.join("missing.mp3");
+        fs::write(&original, b"audio").unwrap();
+        let registry = SessionFileRegistry::default();
+        registry.register(&original).unwrap();
+
+        let error = replace_registered_file_after_commit(&registry, &original, &missing)
+            .expect_err("a missing committed target must be observable");
+
+        assert!(error.contains("Could not inspect committed file"));
+        assert_eq!(
+            registry.authorize(&original).unwrap(),
+            original.canonicalize().unwrap()
+        );
+        assert!(registry.authorize(&missing).is_err());
     }
 
     #[test]

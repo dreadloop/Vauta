@@ -96,6 +96,8 @@ Update all three together for a release.
 - Frontend errors are logged to the webview console and usually summarized in the
   status bar.
 - Save cleanup failures after commit are written to stderr and retried at startup.
+  Post-commit session-registry update failures are also written to stderr; they do
+  not turn an already durable save or rename into a reported file-operation failure.
 - Temporary staged and backup files use `.vauta-*` names beside their audio file.
 - Durable save journals live in the platform-specific Tauri application data
   directory under `save-transactions`.
