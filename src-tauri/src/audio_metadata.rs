@@ -1,3 +1,5 @@
+#[cfg(not(target_os = "windows"))]
+use crate::sync_directory;
 use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
@@ -807,6 +809,62 @@ fn flac_rewrite_path(path: &Path) -> PathBuf {
     ))
 }
 
+#[cfg(not(target_os = "windows"))]
+fn replace_flac_rewrite_with(
+    temporary: &Path,
+    path: &Path,
+    persist_parent: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    fs::rename(temporary, path)
+        .map_err(|error| format!("Could not install staged FLAC metadata: {error}"))?;
+    let parent = path
+        .parent()
+        .ok_or("Could not persist staged FLAC metadata: path has no parent directory")?;
+    persist_parent(parent)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn replace_flac_rewrite(temporary: &Path, path: &Path) -> Result<(), String> {
+    replace_flac_rewrite_with(temporary, path, |parent| {
+        sync_directory(parent)
+            .map_err(|error| format!("Could not persist staged FLAC metadata: {error}"))
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn replace_flac_rewrite(temporary: &Path, path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let temporary = temporary
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let path = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    if unsafe {
+        MoveFileExW(
+            temporary.as_ptr(),
+            path.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } != 0
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not install staged FLAC metadata: {}",
+            std::io::Error::last_os_error()
+        ))
+    }
+}
+
 fn write_flac_to_path(tag: &FlacTag, path: &Path) -> Result<(), String> {
     let temporary = flac_rewrite_path(path);
     let result = (|| {
@@ -831,8 +889,7 @@ fn write_flac_to_path(tag: &FlacTag, path: &Path) -> Result<(), String> {
             .sync_all()
             .map_err(|error| format!("Could not persist staged FLAC file: {error}"))?;
         drop(output);
-        fs::rename(&temporary, path)
-            .map_err(|error| format!("Could not install staged FLAC metadata: {error}"))
+        replace_flac_rewrite(&temporary, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
@@ -928,7 +985,11 @@ fn supported_image_data(data: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_raw_vorbis_comment, validate_m4a_metadata_allocations};
+    #[cfg(not(target_os = "windows"))]
+    use super::replace_flac_rewrite_with;
+    use super::{
+        parse_raw_vorbis_comment, replace_flac_rewrite, validate_m4a_metadata_allocations,
+    };
     use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
     use std::{
         fs::{self, File},
@@ -982,6 +1043,49 @@ mod tests {
         file.write_all(&[0; 8]).unwrap();
         file.set_len(moov_size).unwrap();
         test_file
+    }
+
+    #[test]
+    fn flac_rewrite_replaces_only_the_expected_staging_file() {
+        let staged = TestFile::new("staged.flac");
+        let rewritten = TestFile::new("rewrite.flac");
+        fs::write(&staged.0, b"old staged bytes").unwrap();
+        fs::write(&rewritten.0, b"rewritten bytes").unwrap();
+
+        replace_flac_rewrite(&rewritten.0, &staged.0).unwrap();
+
+        assert_eq!(fs::read(&staged.0).unwrap(), b"rewritten bytes");
+        assert!(!rewritten.0.exists());
+    }
+
+    #[test]
+    fn flac_rewrite_reports_install_failure_without_changing_staging() {
+        let staged = TestFile::new("staged.flac");
+        let missing_rewrite = TestFile::new("missing.flac");
+        fs::write(&staged.0, b"old staged bytes").unwrap();
+
+        let error = replace_flac_rewrite(&missing_rewrite.0, &staged.0).unwrap_err();
+
+        assert!(error.contains("Could not install staged FLAC metadata"));
+        assert_eq!(fs::read(&staged.0).unwrap(), b"old staged bytes");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn flac_rewrite_reports_parent_persistence_failure() {
+        let staged = TestFile::new("staged.flac");
+        let rewritten = TestFile::new("rewrite.flac");
+        fs::write(&staged.0, b"old staged bytes").unwrap();
+        fs::write(&rewritten.0, b"rewritten bytes").unwrap();
+
+        let error = replace_flac_rewrite_with(&rewritten.0, &staged.0, |_| {
+            Err("injected directory sync failure".to_string())
+        })
+        .unwrap_err();
+
+        assert_eq!(error, "injected directory sync failure");
+        assert_eq!(fs::read(&staged.0).unwrap(), b"rewritten bytes");
+        assert!(!rewritten.0.exists());
     }
 
     #[test]

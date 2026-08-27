@@ -187,6 +187,9 @@ without Tauri or a DOM.
 
 - Add a Rust test using an isolated temporary directory.
 - Assert the format-specific metadata result and unchanged audio payload.
+- A format writer that replaces a prepared staging file must persist both the
+  rewritten file contents and the replacement operation before that staging file
+  can enter the save transaction.
 - Cover collision, rollback, or recovery behavior affected by the change.
 - For rename-only saves, assert the staged replacement shares the original inode
   (or falls back to a copy on filesystems without hard links) and preserves the

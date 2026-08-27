@@ -343,7 +343,7 @@ const MAX_IMPORT_ISSUE_DETAILS: usize = 100;
 struct ImportQueueState {
     pending: VecDeque<ImportRequest>,
     running: bool,
-    counted_paths: HashSet<PathBuf>,
+    counted_paths: HashSet<String>,
 }
 
 #[derive(Clone, Default)]
@@ -352,15 +352,15 @@ pub(crate) struct SessionFileRegistry {
 }
 
 impl SessionFileRegistry {
-    fn register(&self, path: &Path) -> Result<(), String> {
+    fn register(&self, path: &Path) -> Result<PathBuf, String> {
         let canonical = path
             .canonicalize()
             .map_err(|error| format!("Could not authorize imported file: {error}"))?;
         self.paths
             .lock()
             .map_err(|_| "Session file registry is unavailable".to_string())?
-            .insert(canonical);
-        Ok(())
+            .insert(canonical.clone());
+        Ok(canonical)
     }
 
     fn authorize(&self, path: &Path) -> Result<PathBuf, String> {
@@ -456,18 +456,18 @@ impl ImportCoordinator {
         Ok(request)
     }
 
-    fn reserve_track(&self, path: PathBuf) -> Result<bool, String> {
+    fn reserve_track(&self, path_key: String) -> Result<bool, String> {
         let mut state = self
             .inner
             .lock()
             .map_err(|_| "Import coordinator is unavailable".to_string())?;
-        if state.counted_paths.contains(&path) {
+        if state.counted_paths.contains(&path_key) {
             return Ok(true);
         }
         if state.counted_paths.len() >= MAX_IMPORTED_TRACKS {
             return Ok(false);
         }
-        state.counted_paths.insert(path);
+        state.counted_paths.insert(path_key);
         Ok(true)
     }
 
@@ -485,8 +485,8 @@ fn reserve_import_candidate(
     coordinator: &ImportCoordinator,
     candidate: &Path,
 ) -> Result<bool, String> {
-    registry.register(candidate)?;
-    match coordinator.reserve_track(candidate.to_path_buf()) {
+    let canonical = registry.register(candidate)?;
+    match coordinator.reserve_track(portable_path_key(&canonical)) {
         Ok(true) => Ok(true),
         Ok(false) => {
             let _ = registry.unregister(candidate);
@@ -4191,16 +4191,35 @@ mod tests {
         let coordinator = ImportCoordinator::default();
         for index in 0..MAX_IMPORTED_TRACKS {
             assert!(coordinator
-                .reserve_track(PathBuf::from(format!("track-{index}.mp3")))
+                .reserve_track(format!("track-{index}.mp3"))
                 .unwrap());
         }
 
         assert!(coordinator
-            .reserve_track(PathBuf::from("track-0.mp3"))
+            .reserve_track("track-0.mp3".to_string())
             .unwrap());
         assert!(!coordinator
-            .reserve_track(PathBuf::from("one-too-many.mp3"))
+            .reserve_track("one-too-many.mp3".to_string())
             .unwrap());
+    }
+
+    #[test]
+    fn import_reservations_share_canonical_identity_across_path_aliases() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        fs::create_dir_all(&music).unwrap();
+        let track = music.join("track.mp3");
+        fs::write(&track, b"audio").unwrap();
+        let alias = music.join("..").join("music").join("track.mp3");
+        let coordinator = ImportCoordinator::default();
+        let registry = SessionFileRegistry::default();
+
+        assert!(reserve_import_candidate(&registry, &coordinator, &track).unwrap());
+        assert!(reserve_import_candidate(&registry, &coordinator, &alias).unwrap());
+
+        assert_eq!(coordinator.inner.lock().unwrap().counted_paths.len(), 1);
+        assert_eq!(registry.paths.lock().unwrap().len(), 1);
+        assert!(registry.authorize(&alias).is_ok());
     }
 
     #[test]
