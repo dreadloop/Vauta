@@ -61,6 +61,10 @@ with a cached selected-cell count. This keeps Select All proportional to the tra
 count instead of allocating one identity string per cell while preserving selection
 across sorting and incremental imports. Removal history uses linear ID filtering and
 ordered restoration rather than nested membership scans or repeated array splices.
+Imports and history restoration compare canonical file identities. Undo skips a
+removed snapshot when that source is already open, preserves the live row and its
+edits, and reports the skipped count; Redo removes only actually restored rows.
+Committed filename mappings also update snapshots retained in removal history.
 
 The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,
 `album`, `genre`, `trackNumber`, and `filename`. The global Spotify preset exposes
@@ -104,8 +108,9 @@ receives all residual viewport width down to a 110-pixel minimum. The table then
 grows beyond the viewport instead of redistributing another column, producing
 horizontal scrolling. Legacy saved Artwork and Filename widths are ignored because
 those columns are derived rather than user-controlled. The maximum measured
-filename width is cached across resize events and sorting, then invalidated only
-when tracks are added or removed or a filename value changes.
+filename width is cached across resize events and sorting. Appended tracks extend
+the cached maximum by measuring only their own names. Removing tracks or changing
+a filename invalidates the maximum so it can shrink on the next measurement.
 The session-wide unsaved-track count is derived from current values and cached
 against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.
@@ -196,7 +201,9 @@ Rust emits:
 - `filename-rename-started` / `filename-rename-finished`: serialize main-window
   file actions and update open tracks from committed old/new path mappings;
 - `open-paths`: paths received by the already-running single instance; and
-- `exit-requested`: a native quit that must pass through the unsaved-change flow.
+- `exit-requested`: a native quit that must pass through the unsaved-change flow; and
+- `recovery-required`: a retained uncommitted transaction blocks further native
+  mutations and shows recovery while retaining the current editing session.
 
 Payload structs use Serde `camelCase`. Job IDs prevent late events from one
 operation affecting another.
@@ -222,7 +229,7 @@ Within a request:
    accumulating.
 5. Results are restored to deterministic scan order.
 6. Rust emits at most every 100 ms or after a 512-track batch; JavaScript coalesces
-   events again to animation frames.
+   events again in a microtask.
 
 An absent ID3 tag or FLAC Vorbis Comment block becomes empty editable metadata (an ID3v1-only MP3 is read and normalized into ID3v2 fields). Any other ID3,
 M4A, or FLAC metadata read error is
@@ -303,9 +310,21 @@ UI thread or the async workers.
 
 ## Save transaction
 
-Only dirty tracks are sent to Rust. Saving has two failure domains.
-After native session authorization and before any worker can create a staging
-file, Rust durably records every allocated sibling `.staged` path in one
+Save and Quit first commit the active cell input; invalid Track # text remains in
+the input for correction. At most 32 deliberate asynchronous edits (clipboard,
+artwork picking/drop, and clearing artwork) may be pending. Save waits for admitted
+edits before taking its snapshot and rejects new async edits while waiting; Quit
+is deferred until these operations settle. Clipboard snapshots include the active
+field order as well as stable tracks, so a layout change cannot redirect a paste.
+
+Only dirty tracks are sent to Rust, as immutable submitted snapshots. Successful
+acknowledgements establish baselines from those snapshots and recompute current
+dirty fields; later values cannot be mistaken for saved data. Submitted temporary
+artwork stays retained through completion. Saving has two failure domains.
+Native admission checks each source and changed artwork independently, rejects
+duplicate canonical source submissions, and retains original input indexes for
+failures. A missing or unauthorized source does not prevent eligible peers from
+saving. After admission and before any worker can create a staging file, Rust durably records every allocated sibling `.staged` path in one
 preparation manifest. Normal error paths remove the recorded artifacts and
 manifest; startup performs the same exact-path cleanup after a crash.
 
@@ -381,7 +400,12 @@ The remaining prepared tracks form one recoverable transaction:
 
 Any failure before commit rolls back the entire prepared batch. Startup inspects
 remaining journals: committed transactions finish cleanup; uncommitted
-transactions restore originals. Only after journal recovery is clean does startup
+transactions restore originals. Rollback first removes installed replacements and
+flushes their directories, then durably records a `restoring` marker before moving
+any backups back. A retry in that phase never repeats replacement deletion. Before
+that phase, an installing save with a missing backup is ambiguous and remains
+blocked without deleting any targets. Missing originals and backups remain errors.
+Only after journal recovery is clean does startup
 remove exact staging paths recorded by leftover preparation manifests; it never
 sweeps unknown `.vauta-*` names. A cleanup error after commit is logged and retried
 at startup, but does not falsely report the already-durable save as failed. Startup
@@ -390,7 +414,10 @@ either protocol remains unresolved, the main window still opens into a dedicated
 recovery screen while imports and all native mutation entry points remain locked.
 Retry runs under the shared file-mutation lock. A successful retry unlocks the
 editor and drains queued launch/file-association paths exactly once; corrupt or
-unresolved journals are never ignored or removed automatically.
+unresolved journals are never ignored or removed automatically. An uncommitted
+journal retained after an in-session failure also blocks native mutations before
+the operation releases its lock and emits `recovery-required`. The live session
+is retained behind the recovery screen and becomes usable again after clean recovery.
 
 ## Automatic filename formatting
 
@@ -419,10 +446,18 @@ recoverable:
 
 This two-phase move supports swaps and case-only renames without rewriting or
 copying audio bytes. Any pre-commit failure rolls every prepared rename back;
-startup completes committed cleanup or restores uncommitted originals.
+startup completes committed cleanup or restores uncommitted originals. New rename
+journals carry a `rollback-v2` marker identifying the repeatable rollback protocol.
+Rollback gathers installed targets back into temporary files, flushes directories,
+and records `restoring` before restoring originals. Legacy ambiguous original/target
+combinations remain blocked. Phase markers are removed only after journal deletion
+is durable.
 
 Imported tracks carry a canonical path in addition to their display/save path.
-After commit, `main.js` applies native old/new canonical mappings. Clean filenames
+After commit, native authorization updates apply the complete mapping batch
+against the pre-update registry, removing old paths together before adding their
+new paths. This preserves swaps and cycles without granting authority to unrelated
+formatter sources. `main.js` applies native old/new canonical mappings. Clean filenames
 adopt the new disk name; an unsaved filename edit is preserved and recomputed as
 dirty against the new saved baseline. New main-window import actions and saves
 are blocked while the formatter is applying changes. Native exit authorization

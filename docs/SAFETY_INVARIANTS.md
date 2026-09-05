@@ -12,6 +12,10 @@ when appropriate, and this document together.
 3. Never overwrite an unexpected destination file.
 4. A failure after batch installation begins must either roll back every prepared
    track or retain enough durable recovery state to retry on startup.
+   Rollback must record a durable restoration phase before restoring originals;
+   a retry must never delete an already-restored original. Ambiguous legacy states
+   retain their journals and files. An unresolved in-session rollback also blocks
+   subsequent native mutations until recovery succeeds.
 5. A committed replacement must not be reported as failed only because cleanup
    failed.
 6. Startup must attempt every pending save and filename-rename recovery. If any
@@ -28,7 +32,8 @@ when appropriate, and this document together.
 8. Audio payload bytes must survive tag and artwork changes.
 9. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported
-   successes.
+   successes. Native admission failures remain per-track, with original request
+   indexes; duplicate canonical sources never reach staging.
 10. Filename validation and collision comparison must stay portable across
    case-insensitive and Unicode-normalizing filesystems.
 11. Filename swaps within one prepared batch must remain possible.
@@ -92,12 +97,15 @@ and recovery helpers, and their Rust tests as one unit.
    baseline.
 5. Undo/redo must not replay stale `dirty`, `dirtyFields`, or `coverChanged` flags.
 6. Saving, undoing, and partially failing a save must leave each track's dirty state
-   independent and correct.
+   independent and correct. Save and Quit resolve active inputs and await admitted
+   async edits. Baselines come from submitted values, never mutable completion-time
+   state; artwork in submitted snapshots remains retained until completion.
 7. Selective revert must use stable track IDs and the latest successful save
    baseline. Restoring saved artwork must not depend on a temporary path still
    existing.
 8. Removing a row never deletes its source file and warns before discarding dirty
-   changes.
+   changes. Undo never restores a second live row for an already-open canonical
+   source or overwrites that live row's edits. Redo removes only restored rows.
 9. Find results use stable track IDs and fields, search the in-memory session
    rather than mounted rows, never replace the user's editing selection, and never
    jump to a different result merely because an edit removed the current match.
@@ -182,7 +190,8 @@ without Tauri or a DOM.
    narrow as the feature allows and documented in `docs/ARCHITECTURE.md`.
 8. Native saves accept only canonical audio paths registered by the current import
    session and current-session artwork paths. Successful editor or formatter
-   renames move, but never create, file authorization.
+   renames move, but never create, file authorization. Mapping batches evaluate
+   membership against the original registry and update swaps/cycles atomically.
 
 ## Change checklists
 

@@ -392,28 +392,59 @@ impl SessionFileRegistry {
             .remove(&canonical);
         Ok(())
     }
+}
 
-    pub(crate) fn replace(&self, original: &Path, target: &Path) -> Result<(), String> {
-        let mut paths = self
-            .paths
-            .lock()
-            .map_err(|_| "Session file registry is unavailable".to_string())?;
-        if paths.remove(original) {
-            paths.insert(target.to_path_buf());
-        }
+pub(crate) fn replace_registered_files_after_commit(
+    registry: &SessionFileRegistry,
+    mappings: &[(PathBuf, PathBuf)],
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+    let canonical = mappings
+        .iter()
+        .filter_map(|(original, target)| match target.canonicalize() {
+            Ok(target) => Some((original.clone(), target)),
+            Err(error) => {
+                errors.push(format!(
+                    "Could not inspect committed file '{}': {error}",
+                    target.display()
+                ));
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut paths = registry
+        .paths
+        .lock()
+        .map_err(|_| "Session file registry is unavailable".to_string())?;
+    // Decide eligibility from the pre-update set, before any mapping can grant
+    // or remove a path used by another member of a swap/cycle.
+    let authorized = canonical
+        .into_iter()
+        .filter(|(original, _)| paths.contains(original))
+        .collect::<Vec<_>>();
+    for (original, _) in &authorized {
+        paths.remove(original);
+    }
+    for (_, target) in authorized {
+        paths.insert(target);
+    }
+    if errors.is_empty() {
         Ok(())
+    } else {
+        Err(errors.join("; "))
     }
 }
 
-pub(crate) fn replace_registered_file_after_commit(
+#[cfg(test)]
+fn replace_registered_file_after_commit(
     registry: &SessionFileRegistry,
     original: &Path,
     target: &Path,
 ) -> Result<(), String> {
-    let canonical_target = target
-        .canonicalize()
-        .map_err(|error| format!("Could not inspect committed file: {error}"))?;
-    registry.replace(original, &canonical_target)
+    replace_registered_files_after_commit(
+        registry,
+        &[(original.to_path_buf(), target.to_path_buf())],
+    )
 }
 
 #[derive(Clone, Default)]
@@ -2726,6 +2757,7 @@ fn finish_save_journal(journal_path: &Path) -> Result<(), String> {
     }
     remove_file_if_exists(&transaction_marker_path(journal_path, "installing"))?;
     remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
+    remove_file_if_exists(&transaction_marker_path(journal_path, "restoring"))?;
     if let Some(parent) = journal_path.parent() {
         sync_directory(parent)?;
     }
@@ -2734,24 +2766,42 @@ fn finish_save_journal(journal_path: &Path) -> Result<(), String> {
 
 fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Result<(), String> {
     let installing = transaction_marker_path(journal_path, "installing").exists();
+    let restoring = transaction_marker_path(journal_path, "restoring").exists();
     let mut errors = Vec::new();
 
-    // Installation starts only after every original has reached its backup.
-    // A missing staged file then identifies a replacement that was installed.
-    // Remove all such replacements before restoring any originals so filename
-    // swaps cannot overwrite one another.
-    if installing {
+    // Before the restoration phase, every installed source must still have its
+    // backup. Legacy records with missing backups are ambiguous: the target may
+    // already be the restored original. Validate the entire batch before deletion.
+    if !restoring {
         for entry in &journal.entries {
-            if !entry.staged.exists() {
-                if let Err(error) = remove_file_if_exists(&entry.target) {
-                    errors.push(error);
+            if !entry.backup.exists() && (installing || !entry.original.exists()) {
+                return Err(format!("Cannot safely recover '{}': its backup is missing and restoration was not recorded", entry.original.display()));
+            }
+        }
+        if installing {
+            for entry in &journal.entries {
+                if !entry.staged.exists() {
+                    remove_file_if_exists(&entry.target)?;
                 }
             }
         }
+        sync_transaction_directories(journal)?;
+        create_transaction_marker(journal_path, "restoring")?;
+    }
+    // Also re-sync an existing marker: its creation may previously have failed
+    // at the directory flush, before any original was restored.
+    if let Some(parent) = journal_path.parent() {
+        sync_directory(parent)?;
     }
 
     for entry in journal.entries.iter().rev() {
         if !entry.backup.exists() {
+            if !entry.original.exists() {
+                errors.push(format!(
+                    "Original and backup are both missing: '{}'",
+                    entry.original.display()
+                ));
+            }
             continue;
         }
         if entry.original.exists() {
@@ -2761,7 +2811,7 @@ fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Resu
             ));
             continue;
         }
-        if let Err(error) = fs::rename(&entry.backup, &entry.original) {
+        if let Err(error) = rename_without_replace(&entry.backup, &entry.original) {
             errors.push(format!(
                 "Could not restore '{}' from '{}': {error}",
                 entry.original.display(),
@@ -3554,9 +3604,100 @@ fn save_tracks_blocking(
     committed_save_result(&prepared, failed)
 }
 
+fn block_on_unresolved_transactions(app: &tauri::AppHandle) {
+    let recovery = app.state::<StartupRecoveryState>();
+    let Ok(directory) = recovery.directory() else {
+        return;
+    };
+    let unresolved = ["save-transactions", "filename-rename-transactions"]
+        .iter()
+        .any(|name| match fs::read_dir(directory.join(name)) {
+            Ok(entries) => entries.into_iter().any(|entry| match entry {
+                Ok(entry) => {
+                    entry
+                        .path()
+                        .extension()
+                        .is_some_and(|extension| extension == "journal")
+                        && !transaction_marker_path(&entry.path(), "commit").exists()
+                }
+                Err(_) => true,
+            }),
+            Err(error) => error.kind() != ErrorKind::NotFound,
+        });
+    if unresolved {
+        let status = StartupRecoveryStatus {
+            blocked: true,
+            issues: vec![StartupRecoveryIssue { workflow: "save", message: "An interrupted file operation needs recovery. Your unsaved edits are retained in this window.".to_string() }],
+            omitted_issue_count: 0,
+            recovery_directory: directory.to_string_lossy().to_string(),
+        };
+        if recovery.replace_status(status.clone()).is_ok() {
+            let _ = app.emit("recovery-required", status);
+        }
+    }
+}
+
+struct SaveAdmission {
+    tracks: Vec<TrackSaveInfo>,
+    indexes: Vec<usize>,
+    failed: Vec<SaveFailure>,
+}
+
+fn admit_save_tracks(tracks: Vec<TrackSaveInfo>, registry: &SessionFileRegistry) -> SaveAdmission {
+    let mut admission = SaveAdmission {
+        tracks: Vec::new(),
+        indexes: Vec::new(),
+        failed: Vec::new(),
+    };
+    let mut candidates = Vec::new();
+    let mut counts = HashMap::new();
+    for (index, mut track) in tracks.into_iter().enumerate() {
+        let result = (|| {
+            track.path = registry
+                .authorize(Path::new(&track.path))?
+                .to_string_lossy()
+                .to_string();
+            if track.cover_changed {
+                if let Some(cover) = track
+                    .cover_path
+                    .as_mut()
+                    .filter(|cover| !cover.trim().is_empty())
+                {
+                    *cover = session_cover_source(&*cover)?.to_string_lossy().to_string();
+                }
+            }
+            Ok::<_, String>(())
+        })();
+        match result {
+            Ok(()) => {
+                *counts.entry(track.path.clone()).or_insert(0_usize) += 1;
+                candidates.push((index, track));
+            }
+            Err(error) => admission.failed.push(SaveFailure {
+                index,
+                filename: track.filename,
+                error,
+            }),
+        }
+    }
+    for (index, track) in candidates {
+        if counts[&track.path] > 1 {
+            admission.failed.push(SaveFailure {
+                index,
+                filename: track.filename,
+                error: "The same source file was submitted more than once".to_string(),
+            });
+        } else {
+            admission.indexes.push(index);
+            admission.tracks.push(track);
+        }
+    }
+    admission
+}
+
 #[tauri::command]
 async fn save_tracks(
-    mut tracks: Vec<TrackSaveInfo>,
+    tracks: Vec<TrackSaveInfo>,
     job_id: String,
     app: tauri::AppHandle,
     mutations: tauri::State<'_, FileMutationCoordinator>,
@@ -3564,26 +3705,10 @@ async fn save_tracks(
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<SaveResult, String> {
     recovery.ensure_ready()?;
-    let registry = registry.inner().clone();
-    for track in &mut tracks {
-        track.path = registry
-            .authorize(Path::new(&track.path))?
-            .to_string_lossy()
-            .to_string();
-        if track.cover_changed {
-            if let Some(cover) = track
-                .cover_path
-                .as_mut()
-                .filter(|cover| !cover.trim().is_empty())
-            {
-                *cover = session_cover_source(&*cover)?.to_string_lossy().to_string();
-            }
-        }
+    if tracks.len() > MAX_IMPORTED_TRACKS {
+        return Err("Too many tracks in one save".to_string());
     }
-    let original_paths = tracks
-        .iter()
-        .map(|track| PathBuf::from(&track.path))
-        .collect::<Vec<_>>();
+    let registry = registry.inner().clone();
     let mutation_coordinator = mutations.inner().clone();
     mutation_coordinator.begin(FileMutationKind::Save)?;
     let mutation_lock = mutation_coordinator.inner.clone();
@@ -3594,21 +3719,42 @@ async fn save_tracks(
         let _guard = mutation_lock
             .lock()
             .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
-        let result = save_tracks_blocking(tracks, job_id, app);
-        for success in &result.successful {
-            if let Some(original) = original_paths.get(success.index) {
-                let target = Path::new(&success.path);
-                if let Err(error) =
-                    replace_registered_file_after_commit(&registry, original, target)
-                {
-                    eprintln!(
-                        "Could not update session registry after save '{}' -> '{}': {error}",
-                        original.display(),
-                        target.display(),
-                    );
-                }
+        let admission = admit_save_tracks(tracks, &registry);
+        let original_paths = admission
+            .tracks
+            .iter()
+            .map(|track| PathBuf::from(&track.path))
+            .collect::<Vec<_>>();
+        let mut result = if admission.tracks.is_empty() {
+            SaveResult {
+                successful: Vec::new(),
+                failed: Vec::new(),
             }
+        } else {
+            save_tracks_blocking(admission.tracks, job_id, app.clone())
+        };
+        block_on_unresolved_transactions(&app);
+        let mappings = result
+            .successful
+            .iter()
+            .map(|success| {
+                (
+                    original_paths[success.index].clone(),
+                    PathBuf::from(&success.path),
+                )
+            })
+            .collect::<Vec<_>>();
+        if let Err(error) = replace_registered_files_after_commit(&registry, &mappings) {
+            eprintln!("Could not update session registry after save: {error}");
         }
+        for success in &mut result.successful {
+            success.index = admission.indexes[success.index];
+        }
+        for failure in &mut result.failed {
+            failure.index = admission.indexes[failure.index];
+        }
+        result.failed.extend(admission.failed);
+        result.failed.sort_by_key(|failure| failure.index);
         Ok::<_, String>(result)
     })
     .await
@@ -6747,6 +6893,131 @@ mod tests {
 
         assert!(error.contains("missing"), "unexpected error: {error}");
         // The journal must be retained for the next startup to retry.
+        assert!(journal_path.exists());
+    }
+    #[test]
+    fn legacy_rollback_never_deletes_an_already_restored_original() {
+        let root = TestDirectory::new();
+        let original = root.0.join("A.mp3");
+        write(&original, "original audio");
+        let journal = SaveJournal {
+            entries: vec![SaveJournalEntry {
+                original: original.clone(),
+                target: original.clone(),
+                staged: root.0.join("missing.staged"),
+                backup: root.0.join("missing.backup"),
+            }],
+        };
+        let app_data = root.0.join("app-data");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        assert!(recover_save_transactions(&app_data).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"original audio");
+        assert!(journal_path.exists());
+    }
+
+    #[test]
+    fn restoration_phase_survives_repeated_recovery_after_original_restore() {
+        let root = TestDirectory::new();
+        let original = root.0.join("A.mp3");
+        write(&original, "original audio");
+        let journal = SaveJournal {
+            entries: vec![SaveJournalEntry {
+                original: original.clone(),
+                target: original.clone(),
+                staged: root.0.join("missing.staged"),
+                backup: root.0.join("missing.backup"),
+            }],
+        };
+        let app_data = root.0.join("app-data");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        create_transaction_marker(&journal_path, "restoring").unwrap();
+        recover_save_transactions(&app_data).unwrap();
+        recover_save_transactions(&app_data).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"original audio");
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn registry_batch_preserves_cycles_without_granting_unregistered_sources() {
+        let root = TestDirectory::new();
+        let a = root.0.join("A.mp3");
+        let b = root.0.join("B.mp3");
+        let c = root.0.join("C.mp3");
+        for path in [&a, &b, &c] {
+            write(path, "audio");
+        }
+        let registry = SessionFileRegistry::default();
+        let a = registry.register(&a).unwrap();
+        let b = registry.register(&b).unwrap();
+        let c = c.canonicalize().unwrap();
+        super::replace_registered_files_after_commit(
+            &registry,
+            &[(a.clone(), b.clone()), (b.clone(), a.clone())],
+        )
+        .unwrap();
+        registry.authorize(&a).unwrap();
+        registry.authorize(&b).unwrap();
+        super::replace_registered_files_after_commit(
+            &registry,
+            &[(a.clone(), c.clone()), (c.clone(), b.clone())],
+        )
+        .unwrap();
+        registry.authorize(&c).unwrap();
+        assert_eq!(registry.paths.lock().unwrap().len(), 2);
+        assert!(registry.authorize(&a).is_err());
+    }
+
+    #[test]
+    fn admission_isolates_missing_and_duplicate_sources_with_original_indexes() {
+        let root = TestDirectory::new();
+        let registry = SessionFileRegistry::default();
+        for name in ["A.mp3", "B.mp3"] {
+            write(&root.0.join(name), "audio");
+            registry.register(&root.0.join(name)).unwrap();
+        }
+        let tracks = ["missing.mp3", "A.mp3", "B.mp3", "B.mp3"]
+            .iter()
+            .map(|name| track_to_save(&root.0, name))
+            .collect();
+        let admitted = super::admit_save_tracks(tracks, &registry);
+        assert_eq!(admitted.indexes, vec![1]);
+        assert_eq!(admitted.tracks.len(), 1);
+        assert_eq!(
+            admitted
+                .failed
+                .iter()
+                .map(|failure| failure.index)
+                .collect::<Vec<_>>(),
+            vec![0, 2, 3]
+        );
+        assert!(admitted.failed[1].error.contains("more than once"));
+    }
+    #[test]
+    fn recovery_resumes_a_swap_after_only_one_original_was_restored() {
+        let root = TestDirectory::new();
+        let journal = swap_journal(&root.0);
+        write(&journal.entries[0].backup, "audio A");
+        write(&journal.entries[1].original, "audio B");
+        let app_data = root.0.join("app-data");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        create_transaction_marker(&journal_path, "restoring").unwrap();
+        recover_save_transactions(&app_data).unwrap();
+        assert_eq!(fs::read(&journal.entries[0].original).unwrap(), b"audio A");
+        assert_eq!(fs::read(&journal.entries[1].original).unwrap(), b"audio B");
+        assert!(!journal_path.exists());
+    }
+
+    #[test]
+    fn restoration_preserves_authority_when_original_and_backup_are_missing() {
+        let root = TestDirectory::new();
+        let journal = swap_journal(&root.0);
+        let app_data = root.0.join("app-data");
+        let journal_path = create_save_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&journal_path, "restoring").unwrap();
+        assert!(recover_save_transactions(&app_data).is_err());
         assert!(journal_path.exists());
     }
 }

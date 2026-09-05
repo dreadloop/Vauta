@@ -42,5 +42,5 @@ test("text pasting delegates behavior to the tested track-state workflow", async
 
   assert(pasteCommand, "text paste command was not found");
   assert.match(pasteCommand, /parseClipboardText\(text\)/);
-  assert.match(pasteCommand, /pasteTrackUpdates\(snapshot\.tracks, snapshot\.targets, editable, snapshot\.bounds, matrix\)/);
+  assert.match(pasteCommand, /pasteTrackUpdates\(snapshot\.tracks, snapshot\.targets, snapshot\.fields, snapshot\.bounds, matrix\)/);
 });

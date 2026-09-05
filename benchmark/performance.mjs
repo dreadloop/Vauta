@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 
 import {
   createCellSelection,
+  createFilenameContentWidthCache,
   createFieldMaskIndex,
   editableTrackFields,
   findTrackMatches,
@@ -64,3 +65,17 @@ for (const batchSize of [128, 512]) {
     return accumulated;
   });
 }
+
+measure("append-only filename width cache, batch 512", () => {
+  let measurements = 0;
+  const cache = createFilenameContentWidthCache(value => { measurements++; return value.length; });
+  const imported = [];
+  cache.widthOf(imported);
+  for (let index = 0; index < tracks.length; index += 512) {
+    const batch = tracks.slice(index, index + 512);
+    imported.push(...batch);
+    cache.append(batch);
+    cache.widthOf(imported);
+  }
+  console.log(`Filename measurements: ${measurements} for ${tracks.length} tracks`);
+});

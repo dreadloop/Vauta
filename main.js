@@ -1,4 +1,4 @@
-import { adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -224,7 +224,7 @@ function invalidateSelectionBounds() { selectionBoundsCacheValid = false; select
 function invalidateCells(trackId, fields = null) { markInvalidatedCells(invalidatedCells, trackId, fields); }
 function rebuildTrackIndexes({ trackPaths = true } = {}) {
   rebuildIndexes(state.tracks, state.tracksById, state.rowsByTrackId);
-  if (trackPaths) state.trackPaths = new Set(state.tracks.map(track => track.path));
+  if (trackPaths) state.trackPaths = new Set(state.tracks.map(track => trackFileIdentity(track)));
   invalidateSelectionBounds();
   trackStructureVersion += 1;
 }
@@ -514,9 +514,14 @@ function applyAction(action, forward) {
   }
   if (action.type === "remove") {
     if (forward) {
-      state.tracks = removeTracksForAction(state.tracks, action.removed);
+      state.tracks = removeTracksForAction(state.tracks, action.restoredIds ? action.removed.filter(item => action.restoredIds.has(item.track.id)) : action.removed);
       action.removed.forEach(({ track }) => findSearchIndex.delete(track.id));
-    } else state.tracks = restoreTracksForAction(state.tracks, action.removed);
+    } else {
+      const restored = restorableRemovalEntries(state.tracks, action.removed);
+      action.skippedRestorations = action.removed.length - restored.length;
+      action.restoredIds = new Set(restored.map(item => item.track.id));
+      state.tracks = restoreTracksForAction(state.tracks, restored);
+    }
     rebuildTrackIndexes();
   }
   if (touchesFilenames) filenameContentWidthCache.invalidate();
@@ -530,6 +535,7 @@ function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
   state.editing = null;
 }
+// Returns null for invalid input, false for an unchanged edit, and true for a recorded edit.
 function updateTracks(updates) {
   // History stores only user-editable values. Derived save state must be
   // recalculated against the latest savedValues when an action is replayed.
@@ -539,7 +545,7 @@ function updateTracks(updates) {
     const values = { ...update.values };
     if (Object.hasOwn(values, "trackNumber")) {
       const normalized = normalizeTrackNumber(values.trackNumber);
-      if (!normalized.valid) { status(normalized.error); return false; }
+      if (!normalized.valid) { status(normalized.error); return null; }
       values.trackNumber = normalized.value;
     }
     normalizedUpdates.push({ ...update, values });
@@ -759,7 +765,7 @@ function undo() {
   const action = state.undo.at(-1);
   if (!action) return status("Nothing to undo.");
   if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Undo…");
-  state.undo.pop(); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status("Undid last change.");
+  state.undo.pop(); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal; kept ${action.skippedRestorations} track${action.skippedRestorations === 1 ? "" : "s"} already open.` : "Undid last change.");
 }
 function redo() {
   const action = state.redo.at(-1);
@@ -1599,7 +1605,22 @@ function closeContextMenu(returnFocus = false) {
   if (returnFocus) contextMenuReturnFocus?.focus?.();
   contextMenuReturnFocus = null;
 }
-async function clearCells(cells) {
+const pendingEditOperations = new Set();
+let saveWaiting = false;
+function runPendingEdit(operation) {
+  if (startupRecoveryBlocked || savingChanges || saveWaiting || pendingEditOperations.size >= 32) {
+    status("Finish the current operation before editing more values.");
+    return Promise.resolve();
+  }
+  const pending = new Promise(resolve => resolve(operation()));
+  pendingEditOperations.add(pending);
+  return pending.finally(() => {
+    pendingEditOperations.delete(pending);
+    continueQueuedClose();
+  });
+}
+function clearCells(cells) { return runPendingEdit(() => clearCellsImpl(cells)); }
+async function clearCellsImpl(cells) {
   const targets = cells
     .filter(({ key }) => key !== "filename")
     .filter(({ trackId, key }) => targetForTrackId(trackId, key))
@@ -1629,12 +1650,23 @@ function toggleCell(row, key) {
   $("#grid-wrap").focus();
 }
 function commitEdit(value, focusGrid = true) {
-  if (!state.editing || savingChanges) return;
+  if (!state.editing) return true;
+  if (savingChanges) return false;
   const editing = editingTarget();
-  if (!editing) { stopEditing(); render(); return; }
+  if (!editing) { stopEditing(); render(); return true; }
   const { row, key } = editing;
   const targets = selectedCells().filter(cell => cell.key !== "coverPath");
   const fallback = { trackId: state.tracks[row].id, key };
+  if ((targets.length ? targets : [fallback]).some(target => target.key === "trackNumber")) {
+    const normalized = normalizeTrackNumber(value);
+    if (!normalized.valid) {
+      status(normalized.error);
+      const input = body.querySelector("td.cell input");
+      input?.setAttribute("aria-invalid", "true");
+      scheduleUiCallback(() => input?.focus());
+      return false;
+    }
+  }
   updateTracks((targets.length ? targets : [fallback]).map(({ trackId: targetId, key: targetKey }) => {
     const target = targetForTrackId(targetId, targetKey);
     if (!target) return null;
@@ -1649,6 +1681,12 @@ function commitEdit(value, focusGrid = true) {
     window.getSelection()?.removeAllRanges();
     $("#grid-wrap").focus();
   }
+  return true;
+}
+function finishActiveEdit() {
+  if (!state.editing) return true;
+  const input = body.querySelector("td.cell input");
+  return input ? commitEdit(input.value, false) : false;
 }
 function nextCellInRowOrder(row, column) {
   if (column < editable.length - 1) return { row, key: editable[column + 1] };
@@ -1664,7 +1702,7 @@ function commitInputBlur(value) {
   const pending = pendingCellSelection;
   pendingCellSelection = null;
   const target = pending ? targetForTrackId(pending.trackId, pending.key) : null;
-  commitEdit(value, !target);
+  if (!commitEdit(value, !target)) return;
   if (target) selectCell(target.row, target.key, pending.additive);
 }
 function editCell(row, key, preserveSelection = false) {
@@ -1689,12 +1727,13 @@ function editCell(row, key, preserveSelection = false) {
       const next = current
         ? (e.shiftKey ? previousCellInRowOrder(current.row, editable.indexOf(key)) : nextCellInRowOrder(current.row, editable.indexOf(key)))
         : null;
-      commitEdit(input.value, false);
+      if (!commitEdit(input.value, false)) return;
       if (next) selectCell(next.row, next.key); else $("#grid-wrap").focus();
     } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stopEditing(); render(); $("#grid-wrap").focus(); }
-  }); input.addEventListener("blur", () => commitInputBlur(input.value), { once: true });
+  }); input.addEventListener("blur", () => commitInputBlur(input.value));
 }
-async function pickCover(row) {
+function pickCover(row) { return runPendingEdit(() => pickCoverImpl(row)); }
+async function pickCoverImpl(row) {
   if (savingChanges || revertingSelection) return;
   const targetId = state.tracks[row]?.id;
   if (targetId === undefined) return;
@@ -1718,12 +1757,12 @@ function appendTracks(incoming) {
   const newTracks = [];
   const duplicateIssues = [];
   for (const track of incoming) {
-    if (state.trackPaths.has(track.path)) {
+    if (state.trackPaths.has(trackFileIdentity(track))) {
       duplicateIssues.push({ path: track.path, reason: "Already open in Vauta.", category: "duplicate" });
       continue;
     }
     if (state.tracks.length + newTracks.length >= MAX_SESSION_TRACKS) break;
-    state.trackPaths.add(track.path);
+    state.trackPaths.add(trackFileIdentity(track));
     const next = {
       ...track,
       id: state.nextTrackId++,
@@ -1742,7 +1781,7 @@ function appendTracks(incoming) {
     newTracks.push(next);
   }
   if (!newTracks.length) return { addedTracks: newTracks, duplicateIssues };
-  filenameContentWidthCache.invalidate();
+  filenameContentWidthCache.append(newTracks);
   const sorting = state.sort.column && state.sort.direction !== 0;
   if (!sorting) {
     const start = state.tracks.length;
@@ -2346,10 +2385,17 @@ void listenWithRetry("track-save-progress", event => {
   pendingSaveProgress.total = total;
   if (saveProgressFrame === null) saveProgressFrame = requestAnimationFrame(flushSaveProgress);
 }).catch(error => status(`Save progress is unavailable: ${error}`));
-async function saveAll(tracksToSave = state.tracks) {
-  if (savingChanges || revertingSelection || filenameRenameInProgress) return false;
-  const changed = tracksToSave.filter(track => track.dirty);
-  if (!changed.length) { status("There are no changes to save."); return true; }
+async function saveAll(tracksToSave = null) {
+  if (startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress) return false;
+  saveWaiting = true;
+  await Promise.allSettled([...pendingEditOperations]);
+  saveWaiting = false;
+  if (startupRecoveryBlocked || filenameRenameInProgress || !finishActiveEdit()) return false;
+  const targets = tracksToSave ? tracksToSave.filter(track => state.tracksById.get(track.id) === track) : state.tracks;
+  const changed = targets.filter(track => track.dirty);
+  if (!changed.length) { status("There are no changes to save."); continueQueuedClose(); return true; }
+  const submitted = changed.map(track => structuredClone(track));
+  const retainedCovers = submitted.map(track => track.coverPath).filter(path => retainActiveTempCoverPath(path));
   savingChanges = true;
   updateControls();
   activeSaveJob = `${Date.now()}-${crypto.randomUUID()}`;
@@ -2357,33 +2403,29 @@ async function saveAll(tracksToSave = state.tracks) {
   progressText.textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
   progressBar.style.width = "0%";
   try {
-    const result = await invoke("save_tracks", { tracks: changed, jobId: activeSaveJob });
+    const result = await invoke("save_tracks", { tracks: submitted, jobId: activeSaveJob });
     if (!result || !Array.isArray(result.successful) || !Array.isArray(result.failed)) throw new Error("The save operation returned an invalid result.");
     result.successful.forEach(({ index, path }) => {
       const track = changed[index];
       if (!track) return;
-      track.path = path;
-      track.canonicalPath = canonicalPathAfterSiblingRename(track.canonicalPath || path, path);
-      track.originalFilename = track.filename;
-      track.savedValues = savedValues(track);
-      track.dirtyFields = {};
-      track.coverChanged = false;
-      track.dirty = false;
+      acknowledgeTrackSave(track, submitted[index], path);
       invalidateCells(track.id);
     });
+    renameRemovalHistory(state.undo, state.redo, result.successful.map(({ index, path }) => ({ oldPath: submitted[index].canonicalPath || submitted[index].path, newPath: path, filename: submitted[index].filename })));
     if (result.successful.length) dirtyCounter.bump();
     if (result.successful.length) selectionControlsCacheValid = false;
-    if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => track.path));
+    if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => trackFileIdentity(track)));
     const saved = result.successful.length, failed = result.failed.length;
     status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} failed.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);
     render();
-    if (failed) { showSaveErrors(result.failed); return false; }
+    if (failed) { if (!startupRecoveryBlocked) showSaveErrors(result.failed); return false; }
     return true;
   } catch (error) {
     console.error("Vauta save failed", error);
     status(`Save failed: ${typeof error === "string" ? error : error?.message || error}`);
     return false;
   } finally {
+    retainedCovers.forEach(path => releaseActiveTempCoverPath(path));
     if (saveProgressFrame !== null) {
       cancelAnimationFrame(saveProgressFrame);
       saveProgressFrame = null;
@@ -2523,6 +2565,7 @@ function clipboardSelectionSnapshot() {
     bounds: { ...bounds },
     tracks: [...state.tracks],
     targets: selectedTargets().map(target => ({ ...target })),
+    fields: [...editable],
   };
 }
 async function copySelection(clipboardData = null) {
@@ -2578,18 +2621,23 @@ async function installPastedCover(path, snapshot) {
 }
 function pasteText(text, snapshot) {
   const matrix = parseClipboardText(text);
-  const updates = pasteTrackUpdates(snapshot.tracks, snapshot.targets, editable, snapshot.bounds, matrix)
+  const updates = pasteTrackUpdates(snapshot.tracks, snapshot.targets, snapshot.fields, snapshot.bounds, matrix)
     .filter(({ track }) => state.tracksById.get(track.id) === track);
   if (!updates.length) return status("No editable cells were selected.");
-  updateTracks(updates);
+  // null reports rejected validation; false is a valid paste with no changes.
+  if (updateTracks(updates) === null) return;
   render();
   status("Pasted cell value.");
 }
-async function pasteSelection(clipboardData = null) {
-  if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
+function pasteSelection(clipboardData = null) {
+  if (!state.selected.size || state.editing || savingChanges || revertingSelection) return Promise.resolve();
   const snapshot = clipboardSelectionSnapshot();
+  return runPendingEdit(() => pasteSelectionImpl(clipboardData, snapshot));
+}
+async function pasteSelectionImpl(clipboardData, snapshot) {
+  if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
   if (!snapshot) return;
-  const coverOnly = editable[snapshot.bounds.firstColumn] === "coverPath"
+  const coverOnly = snapshot.fields[snapshot.bounds.firstColumn] === "coverPath"
     && snapshot.bounds.firstColumn === snapshot.bounds.lastColumn;
   try {
     if (coverOnly) {
@@ -2645,6 +2693,7 @@ function startupRecoveryDetails(statusValue) {
 }
 function presentStartupRecovery(statusValue) {
   startupRecoveryBlocked = Boolean(statusValue.blocked);
+  $("#close-save").disabled = startupRecoveryBlocked;
   if (!startupRecoveryBlocked) {
     document.documentElement.dataset.startupMode = "editor";
     void activateEditorStartup();
@@ -2652,6 +2701,7 @@ function presentStartupRecovery(statusValue) {
     return;
   }
   startupRecoveryPresented = true;
+  document.querySelectorAll(".modal:not(.hidden)").forEach(modal => modal.classList.add("hidden"));
   document.documentElement.dataset.startupMode = "recovery";
   const count = statusValue.issues.length + (statusValue.omittedIssueCount || 0);
   startupRecoverySummary.textContent = count === 1
@@ -2698,7 +2748,9 @@ copyStartupRecoveryDetails.onclick = async () => {
     startupRecoverySummary.textContent = `Could not copy recovery details: ${error}`;
   }
 };
-quitStartupRecovery.onclick = () => { void invoke("quit_application"); };
+quitStartupRecovery.onclick = requestAppClose;
+void listenWithRetry("recovery-required", event => presentStartupRecovery(event.payload))
+  .catch(error => status(`Recovery notification is unavailable: ${error}`));
 window.addEventListener("vauta-startup-ready", event => presentStartupRecovery(event.detail), { once: true });
 if (window.__VAUTA_STARTUP_RECOVERY__) presentStartupRecovery(window.__VAUTA_STARTUP_RECOVERY__);
 getCurrentWindow().onDragDropEvent(async event => {
@@ -2711,18 +2763,20 @@ getCurrentWindow().onDragDropEvent(async event => {
     if (target?.dataset.key === "coverPath" && image) {
       const targetId = state.tracks[+target.dataset.row]?.id;
       if (targetId === undefined) return;
-      const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
-      let installed = false;
-      try {
-        const track = state.tracksById.get(targetId);
-        if (track) {
-          await preserveOriginalCovers([track]);
-          installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
-          render();
+      await runPendingEdit(async () => {
+        const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
+        let installed = false;
+        try {
+          const track = state.tracksById.get(targetId);
+          if (track) {
+            await preserveOriginalCovers([track]);
+            installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
+            render();
+          }
+        } finally {
+          releaseActiveTempCoverPath(path, !installed);
         }
-      } finally {
-        releaseActiveTempCoverPath(path, !installed);
-      }
+      });
     } else addPaths(event.payload.paths);
   } catch (error) { status(`Could not import dropped files: ${error}`); }
 });
@@ -2737,6 +2791,12 @@ async function quitApplication() {
   }
 }
 function requestAppClose() {
+  if (pendingEditOperations.size || saveWaiting) {
+    closeRequestedAfterSave = true;
+    status("Finishing pending edits before closing…");
+    return;
+  }
+  if (!finishActiveEdit()) return;
   if (filenameRenameInProgress) {
     closeRequestedAfterSave = true;
     status("Finishing filename changes before closing…");
@@ -2771,7 +2831,7 @@ $("#close-save").onclick = async () => {
   void quitApplication();
 };
 document.addEventListener("keydown", event => {
-  if (!(event.metaKey || event.ctrlKey)) return;
+  if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;
   const key = event.key.toLowerCase();
   if (key === "f") {
     event.preventDefault();
@@ -2823,13 +2883,14 @@ const filenameRenameStartedListenerReady = listenWithRetry("filename-rename-star
 });
 const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-finished", event => {
   const mappings = Array.isArray(event.payload?.renamed) ? event.payload.renamed : [];
+  renameRemovalHistory(state.undo, state.redo, mappings);
   const updated = applyFilenameRenameMappings(state.tracks, mappings);
   updated.forEach(trackId => {
     invalidateCells(trackId, ["filename"]);
     findSearchIndex.delete(trackId);
   });
   if (updated.length) {
-    state.trackPaths = new Set(state.tracks.map(track => track.path));
+    state.trackPaths = new Set(state.tracks.map(track => trackFileIdentity(track)));
     dirtyCounter.bump();
     filenameContentWidthCache.invalidate();
     selectionControlsCacheValid = false;

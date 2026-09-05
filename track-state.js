@@ -691,7 +691,7 @@ export function removeTracksForAction(tracks, removed) {
 
 export function restoreTracksForAction(tracks, removed) {
   if (!removed?.length) return [...tracks];
-  const ordered = [...removed].sort((left, right) => left.index - right.index);
+  const ordered = restorableRemovalEntries(tracks, removed).sort((left, right) => left.index - right.index);
   const restored = [];
   let trackIndex = 0;
   let removedIndex = 0;
@@ -882,6 +882,36 @@ export function savedValues(track) {
   ]));
 }
 
+export function acknowledgeTrackSave(track, submitted, path) {
+  track.path = path;
+  track.canonicalPath = canonicalPathAfterSiblingRename(submitted.canonicalPath || path, path);
+  track.originalFilename = submitted.filename;
+  track.savedValues = savedValues(submitted);
+  Object.assign(track, trackPatch(track, { ...Object.fromEntries(supportedEditableTrackFields.map(key => [key, track[key]])), coverKey: currentCoverKey(track) }));
+}
+
+export function trackFileIdentity(track) {
+  return track.canonicalPath || track.path;
+}
+
+export function restorableRemovalEntries(tracks, removed) {
+  const identities = new Set(tracks.map(trackFileIdentity).filter(Boolean));
+  const ids = new Set(tracks.map(track => track.id));
+  return removed.filter(({ track }) => {
+    const identity = trackFileIdentity(track);
+    if (ids.has(track.id) || (identity && identities.has(identity))) return false;
+    ids.add(track.id);
+    if (identity) identities.add(identity);
+    return true;
+  });
+}
+
+export function renameRemovalHistory(undo, redo, mappings) {
+  for (const action of [...undo, ...redo]) {
+    if (action.type === "remove") applyFilenameRenameMappings(action.removed.map(item => item.track), mappings);
+  }
+}
+
 export function canonicalPathAfterSiblingRename(canonicalPath, newPath) {
   const newSeparator = Math.max(newPath.lastIndexOf("/"), newPath.lastIndexOf("\\"));
   const canonicalSeparator = Math.max(canonicalPath.lastIndexOf("/"), canonicalPath.lastIndexOf("\\"));
@@ -971,6 +1001,10 @@ export function createFilenameContentWidthCache(measureText) {
   return {
     invalidate() {
       valid = false;
+    },
+    append(tracks) {
+      if (!valid) return;
+      for (const track of tracks) cachedWidth = Math.max(cachedWidth, measureText(filenameStem(track.filename || "")) + 24);
     },
     widthOf(tracks) {
       if (valid) return cachedWidth;

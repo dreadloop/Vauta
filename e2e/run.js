@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
+import { runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
 import { runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
@@ -267,3 +268,34 @@ await runJourney(
   { codec: "alac" },
   createM4aFixture,
 );
+
+await runFormatMatrix("Audit: Save and Quit include unfinished cell input.", runPendingInput);
+await runFormatMatrix("Audit: Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
+await runFormatMatrix("Audit: A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
+await runJourney("Audit: Removal Undo and Redo preserve a reimported file.", runReimportUndo);
+
+await runJourney("Audit: Runtime recovery retains edits and keeps the quit confirmation visible.", runRecoveryPresentation);
+await runJourney("Audit: Invalid input blocks Save and Quit without discarding the input.", runInvalidInput);
+for (const restoring of [false, true]) {
+  await runJourney(`Audit: Startup preserves a restored original (${restoring ? "restoration phase" : "legacy ambiguity"}).`,
+    async (browser, fixture, { appDataDirectory }) => {
+      if (restoring) {
+        await browser.waitForText("#track-count", "1 track");
+      } else {
+        await browser.waitForText("#startup-recovery-summary", "One recovery problem still needs attention.");
+        assert.equal(existsSync(path.join(appDataDirectory, "save-transactions", "restored.journal")), true);
+      }
+      assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+      assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
+    }, undefined, createFixture, (appDataDirectory, fixture) => {
+      const directory = path.join(appDataDirectory, "save-transactions");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(path.join(directory, "restored.journal"), JSON.stringify({ entries: [{
+        original: fixture.fixturePath, target: fixture.fixturePath,
+        staged: path.join(fixture.directory, ".vauta-restored.staged"),
+        backup: path.join(fixture.directory, ".vauta-restored.backup"),
+      }] }));
+      writeFileSync(path.join(directory, "restored.installing"), "");
+      if (restoring) writeFileSync(path.join(directory, "restored.restoring"), "");
+    });
+}

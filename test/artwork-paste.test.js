@@ -8,7 +8,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 test("every artwork paste entry point uses the native clipboard pipeline", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const pasteCommand = source.match(/async function pasteSelection\([\s\S]+?\n\}/)?.[0];
+  const pasteCommand = source.match(/async function pasteSelectionImpl\([\s\S]+?\n\}/)?.[0];
 
   assert(pasteCommand, "paste command was not found");
   assert.match(pasteCommand, /const path = await invoke\("paste_cover_art_from_clipboard"\)/);
@@ -20,11 +20,11 @@ test("every artwork paste entry point uses the native clipboard pipeline", async
 
 test("artwork paste keeps the tracks selected when the paste began", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const pasteCommand = source.match(/async function pasteSelection\([\s\S]+?\n\}/)?.[0];
+  const pasteCommand = source.match(/async function pasteSelectionImpl\([\s\S]+?\n\}/)?.[0];
 
   assert(pasteCommand, "paste command was not found");
-  const snapshotIndex = pasteCommand.indexOf("const snapshot = clipboardSelectionSnapshot()");
-  const firstAwaitIndex = pasteCommand.indexOf('await invoke("paste_cover_art_from_clipboard")');
+  const snapshotIndex = source.indexOf("const snapshot = clipboardSelectionSnapshot()");
+  const firstAwaitIndex = source.indexOf('await invoke("paste_cover_art_from_clipboard")');
   assert(snapshotIndex >= 0 && snapshotIndex < firstAwaitIndex, "paste targets must be captured before asynchronous work");
   assert.match(source, /snapshot\.tracks\[row\]/);
   assert.match(source, /state\.tracksById\.get\(track\.id\) === track/);

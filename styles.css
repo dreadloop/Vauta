@@ -157,7 +157,7 @@ html:not([data-startup-mode="editor"]):not([data-startup-mode="recovery"]) body 
   background: var(--surface);
 }
 
-html[data-startup-mode="recovery"] body > :not(#startup-recovery):not(script) {
+html[data-startup-mode="recovery"] body > :not(#startup-recovery):not(#close-modal):not(script) {
   display: none !important;
 }
 

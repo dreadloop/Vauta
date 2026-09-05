@@ -99,6 +99,8 @@ covering:
   preservation, and byte-identical `mdat` payloads;
 - FLAC Vorbis Comments, multi-value replacement, PICTURE artwork, track totals,
   metadata-block preservation, and byte-identical encoded audio frames;
+- repeatable rollback after original restoration, legacy ambiguity preservation,
+  missing-original rejection, registry swap/cycle updates, and per-track admission;
 - the rename-only hard-link fast path, byte-preserving copy/symlink fallbacks,
   tag-version preservation, and behavior through the transaction and
   interrupted-rename recovery;
@@ -169,7 +171,17 @@ consumed by the admitted save operation.
 
 Three presentation/input journeys run once because they do not cross a metadata
 or filesystem format boundary: responsive toolbar behavior, drag-selection
-alignment, and the mixed-folder import report. A separate mixed MP3/M4A/FLAC journey
+alignment, and the mixed-folder import report. Additional format-matrix journeys cover Save/Quit with unfinished input, saving
+after filename swaps, and missing-source partial success. A format-independent
+removal/reimport/Undo/Redo journey protects canonical row uniqueness. Startup
+checkpoint journeys verify restored-original preservation with both modern and
+legacy records; UI journeys verify invalid-input retention and visible unsaved-quit
+confirmation during in-session recovery.
+`test/audit-regressions.test.js` executes controlled async-save scheduling and
+submitted-baseline transitions, history reconciliation, and linear filename-width
+measurement counts.
+
+A separate mixed MP3/M4A/FLAC journey
 proves partial preparation failure isolation followed by a successful three-format
 commit. A narrow ALAC journey edits, saves, and reopens the independently encoded
 ALAC fixture while verifying its `mdat`; the full M4A matrix uses AAC. The complete

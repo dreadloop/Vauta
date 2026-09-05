@@ -12,7 +12,7 @@ test("disk-heavy saving runs outside the Tauri command thread", async () => {
 
   assert(command, "asynchronous save command was not found");
   assert.match(command, /tauri::async_runtime::spawn_blocking/);
-  assert.match(command, /save_tracks_blocking\(tracks, job_id, app\)/);
+  assert.match(command, /save_tracks_blocking\(admission\.tracks, job_id, app\.clone\(\)\)/);
 });
 
 test("save progress counts only tracks that reached installation", async () => {

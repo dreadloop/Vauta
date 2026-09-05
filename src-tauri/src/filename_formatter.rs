@@ -1,10 +1,11 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    create_durable_file, create_transaction_marker, describe_filename_problem,
-    is_ignored_discovered_entry, portable_path_key, remove_file_if_exists, rename_without_replace,
-    replace_registered_file_after_commit, sync_directory, transaction_data_dir,
-    transaction_marker_path, transaction_path, FileMutationCoordinator, FileMutationGuard,
-    FileMutationKind, SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    block_on_unresolved_transactions, create_durable_file, create_transaction_marker,
+    describe_filename_problem, is_ignored_discovered_entry, portable_path_key,
+    remove_file_if_exists, rename_without_replace, replace_registered_files_after_commit,
+    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path,
+    FileMutationCoordinator, FileMutationGuard, FileMutationKind, SessionFileRegistry,
+    StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -721,6 +722,7 @@ fn create_rename_journal(app_data_dir: &Path, journal: &RenameJournal) -> Result
     let contents = serde_json::to_vec(journal)
         .map_err(|error| format!("Could not serialize filename transaction: {error}"))?;
     create_durable_file(&path, &contents)?;
+    create_transaction_marker(&path, "rollback-v2")?;
     Ok(path)
 }
 
@@ -731,6 +733,8 @@ fn finish_rename_journal(journal_path: &Path) -> Result<(), String> {
     }
     remove_file_if_exists(&transaction_marker_path(journal_path, "installing"))?;
     remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
+    remove_file_if_exists(&transaction_marker_path(journal_path, "restoring"))?;
+    remove_file_if_exists(&transaction_marker_path(journal_path, "rollback-v2"))?;
     if let Some(parent) = journal_path.parent() {
         sync_directory(parent)?;
     }
@@ -739,20 +743,35 @@ fn finish_rename_journal(journal_path: &Path) -> Result<(), String> {
 
 fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> Result<(), String> {
     let installing = transaction_marker_path(journal_path, "installing").exists();
+    let restoring = transaction_marker_path(journal_path, "restoring").exists();
+    let modern = transaction_marker_path(journal_path, "rollback-v2").exists();
     let mut errors = Vec::new();
-    if installing {
+    if installing && !restoring {
+        let targets = journal
+            .entries
+            .iter()
+            .map(|entry| portable_path_key(&entry.target))
+            .collect::<HashSet<_>>();
+        // Only the modern protocol guarantees that no original has been restored
+        // yet. In that protocol an occupied original is legitimate for a swap,
+        // but an unrelated occupant must still block recovery before any move.
+        for entry in &journal.entries {
+            if !entry.temporary.exists()
+                && entry.target.exists()
+                && entry.original.exists()
+                && (!modern || !targets.contains(&portable_path_key(&entry.original)))
+            {
+                return Err(format!(
+                    "Could not recover '{}' because both its original and target paths exist",
+                    entry.original.display()
+                ));
+            }
+        }
         for entry in &journal.entries {
             if entry.temporary.exists() {
                 continue;
             }
             if entry.target.exists() {
-                if entry.original.exists() {
-                    errors.push(format!(
-                        "Could not recover '{}' because both its original and target paths exist",
-                        entry.original.display()
-                    ));
-                    continue;
-                }
                 if let Err(error) = rename_without_replace(&entry.target, &entry.temporary) {
                     errors.push(format!(
                         "Could not recover '{}' from '{}': {error}",
@@ -769,8 +788,21 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
         }
     }
     if errors.is_empty() {
+        if !restoring {
+            sync_rename_directories(journal)?;
+            create_transaction_marker(journal_path, "restoring")?;
+        }
+        if let Some(parent) = journal_path.parent() {
+            sync_directory(parent)?;
+        }
         for entry in journal.entries.iter().rev() {
             if !entry.temporary.exists() {
+                if !entry.original.exists() {
+                    errors.push(format!(
+                        "Original and temporary file are both missing: '{}'",
+                        entry.original.display()
+                    ));
+                }
                 continue;
             }
             if entry.original.exists() {
@@ -1174,17 +1206,19 @@ pub(crate) async fn apply_filename_rename_plan(
             .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
         let _ = app.emit("filename-rename-started", ());
         let result = apply_plan_blocking(plan, &app);
-        for mapping in &result.renamed {
-            if let Err(error) = replace_registered_file_after_commit(
-                &registry,
-                Path::new(&mapping.old_path),
-                Path::new(&mapping.new_path),
-            ) {
-                eprintln!(
-                    "Could not update session registry after rename '{}' -> '{}': {error}",
-                    mapping.old_path, mapping.new_path
-                );
-            }
+        block_on_unresolved_transactions(&app);
+        let mappings = result
+            .renamed
+            .iter()
+            .map(|mapping| {
+                (
+                    PathBuf::from(&mapping.old_path),
+                    PathBuf::from(&mapping.new_path),
+                )
+            })
+            .collect::<Vec<_>>();
+        if let Err(error) = replace_registered_files_after_commit(&registry, &mappings) {
+            eprintln!("Could not update session registry after rename: {error}");
         }
         let _ = app.emit("filename-rename-finished", result.clone());
         drop(guard);
@@ -1582,5 +1616,73 @@ mod tests {
         assert!(!first_target.exists());
         assert!(!second_target.exists());
         assert!(!journal_path.exists());
+    }
+    #[test]
+    fn rollback_of_a_fully_installed_swap_is_repeatable() {
+        let root = TempDir::new();
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&app_data).unwrap();
+        let a = root.0.join("A.mp3");
+        let b = root.0.join("B.mp3");
+        let bytes_a = tagged_mp3(&a, "Artist", "A", "Album");
+        let bytes_b = tagged_mp3(&b, "Artist", "B", "Album");
+        let journal = RenameJournal {
+            entries: vec![
+                RenameJournalEntry {
+                    original: a.clone(),
+                    target: b.clone(),
+                    temporary: root.0.join("a.rename"),
+                },
+                RenameJournalEntry {
+                    original: b.clone(),
+                    target: a.clone(),
+                    temporary: root.0.join("b.rename"),
+                },
+            ],
+        };
+        let journal_path = create_rename_journal(&app_data, &journal).unwrap();
+        for entry in &journal.entries {
+            rename_without_replace(&entry.original, &entry.temporary).unwrap();
+        }
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        for entry in &journal.entries {
+            rename_without_replace(&entry.temporary, &entry.target).unwrap();
+        }
+        recover_filename_rename_transactions(&app_data).unwrap();
+        recover_filename_rename_transactions(&app_data).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), bytes_a);
+        assert_eq!(fs::read(&b).unwrap(), bytes_b);
+    }
+
+    #[test]
+    fn rename_restoration_phase_skips_already_restored_swap_members() {
+        let root = TempDir::new();
+        let app_data = root.0.join("app-data");
+        fs::create_dir_all(&app_data).unwrap();
+        let a = root.0.join("A.mp3");
+        let b = root.0.join("B.mp3");
+        let bytes_a = tagged_mp3(&a, "Artist", "A", "Album");
+        let temporary = root.0.join("b.rename");
+        let bytes_b = tagged_mp3(&temporary, "Artist", "B", "Album");
+        let journal = RenameJournal {
+            entries: vec![
+                RenameJournalEntry {
+                    original: a.clone(),
+                    target: b.clone(),
+                    temporary: root.0.join("a.rename"),
+                },
+                RenameJournalEntry {
+                    original: b.clone(),
+                    target: a.clone(),
+                    temporary,
+                },
+            ],
+        };
+        let journal_path = create_rename_journal(&app_data, &journal).unwrap();
+        create_transaction_marker(&journal_path, "installing").unwrap();
+        create_transaction_marker(&journal_path, "restoring").unwrap();
+        recover_filename_rename_transactions(&app_data).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), bytes_a);
+        assert_eq!(fs::read(&b).unwrap(), bytes_b);
     }
 }

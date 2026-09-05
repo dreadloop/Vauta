@@ -6,9 +6,16 @@ Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # metadata
 the file's name, and front cover artwork. It leaves the audio payload alone. Fields
 and filenames are changed on disk only when you save.
 
+Save and Quit include text you are still typing into a cell and wait for pending
+clipboard or artwork edits to finish. Invalid Track # text stays in the input so
+you can correct it or press Escape to cancel. A missing source file is reported
+individually; other eligible changed tracks can still save.
+
 Removing a row from Vauta does not delete the audio file. It only removes the track from
 the current list. If the row has unsaved edits, Vauta asks whether to save them,
-discard them, or cancel.
+discard them, or cancel. If you reopen that file and later undo its removal,
+Vauta keeps the already-open row and its current edits instead of creating a
+duplicate; it reports how many restorations were skipped.
 
 ## Open music
 
@@ -24,7 +31,10 @@ screen instead of the editor. No music is imported or changed in this state. Use
 files** to inspect Vauta's retained records, or **Copy details** when asking for
 help. Files opened through the operating system remain queued and load
 automatically after recovery succeeds. Vauta never discards or ignores an
-unresolved recovery record automatically.
+unresolved recovery record automatically. If a save or rename cannot finish its
+rollback during use, the same recovery screen appears while your current edits
+remain in memory. Resolve recovery before continuing; quitting still requires
+confirmation when those edits are unsaved.
 
 On macOS, **Open…** and **Cmd+O** go directly to one native picker that accepts
 one or more MP3, M4A, or FLAC files, folders, or a mixture of them. On Windows and Linux,

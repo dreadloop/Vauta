@@ -78,7 +78,7 @@ test("every track-mutation choke point invalidates the cached dirty count", () =
   assert.match(appendTracks, /rebuildTrackIndexes\(\{ trackPaths: false \}\);\s+dirtyCounter\.bump\(\)/, "sorted imports must invalidate the dirty count");
 
   assert.match(saveAll, /if \(result\.successful\.length\) dirtyCounter\.bump\(\)/, "save success must invalidate the dirty count");
-  assert.match(renameListener, /if \(updated\.length\) \{\s+state\.trackPaths = new Set\(state\.tracks\.map\(track => track\.path\)\);\s+dirtyCounter\.bump\(\)/, "filename renames must invalidate the dirty count");
+  assert.match(renameListener, /if \(updated\.length\) \{\s+state\.trackPaths = new Set\(state\.tracks\.map\(track => trackFileIdentity\(track\)\)\);\s+dirtyCounter\.bump\(\)/, "filename renames must invalidate the dirty count");
 });
 
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {
