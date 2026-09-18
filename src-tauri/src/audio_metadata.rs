@@ -60,9 +60,12 @@ pub(crate) enum AudioMetadata {
 impl AudioMetadata {
     pub(crate) fn read_from_path(path: &Path) -> Result<Self, String> {
         match AudioFormat::from_path(path) {
-            Some(AudioFormat::Mp3) => no_tag_ok(v1v2::read_from_path(path))
-                .map(Self::Mp3)
-                .map_err(|error| format!("Could not read ID3 tags: {error}")),
+            Some(AudioFormat::Mp3) => {
+                validate_id3_encoded_size(path)?;
+                no_tag_ok(v1v2::read_from_path(path))
+                    .map(Self::Mp3)
+                    .map_err(|error| format!("Could not read ID3 tags: {error}"))
+            }
             Some(AudioFormat::M4a) => {
                 validate_m4a_metadata_allocations(path)?;
                 let config = ReadConfig {
@@ -318,6 +321,11 @@ impl AudioMetadata {
     }
 
     pub(crate) fn write_to_path(&self, path: &Path) -> Result<(), String> {
+        if crate::retained_audio_metadata_bytes(self)
+            .is_none_or(|bytes| bytes > MAX_PARSED_TAG_CACHE_BYTES)
+        {
+            return Err("Metadata exceeds the 128 MB write safety limit".to_string());
+        }
         match self {
             Self::Mp3(Some(tag)) => v1v2::write_to_path(path, tag, Version::Id3v24)
                 .map_err(|error| format!("Could not write ID3 tags: {error}")),
@@ -645,6 +653,24 @@ fn validate_m4a_metadata_allocations(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_id3_encoded_size(path: &Path) -> Result<(), String> {
+    let mut file = File::open(path).map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+    let mut header = [0u8; 10];
+    // Short/tagless streams remain the parser's responsibility.
+    if file.read_exact(&mut header).is_ok() && &header[..3] == b"ID3" {
+        if header[6..].iter().any(|byte| byte & 0x80 != 0) {
+            return Err("Invalid ID3 tag size".to_string());
+        }
+        let bytes = header[6..]
+            .iter()
+            .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
+        if bytes > MAX_PARSED_TAG_CACHE_BYTES {
+            return Err("Encoded ID3 metadata exceeds the 128 MB safety limit".to_string());
+        }
+    }
+    Ok(())
+}
+
 fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
     let invalid = || "Could not read FLAC metadata: malformed Vorbis Comment".to_string();
     let mut offset = 0;
@@ -744,6 +770,7 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
     }
     let mut first = true;
     let mut comments = None;
+    let mut retained_bytes = 0usize;
     loop {
         let mut header = [0_u8; 4];
         file.read_exact(&mut header)
@@ -754,6 +781,10 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
         }
         first = false;
         let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize;
+        retained_bytes = retained_bytes.saturating_add(length).saturating_add(4);
+        if retained_bytes > MAX_PARSED_TAG_CACHE_BYTES {
+            return Err("FLAC metadata exceeds the 128 MB safety limit".to_string());
+        }
         let mut data = vec![0_u8; length];
         file.read_exact(&mut data)
             .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
@@ -865,7 +896,39 @@ fn replace_flac_rewrite(temporary: &Path, path: &Path) -> Result<(), String> {
     }
 }
 
+const MAX_FLAC_BLOCK_BYTES: usize = 0x00ff_ffff;
+
+fn validate_flac_output(tag: &FlacTag) -> Result<(), String> {
+    let mut total = 0usize;
+    for block in tag.blocks() {
+        // Original blocks were validated on read. Comments and pictures can grow
+        // during editing; count their exact serialized bodies before writing.
+        let length = match block {
+            FlacBlock::Unknown((_, bytes)) => bytes.len(),
+            FlacBlock::Picture(picture) => 32usize
+                .saturating_add(picture.mime_type.len())
+                .saturating_add(picture.description.len())
+                .saturating_add(picture.data.len()),
+            FlacBlock::VorbisComment(comment) => comment.to_bytes().len(),
+            FlacBlock::Padding(length) => *length as usize,
+            FlacBlock::StreamInfo(_) => 34,
+            FlacBlock::Application(value) => value.id.len().saturating_add(value.data.len()),
+            FlacBlock::CueSheet(value) => value.to_bytes().len(),
+            FlacBlock::SeekTable(value) => value.seekpoints.len().saturating_mul(18),
+        };
+        if length > MAX_FLAC_BLOCK_BYTES {
+            return Err("FLAC metadata block exceeds its 24-bit length limit".to_string());
+        }
+        total = total.saturating_add(length).saturating_add(4);
+        if total > MAX_PARSED_TAG_CACHE_BYTES {
+            return Err("FLAC metadata exceeds the 128 MB safety limit".to_string());
+        }
+    }
+    Ok(())
+}
+
 fn write_flac_to_path(tag: &FlacTag, path: &Path) -> Result<(), String> {
+    validate_flac_output(tag)?;
     let temporary = flac_rewrite_path(path);
     let result = (|| {
         let mut source = File::open(path)
@@ -1142,5 +1205,45 @@ mod tests {
         valid.extend(b"A=x");
         let parsed = parse_raw_vorbis_comment(&valid).unwrap();
         assert_eq!(parsed.entries, vec![("A".to_string(), "x".to_string())]);
+    }
+    #[test]
+    fn flac_output_rejects_oversized_comments_and_pictures_before_opening_files() {
+        let mut tag = super::FlacTag::new();
+        tag.push_block(super::FlacBlock::Unknown((
+            4,
+            vec![0; super::MAX_FLAC_BLOCK_BYTES],
+        )));
+        assert!(super::validate_flac_output(&tag).is_ok());
+        tag.push_block(super::FlacBlock::Unknown((
+            4,
+            vec![0; super::MAX_FLAC_BLOCK_BYTES + 1],
+        )));
+        let error =
+            super::write_flac_to_path(&tag, std::path::Path::new("/nonexistent/isolated.flac"))
+                .unwrap_err();
+        assert!(error.contains("24-bit"));
+        let mut tag = super::FlacTag::new();
+        let mut picture = metaflac::block::Picture::new();
+        picture.data = vec![0; super::MAX_FLAC_BLOCK_BYTES - 31];
+        tag.push_block(super::FlacBlock::Picture(picture));
+        assert!(super::validate_flac_output(&tag)
+            .unwrap_err()
+            .contains("24-bit"));
+    }
+    #[test]
+    fn encoded_id3_limit_is_checked_from_the_header_before_parsing() {
+        let file = TestFile::new("mp3");
+        let mut header = *b"ID3\x04\x00\x00\x00\x00\x00\x00";
+        let size = MAX_PARSED_TAG_CACHE_BYTES;
+        for (index, byte) in header[6..].iter_mut().enumerate() {
+            *byte = ((size >> ((3 - index) * 7)) & 0x7f) as u8;
+        }
+        fs::write(&file.0, header).unwrap();
+        assert!(super::validate_id3_encoded_size(&file.0).is_ok());
+        header[9] += 1;
+        fs::write(&file.0, header).unwrap();
+        assert!(super::validate_id3_encoded_size(&file.0)
+            .unwrap_err()
+            .contains("128 MB"));
     }
 }

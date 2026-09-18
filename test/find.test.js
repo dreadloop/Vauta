@@ -7,6 +7,7 @@ import {
   findMatchIndexFromAnchor,
   findReplaceAction,
   findReplaceUndoBytes,
+  historyValueBytes,
   findTrackMatches,
   maxFindReplaceUndoBytes,
   maxFindQueryLength,
@@ -172,7 +173,8 @@ test("replacement Undo estimates are byte-bounded and account for Unicode", () =
   };
 
   assert.equal(maxFindReplaceUndoBytes, 32 * 1024 * 1024);
-  assert.equal(findReplaceUndoBytes(action), 64);
+  assert.equal(findReplaceUndoBytes(action), historyValueBytes(action));
+  assert.equal(historyValueBytes("😀") - historyValueBytes("é"), 2);
 });
 
 test("find and replace plans stable, deduplicated, filename-safe patches without mutating tracks", () => {

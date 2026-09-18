@@ -393,7 +393,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     if (!track) continue;
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
     const result = replaceLiteralText(source, query, replacement, { caseSensitive });
-    let nextValue = match.key === "filename" ? filenameForTrack(track, result.value) : result.value;
+    let nextValue = match.key === "filename" ? `${result.value}.${filenameExtension(track.filename)}` : result.value;
     if (match.key === "trackNumber") {
       const normalized = normalizeTrackNumber(nextValue);
       if (!normalized.valid) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: normalized.error };
@@ -424,17 +424,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
 }
 
 export function findReplaceUndoBytes(action) {
-  if (action?.type !== "patch" || !Array.isArray(action.changes)) return 0;
-  return action.changes.reduce((total, change) => {
-    const values = [...Object.entries(change.before || {}), ...Object.entries(change.after || {})];
-    return total + 32 + values.reduce(
-      (bytes, [key, value]) => bytes
-        + utf8ByteLength(key, Number.POSITIVE_INFINITY)
-        + utf8ByteLength(String(value ?? ""), Number.POSITIVE_INFINITY)
-        + 8,
-      0,
-    );
-  }, 0);
+  return action?.type === "patch" && Array.isArray(action.changes) && action.changes.length ? historyActionBytes(action) : 0;
 }
 
 export function findMatchIndexFromAnchor(matches, anchor, rowsByTrackId, direction, searchableFields = searchableTrackFields) {
@@ -908,7 +898,10 @@ export function restorableRemovalEntries(tracks, removed) {
 
 export function renameRemovalHistory(undo, redo, mappings) {
   for (const action of [...undo, ...redo]) {
-    if (action.type === "remove") applyFilenameRenameMappings(action.removed.map(item => item.track), mappings);
+    if (action.type === "remove") {
+      const updated = applyFilenameRenameMappings(action.removed.map(item => item.track), mappings);
+      if (updated.length) invalidateHistoryAction(action);
+    }
   }
 }
 
@@ -1015,4 +1008,44 @@ export function createFilenameContentWidthCache(measureText) {
       return cachedWidth;
     },
   };
+}
+
+// One conservative accounting model for admission and the lifetime of history.
+// Count shared values repeatedly: this is an estimate, not a JS heap measurement.
+export const maxHistoryBytes = 64 * 1024 * 1024;
+const historySizes = new WeakMap();
+export function historyValueBytes(value) {
+  if (typeof value === "string") return 32 + value.length * 2;
+  if (value === null || typeof value !== "object") return 16;
+  let bytes = 64;
+  if (value instanceof Set) {
+    for (const item of value) bytes += 32 + historyValueBytes(item);
+  } else if (value instanceof Map) {
+    for (const [key, item] of value) bytes += 32 + historyValueBytes(key) + historyValueBytes(item);
+  } else {
+    for (const [key, item] of Object.entries(value)) bytes += key.length * 2 + historyValueBytes(item);
+  }
+  return bytes;
+}
+export function invalidateHistoryAction(action) { historySizes.delete(action); }
+export function historyActionBytes(action) {
+  if (action === null || typeof action !== "object") return historyValueBytes(action);
+  if (!historySizes.has(action)) historySizes.set(action, historyValueBytes(action));
+  return historySizes.get(action);
+}
+export function trimHistory(undo, redo, maxBytes = maxHistoryBytes, maxActions = 50) {
+  let bytes = 0;
+  for (const action of undo) bytes += historyActionBytes(action);
+  for (const action of redo) bytes += historyActionBytes(action);
+  const expired = [];
+  while (undo.length + redo.length > maxActions || bytes > maxBytes) {
+    // Keep the nearest available Undo/Redo steps; never retain a gap in a stack.
+    const action = undo.length ? undo.shift() : redo.shift();
+    expired.push(action);
+    bytes -= historyActionBytes(action);
+  }
+  return expired;
+}
+export function trimUndoHistory(actions, maxBytes = maxHistoryBytes, maxActions = 50) {
+  return trimHistory(actions, [], maxBytes, maxActions);
 }

@@ -39,7 +39,7 @@ The standard quality gate does not include the desktop suite. Run the latter for
 changes to complete workflows, native integration, packaging, or file safety.
 During iteration, `VAUTA_E2E_FILTER="[FLAC]" npm run test:e2e` runs only journeys
 whose displayed name contains the case-insensitive filter. Always run the
-unfiltered command before handoff.
+unfiltered command before handoff. A filter matching no journeys exits with an error.
 The performance benchmark is also separate because elapsed time and heap deltas
 are machine-dependent diagnostics; correctness tests must not assert timings.
 

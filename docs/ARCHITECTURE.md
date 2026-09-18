@@ -65,6 +65,15 @@ Imports and history restoration compare canonical file identities. Undo skips a
 removed snapshot when that source is already open, preserves the live row and its
 edits, and reports the skipped count; Redo removes only actually restored rows.
 Committed filename mappings also update snapshots retained in removal history.
+Undo and Redo together are capped at 50 actions and a conservative 64 MiB
+estimate of owned strings, objects, and Set/Map entries. Replace admission uses
+the same estimator. Measurements are cached per action; removal snapshot renames
+and restoration-ID changes invalidate that action. Recording, replaying, and
+renaming history enforce both limits. Recording discards Redo; eviction removes
+oldest Undo steps first, then farthest Redo steps without leaving gaps. An
+individually oversized action is not retained. Artwork from every evicted action goes through the normal reachability
+cleanup. Sorted imports remap keyboard focus and the selection anchor by track ID
+and invalidate cached row rectangles.
 
 The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,
 `album`, `genre`, `trackNumber`, and `filename`. The global Spotify preset exposes
@@ -240,6 +249,11 @@ reported duplicate rather than another loaded track. Exact issue totals are kept
 for unsupported, duplicate, access, and tag-read categories, while the combined
 report retains at most 100 distinct path-and-reason details. Detailed native scan
 issues are sent only with the finished event so normal progress events stay light.
+Unsupported paths are counted per encounter and are not retained for deduplication.
+Supported candidate identities are capped at 50,000, including unreadable candidates.
+Worker result/progress messages use a bounded channel (eight slots per worker).
+Each metadata-reader panic becomes an error row at its original scan index, so it
+cannot leave an ordering gap that stalls the producer.
 Stopping at the session safety limit remains a separate condition because paths
 not visited after the stop cannot be classified.
 
@@ -314,7 +328,7 @@ Save and Quit first commit the active cell input; invalid Track # text remains i
 the input for correction. At most 32 deliberate asynchronous edits (clipboard,
 artwork picking/drop, and clearing artwork) may be pending. Save waits for admitted
 edits before taking its snapshot and rejects new async edits while waiting; Quit
-is deferred until these operations settle. Clipboard snapshots include the active
+is deferred until these operations settle. Revert cannot start while Save is waiting. Clipboard snapshots include the active
 field order as well as stable tracks, so a layout change cannot redirect a paste.
 
 Only dirty tracks are sent to Rust, as immutable submitted snapshots. Successful
@@ -391,14 +405,30 @@ non-source paths are excluded; legal filename swaps remain eligible.
 The remaining prepared tracks form one recoverable transaction:
 
 1. A durable JSON transaction journal is written.
-2. The preparation manifest is removed only after the transaction journal exists.
-3. Every original is renamed to a unique sibling `.backup`.
+2. Excluded staging files are deleted and their directories flushed; accepted
+   staging paths transfer to the durable journal. Only then is the preparation
+   manifest removed. Early exits clean exact recorded paths and retain the manifest
+   if any cleanup fails.
+3. Every original is renamed to a unique sibling `.backup`. Source size and
+   modification time (plus device/inode on Unix) are checked after metadata reads,
+   after staging, immediately before the move, and against the resulting backup.
+   Detected external changes abort the transaction. These checks do not lock out
+   other applications or detect every same-size/timestamp-preserving write.
 4. Directories are flushed, then an `installing` marker is persisted.
 5. Every staged file is moved to its target with a no-overwrite primitive.
 6. Directories are flushed, then a `commit` marker is persisted.
 7. Backups, staging files, journal, and markers are removed.
 
-Any failure before commit rolls back the entire prepared batch. Startup inspects
+Any failure before commit rolls back the entire prepared batch. A failed commit
+flush can leave a visible marker: both save and formatter rollback first remove
+that marker and flush its directory before touching installed files. If revocation
+cannot be made durable, rollback stops with recovery authority intact. The live
+process retains a rollback decision for every transaction that has not returned
+a durable commit. In-session retry honors that decision even if a commit marker
+remains, restoring the files that the retained editor paths, baselines, and native
+authorization identify. A missing live journal blocks retry rather than guessing
+its outcome. Successful rollback removes the decision; durable commit clears it
+before cleanup. Fresh startup has no retained editor session and inspects
 remaining journals: committed transactions finish cleanup; uncommitted
 transactions restore originals. Rollback first removes installed replacements and
 flushes their directories, then durably records a `restoring` marker before moving
@@ -414,8 +444,14 @@ either protocol remains unresolved, the main window still opens into a dedicated
 recovery screen while imports and all native mutation entry points remain locked.
 Retry runs under the shared file-mutation lock. A successful retry unlocks the
 editor and drains queued launch/file-association paths exactly once; corrupt or
-unresolved journals are never ignored or removed automatically. An uncommitted
-journal retained after an in-session failure also blocks native mutations before
+unresolved journals are never ignored or removed automatically. OS-open events
+received by an already-active editor during recovery are retained in a bounded,
+deduplicated queue and drained after recovery in batches of at most 512 paths.
+Paths leave this queue only after native admission succeeds (including acceptance
+into the native waiting queue). Rejection retains the batch for retry on import
+progress, a subsequent open request, formatter completion, or recovery completion;
+only one drain runs at a time. Any transaction journal or preparation
+manifest retained after an in-session operation blocks native mutations before
 the operation releases its lock and emits `recovery-required`. The live session
 is retained behind the recovery screen and becomes usable again after clean recovery.
 
@@ -430,7 +466,8 @@ and 1–8 native workers read metadata off the UI thread. The native preview is
 authoritative: it strips the
 same forbidden filename characters, validates empty and reserved names, and
 resolves case/Unicode-normalized conflicts before storing an opaque in-process
-plan.
+plan. Review, Apply, and Retry are mutually exclusive in the frontend; delayed
+source-picker responses cannot mutate a running review or apply.
 
 Apply consumes that plan once, acquires the same process-wide file-mutation lock
 as `save_tracks`, and rechecks file length, modification time, and all destinations.
@@ -535,6 +572,11 @@ build.
 | --- | ---: |
 | Unique imported tracks per process | 50,000 |
 | Waiting import requests | 32 |
+| Paths per import request | 50,000 |
+| Text in one import/save/formatter-plan request | 64 MiB after IPC deserialization |
+| Recovery record bytes / entries | 64 MiB / 50,000 |
+| Recovery records per workflow | 50,000 |
+| Retained recovery errors per workflow | 8, each at most 16 KiB |
 | Tag-read workers | 1–8 |
 | Rust import result batch | 512 tracks |
 | Retained scan failure details | 100 |
@@ -546,6 +588,9 @@ build.
 | Thumbnail size | 96 px |
 | Encoded artwork bytes | 32 MB |
 | Retained M4A item-list data | 128 MB cumulative |
+| Encoded ID3 metadata / cumulative FLAC metadata | 128 MiB |
+| Measured metadata retained before writing | 128 MiB; unmeasurable payloads rejected |
+| One FLAC output block | 16,777,215 bytes (24-bit format limit) |
 | Artwork pixels | 40,000,000 |
 | Artwork decode allocation | 160 MB |
 | Normalized artwork maximum axis | 3000 px |
@@ -555,7 +600,26 @@ build.
 | Replacement text length | 256 UTF-16 code units |
 | Retained find matches | 200,000 (4 fields × 50,000 tracks) |
 | Folded find search index | 50,000 entries (one folded value per searchable field) |
+| Combined Undo/Redo history | 50 actions and 64 MiB estimated data |
 | Undoable replacement patch | 32 MB estimated retained patch data |
 | Filename scheme | 256 UTF-16 code units |
-| Filename formatter files | 50,000 |
+| Filename formatter entries, including failures | 50,000 |
 | Filename formatter tag-read workers | 1–8 |
+
+The image CSP allows `asset:` and Tauri's default Windows asset origin,
+`http://asset.localhost`, while the asset scope remains limited to temporary Vauta
+covers. Staging flushes open writable handles on Windows; Unix retains read-only
+handle support for filename-only saves.
+
+These are specific input and retention bounds, not a total process-memory guarantee.
+In particular, the ID3 dependency can expand compressed frames while parsing, and
+IPC values already exist when command-level request validation runs. Live session
+text and derived search strings do not yet have a shared aggregate byte budget.
+
+Recovery limits bound distinct stages: record reads retain at most 64 MiB of
+encoded JSON (plus one byte to detect excess); collection stops at 50,000 journal
+paths before sorting; deserialization materializes at most 50,000 typed entries.
+An individual entry can still allocate within the record byte limit. Inner
+rollback, cleanup, and directory-flush loops retain at most eight truncated error
+messages, as do outer recovery loops. These are processing and retained-data
+limits, not a total heap bound or a bound on every temporary error string.

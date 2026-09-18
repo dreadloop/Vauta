@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
+import { runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
 import { runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
@@ -67,16 +67,18 @@ async function stopApp(app) {
   if (app.exitCode === null) app.kill("SIGKILL");
 }
 
+let completedJourneys = 0;
+
 async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture, prepareAppData = null) {
   if (journeyFilter && !name.toLowerCase().includes(journeyFilter)) return;
   const fixture = fixtureFactory(fixtureOptions);
   let app = null;
   let browser = null;
   let appOutput = "";
-  const port = await availablePort();
   const appDataDirectory = path.join(fixture.directory, "app-data");
-  prepareAppData?.(appDataDirectory, fixture);
   try {
+    const port = await availablePort();
+    prepareAppData?.(appDataDirectory, fixture);
     app = spawn(appBinaryPath, fixture.fixturePaths, {
       cwd: process.cwd(),
       env: {
@@ -93,6 +95,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
     browser = await WebDriverClient.connect(port);
     await browser.activateWindow();
     await journey(browser, fixture, { app, appDataDirectory });
+    completedJourneys += 1;
     console.log(`✓ ${name}`);
   } catch (error) {
     if (appOutput.trim()) console.error(appOutput.trim());
@@ -299,3 +302,10 @@ for (const restoring of [false, true]) {
       if (restoring) writeFileSync(path.join(directory, "restored.restoring"), "");
     });
 }
+
+await runFormatMatrix("Follow-up: Uncertain commit recovery restores swap identities before editing resumes.", runUncertainSaveRecovery, { batchSize: 2 });
+await runJourney("Follow-up: Uncertain ordinary rename recovery retains edits and save authorization.", runUncertainSaveRecovery);
+await runJourney("Follow-up: Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
+
+assert(completedJourneys > 0, `No E2E journeys matched ${JSON.stringify(journeyFilter)}.`);
+console.log(`Completed ${completedJourneys} E2E journeys.`);

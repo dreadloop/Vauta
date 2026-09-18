@@ -26,7 +26,7 @@ test("the recovery screen offers safe resolution actions without an override", (
 
 test("queued launch paths drain once only after recovery unlocks", () => {
   assert.match(source, /let editorStartupActivated = false;/);
-  assert.match(source, /async function activateEditorStartup\(\)[\s\S]+?if \(editorStartupActivated\) return;[\s\S]+?invoke\("take_pending_open_paths"\)/);
+  assert.match(source, /async function activateEditorStartup\(\)[\s\S]+?if \(!editorStartupActivated\) \{[\s\S]+?invoke\("take_pending_open_paths"\)/);
   assert.match(source, /if \(!startupRecoveryBlocked\) \{[\s\S]+?activateEditorStartup\(\)/);
   assert.doesNotMatch(source, /Promise\.all\(\[trackLoadProgressListenerReady, openPathsListenerReady\]\)\s*\.then/);
 });

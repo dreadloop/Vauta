@@ -98,6 +98,8 @@ static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
 static PARSED_TAG_CACHE: OnceLock<Mutex<ParsedTagCache>> = OnceLock::new();
 #[cfg(feature = "e2e")]
 static E2E_SAVE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "e2e")]
+static E2E_COMMIT_FAILURE: AtomicU64 = AtomicU64::new(0);
 
 type ThumbnailResult = Result<PathBuf, String>;
 
@@ -459,6 +461,16 @@ struct ImportRequest {
 
 impl ImportCoordinator {
     fn enqueue(&self, request: ImportRequest) -> Result<bool, String> {
+        if request.paths.len() > MAX_IMPORTED_TRACKS {
+            return Err("Too many paths in one import request".to_string());
+        }
+        validate_request_strings(
+            request
+                .paths
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once(request.job_id.as_str())),
+        )?;
         let mut state = self
             .inner
             .lock()
@@ -685,6 +697,9 @@ struct StartupRecoveryStatus {
 #[derive(Clone, Default)]
 struct StartupRecoveryState {
     inner: Arc<Mutex<Option<(PathBuf, StartupRecoveryStatus)>>>,
+    // Failed operations in this live session must resolve as rollbacks. A fresh
+    // process has no retained editing identities and uses the durable markers.
+    pending_rollbacks: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl StartupRecoveryState {
@@ -732,6 +747,37 @@ impl StartupRecoveryState {
             Err("Resolve the interrupted file operation before using Vauta.".to_string())
         } else {
             Ok(())
+        }
+    }
+}
+
+struct RuntimeRollbackGuard {
+    pending: Arc<Mutex<HashSet<PathBuf>>>,
+    journal: PathBuf,
+}
+impl RuntimeRollbackGuard {
+    fn new(recovery: &StartupRecoveryState, journal: &Path) -> Self {
+        let pending = recovery.pending_rollbacks.clone();
+        pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(journal.to_path_buf());
+        Self {
+            pending,
+            journal: journal.to_path_buf(),
+        }
+    }
+    fn committed(&self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.journal);
+    }
+}
+impl Drop for RuntimeRollbackGuard {
+    fn drop(&mut self) {
+        if !self.journal.exists() {
+            self.committed();
         }
     }
 }
@@ -1451,6 +1497,29 @@ fn cover_mime_type(path: &str) -> &'static str {
     }
 }
 
+fn track_info_contained(path: PathBuf, read: impl FnOnce(PathBuf) -> TrackInfo) -> TrackInfo {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(path.clone()))).unwrap_or_else(
+        |_| TrackInfo {
+            canonical_path: path.to_string_lossy().into_owned(),
+            filename: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            path: path.to_string_lossy().into_owned(),
+            title: String::new(),
+            artist: String::new(),
+            album_artist: String::new(),
+            album: String::new(),
+            genre: String::new(),
+            track_number: String::new(),
+            cover_path: None,
+            has_artwork: false,
+            tag_error: Some("Metadata reader panicked; this file was not read".to_string()),
+        },
+    )
+}
+
 fn track_info(path: PathBuf) -> TrackInfo {
     let canonical_path = path
         .canonicalize()
@@ -1832,7 +1901,7 @@ fn process_import_request(
         .clamp(1, 8);
     let (work_sender, work_receiver) = mpsc::sync_channel(worker_count * 4);
     let work_receiver = Arc::new(Mutex::new(work_receiver));
-    let (message_sender, message_receiver) = mpsc::channel();
+    let (message_sender, message_receiver) = mpsc::sync_channel(worker_count * 8);
     let reorder_progress = Arc::new((Mutex::new(0_usize), Condvar::new()));
     let reorder_window = worker_count * 8;
 
@@ -1911,7 +1980,11 @@ fn process_import_request(
                     };
                     scanned += 1;
                     let supported = is_supported_audio(&candidate);
-                    if !seen_candidates.insert(candidate.clone()) {
+                    if supported && seen_candidates.len() >= MAX_IMPORTED_TRACKS {
+                        limit_reached = true;
+                        break 'scan;
+                    }
+                    if supported && !seen_candidates.insert(candidate.clone()) {
                         issue_counts.duplicate += 1;
                         record_import_issue(
                             candidate,
@@ -1992,7 +2065,10 @@ fn process_import_request(
                     .recv();
                 let Ok((index, path)) = work else { break };
                 if worker_messages
-                    .send(ImportMessage::Track(index, Box::new(track_info(path))))
+                    .send(ImportMessage::Track(
+                        index,
+                        Box::new(track_info_contained(path, track_info)),
+                    ))
                     .is_err()
                 {
                     break;
@@ -2435,6 +2511,12 @@ fn set_e2e_save_delay(milliseconds: u64) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "e2e")]
+#[tauri::command]
+fn set_e2e_commit_failure() {
+    E2E_COMMIT_FAILURE.store(1, Ordering::Release);
+}
+
 fn portable_text_key(value: &str) -> String {
     // Compatibility normalization catches canonically equivalent spellings and
     // width variants. Full Unicode case folding then catches multi-character
@@ -2517,7 +2599,42 @@ fn portable_path_key(path: &Path) -> String {
     portable_text_key(&path.to_string_lossy())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SaveSourceFingerprint {
+    length: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+impl SaveSourceFingerprint {
+    fn read(path: &Path) -> Result<Self, String> {
+        let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+        if !metadata.is_file() {
+            return Err("Source is not a regular file".to_string());
+        }
+        Ok(Self {
+            length: metadata.len(),
+            modified: metadata.modified().map_err(|error| error.to_string())?,
+            #[cfg(unix)]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+        })
+    }
+    fn verify(&self, path: &Path) -> Result<(), String> {
+        if Self::read(path)? != *self {
+            return Err(
+                "The source file changed during save preparation; reload it before saving"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
 struct PreparedSave {
+    fingerprint: SaveSourceFingerprint,
     index: usize,
     original: PathBuf,
     target: PathBuf,
@@ -2527,6 +2644,78 @@ struct PreparedSave {
 
 const SAVE_TRANSACTION_DIR: &str = "save-transactions";
 const SAVE_PREPARATION_DIR: &str = "save-preparations";
+fn deserialize_recovery_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct BoundedEntries<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for BoundedEntries<T> {
+        type Value = Vec<T>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(formatter, "at most {MAX_IMPORTED_TRACKS} recovery entries")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> Result<Vec<T>, A::Error> {
+            let mut entries = Vec::new();
+            while entries.len() < MAX_IMPORTED_TRACKS {
+                match sequence.next_element()? {
+                    Some(entry) => entries.push(entry),
+                    None => return Ok(entries),
+                }
+            }
+            if sequence.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom("Too many recovery entries"));
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_seq(BoundedEntries(std::marker::PhantomData))
+}
+
+fn push_recovery_record_path(paths: &mut Vec<PathBuf>, path: PathBuf) -> Result<(), String> {
+    if paths.len() >= MAX_IMPORTED_TRACKS {
+        return Err("Too many recovery records".to_string());
+    }
+    paths.push(path);
+    Ok(())
+}
+
+const MAX_RECOVERY_RECORD_BYTES: usize = 64 * 1024 * 1024;
+const MAX_NATIVE_REQUEST_BYTES: usize = 64 * 1024 * 1024;
+
+fn validate_request_strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let mut bytes = 0usize;
+    for value in values {
+        bytes = bytes.saturating_add(value.len());
+        if bytes > MAX_NATIVE_REQUEST_BYTES {
+            return Err("Request exceeds the 64 MB text safety limit".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn read_recovery_record(path: &Path) -> std::io::Result<Vec<u8>> {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    std::io::Read::take(file, MAX_RECOVERY_RECORD_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_RECOVERY_RECORD_BYTES {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "Recovery record exceeds the 64 MB safety limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn record_recovery_error(errors: &mut Vec<String>, error: String) {
+    if errors.len() < MAX_STARTUP_RECOVERY_ISSUES {
+        errors.push(bounded_recovery_message(error));
+    }
+}
+
 const MAX_STARTUP_RECOVERY_ISSUES: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2539,11 +2728,13 @@ struct SaveJournalEntry {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SaveJournal {
+    #[serde(deserialize_with = "deserialize_recovery_entries")]
     entries: Vec<SaveJournalEntry>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SavePreparationManifest {
+    #[serde(deserialize_with = "deserialize_recovery_entries")]
     staged: Vec<PathBuf>,
 }
 
@@ -2570,12 +2761,29 @@ fn finish_save_preparation_manifest(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn cleanup_save_preparation(path: &Path, transferred: &[PreparedSave]) -> Result<(), String> {
+    let contents = read_recovery_record(path).map_err(|error| error.to_string())?;
+    let manifest: SavePreparationManifest =
+        serde_json::from_slice(&contents).map_err(|error| error.to_string())?;
+    let transferred: HashSet<_> = transferred.iter().map(|save| &save.staged).collect();
+    for staged in manifest.staged {
+        if transferred.contains(&staged) {
+            continue;
+        }
+        remove_file_if_exists(&staged)?;
+        sync_directory(staged.parent().ok_or("Staging path has no parent")?)?;
+    }
+    finish_save_preparation_manifest(path)
+}
+
 struct SavePreparationGuard(Option<PathBuf>);
 
 impl SavePreparationGuard {
-    fn finish(&mut self) -> Result<(), String> {
-        if let Some(path) = self.0.take() {
-            finish_save_preparation_manifest(&path)
+    fn finish(&mut self, transferred: &[PreparedSave]) -> Result<(), String> {
+        if let Some(path) = self.0.as_ref() {
+            cleanup_save_preparation(path, transferred)?;
+            self.0 = None;
+            Ok(())
         } else {
             Ok(())
         }
@@ -2588,7 +2796,7 @@ impl Drop for SavePreparationGuard {
             return;
         }
         if let Some(path) = self.0.take() {
-            let _ = finish_save_preparation_manifest(&path);
+            let _ = cleanup_save_preparation(&path, &[]);
         }
     }
 }
@@ -2610,15 +2818,18 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
                     .extension()
                     .is_some_and(|extension| extension == "preparation") =>
             {
-                paths.push(entry.path());
+                push_recovery_record_path(&mut paths, entry.path())?;
             }
             Ok(_) => {}
-            Err(error) => errors.push(format!("Could not inspect a save preparation: {error}")),
+            Err(error) => record_recovery_error(
+                &mut errors,
+                format!("Could not inspect a save preparation: {error}"),
+            ),
         }
     }
     paths.sort();
     for path in paths {
-        let result = fs::read(&path)
+        let result = read_recovery_record(&path)
             .map_err(|error| {
                 format!(
                     "Could not read save preparation '{}': {error}",
@@ -2634,6 +2845,9 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
                 })
             })
             .and_then(|manifest| {
+                if manifest.staged.len() > MAX_IMPORTED_TRACKS {
+                    return Err("Too many preparation entries".to_string());
+                }
                 for staged in manifest.staged {
                     let valid_name = staged
                         .file_name()
@@ -2655,7 +2869,7 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
                 finish_save_preparation_manifest(&path)
             });
         if let Err(error) = result {
-            errors.push(error);
+            record_recovery_error(&mut errors, error);
         }
     }
     if errors.is_empty() {
@@ -2697,10 +2911,12 @@ fn transaction_directories(journal: &SaveJournal) -> Vec<PathBuf> {
 }
 
 fn sync_transaction_directories(journal: &SaveJournal) -> Result<(), String> {
-    let errors = transaction_directories(journal)
-        .into_iter()
-        .filter_map(|directory| sync_directory(&directory).err())
-        .collect::<Vec<_>>();
+    let mut errors = Vec::new();
+    for directory in transaction_directories(journal) {
+        if let Err(error) = sync_directory(&directory) {
+            record_recovery_error(&mut errors, error);
+        }
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -2709,6 +2925,9 @@ fn sync_transaction_directories(journal: &SaveJournal) -> Result<(), String> {
 }
 
 fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    if contents.len() > MAX_RECOVERY_RECORD_BYTES {
+        return Err("Recovery record exceeds the 64 MB safety limit".to_string());
+    }
     let parent = path
         .parent()
         .ok_or("Transaction file has no parent directory")?;
@@ -2745,7 +2964,16 @@ fn create_save_journal(app_data_dir: &Path, journal: &SaveJournal) -> Result<Pat
 }
 
 fn create_transaction_marker(journal_path: &Path, extension: &str) -> Result<(), String> {
-    create_durable_file(&transaction_marker_path(journal_path, extension), b"")
+    create_durable_file(&transaction_marker_path(journal_path, extension), b"")?;
+    #[cfg(feature = "e2e")]
+    if extension == "commit"
+        && E2E_COMMIT_FAILURE
+            .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        return Err("Injected commit directory flush failure".to_string());
+    }
+    Ok(())
 }
 
 fn finish_save_journal(journal_path: &Path) -> Result<(), String> {
@@ -2764,7 +2992,22 @@ fn finish_save_journal(journal_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn revoke_transaction_commit(journal_path: &Path) -> Result<(), String> {
+    #[cfg(feature = "e2e")]
+    if E2E_COMMIT_FAILURE
+        .compare_exchange(2, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        return Err("Injected commit revocation failure".to_string());
+    }
+    // A failed directory flush may leave a visible commit marker. Make its
+    // absence durable before rollback changes any installed file.
+    remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
+    sync_directory(journal_path.parent().ok_or("Journal has no parent")?)
+}
+
 fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Result<(), String> {
+    revoke_transaction_commit(journal_path)?;
     let installing = transaction_marker_path(journal_path, "installing").exists();
     let restoring = transaction_marker_path(journal_path, "restoring").exists();
     let mut errors = Vec::new();
@@ -2797,40 +3040,50 @@ fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Resu
     for entry in journal.entries.iter().rev() {
         if !entry.backup.exists() {
             if !entry.original.exists() {
-                errors.push(format!(
-                    "Original and backup are both missing: '{}'",
-                    entry.original.display()
-                ));
+                record_recovery_error(
+                    &mut errors,
+                    format!(
+                        "Original and backup are both missing: '{}'",
+                        entry.original.display()
+                    ),
+                );
             }
             continue;
         }
         if entry.original.exists() {
-            errors.push(format!(
-                "Could not restore '{}' because that path already exists",
-                entry.original.display()
-            ));
+            record_recovery_error(
+                &mut errors,
+                format!(
+                    "Could not restore '{}' because that path already exists",
+                    entry.original.display()
+                ),
+            );
             continue;
         }
         if let Err(error) = rename_without_replace(&entry.backup, &entry.original) {
-            errors.push(format!(
-                "Could not restore '{}' from '{}': {error}",
-                entry.original.display(),
-                entry.backup.display()
-            ));
+            record_recovery_error(
+                &mut errors,
+                format!(
+                    "Could not restore '{}' from '{}': {error}",
+                    entry.original.display(),
+                    entry.backup.display()
+                ),
+            );
         }
     }
 
     if let Err(error) = sync_transaction_directories(journal) {
-        errors.push(error);
+        record_recovery_error(&mut errors, error);
     }
     if errors.is_empty() {
         for entry in &journal.entries {
             if let Err(error) = remove_file_if_exists(&entry.staged) {
-                errors.push(error);
+                record_recovery_error(&mut errors, error);
             }
         }
     }
     if errors.is_empty() {
+        sync_transaction_directories(journal)?;
         finish_save_journal(journal_path)?;
         Ok(())
     } else {
@@ -2843,6 +3096,7 @@ fn cleanup_committed_transaction(journal_path: &Path, journal: &SaveJournal) -> 
         .entries
         .iter()
         .filter(|entry| !entry.target.exists())
+        .take(MAX_STARTUP_RECOVERY_ISSUES)
         .map(|entry| entry.target.display().to_string())
         .collect::<Vec<_>>();
     if !missing_targets.is_empty() {
@@ -2855,14 +3109,14 @@ fn cleanup_committed_transaction(journal_path: &Path, journal: &SaveJournal) -> 
     let mut errors = Vec::new();
     for entry in &journal.entries {
         if let Err(error) = remove_file_if_exists(&entry.backup) {
-            errors.push(error);
+            record_recovery_error(&mut errors, error);
         }
         if let Err(error) = remove_file_if_exists(&entry.staged) {
-            errors.push(error);
+            record_recovery_error(&mut errors, error);
         }
     }
     if let Err(error) = sync_transaction_directories(journal) {
-        errors.push(error);
+        record_recovery_error(&mut errors, error);
     }
     if errors.is_empty() {
         finish_save_journal(journal_path)
@@ -2871,7 +3125,15 @@ fn cleanup_committed_transaction(journal_path: &Path, journal: &SaveJournal) -> 
     }
 }
 
+#[cfg(test)]
 fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
+    recover_save_transactions_with_decisions(app_data_dir, &mut HashSet::new())
+}
+
+fn recover_save_transactions_with_decisions(
+    app_data_dir: &Path,
+    pending: &mut HashSet<PathBuf>,
+) -> Result<(), String> {
     let directory = app_data_dir.join(SAVE_TRANSACTION_DIR);
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -2888,16 +3150,19 @@ fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
                     .extension()
                     .is_some_and(|extension| extension == "journal")
                 {
-                    journal_paths.push(path);
+                    push_recovery_record_path(&mut journal_paths, path)?;
                 }
             }
-            Err(error) => errors.push(format!("Could not inspect a save transaction: {error}")),
+            Err(error) => record_recovery_error(
+                &mut errors,
+                format!("Could not inspect a save transaction: {error}"),
+            ),
         }
     }
     journal_paths.sort();
 
     for journal_path in journal_paths {
-        let recovered = fs::read(&journal_path)
+        let recovered = read_recovery_record(&journal_path)
             .map_err(|error| {
                 format!(
                     "Could not read save transaction '{}': {error}",
@@ -2913,14 +3178,22 @@ fn recover_save_transactions(app_data_dir: &Path) -> Result<(), String> {
                 })
             })
             .and_then(|journal| {
-                if transaction_marker_path(&journal_path, "commit").exists() {
+                if journal.entries.len() > MAX_IMPORTED_TRACKS {
+                    return Err("Too many transaction entries".to_string());
+                }
+                if !pending.contains(&journal_path)
+                    && transaction_marker_path(&journal_path, "commit").exists()
+                {
                     cleanup_committed_transaction(&journal_path, &journal)
                 } else {
                     rollback_save_transaction(&journal_path, &journal)
                 }
             });
-        if let Err(error) = recovered {
-            errors.push(error);
+        match recovered {
+            Ok(()) => {
+                pending.remove(&journal_path);
+            }
+            Err(error) => record_recovery_error(&mut errors, error),
         }
     }
     if errors.is_empty() {
@@ -2942,8 +3215,18 @@ fn bounded_recovery_message(message: String) -> String {
 }
 
 fn recover_startup_transactions(app_data_dir: &Path) -> StartupRecoveryStatus {
+    recover_startup_transactions_with_decisions(app_data_dir, &mut HashSet::new())
+}
+
+fn recover_startup_transactions_with_decisions(
+    app_data_dir: &Path,
+    pending: &mut HashSet<PathBuf>,
+) -> StartupRecoveryStatus {
     let mut issues = Vec::new();
-    let save_recovery = recover_save_transactions(app_data_dir);
+    if pending.iter().any(|path| !path.exists()) {
+        issues.push(StartupRecoveryIssue { workflow: "save", message: "A live transaction's recovery journal is missing. Its outcome cannot be established safely.".to_string() });
+    }
+    let save_recovery = recover_save_transactions_with_decisions(app_data_dir, pending);
     if let Err(error) = &save_recovery {
         issues.push(StartupRecoveryIssue {
             workflow: "save",
@@ -2955,7 +3238,10 @@ fn recover_startup_transactions(app_data_dir: &Path) -> StartupRecoveryStatus {
             message: bounded_recovery_message(error),
         });
     }
-    if let Err(error) = filename_formatter::recover_filename_rename_transactions(app_data_dir) {
+    if let Err(error) = filename_formatter::recover_filename_rename_transactions_with_decisions(
+        app_data_dir,
+        pending,
+    ) {
         issues.push(StartupRecoveryIssue {
             workflow: "filenameRename",
             message: bounded_recovery_message(error),
@@ -3000,7 +3286,11 @@ async fn retry_startup_recovery(
             .lock()
             .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
         let directory = recovery.directory()?;
-        let status = recover_startup_transactions(&directory);
+        let mut pending = recovery
+            .pending_rollbacks
+            .lock()
+            .map_err(|_| "Runtime recovery decisions are unavailable".to_string())?;
+        let status = recover_startup_transactions_with_decisions(&directory, &mut pending);
         recovery.replace_status(status.clone())?;
         Ok(status)
     })
@@ -3120,20 +3410,27 @@ fn is_rename_only_save(
         && metadata.track_number() == track_number
 }
 
+fn sync_staged_file(path: &Path) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // Windows FlushFileBuffers requires a writable handle. Unix can flush a
+    // read-only handle, which preserves rename-only support for read-only files.
+    #[cfg(target_os = "windows")]
+    options.write(true);
+    options.open(path)?.sync_all()
+}
+
 fn stage_rename_only_with<F>(original: &Path, staged: &Path, hard_link: F) -> Result<(), String>
 where
     F: FnOnce(&Path, &Path) -> std::io::Result<()>,
 {
     if is_regular_file(original) && hard_link(original, staged).is_ok() {
-        return fs::File::open(staged)
-            .and_then(|file| file.sync_all())
+        return sync_staged_file(staged)
             .map_err(|error| format!("Could not persist staged file: {error}"));
     }
 
     fs::copy(original, staged).map_err(|error| format!("Could not stage file: {error}"))?;
-    fs::File::open(staged)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| format!("Could not persist staged file: {error}"))
+    sync_staged_file(staged).map_err(|error| format!("Could not persist staged file: {error}"))
 }
 
 fn prepare_save_at(
@@ -3155,7 +3452,9 @@ fn prepare_save_at(
 
     // A tagless MP3 or FLAC can safely receive native metadata. Malformed metadata
     // remains an error so Vauta never discards data it could not read.
+    let fingerprint = SaveSourceFingerprint::read(&original)?;
     let mut metadata = AudioMetadata::read_from_path(&original)?;
+    fingerprint.verify(&original)?;
 
     // A rename-only save changes no metadata. Prefer a sibling hard link for
     // regular files, but preserve the exact source bytes with a normal copy when
@@ -3168,7 +3467,9 @@ fn prepare_save_at(
             let _ = fs::remove_file(&staged);
             return Err(error);
         }
+        fingerprint.verify(&original)?;
         return Ok(PreparedSave {
+            fingerprint,
             index,
             original,
             target,
@@ -3221,11 +3522,13 @@ fn prepare_save_at(
         let _ = fs::remove_file(&staged);
         return Err(error);
     }
-    if let Err(error) = fs::File::open(&staged).and_then(|file| file.sync_all()) {
+    if let Err(error) = sync_staged_file(&staged) {
         let _ = fs::remove_file(&staged);
         return Err(format!("Could not persist staged metadata: {error}"));
     }
+    fingerprint.verify(&original)?;
     Ok(PreparedSave {
+        fingerprint,
         index,
         original,
         target,
@@ -3482,18 +3785,17 @@ fn save_tracks_blocking(
             );
         }
     };
-    if let Err(error) = preparation_guard.finish() {
-        let _ = remove_file_if_exists(&journal_path);
-        for save in &prepared {
-            let _ = remove_file_if_exists(&save.staged);
-        }
-        return transaction_failure_result(
-            &tracks,
-            &prepared,
-            failed,
-            None,
+    let runtime_rollback =
+        RuntimeRollbackGuard::new(&app.state::<StartupRecoveryState>(), &journal_path);
+    if let Err(error) = preparation_guard.finish(&prepared) {
+        // The manifest removal itself may have succeeded before its flush
+        // failed. Keep journal authority until its recorded staging is cleaned.
+        let error = abort_save_transaction(
+            &journal_path,
+            &journal,
             format!("Could not finish recoverable staging: {error}"),
         );
+        return transaction_failure_result(&tracks, &prepared, failed, None, error);
     }
 
     // From this point the transaction can replace originals or install new
@@ -3509,7 +3811,14 @@ fn save_tracks_blocking(
     };
 
     for save in &prepared {
-        if let Err(error) = fs::rename(&save.original, &save.backup) {
+        let move_result = save
+            .fingerprint
+            .verify(&save.original)
+            .and_then(|()| {
+                fs::rename(&save.original, &save.backup).map_err(|error| error.to_string())
+            })
+            .and_then(|()| save.fingerprint.verify(&save.backup));
+        if let Err(error) = move_result {
             let root_error = abort_save_transaction(
                 &journal_path,
                 &journal,
@@ -3596,6 +3905,7 @@ fn save_tracks_blocking(
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
 
+    runtime_rollback.committed();
     if let Err(error) = cleanup_committed_transaction(&journal_path, &journal) {
         // The commit marker makes this safe to retry on startup. The replacements
         // are already durable, so cleanup trouble must not report a false save failure.
@@ -3604,26 +3914,31 @@ fn save_tracks_blocking(
     committed_save_result(&prepared, failed)
 }
 
+fn has_unresolved_transactions(directory: &Path) -> bool {
+    [
+        "save-transactions",
+        "filename-rename-transactions",
+        "save-preparations",
+    ]
+    .iter()
+    .any(|name| match fs::read_dir(directory.join(name)) {
+        Ok(entries) => entries.into_iter().any(|entry| match entry {
+            Ok(entry) => entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "journal" || extension == "preparation"),
+            Err(_) => true,
+        }),
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    })
+}
+
 fn block_on_unresolved_transactions(app: &tauri::AppHandle) {
     let recovery = app.state::<StartupRecoveryState>();
     let Ok(directory) = recovery.directory() else {
         return;
     };
-    let unresolved = ["save-transactions", "filename-rename-transactions"]
-        .iter()
-        .any(|name| match fs::read_dir(directory.join(name)) {
-            Ok(entries) => entries.into_iter().any(|entry| match entry {
-                Ok(entry) => {
-                    entry
-                        .path()
-                        .extension()
-                        .is_some_and(|extension| extension == "journal")
-                        && !transaction_marker_path(&entry.path(), "commit").exists()
-                }
-                Err(_) => true,
-            }),
-            Err(error) => error.kind() != ErrorKind::NotFound,
-        });
+    let unresolved = has_unresolved_transactions(&directory);
     if unresolved {
         let status = StartupRecoveryStatus {
             blocked: true,
@@ -3708,6 +4023,24 @@ async fn save_tracks(
     if tracks.len() > MAX_IMPORTED_TRACKS {
         return Err("Too many tracks in one save".to_string());
     }
+    validate_request_strings(
+        tracks
+            .iter()
+            .flat_map(|track| {
+                [
+                    track.path.as_str(),
+                    track.filename.as_str(),
+                    track.title.as_str(),
+                    track.artist.as_str(),
+                    track.album.as_str(),
+                    track.album_artist.as_str(),
+                    track.genre.as_str(),
+                    track.track_number.as_str(),
+                    track.cover_path.as_deref().unwrap_or(""),
+                ]
+            })
+            .chain(std::iter::once(job_id.as_str())),
+    )?;
     let registry = registry.inner().clone();
     let mutation_coordinator = mutations.inner().clone();
     mutation_coordinator.begin(FileMutationKind::Save)?;
@@ -3905,7 +4238,9 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             force_activate_window,
             #[cfg(feature = "e2e")]
-            set_e2e_save_delay
+            set_e2e_save_delay,
+            #[cfg(feature = "e2e")]
+            set_e2e_commit_failure
         ])
         .build(tauri::generate_context!())
         .map(|app| {
@@ -4240,6 +4575,12 @@ mod tests {
 
     fn prepared_save(root: &Path, index: usize, filename: &str) -> PreparedSave {
         PreparedSave {
+            fingerprint: super::SaveSourceFingerprint {
+                length: 0,
+                modified: std::time::SystemTime::UNIX_EPOCH,
+                #[cfg(unix)]
+                identity: (0, 0),
+            },
             index,
             original: root.join(format!("original-{filename}")),
             target: root.join(filename),
@@ -7019,5 +7360,288 @@ mod tests {
         create_transaction_marker(&journal_path, "restoring").unwrap();
         assert!(recover_save_transactions(&app_data).is_err());
         assert!(journal_path.exists());
+    }
+    #[test]
+    fn rollback_revokes_a_visible_commit_before_restoring_originals() {
+        let root = TestDirectory::new();
+        let music = root.0.join("music");
+        fs::create_dir_all(&music).unwrap();
+        let journal = swap_journal(&music);
+        for entry in &journal.entries {
+            write(&entry.original, "original");
+            write(&entry.staged, "replacement");
+        }
+        let path = create_save_journal(&root.0.join("data"), &journal).unwrap();
+        for entry in &journal.entries {
+            fs::rename(&entry.original, &entry.backup).unwrap();
+        }
+        create_transaction_marker(&path, "installing").unwrap();
+        for entry in &journal.entries {
+            fs::rename(&entry.staged, &entry.target).unwrap();
+        }
+        create_transaction_marker(&path, "commit").unwrap();
+        // Force rollback to stop after commit revocation but before restoration.
+        fs::create_dir(super::transaction_marker_path(&path, "restoring")).unwrap();
+        // An existing restoring marker selects the already-restoring phase;
+        // occupied swap targets then stop restoration without deleting originals.
+        assert!(super::rollback_save_transaction(&path, &journal).is_err());
+        assert!(!super::transaction_marker_path(&path, "commit").exists());
+        fs::remove_dir(super::transaction_marker_path(&path, "restoring")).unwrap();
+        recover_save_transactions(&root.0.join("data")).unwrap();
+        recover_save_transactions(&root.0.join("data")).unwrap();
+        for entry in &journal.entries {
+            assert_eq!(fs::read(&entry.original).unwrap(), b"original");
+        }
+    }
+
+    #[test]
+    fn live_failed_commit_recovery_rolls_back_a_swap_and_retries_cleanly() {
+        let root = TestDirectory::new();
+        let journal = swap_journal(&root.0);
+        let data = root.0.join("data");
+        let path = create_save_journal(&data, &journal).unwrap();
+        let recovery = StartupRecoveryState::default();
+        let guard = super::RuntimeRollbackGuard::new(&recovery, &path);
+        for (i, entry) in journal.entries.iter().enumerate() {
+            write(&entry.backup, &format!("original {i}"));
+            write(&entry.target, &format!("installed {i}"));
+        }
+        create_transaction_marker(&path, "installing").unwrap();
+        // A visible marker whose revocation failed cannot change a failed live
+        // operation into a commit, even after its stack has unwound.
+        let marker = super::transaction_marker_path(&path, "commit");
+        fs::create_dir(&marker).unwrap();
+        drop(guard);
+        let mut pending = recovery.pending_rollbacks.lock().unwrap();
+        assert!(super::recover_startup_transactions_with_decisions(&data, &mut pending).blocked);
+        assert!(pending.contains(&path));
+        fs::remove_dir(&marker).unwrap();
+        create_transaction_marker(&path, "commit").unwrap();
+        assert!(!super::recover_startup_transactions_with_decisions(&data, &mut pending).blocked);
+        assert!(pending.is_empty());
+        for (i, entry) in journal.entries.iter().enumerate() {
+            assert_eq!(
+                fs::read_to_string(&entry.original).unwrap(),
+                format!("original {i}")
+            );
+        }
+        assert!(!super::recover_startup_transactions_with_decisions(&data, &mut pending).blocked);
+    }
+
+    #[test]
+    fn live_recovery_cannot_unlock_after_its_journal_disappears() {
+        let root = TestDirectory::new();
+        let mut pending = std::collections::HashSet::from([root.0.join("missing.json")]);
+        let status = super::recover_startup_transactions_with_decisions(&root.0, &mut pending);
+        assert!(status.blocked);
+        assert!(status.issues[0].message.contains("journal is missing"));
+    }
+
+    #[test]
+    fn cleanup_retains_bounded_diagnostics_and_keeps_authority_on_many_failures() {
+        let root = TestDirectory::new();
+        let mut journal = SaveJournal {
+            entries: Vec::new(),
+        };
+        for i in 0..32 {
+            let target = root.0.join(format!("target-{i}.mp3"));
+            write(&target, "installed");
+            let backup = root.0.join(format!("backup-{i}"));
+            fs::create_dir(&backup).unwrap();
+            journal.entries.push(SaveJournalEntry {
+                original: root.0.join(format!("original-{i}.mp3")),
+                target,
+                staged: root.0.join(format!("staged-{i}")),
+                backup,
+            });
+        }
+        let path = create_save_journal(&root.0.join("data"), &journal).unwrap();
+        let error = cleanup_committed_transaction(&path, &journal).unwrap_err();
+        assert_eq!(
+            error.split("; ").count(),
+            super::MAX_STARTUP_RECOVERY_ISSUES
+        );
+        assert!(
+            error.len()
+                <= super::MAX_STARTUP_RECOVERY_ISSUES * (MAX_STARTUP_RECOVERY_MESSAGE_BYTES + 2)
+        );
+        assert!(path.exists());
+        for entry in journal.entries {
+            assert_eq!(fs::read(entry.target).unwrap(), b"installed");
+        }
+    }
+
+    #[test]
+    fn recovery_entry_limit_stops_before_materializing_an_extra_entry() {
+        #[derive(serde::Deserialize)]
+        struct Entries {
+            #[serde(deserialize_with = "super::deserialize_recovery_entries")]
+            entries: Vec<u8>,
+        }
+        let accepted = format!(
+            "{{\"entries\":[{}]}}",
+            vec!["0"; MAX_IMPORTED_TRACKS].join(",")
+        );
+        assert_eq!(
+            serde_json::from_str::<Entries>(&accepted)
+                .unwrap()
+                .entries
+                .len(),
+            MAX_IMPORTED_TRACKS
+        );
+        // An object cannot deserialize as u8. The entry-limit error proves the
+        // extra value is skipped rather than materialized as an entry.
+        let oversized = accepted.replace("]}", ",{\"extra\":true}]}");
+        let error = serde_json::from_str::<Entries>(&oversized)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("Too many recovery entries"), "{error}");
+        let mut paths = vec![PathBuf::new(); MAX_IMPORTED_TRACKS];
+        assert!(super::push_recovery_record_path(&mut paths, PathBuf::new()).is_err());
+        assert_eq!(paths.len(), MAX_IMPORTED_TRACKS);
+    }
+
+    #[test]
+    fn failed_commit_revocation_preserves_installed_files_and_backups() {
+        let root = TestDirectory::new();
+        let journal = swap_journal(&root.0);
+        let path = create_save_journal(&root.0.join("data"), &journal).unwrap();
+        for entry in &journal.entries {
+            write(&entry.target, "replacement");
+            write(&entry.backup, "original");
+        }
+        fs::create_dir(super::transaction_marker_path(&path, "commit")).unwrap();
+        assert!(super::rollback_save_transaction(&path, &journal).is_err());
+        for entry in &journal.entries {
+            assert_eq!(fs::read(&entry.target).unwrap(), b"replacement");
+            assert_eq!(fs::read(&entry.backup).unwrap(), b"original");
+        }
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn preparation_guard_cleans_partial_files_and_retains_failed_cleanup() {
+        let root = TestDirectory::new();
+        let staged = root.0.join(".vauta-partial.staged");
+        fs::write(&staged, b"partial copy").unwrap();
+        let path = create_save_preparation_manifest(&root.0, vec![staged.clone()]).unwrap();
+        drop(SavePreparationGuard(Some(path.clone())));
+        assert!(!staged.exists());
+        assert!(!path.exists());
+        fs::create_dir(&staged).unwrap();
+        let path = create_save_preparation_manifest(&root.0, vec![staged.clone()]).unwrap();
+        drop(SavePreparationGuard(Some(path.clone())));
+        assert!(path.exists());
+        fs::remove_dir(&staged).unwrap();
+        recover_save_preparations(&root.0).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn preparation_handoff_cleans_excluded_files_but_keeps_journal_owned_staging() {
+        let root = TestDirectory::new();
+        let accepted = prepared_save(&root.0, 0, "accepted.mp3");
+        let rejected = root.0.join(".vauta-rejected.staged");
+        write(&accepted.staged, "accepted");
+        write(&rejected, "rejected");
+        let manifest = create_save_preparation_manifest(
+            &root.0,
+            vec![accepted.staged.clone(), rejected.clone()],
+        )
+        .unwrap();
+        let mut guard = SavePreparationGuard(Some(manifest.clone()));
+        guard.finish(std::slice::from_ref(&accepted)).unwrap();
+        assert!(accepted.staged.exists());
+        assert!(!rejected.exists());
+        assert!(!manifest.exists());
+    }
+
+    #[test]
+    fn source_fingerprint_rejects_external_changes_and_replacement() {
+        let root = TestDirectory::new();
+        let source = root.0.join("source.mp3");
+        write(&source, "original");
+        let fingerprint = super::SaveSourceFingerprint::read(&source).unwrap();
+        fingerprint.verify(&source).unwrap();
+        write(&source, "external change");
+        assert!(fingerprint.verify(&source).is_err());
+        fs::remove_file(&source).unwrap();
+        assert!(fingerprint.verify(&source).is_err());
+    }
+
+    #[test]
+    fn import_reader_panic_returns_an_ordered_error_result() {
+        let result = super::track_info_contained(PathBuf::from("/isolated/panic.mp3"), |_| {
+            panic!("injected reader panic")
+        });
+        assert_eq!(result.filename, "panic.mp3");
+        assert!(result.tag_error.unwrap().contains("panicked"));
+        assert!(!result.has_artwork);
+    }
+    #[test]
+    fn oversized_flac_save_preserves_original_tags_and_audio() {
+        let root = TestDirectory::new();
+        let path = root.0.join("source.flac");
+        let audio = write_flac_fixture(&path);
+        let original = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "source.flac");
+        track.title = "x".repeat(0x0100_0000);
+        assert!(prepare_save(0, &track).err().unwrap().contains("24-bit"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(flac_audio_payload(&path), audio);
+    }
+
+    #[test]
+    fn native_text_and_recovery_reads_have_explicit_byte_limits() {
+        let value = "x".repeat(super::MAX_NATIVE_REQUEST_BYTES);
+        assert!(super::validate_request_strings([value.as_str()]).is_ok());
+        assert!(super::validate_request_strings([value.as_str(), "x"]).is_err());
+        let root = TestDirectory::new();
+        let path = root.0.join("large.journal");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(super::MAX_RECOVERY_RECORD_BYTES as u64 + 1)
+            .unwrap();
+        assert!(super::read_recovery_record(&path).is_err());
+        assert!(path.exists());
+    }
+    #[test]
+    fn retained_preparations_and_uncertain_commits_block_new_mutations() {
+        let root = TestDirectory::new();
+        assert!(!super::has_unresolved_transactions(&root.0));
+        let manifest = create_save_preparation_manifest(&root.0, Vec::new()).unwrap();
+        assert!(super::has_unresolved_transactions(&root.0));
+        super::finish_save_preparation_manifest(&manifest).unwrap();
+        assert!(!super::has_unresolved_transactions(&root.0));
+        let path = create_save_journal(
+            &root.0,
+            &SaveJournal {
+                entries: Vec::new(),
+            },
+        )
+        .unwrap();
+        create_transaction_marker(&path, "commit").unwrap();
+        assert!(super::has_unresolved_transactions(&root.0));
+    }
+
+    #[test]
+    fn failed_preparation_handoff_keeps_journal_until_staging_cleanup_succeeds() {
+        let root = TestDirectory::new();
+        let save = prepared_save(&root.0, 0, "track.mp3");
+        write(&save.original, "original");
+        // A directory at a recorded staging path injects a deletion failure.
+        fs::create_dir(&save.staged).unwrap();
+        let journal = SaveJournal::from_prepared(std::slice::from_ref(&save));
+        let path = create_save_journal(&root.0.join("data"), &journal).unwrap();
+        let message =
+            super::abort_save_transaction(&path, &journal, "handoff flush failed".to_string());
+        assert!(message.contains("rollback was incomplete"));
+        assert!(path.exists());
+        assert_eq!(fs::read(&save.original).unwrap(), b"original");
+        fs::remove_dir(&save.staged).unwrap();
+        recover_save_transactions(&root.0.join("data")).unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(&save.original).unwrap(), b"original");
     }
 }

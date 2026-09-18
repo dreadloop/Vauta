@@ -1,4 +1,4 @@
-import { acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -479,14 +479,18 @@ function releaseActiveTempCoverPath(path, mayBeUnused = true) {
 }
 function record(action) {
   state.undo.push(action);
-  const expired = state.undo.length > 50 ? state.undo.shift() : null;
   const discardedRedo = state.redo;
   state.redo = [];
-  const cleanupCandidates = expired ? coverPathsInAction(expired) : new Set();
+  const expired = trimHistory(state.undo, state.redo);
+  const cleanupCandidates = new Set(expired.flatMap(action => [...coverPathsInAction(action)]));
   for (const discarded of discardedRedo) {
     for (const path of coverPathsInAction(discarded)) cleanupCandidates.add(path);
   }
   queueTempCoverCleanup(cleanupCandidates);
+}
+function enforceHistoryBudget() {
+  const expired = trimHistory(state.undo, state.redo);
+  queueTempCoverCleanup(new Set(expired.flatMap(action => [...coverPathsInAction(action)])));
 }
 function clearHistory() {
   const cleanupCandidates = new Set();
@@ -522,6 +526,7 @@ function applyAction(action, forward) {
       action.restoredIds = new Set(restored.map(item => item.track.id));
       state.tracks = restoreTracksForAction(state.tracks, restored);
     }
+    invalidateHistoryAction(action);
     rebuildTrackIndexes();
   }
   if (touchesFilenames) filenameContentWidthCache.invalidate();
@@ -703,7 +708,7 @@ async function loadSavedCoverPaths(tracks) {
   return { paths, activePaths };
 }
 async function revertSelection() {
-  if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
+  if (!state.selected.size || state.editing || savingChanges || saveWaiting || revertingSelection) return;
   const selected = state.selected.clone();
   const snapshotTracksById = new Map();
   for (const { trackId } of selected.cellEntries()) {
@@ -765,13 +770,13 @@ function undo() {
   const action = state.undo.at(-1);
   if (!action) return status("Nothing to undo.");
   if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Undo…");
-  state.undo.pop(); applyAction(action, false); state.redo.push(action); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal; kept ${action.skippedRestorations} track${action.skippedRestorations === 1 ? "" : "s"} already open.` : "Undid last change.");
+  state.undo.pop(); applyAction(action, false); state.redo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal; kept ${action.skippedRestorations} track${action.skippedRestorations === 1 ? "" : "s"} already open.` : "Undid last change.");
 }
 function redo() {
   const action = state.redo.at(-1);
   if (!action) return status("Nothing to redo.");
   if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Redo…");
-  state.redo.pop(); applyAction(action, true); state.undo.push(action); clearSelection(); stopEditing(); render(); status("Redid last change.");
+  state.redo.pop(); applyAction(action, true); state.undo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status("Redid last change.");
 }
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateHistoryControls() {
@@ -1575,7 +1580,7 @@ function selectRange(anchor, target, additive = false, reset = false, deferContr
   };
   const previous = reset ? null : selectionRect;
   if (!reset && previous?.firstRow === next.firstRow && previous.lastRow === next.lastRow && previous.firstColumn === next.firstColumn && previous.lastColumn === next.lastColumn) return;
-  if (reset && !additive) {
+  if ((reset || !previous) && !additive) {
     state.selected.clear();
     invalidateSelectionBounds();
     clearSelectionClasses();
@@ -1794,10 +1799,17 @@ function appendTracks(incoming) {
     dirtyCounter.bump();
     selectionControlsCacheValid = false;
   } else {
+    const anchorId = state.tracks[selectionAnchor?.row]?.id;
+    const activeId = state.tracks[activeCell?.row]?.id;
     newTracks.sort(compareTracks);
     state.tracks = mergeSortedTracks(state.tracks, newTracks, compareTracks);
     rebuildTrackIndexes({ trackPaths: false });
     dirtyCounter.bump();
+    if (selectionAnchor) selectionAnchor = targetForTrackId(anchorId, selectionAnchor.key);
+    if (activeCell) activeCell = targetForTrackId(activeId, activeCell.key);
+    lastCellPointerDown = null;
+    selectionRect = null;
+    invalidateSelectionBounds();
     selectionControlsCacheValid = false;
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
@@ -1805,16 +1817,18 @@ function appendTracks(incoming) {
   return { addedTracks: newTracks, duplicateIssues };
 }
 async function addPaths(paths) {
-  if (startupRecoveryBlocked || !paths.length) return;
+  if (startupRecoveryBlocked || !paths.length) return false;
   const jobId = `${Date.now()}-${crypto.randomUUID()}`;
   state.loadingJobs.set(jobId, { loaded: 0, issueCounts: emptyImportIssueCounts(), localIssues: [] });
   status("Scanning folders and reading audio metadata…");
   try {
     const started = await invoke("load_tracks_incrementally", { paths, jobId });
     if (!started) status("Added files to the import queue.");
+    return true;
   } catch (error) {
     state.loadingJobs.delete(jobId);
     status(`Could not start import: ${error}`);
+    return false;
   }
 }
 const pendingLoadProgress = new Map();
@@ -1865,6 +1879,7 @@ function flushLoadProgress() {
     } else status(`Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
   });
   if (added) render();
+  void drainDeferredOpenPaths();
 }
 const trackLoadProgressListenerReady = listenWithRetry("track-load-progress", event => {
   const { jobId, tracks, scanned, loaded, finished, limitReached = false, issueCounts = emptyImportIssueCounts(), issues = [] } = event.payload;
@@ -2412,6 +2427,7 @@ async function saveAll(tracksToSave = null) {
       invalidateCells(track.id);
     });
     renameRemovalHistory(state.undo, state.redo, result.successful.map(({ index, path }) => ({ oldPath: submitted[index].canonicalPath || submitted[index].path, newPath: path, filename: submitted[index].filename })));
+    enforceHistoryBudget();
     if (result.successful.length) dirtyCounter.bump();
     if (result.successful.length) selectionControlsCacheValid = false;
     if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => trackFileIdentity(track)));
@@ -2669,17 +2685,47 @@ $("#revert-selected").onclick = () => { void revertSelection(); };
 $("#clear-selection-action").onclick = clearSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
+const deferredOpenPaths = new Set();
+let drainingDeferredOpenPaths = false;
+function enqueueDeferredOpenPaths(paths) {
+  for (const path of paths) {
+    if (deferredOpenPaths.has(path)) continue;
+    if (deferredOpenPaths.size >= MAX_SESSION_TRACKS) {
+      status("The queued file limit was reached. Reopen any remaining files after recovery.");
+      break;
+    }
+    deferredOpenPaths.add(path);
+  }
+}
+async function drainDeferredOpenPaths() {
+  if (drainingDeferredOpenPaths || startupRecoveryBlocked || filenameRenameInProgress) return;
+  drainingDeferredOpenPaths = true;
+  try {
+    while (deferredOpenPaths.size && !startupRecoveryBlocked && !filenameRenameInProgress) {
+      const paths = [];
+      for (const path of deferredOpenPaths) { paths.push(path); if (paths.length === 512) break; }
+      // Both started and queued imports count as acceptance. Rejection leaves
+      // this batch intact for the next completion, open event, or recovery retry.
+      if (!await addPaths(paths)) break;
+      for (const path of paths) deferredOpenPaths.delete(path);
+    }
+  } finally {
+    drainingDeferredOpenPaths = false;
+  }
+}
 const openPathsListenerReady = listenWithRetry("open-paths", event => {
-  if (filenameRenameInProgress) return status("Finish renaming files before importing more music.");
-  addPaths(event.payload);
+  enqueueDeferredOpenPaths(event.payload);
+  void activateEditorStartup();
 });
 async function activateEditorStartup() {
-  if (editorStartupActivated) return;
-  editorStartupActivated = true;
   try {
     await Promise.all([trackLoadProgressListenerReady, openPathsListenerReady]);
-    const paths = await invoke("take_pending_open_paths");
-    if (paths.length) addPaths(paths);
+    if (startupRecoveryBlocked) return;
+    if (!editorStartupActivated) {
+      editorStartupActivated = true;
+      enqueueDeferredOpenPaths(await invoke("take_pending_open_paths"));
+    }
+    await drainDeferredOpenPaths();
   } catch (error) {
     editorStartupActivated = false;
     console.error("Could not initialize operating-system file opening", error);
@@ -2884,6 +2930,7 @@ const filenameRenameStartedListenerReady = listenWithRetry("filename-rename-star
 const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-finished", event => {
   const mappings = Array.isArray(event.payload?.renamed) ? event.payload.renamed : [];
   renameRemovalHistory(state.undo, state.redo, mappings);
+  enforceHistoryBudget();
   const updated = applyFilenameRenameMappings(state.tracks, mappings);
   updated.forEach(trackId => {
     invalidateCells(trackId, ["filename"]);
@@ -2898,6 +2945,7 @@ const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-fin
     applyColumnWidths();
   }
   filenameRenameInProgress = false;
+  void drainDeferredOpenPaths();
   status(updated.length
     ? `Updated ${updated.length} open track${updated.length === 1 ? "" : "s"} after filename formatting.`
     : "Filename formatting finished.");

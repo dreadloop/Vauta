@@ -38,3 +38,10 @@ test("the standard quality gate syntax-checks every packaged JavaScript asset", 
   }
   assert.match(manifest.scripts.check, /npm run check:frontend:syntax/);
 });
+
+test("temporary cover CSP includes the Windows asset origin without widening the file scope", async () => {
+  const config = JSON.parse(await readFile(path.join(tauriRoot, "tauri.conf.json"), "utf8"));
+  const imagePolicy = config.app.security.csp.split(";").find(policy => policy.trim().startsWith("img-src "));
+  assert.match(imagePolicy, /(?:^|\s)http:\/\/asset\.localhost(?:\s|$)/);
+  assert.deepEqual(config.app.security.assetProtocol.scope, ["$TEMP/vauta_covers/**"]);
+});

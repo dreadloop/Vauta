@@ -9,7 +9,7 @@ test("temporary artwork cleanup accounts for live state, history, and active ope
     source,
     /unreferencedCoverPaths\(ownedCandidates, state\.tracks, state\.undo, state\.redo, activeTempCoverPaths\.keys\(\)\)/,
   );
-  assert.match(source, /coverPathsInAction\(expired\)/);
+  assert.match(source, /expired\.flatMap\(action => \[\.\.\.coverPathsInAction\(action\)\]\)/);
   assert.match(source, /for \(const discarded of discardedRedo\)/);
   assert.match(source, /for \(const path of coverPathsInAction\(discarded\)\) cleanupCandidates\.add\(path\)/);
   assert.match(source, /activeTempCoverPaths\.set\(path, \(activeTempCoverPaths\.get\(path\) \|\| 0\) \+ 1\)/);

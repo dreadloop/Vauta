@@ -207,7 +207,17 @@ Structural coverage also keeps startup listener installation ahead of the pendin
 drain and prevents import-state flushing from depending on a visible animation frame.
 
 `VAUTA_E2E_FILTER="[FLAC]" npm run test:e2e` can select named journeys during
-iteration; final verification always uses the unfiltered suite.
+iteration; final verification always uses the unfiltered suite. An unmatched filter
+fails, and successful runs print their completed journey count. Port allocation and
+app-data setup run inside the fixture cleanup boundary.
+
+Audit regressions also exercise commit revocation before repeated recovery,
+preparation cleanup and journal-owned staging cleanup after a simulated handoff
+error, source fingerprint changes, metadata-reader panic containment with preserved
+sequence indexes, oversized FLAC rejection without touching original
+tags/audio, native/recovery byte limits, formatter failure-entry limits, Save/Revert
+exclusion, formatter review/apply exclusion, sorted-import focus, bounded history,
+and queued in-session recovery opens.
 
 Keep this suite focused on complete, high-value workflows. Detailed edge cases
 belong in the faster layers.
@@ -266,3 +276,14 @@ release, check on each supported target:
 - drag-and-drop;
 - native close/Quit with dirty and saving states; and
 - the produced application's identity, icons, and file association.
+
+Follow-up regressions exercise actual asynchronous formatter review/apply handlers,
+Replace confirmation admission, cached history accounting through rename and replay,
+and native import rejection followed by deferred-open retry. Rust tests cover live
+rollback decisions, repeated recovery, missing live journals, and entry limits
+during deserialization. Desktop journeys inject a visible commit marker followed
+by commit-persistence and revocation errors, retry through the recovery UI, then
+save retained edits again. These cover ordinary renames, MP3/M4A/FLAC swaps, and
+formatter recovery, checking original bytes and audio identity. The panic helper
+test does not inject a panic through the complete import pipeline; the handoff
+cleanup test does not cause an actual filesystem flush failure.

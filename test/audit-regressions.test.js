@@ -158,3 +158,110 @@ test("Save excludes rows removed while it waits for a pending edit", async () =>
   finish(); await pending; await saving;
   assert.equal(harness.submitted(), undefined);
 });
+
+test("filename replacement preserves extension-like text already in the stem", () => {
+  const item = track({ filename: "old.mp3.mp3" });
+  const result = state.findReplaceAction([item], [{ trackId: item.id, key: "filename" }], "old", "new");
+  assert.equal(result.action.changes[0].after.filename, "new.mp3.mp3");
+  const unchanged = state.findReplaceAction([item], [{ trackId: item.id, key: "filename" }], "absent", "new");
+  assert.equal(unchanged.action.changes.length, 0);
+});
+
+test("Undo retention evicts oldest actions by byte and action budgets", () => {
+  const first = { changes: [{ before: { title: "x".repeat(100) } }] };
+  const latest = { changes: [{ before: { title: "new" } }] };
+  const actions = [first, latest];
+  assert.deepEqual(state.trimUndoHistory(actions, state.historyValueBytes(latest)), [first]);
+  assert.deepEqual(actions, [latest]);
+  assert.deepEqual(state.trimUndoHistory(actions, 0), [latest]);
+  const counts = [1, 2, 3];
+  assert.deepEqual(state.trimUndoHistory(counts, 1000, 2), [1]);
+});
+
+test("Revert cannot begin while Save awaits an admitted edit", async () => {
+  const harness = saveHarness();
+  harness.context.state.selected = { size: 1, clone() { throw new Error("Revert was admitted during Save waiting"); } };
+  vm.runInContext(functionSource("async function revertSelection()", "function clearSelection()") + ";this.revert=revertSelection", harness.context);
+  let finish;
+  const pending = harness.context.startEdit(() => new Promise(resolve => { finish = resolve; }));
+  const saving = harness.context.save();
+  await harness.context.revert();
+  finish(); await pending; await saving;
+});
+
+test("sorted arrivals remap keyboard focus and selection anchor to stable tracks", () => {
+  const existing = track({ title: "Zebra" });
+  const context = {
+    ...state, state: { tracks: [existing], tracksById: new Map([[1, existing]]), rowsByTrackId: new Map([[1, 0]]),
+      trackPaths: new Set([existing.path]), nextTrackId: 2, nextOriginalIndex: 1, sort: { column: "title", direction: 1 } },
+    MAX_SESSION_TRACKS: 50000, lastCellPointerDown: null, selectionAnchor: { row: 0, key: "title" }, activeCell: { row: 0, key: "artist" }, selectionRect: {},
+    filenameContentWidthCache: { append() {} }, compareTracks: (a, b) => a.title.localeCompare(b.title),
+    dirtyCounter: { bump() {} }, selectionControlsCacheValid: true,
+    invalidateSelectionBounds() {}, refreshFindResults() {}, applyColumnWidths() {},
+  };
+  context.rebuildTrackIndexes = () => state.rebuildTrackIndexes(context.state.tracks, context.state.tracksById, context.state.rowsByTrackId);
+  context.targetForTrackId = (id, key) => state.trackTarget(context.state.tracks, id, key, context.state.rowsByTrackId);
+  vm.createContext(context);
+  vm.runInContext(functionSource("function appendTracks(incoming)", "async function addPaths(") + ";this.append=appendTracks", context);
+  context.append([{ path: "/music/B.mp3", filename: "B.mp3", title: "Alpha" }]);
+  assert.equal(context.activeCell.row, 1); assert.equal(context.selectionAnchor.row, 1);
+  assert.equal(context.state.tracks[context.activeCell.row].id, existing.id);
+  assert.equal(context.selectionRect, null);
+});
+
+test("formatter review disables Rename and rejects a direct apply while planning", async () => {
+  const formatter = readFileSync(new URL("../formatter.js", import.meta.url), "utf8");
+  const nodes = new Map();
+  const $ = selector => { if (!nodes.has(selector)) nodes.set(selector, {}); return nodes.get(selector); };
+  let calls = 0;
+  const context = { $, state: { planning: false, applying: false, preview: { readyCount: 1 } }, schemeInput: {},
+    document: { querySelectorAll: () => [] }, updateSourceSummary() {}, setStatus() {}, invoke() { calls++; } };
+  vm.createContext(context);
+  const start = formatter.indexOf("function setPlanning(");
+  const end = formatter.indexOf("async function reviewNames", start);
+  const applyStart = formatter.indexOf("function setApplying(");
+  const applyEnd = formatter.indexOf('$("#retry-problems").onclick', applyStart);
+  vm.runInContext(formatter.slice(start, end) + formatter.slice(applyStart, applyEnd) + ";setPlanning(true)", context);
+  assert.equal($("#rename-files").disabled, true);
+  await $("#rename-files").onclick();
+  assert.equal(calls, 0);
+});
+
+test("OS-open events during recovery drain once even after editor startup", async () => {
+  let listener;
+  const imports = [];
+  const context = {
+    startupRecoveryBlocked: true, editorStartupActivated: true, filenameRenameInProgress: false,
+    MAX_SESSION_TRACKS: 50000, status() {}, console, trackLoadProgressListenerReady: Promise.resolve(),
+    listenWithRetry(_name, callback) { listener = callback; return Promise.resolve(); },
+    addPaths: async paths => { imports.push(paths); return true; },
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("const deferredOpenPaths =", "function startupRecoveryDetails(") + ";this.activate=activateEditorStartup", context);
+  listener({ payload: ["/isolated/A.mp3"] });
+  listener({ payload: ["/isolated/A.mp3", "/isolated/B.flac"] });
+  assert.equal(imports.length, 0);
+  context.startupRecoveryBlocked = false;
+  await context.activate(); await context.activate();
+  assert.equal(imports.length, 1);
+  assert.deepEqual(Array.from(imports[0]), ["/isolated/A.mp3", "/isolated/B.flac"]);
+});
+
+
+test("a drag after sorted arrival replaces the old nonrectangular selection", () => {
+  const selected = new Set([2, 4]);
+  const context = {
+    selectionRectangleDelta: state.selectionRectangleDelta,
+    state: { selected: { clear: () => selected.clear() } }, editable: ["title"],
+    selectionRect: null, invalidateSelectionBounds() {}, clearSelectionClasses() {},
+    updateSelectionControls() {}, scheduleSelectionControlsRefresh() {},
+    paintSelectionRectangles(rectangles, adding) {
+      for (const rectangle of rectangles) for (let row = rectangle.firstRow; row <= rectangle.lastRow; row++) {
+        if (adding) selected.add(row); else selected.delete(row);
+      }
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function selectRange(", "function selectCell(") + ';selectRange({ row: 2, key: "title" }, { row: 2, key: "title" })', context);
+  assert.deepEqual([...selected], [2]);
+});

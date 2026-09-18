@@ -62,7 +62,7 @@ async function pickSources(command, description) {
   if (state.planning || state.applying) return;
   try {
     const paths = await invoke(command);
-    if (paths?.length) addSources(paths, `Added ${description}.`);
+    if (!state.planning && !state.applying && paths?.length) addSources(paths, `Added ${description}.`);
   } catch (error) {
     setStatus(`Could not add ${description}: ${error}`);
   }
@@ -108,6 +108,7 @@ $("#use-open-files").onclick = async () => {
   if (state.planning || state.applying) return;
   try {
     const paths = await requestOpenEditorFiles();
+    if (state.planning || state.applying) return;
     if (!paths.length) return setStatus("No files are currently open in Vauta.");
     addSources(paths, `Added ${paths.length} file${paths.length === 1 ? "" : "s"} currently open in Vauta.`);
   } catch (error) {
@@ -240,6 +241,8 @@ tauri.event.listen("filename-rename-plan-progress", event => {
 
 function setPlanning(planning) {
   state.planning = planning;
+  $("#rename-files").disabled = planning || state.applying || !state.preview?.readyCount;
+  $("#retry-problems").disabled = planning || state.applying;
   $("#review-names").disabled = planning || state.applying;
   $("#add-files").disabled = planning || state.applying;
   $("#add-folders").disabled = planning || state.applying;
@@ -294,7 +297,7 @@ function setApplying(applying) {
 }
 
 $("#rename-files").onclick = async () => {
-  if (!state.preview?.readyCount || state.applying) return;
+  if (!state.preview?.readyCount || state.planning || state.applying) return;
   setApplying(true);
   setStatus("Applying the reviewed filenames. Keep Vauta open…");
   try {
@@ -327,6 +330,7 @@ $("#rename-files").onclick = async () => {
 };
 
 $("#retry-problems").onclick = () => {
+  if (state.planning || state.applying) return;
   const failedPaths = (state.preview?.entries || [])
     .filter(entry => entry.status === "failed" && entry.sourcePath)
     .map(entry => entry.sourcePath);

@@ -12,7 +12,8 @@ when appropriate, and this document together.
 3. Never overwrite an unexpected destination file.
 4. A failure after batch installation begins must either roll back every prepared
    track or retain enough durable recovery state to retry on startup.
-   Rollback must record a durable restoration phase before restoring originals;
+   Rollback must durably revoke any visible commit marker before changing installed
+   files, then record a durable restoration phase before restoring originals;
    a retry must never delete an already-restored original. Ambiguous legacy states
    retain their journals and files. An unresolved in-session rollback also blocks
    subsequent native mutations until recovery succeeds.
@@ -25,6 +26,8 @@ when appropriate, and this document together.
    override.
    Pre-journal staging files are recoverable only through exact durable preparation
    manifests; unknown `.vauta-*` siblings are never deleted heuristically.
+   A preparation manifest can be removed only after every recorded artifact has
+   been durably deleted or transferred to a durable transaction journal.
 7. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or
    malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites
    for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving
@@ -58,7 +61,10 @@ when appropriate, and this document together.
 18. Untouched FLAC multi-value fields remain multi-valued. Editing a supported
     field replaces its values with one canonical grid value. Track totals survive
     number changes and are removed when Track # is cleared.
-19. M4A item-list bounds and artwork size are validated without reading media
+19. FLAC output must fit each 24-bit metadata-block length before any rewrite.
+    Preparation must revalidate source fingerprints across reading, staging, and
+    the original-to-backup move; detected external changes must not be overwritten.
+20. M4A item-list bounds and artwork size are validated without reading media
     payloads before retained metadata is allocated. FLAC Vorbis Comment counts
     must be possible within the validated block bytes before reserving entries.
 
@@ -237,3 +243,15 @@ without Tauri or a DOM.
 - Check close behavior, secondary launches, startup cleanup, and packaged asset
   inclusion.
 - Check macOS, Windows, and Linux conditionals/configuration affected by the change.
+
+## Live recovery and retained history
+
+- A transaction reported failed to a retained editing session must recover by
+  rollback, even when an uncertain commit marker remains. Do not unlock that
+  session against committed paths or contents it has never accepted. Fresh
+  startup may complete committed cleanup because no editing session is retained.
+- Deferred open paths are removed only after native import admission succeeds.
+  A rejected handoff retains paths for a later single-flight drain.
+- Replace admission and history retention use the same byte accounting. The
+  combined Undo/Redo budget is rechecked after replay and snapshot renames; cached
+  measurements must be invalidated when an action changes.
