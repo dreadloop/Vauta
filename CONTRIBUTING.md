@@ -25,10 +25,27 @@ Before changing behavior, read:
 
 ## Commit and review guidance
 
-Explain the user-visible outcome, the failure mode prevented, and the tests run.
-Call out changes to save transactions, recovery, filename behavior, artwork
-ownership, import bounds, native permissions, CSP, or platform packaging
-explicitly.
+### Commit messages
+
+- Use a concise imperative subject describing the concrete change, short enough
+  to fit one line in `git log --oneline`. Follow the repository's existing
+  plain-language style.
+- Add a body for nontrivial behavior changes, race conditions, persistence
+  changes, performance work, or changes spanning several concerns. Explain the
+  problem, resulting behavior, and important rationale or constraints. Include
+  which checks were run.
+- A subject alone is sufficient when it fully explains a simple change. Scale
+  detail to the reasoning required, not the number of files.
+- Summarize meaningful secondary changes without listing every file or
+  restating the diff. Use short paragraphs or bullets as appropriate.
+- Call out changes to save transactions, recovery, filename behavior, artwork
+  ownership, import bounds, native permissions, CSP, or platform packaging
+  explicitly.
+
+### Review
+
+Explain the user-visible outcome, the failure mode prevented, and the tests run
+when handing off a change for review.
 
 Generated build output, dependencies, local configuration, and personal music
 fixtures must not be committed. Tests must create isolated files under an
