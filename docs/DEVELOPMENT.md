@@ -55,8 +55,9 @@ are machine-dependent diagnostics; correctness tests must not assert timings.
    architecture, or invariants changed.
 
 There is no frontend compilation step. A new local frontend module or asset must be
-listed in `build.frontendDist` in `src-tauri/tauri.conf.json`; the
-`frontend-assets` test enforces this.
+listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
+`frontend-assets` test checks local static JavaScript imports reachable from
+`main.js` and `formatter.js`; verify other assets manually.
 
 ## Where code should go
 

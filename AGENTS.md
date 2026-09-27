@@ -28,8 +28,9 @@ Fix the inaccurate documentation in the same change.
   deterministic state logic in `track-state.js`, DOM and formatter orchestration
   in `main.js`/`formatter.js`, and filesystem/native trust-boundary work in Rust.
 - A new frontend module or asset must be listed in `build.frontendDist` in
-  `src-tauri/tauri.conf.json`; the `frontend-assets` test enforces this. There is
-  no frontend compilation step that would catch the omission.
+  `src-tauri/tauri.conf.json`. The `frontend-assets` test checks local static
+  JavaScript imports reachable from `main.js` and `formatter.js`; verify other
+  assets manually. There is no frontend compilation step to catch omissions.
 - Never enable the `e2e` Cargo feature in a normal build; it swaps the
   single-instance plugin for the test-only WebDriver plugin.
 - Never weaken native validation because equivalent frontend validation exists.
