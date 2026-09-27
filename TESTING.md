@@ -287,3 +287,9 @@ save retained edits again. These cover ordinary renames, MP3/M4A/FLAC swaps, and
 formatter recovery, checking original bytes and audio identity. The panic helper
 test does not inject a panic through the complete import pipeline; the handoff
 cleanup test does not cause an actual filesystem flush failure.
+
+Desktop E2E runs on macOS only and is not cross-platform release certification.
+Windows/Linux execution, production installer builds, file associations on those
+platforms, accessibility review, dependency advisories, and a license audit have
+not been performed. Do not present macOS E2E passes or source-level platform
+fixes as evidence that those checks passed.

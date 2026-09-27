@@ -79,6 +79,10 @@ Update documentation alongside code when a behavior, command, dependency, runtim
 limit, IPC/event contract, file layout, platform integration, security boundary, or
 safety invariant changes. Check all local Markdown links before handoff.
 
+One-off audit and cross-agent review reports are local handoff artifacts. They
+are git-ignored and must never be committed or added to the documentation index.
+Lasting rules belong in this guide, the architecture docs, and tests.
+
 ## Commit messages
 
 - Use a concise imperative subject describing the concrete change, short enough
