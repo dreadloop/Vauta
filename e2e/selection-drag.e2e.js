@@ -72,6 +72,8 @@ const dragAutoScrollScript = `
       const bottomRowRendered = document.querySelector('tbody tr[data-row="' + (totalRows - 1) + '"]');
       const dragResult = {
         totalRows,
+        focused: document.hasFocus(),
+        viewport: { width: innerWidth, height: innerHeight },
         scrolled: grid.scrollTop > 0,
         scrollTop: grid.scrollTop,
         maxScrollTop,
@@ -120,7 +122,7 @@ export async function runSelectionDrag(browser) {
   const drag = await browser.executeAsync(dragAutoScrollScript);
   assert.equal(drag.error, undefined, drag.error ?? "drag script failed");
   assert.equal(drag.totalRows, 40);
-  assert.equal(drag.scrolled, true, "dragging past the grid bottom should auto-scroll");
+  assert.equal(drag.scrolled, true, `dragging past the grid bottom should auto-scroll: ${JSON.stringify(drag)}`);
   assert.equal(
     drag.reachedBottom,
     true,

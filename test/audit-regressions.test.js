@@ -265,3 +265,95 @@ test("a drag after sorted arrival replaces the old nonrectangular selection", ()
   vm.runInContext(functionSource("function selectRange(", "function selectCell(") + ';selectRange({ row: 2, key: "title" }, { row: 2, key: "title" })', context);
   assert.deepEqual([...selected], [2]);
 });
+
+test("empty typed or pasted filename is rejected before creating edits", () => {
+  const item = track();
+  for (const text of ["", "   ", ".mp3", " .MP3", ".", "...", " ... ", ". ."]) {
+    assert.throws(() => state.filenameForTrack(item, text), /Filename cannot be empty/);
+    assert.throws(() => state.pasteTrackUpdates([item], [{row: 0, key: "filename"}], ["filename"], {firstRow: 0, firstColumn: 0}, [[text]]), /Filename cannot be empty/);
+  }
+  assert.equal(item.filename, "A.mp3");
+  const replacement = state.findReplaceAction([item], [{trackId: item.id, key: "filename"}], "A", "");
+  assert.equal(replacement.error, "Filename cannot be empty.");
+  assert.equal(replacement.action.changes.length, 0);
+});
+
+test("sort preserves stable anchors and requests a non-navigating Find refresh", () => {
+  const tracks = [{id: 1, title: "Z"}, {id: 2, title: "A"}];
+  let refresh;
+  const context = {state: {tracks}, selectionAnchor: {row: 0, key: "title"}, activeCell: {row: 1, key: "artist"},
+    compareTracks: (a,b) => a.title.localeCompare(b.title), rebuildTrackIndexes() {}, invalidateSelectionBounds() {},
+    targetForTrackId: (id,key) => ({row: tracks.findIndex(t => t.id === id), key}), refreshFindResults: options => {refresh = options;}};
+  vm.createContext(context);
+  vm.runInContext(functionSource("function applyCurrentSort()", "function sortTracks("), context);
+  context.applyCurrentSort();
+  assert.equal(context.selectionAnchor.row, 1); assert.equal(context.activeCell.row, 0);
+  assert.equal(refresh.preserveViewport, true); assert.equal(refresh.reveal, false);
+});
+
+test("overlapping save modals retain the original focus target until the last closes", () => {
+  let focused = 0;
+  const visible = new Set();
+  const modal = () => { const value = {querySelector: () => null, classList: {remove: () => visible.add(value), add: () => visible.delete(value)}}; return value; };
+  const first = modal(), second = modal();
+  const context = { document: {activeElement: {focus: () => focused++}, querySelector: () => visible.size ? {} : null},
+    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, requestAnimationFrame() {} };
+  vm.createContext(context);
+  vm.runInContext(functionSource("let modalReturnFocus =", 'document.addEventListener("keydown"'), context);
+  context.showModal(first);
+  context.document.activeElement = {focus() {throw new Error("Focus returned to hidden progress dialog");}};
+  context.showModal(second); context.hideModal(first);
+  assert.equal(focused, 0); context.hideModal(second); assert.equal(focused, 1);
+});
+
+test("invalid offscreen edit returns the viewport to its retained input", () => {
+  let revealed;
+  const context = { cancelUiCallback() {}, virtualRenderFrame: null, updateControls() {}, state: {tracks: Array(100), editing: {}}, dropZone: {classList: {toggle() {}}}, grid: {classList: {toggle() {}}},
+    table: {setAttribute() {}}, editable: ["trackNumber"], currentVisibleRange: () => ({start: 50,end: 60}),
+    targetVisibleRange: () => ({range: {start: 45,end:65}, guardRows: 5}), renderedStructureVersion: 0, trackStructureVersion: 1,
+    renderedRange: {start:0,end:10}, cancelStaleCoverPreviewLoads() {}, editingTarget: () => ({row:0,key:"trackNumber"}),
+    body: {querySelector: () => ({value: "invalid"})}, commitEdit: () => false, revealRow: row => {revealed=row;},
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function render()", "function refreshSelection()"), context);
+  context.render(); assert.equal(revealed, 0);
+});
+
+
+test("temporary cover cleanup sends bounded batches and drains the pending paths", async () => {
+  const paths = Array.from({length: 1025}, (_, i) => `/tmp/cover-${i}.jpg`);
+  const batches = [];
+  const context = { ...state, tempCoverCleanupScheduled: false, tempCoverCleanupRunning: false,
+    failedTempCoverCleanup: new Map(), pendingTempCoverCleanup: new Set(paths), ownedTempCoverPaths: new Set(paths),
+    activeTempCoverPaths: new Map(), inFlightTempCoverCleanup: new Set(),
+    state: {tracks: [], undo: [], redo: []}, MAX_TEMP_COVER_CLEANUP_PATHS: 512, TEMP_COVER_CLEANUP_DELAY_MS: 100,
+    setTimeout() {}, invoke: async (_command, args) => {batches.push([...args.paths]);}, console,
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("async function runTempCoverCleanup()", "function registerActiveTempCoverPath("), context);
+  await context.runTempCoverCleanup();
+  context.activeTempCoverPaths.set(paths[700], 1);
+  await context.runTempCoverCleanup(); await context.runTempCoverCleanup();
+  assert.deepEqual(batches.map(batch => batch.length), [512, 511, 1]);
+  assert.equal(new Set(batches.flat()).size, 1024);
+  assert.equal(batches.flat().includes(paths[700]), false);
+  assert.equal(context.ownedTempCoverPaths.has(paths[700]), true);
+  context.activeTempCoverPaths.delete(paths[700]); context.pendingTempCoverCleanup.add(paths[700]);
+  await context.runTempCoverCleanup();
+  assert.deepEqual(batches.at(-1), [paths[700]]);
+  assert.equal(context.ownedTempCoverPaths.size, 0);
+  assert.equal(context.pendingTempCoverCleanup.size, 0);
+  assert.equal(context.inFlightTempCoverCleanup.size, 0);
+});
+
+
+test("picker rejection explains unsupported paths and releases picker state", async () => {
+  let message;
+  const context = {startupRecoveryBlocked: false, nativePickerOpen: false, filenameRenameInProgress: false,
+    invoke: async () => {throw "1 selected path(s) cannot be represented as Unicode. No files were added";},
+    status: text => {message=text;}, addPaths() {throw new Error("Rejected selection must not be imported");}};
+  vm.createContext(context);
+  vm.runInContext(functionSource("async function selectImportPaths(", "function selectFiles()"), context);
+  await context.selectImportPaths("select_audio_files", "Could not open file picker");
+  assert.match(message, /1 selected path.*Unicode/); assert.equal(context.nativePickerOpen, false);
+});

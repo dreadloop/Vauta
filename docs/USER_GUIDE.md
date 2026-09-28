@@ -64,6 +64,12 @@ inaccessible items with their reasons. **Loaded with warnings** lists unreadable
 audio rows. Totals remain exact, while at most the first 100 distinct path-and-reason
 details are retained.
 
+Folder scans skip symbolic links and list them in import details with a reason.
+Open a symlinked file directly to import its regular-file target. If a file/folder
+picker selection contains a path that cannot be represented as Unicode, Vauta
+reports the count and adds none of that selection; rename the affected path and
+select again.
+
 ## Select and edit
 
 Click a cell to select it. Drag across cells to select a rectangle; hold the
@@ -244,6 +250,13 @@ an amber dot. The button returns to **Save all** when the session is clean. A
 progress dialog tracks the installation phase. Preparation failures are shown per
 file. If a failure occurs after a multi-file installation starts, Vauta rolls that
 prepared batch back.
+
+Save and Revert are temporarily disabled while Save waits for pending clipboard
+or artwork edits to finish.
+
+An empty, whitespace-only, or dot-only filename shows **Filename cannot be empty.**
+while editing. The input stays available for correction; paste and Find/Replace
+also reject changes that would empty a filename.
 
 Filename rules are deliberately portable. A filename must:
 

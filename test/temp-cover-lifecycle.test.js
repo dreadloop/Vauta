@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 test("temporary artwork cleanup accounts for live state, history, and active operations", () => {
   assert.match(
     source,
-    /unreferencedCoverPaths\(ownedCandidates, state\.tracks, state\.undo, state\.redo, activeTempCoverPaths\.keys\(\)\)/,
+    /unreferencedCoverPaths\(ownedCandidates\.slice\(0, MAX_TEMP_COVER_CLEANUP_PATHS\), state\.tracks, state\.undo, state\.redo, activeTempCoverPaths\.keys\(\)\)/,
   );
   assert.match(source, /expired\.flatMap\(action => \[\.\.\.coverPathsInAction\(action\)\]\)/);
   assert.match(source, /for \(const discarded of discardedRedo\)/);

@@ -278,7 +278,7 @@ await runFormatMatrix("Audit: A missing source does not block a healthy peer.", 
 await runJourney("Audit: Removal Undo and Redo preserve a reimported file.", runReimportUndo);
 
 await runJourney("Audit: Runtime recovery retains edits and keeps the quit confirmation visible.", runRecoveryPresentation);
-await runJourney("Audit: Invalid input blocks Save and Quit without discarding the input.", runInvalidInput);
+await runJourney("Audit: Invalid input blocks Save and Quit without discarding the input.", runInvalidInput, { batchSize: 100 });
 for (const restoring of [false, true]) {
   await runJourney(`Audit: Startup preserves a restored original (${restoring ? "restoration phase" : "legacy ambiguity"}).`,
     async (browser, fixture, { appDataDirectory }) => {

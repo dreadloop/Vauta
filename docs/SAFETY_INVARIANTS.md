@@ -23,7 +23,8 @@ when appropriate, and this document together.
    transaction remains unresolved, Vauta must still reveal a recovery screen but
    must not drain imports or accept native file mutations. Only a successful,
    serialized retry may unlock the editor; no journal is ignored or deleted as an
-   override.
+   override. Save and formatter apply must re-verify recovery readiness after
+   acquiring the shared mutation lock, before beginning file mutations.
    Pre-journal staging files are recoverable only through exact durable preparation
    manifests; unknown `.vauta-*` siblings are never deleted heuristically.
    A preparation manifest can be removed only after every recorded artifact has
@@ -38,7 +39,9 @@ when appropriate, and this document together.
    successes. Native admission failures remain per-track, with original request
    indexes; duplicate canonical sources never reach staging.
 10. Filename validation and collision comparison must stay portable across
-   case-insensitive and Unicode-normalizing filesystems.
+   case-insensitive and Unicode-normalizing filesystems. Grid editing, paste, and
+    Find/Replace must reject empty, whitespace-only, and dot-only filename stems
+    before applying edits; native filename validation remains authoritative.
 11. Filename swaps within one prepared batch must remain possible.
 12. A filename-only save (all supported metadata and artwork unchanged) may stage a
     sibling hard link instead of a rewritten copy. It must preserve the original
@@ -140,6 +143,9 @@ without Tauri or a DOM.
 6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
    action, preview, clipboard copy, save, or other active async operation.
 7. Cleanup may delete only paths inside the current process's cover directory.
+   Each request is limited to 512 paths and the native aggregate text budget;
+   reject oversized requests before deletion. Frontend cleanup batches requests
+   and rechecks reachability before each batch.
    Startup cleanup must also preserve recent sibling run directories that may
    belong to another active process.
 8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
@@ -164,6 +170,11 @@ without Tauri or a DOM.
    queues, retained failures, and session size.
 3. Parallel reads must emit tracks in deterministic scan order.
 4. One inaccessible path does not abort the accessible remainder of a folder.
+   Discovered symlinks are not followed and are counted as unsupported with a
+   bounded explanatory issue. Explicit symlinks to regular files remain supported.
+   Session-registry admission requires a regular file and lossless Unicode in
+   both the supplied and canonical paths. Non-Unicode picker selections must
+   produce an error rather than being silently dropped or lossily retargeted.
 5. Import reporting retains exact unsupported, duplicate, access, and tag-read
    totals while the combined path-and-reason details remain bounded. It must not
    invent reasons for paths left unvisited after the session safety limit.
@@ -172,7 +183,9 @@ without Tauri or a DOM.
 8. Stale off-screen preview work is disposable; deliberate full-quality operations
    are not.
 9. Find query and match retention stay explicitly bounded and must not defeat grid
-   virtualization by mounting the complete session.
+   virtualization by mounting the complete session. At 50,000 admitted tracks,
+   one match per searchable field yields at most 200,000 Spotify matches or
+   350,000 Apple Music matches; results are not silently truncated.
 10. Replacement input and retained Undo data stay explicitly bounded. An
     over-budget plan must not mutate state before the user confirms the
     non-undoable operation.

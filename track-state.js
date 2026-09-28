@@ -393,6 +393,9 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     if (!track) continue;
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
     const result = replaceLiteralText(source, query, replacement, { caseSensitive });
+    if (match.key === "filename" && !result.value.replace(/[.\s]/g, "")) {
+      return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "Filename cannot be empty." };
+    }
     let nextValue = match.key === "filename" ? `${result.value}.${filenameExtension(track.filename)}` : result.value;
     if (match.key === "trackNumber") {
       const normalized = normalizeTrackNumber(nextValue);
@@ -522,6 +525,7 @@ export function filenameForTrack(track, stem) {
   const base = stem.toLocaleLowerCase().endsWith(suffix.toLocaleLowerCase())
     ? stem.slice(0, -suffix.length)
     : stem;
+  if (!base.replace(/[.\s]/g, "")) throw new Error("Filename cannot be empty.");
   return `${base}${suffix}`;
 }
 

@@ -87,6 +87,8 @@ export async function runReimportUndo(browser, fixture) {
 export async function runRecoveryPresentation(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await edit(browser, 0, "title", "Retain this edit");
+  await emit(browser, "exit-requested", null);
+  await browser.waitUntil(async () => !(await browser.attribute("#close-modal", "class")).includes("hidden"), 5000, "Quit prompt must be open before recovery");
   const blocked = { blocked: true, issues: [{ workflow: "save", message: "Synthetic retained transaction" }], omittedIssueCount: 0, recoveryDirectory: fixture.directory };
   await emit(browser, "recovery-required", blocked);
   await browser.waitForText("#startup-recovery-summary", "One recovery problem still needs attention.");
@@ -101,18 +103,26 @@ export async function runRecoveryPresentation(browser, fixture) {
 }
 
 export async function runInvalidInput(browser, fixture, { app }) {
-  await browser.waitForText("#track-count", "1 track");
+  await browser.waitForText("#track-count", "100 tracks");
   await browser.click("#settings-action");
   await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'appleMusic'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
   await browser.click("#close-settings");
   try {
     await edit(browser, 0, "trackNumber", "invalid", false);
+    await browser.executeSync("const grid = document.querySelector('#grid-wrap'); grid.scrollTop = grid.scrollHeight; grid.dispatchEvent(new Event('scroll'));");
+    await browser.waitUntil(async () => await browser.executeSync("return document.querySelector('#grid-wrap').scrollTop < 100"), 5000, "Invalid edit must return the viewport to its row");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");
     await browser.pressShortcut("s");
     await browser.waitForText("#status", "Track # must be blank or a positive whole number.");
     assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");
     await emit(browser, "exit-requested", null);
     assert.equal(app.exitCode, null);
     assert.equal(await browser.executeSync("return document.querySelector('#close-modal').classList.contains('hidden')"), true);
+    await browser.pressEscape();
+    await edit(browser, 0, "filename", "", false);
+    await browser.pressShortcut("s");
+    await browser.waitForText("#status", "Filename cannot be empty.");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "");
     await browser.pressEscape();
     assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
   } finally {

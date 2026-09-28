@@ -358,9 +358,7 @@ pub(crate) struct SessionFileRegistry {
 
 impl SessionFileRegistry {
     fn register(&self, path: &Path) -> Result<PathBuf, String> {
-        let canonical = path
-            .canonicalize()
-            .map_err(|error| format!("Could not authorize imported file: {error}"))?;
+        let canonical = validate_audio_source(path)?;
         self.paths
             .lock()
             .map_err(|_| "Session file registry is unavailable".to_string())?
@@ -524,6 +522,23 @@ impl ImportCoordinator {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.running = false;
     }
+}
+
+fn validate_audio_source(path: &Path) -> Result<PathBuf, String> {
+    if path.to_str().is_none() {
+        return Err("Audio paths must be valid Unicode".to_string());
+    }
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    if canonical.to_str().is_none() {
+        return Err("Audio paths must be valid Unicode".to_string());
+    }
+    if !fs::metadata(&canonical)
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err("Only regular audio files can be opened".to_string());
+    }
+    Ok(canonical)
 }
 
 fn reserve_import_candidate(
@@ -923,8 +938,16 @@ fn cover_dir_is_stale(modified: SystemTime, now: SystemTime, minimum_age: Durati
         .is_ok_and(|age| age >= minimum_age)
 }
 
+const MAX_TEMP_COVER_CLEANUP_PATHS: usize = 512;
+
 #[tauri::command]
 fn remove_temp_cover_images(paths: Vec<String>) -> Result<(), String> {
+    if paths.len() > MAX_TEMP_COVER_CLEANUP_PATHS {
+        return Err(
+            "Too many temporary artwork paths in one cleanup request (maximum 512)".to_string(),
+        );
+    }
+    validate_request_strings(paths.iter().map(String::as_str))?;
     let run_dir = covers_dir()?.canonicalize().map_err(|e| e.to_string())?;
     for path in paths {
         let candidate = PathBuf::from(path);
@@ -1803,8 +1826,17 @@ impl Drop for ParsedTagCacheInvalidator {
 }
 
 #[tauri::command]
-async fn load_track_cover(path: String) -> Result<Option<String>, String> {
+async fn load_track_cover(
+    path: String,
+    registry: tauri::State<'_, SessionFileRegistry>,
+) -> Result<Option<String>, String> {
+    let registry = registry.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let path = registry
+            .authorize(Path::new(&path))?
+            .to_str()
+            .ok_or("Audio paths must be valid Unicode")?
+            .to_string();
         let (tag, _) = parsed_tag_from_cache(&path)?;
         original_image_from_tag(&tag)
     })
@@ -1813,8 +1845,17 @@ async fn load_track_cover(path: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn load_track_cover_preview(path: String) -> Result<Option<String>, String> {
+async fn load_track_cover_preview(
+    path: String,
+    registry: tauri::State<'_, SessionFileRegistry>,
+) -> Result<Option<String>, String> {
+    let registry = registry.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let path = registry
+            .authorize(Path::new(&path))?
+            .to_str()
+            .ok_or("Audio paths must be valid Unicode")?
+            .to_string();
         let (tag, artwork_key) = parsed_tag_from_cache(&path)?;
         cached_artwork_preview(&tag, artwork_key.as_deref())
     })
@@ -1860,6 +1901,25 @@ fn record_import_issue(
         reason,
         category: category.to_owned(),
     });
+}
+
+fn scan_folder_entries(
+    path: &Path,
+) -> impl Iterator<Item = Result<(PathBuf, bool), walkdir::Error>> {
+    WalkDir::new(path)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !is_ignored_discovered_entry(entry.path(), entry.file_type().is_dir())
+        })
+        .filter_map(|entry| match entry {
+            Ok(entry) if entry.file_type().is_file() || entry.file_type().is_symlink() => {
+                let symlink = entry.file_type().is_symlink();
+                Some(Ok((entry.into_path(), symlink)))
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
 }
 
 fn unsupported_file_reason(path: &Path) -> String {
@@ -1934,32 +1994,17 @@ fn process_import_request(
                         continue;
                     }
                 };
-                let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> =
+                let entries: Box<dyn Iterator<Item = Result<(PathBuf, bool), walkdir::Error>>> =
                     if metadata.is_dir() {
                         Box::new(
-                            WalkDir::new(path.clone())
-                                .into_iter()
-                                .filter_entry(|entry| {
-                                    entry.depth() == 0
-                                        || !is_ignored_discovered_entry(
-                                            entry.path(),
-                                            entry.file_type().is_dir(),
-                                        )
-                                })
-                                .filter_map(|entry| match entry {
-                                    Ok(entry) if entry.file_type().is_file() => {
-                                        Some(Ok(entry.into_path()))
-                                    }
-                                    Ok(_) => None,
-                                    Err(error) => Some(Err(error)),
-                                }),
+                            scan_folder_entries(&path),
                         )
                     } else {
-                        Box::new(std::iter::once(Ok(path.clone())))
+                        Box::new(std::iter::once(Ok((path.clone(), false))))
                     };
 
                 for entry in entries {
-                    let candidate = match entry {
+                    let (candidate, is_symlink) = match entry {
                         Ok(candidate) => candidate,
                         Err(error) => {
                             let failure_path = error.path().unwrap_or(&path).to_path_buf();
@@ -1979,6 +2024,11 @@ fn process_import_request(
                         }
                     };
                     scanned += 1;
+                    if is_symlink {
+                        issue_counts.unsupported += 1;
+                        record_import_issue(candidate, "Symbolic link skipped during folder scan; open the file directly to import its target.".to_string(), "unsupported", &mut issue_details, &mut issues);
+                        continue;
+                    }
                     let supported = is_supported_audio(&candidate);
                     if supported && seen_candidates.len() >= MAX_IMPORTED_TRACKS {
                         limit_reached = true;
@@ -2266,27 +2316,37 @@ fn load_tracks_incrementally(
     Ok(started)
 }
 
-#[tauri::command]
-fn select_directories() -> Option<Vec<String>> {
-    FileDialog::new().pick_folders().map(|paths| {
-        paths
-            .into_iter()
-            .map(|path| path.to_string_lossy().to_string())
-            .collect()
-    })
+fn selected_paths_for_ipc(paths: Option<Vec<PathBuf>>) -> Result<Option<Vec<String>>, String> {
+    let Some(paths) = paths else {
+        return Ok(None);
+    };
+    if paths.len() > MAX_IMPORTED_TRACKS {
+        return Err("Too many selected paths".to_string());
+    }
+    let unsupported = paths.iter().filter(|path| path.to_str().is_none()).count();
+    if unsupported != 0 {
+        return Err(format!("{unsupported} selected path(s) cannot be represented as Unicode. No files were added; rename those paths and select again."));
+    }
+    let paths: Vec<_> = paths
+        .into_iter()
+        .map(|path| path.to_str().expect("validated Unicode path").to_owned())
+        .collect();
+    validate_request_strings(paths.iter().map(String::as_str))?;
+    Ok(Some(paths))
 }
 
 #[tauri::command]
-fn select_audio_files() -> Option<Vec<String>> {
-    FileDialog::new()
-        .add_filter("Audio files", &["mp3", "m4a", "flac"])
-        .pick_files()
-        .map(|paths| {
-            paths
-                .into_iter()
-                .map(|path| path.to_string_lossy().to_string())
-                .collect()
-        })
+fn select_directories() -> Result<Option<Vec<String>>, String> {
+    selected_paths_for_ipc(FileDialog::new().pick_folders())
+}
+
+#[tauri::command]
+fn select_audio_files() -> Result<Option<Vec<String>>, String> {
+    selected_paths_for_ipc(
+        FileDialog::new()
+            .add_filter("Audio files", &["mp3", "m4a", "flac"])
+            .pick_files(),
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -2560,7 +2620,7 @@ fn describe_filename_problem(filename: &str) -> Option<String> {
     if filename.len() > 255 || filename.encode_utf16().count() > 255 {
         return Some("is longer than 255 characters".to_string());
     }
-    if filename.chars().any(|character| character <= '\u{1f}') {
+    if filename.chars().any(|character| character.is_control()) {
         return Some("contains a control character".to_string());
     }
     if let Some(invalid) = filename
@@ -2747,7 +2807,7 @@ fn create_save_preparation_manifest(
         .map_err(|error| format!("Could not create save preparation directory: {error}"))?;
     sync_directory(app_data_dir)?;
     let path = transaction_path(&directory, ".preparation")?;
-    let contents = serde_json::to_vec(&SavePreparationManifest { staged })
+    let contents = serialize_recovery_record(&SavePreparationManifest { staged })
         .map_err(|error| format!("Could not serialize save preparation: {error}"))?;
     create_durable_file(&path, &contents)?;
     Ok(path)
@@ -2924,7 +2984,49 @@ fn sync_transaction_directories(journal: &SaveJournal) -> Result<(), String> {
     }
 }
 
+fn serialize_recovery_record(value: &impl Serialize) -> Result<Vec<u8>, String> {
+    struct Bounded(Vec<u8>);
+    impl Write for Bounded {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > MAX_RECOVERY_RECORD_BYTES.saturating_sub(self.0.len()) {
+                return Err(std::io::Error::other(
+                    "Recovery record exceeds the 64 MB safety limit",
+                ));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = Bounded(Vec::new());
+    serde_json::to_writer(&mut writer, value).map_err(|error| error.to_string())?;
+    Ok(writer.0)
+}
+
+// Keep unwinding inside the serialization lock so cleanup/recovery runs before
+// another mutation can be admitted, and the unit mutex is never poisoned.
+fn contain_mutation_panic<T>(operation: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .map_err(|_| "File operation panicked; recovery was checked before unlocking".to_string())
+}
+
 fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    create_durable_file_with(
+        path,
+        contents,
+        |file, bytes| file.write_all(bytes).and_then(|()| file.sync_all()),
+        sync_directory,
+    )
+}
+
+fn create_durable_file_with(
+    path: &Path,
+    contents: &[u8],
+    persist: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
+    sync_parent: impl Fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if contents.len() > MAX_RECOVERY_RECORD_BYTES {
         return Err("Recovery record exceeds the 64 MB safety limit".to_string());
     }
@@ -2941,14 +3043,18 @@ fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
                 path.display()
             )
         })?;
-    if let Err(error) = file.write_all(contents).and_then(|()| file.sync_all()) {
-        let _ = fs::remove_file(path);
+    if let Err(error) = persist(&mut file, contents) {
+        drop(file);
+        let cleanup = remove_file_if_exists(path).and_then(|()| sync_parent(parent));
         return Err(format!(
             "Could not persist transaction file '{}': {error}",
             path.display()
-        ));
+        ) + &cleanup
+            .err()
+            .map(|error| format!("; cleanup failed: {error}"))
+            .unwrap_or_default());
     }
-    sync_directory(parent)
+    sync_parent(parent)
 }
 
 fn create_save_journal(app_data_dir: &Path, journal: &SaveJournal) -> Result<PathBuf, String> {
@@ -2957,7 +3063,7 @@ fn create_save_journal(app_data_dir: &Path, journal: &SaveJournal) -> Result<Pat
         .map_err(|error| format!("Could not create save transaction directory: {error}"))?;
     sync_directory(app_data_dir)?;
     let path = transaction_path(&directory, ".journal")?;
-    let contents = serde_json::to_vec(journal)
+    let contents = serialize_recovery_record(journal)
         .map_err(|error| format!("Could not serialize save transaction: {error}"))?;
     create_durable_file(&path, &contents)?;
     Ok(path)
@@ -3284,7 +3390,7 @@ async fn retry_startup_recovery(
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = mutations
             .lock()
-            .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = recovery.directory()?;
         let mut pending = recovery
             .pending_rollbacks
@@ -3338,11 +3444,12 @@ fn transaction_failure_result(
     root_index: Option<usize>,
     root_error: String,
 ) -> SaveResult {
+    let root_index = root_index.or_else(|| prepared.first().map(|save| save.index));
+    let root_error = bounded_recovery_message(root_error);
     failed.extend(prepared.iter().map(|save| {
         let error = if root_index.is_some_and(|index| index != save.index) {
-            format!(
-                "Not saved because the save transaction was rolled back after another track failed: {root_error}"
-            )
+            "Not saved because the transaction was rolled back; see the detailed failure."
+                .to_string()
         } else {
             root_error.clone()
         };
@@ -3517,8 +3624,7 @@ fn prepare_save_at(
         metadata.replace_artwork(artwork)?;
     }
 
-    fs::copy(&original, &staged).map_err(|error| format!("Could not stage file: {error}"))?;
-    if let Err(error) = metadata.write_to_path(&staged) {
+    if let Err(error) = metadata.write_to_staged(&original, &staged) {
         let _ = fs::remove_file(&staged);
         return Err(error);
     }
@@ -4041,6 +4147,7 @@ async fn save_tracks(
             })
             .chain(std::iter::once(job_id.as_str())),
     )?;
+    let recovery = recovery.inner().clone();
     let registry = registry.inner().clone();
     let mutation_coordinator = mutations.inner().clone();
     mutation_coordinator.begin(FileMutationKind::Save)?;
@@ -4051,44 +4158,49 @@ async fn save_tracks(
             FileMutationGuard::new(mutation_coordinator, FileMutationKind::Save, guard_app);
         let _guard = mutation_lock
             .lock()
-            .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
-        let admission = admit_save_tracks(tracks, &registry);
-        let original_paths = admission
-            .tracks
-            .iter()
-            .map(|track| PathBuf::from(&track.path))
-            .collect::<Vec<_>>();
-        let mut result = if admission.tracks.is_empty() {
-            SaveResult {
-                successful: Vec::new(),
-                failed: Vec::new(),
-            }
-        } else {
-            save_tracks_blocking(admission.tracks, job_id, app.clone())
-        };
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         block_on_unresolved_transactions(&app);
-        let mappings = result
-            .successful
-            .iter()
-            .map(|success| {
-                (
-                    original_paths[success.index].clone(),
-                    PathBuf::from(&success.path),
-                )
-            })
-            .collect::<Vec<_>>();
-        if let Err(error) = replace_registered_files_after_commit(&registry, &mappings) {
-            eprintln!("Could not update session registry after save: {error}");
-        }
-        for success in &mut result.successful {
-            success.index = admission.indexes[success.index];
-        }
-        for failure in &mut result.failed {
-            failure.index = admission.indexes[failure.index];
-        }
-        result.failed.extend(admission.failed);
-        result.failed.sort_by_key(|failure| failure.index);
-        Ok::<_, String>(result)
+        recovery.ensure_ready()?;
+        let operation = contain_mutation_panic(|| {
+            let admission = admit_save_tracks(tracks, &registry);
+            let original_paths = admission
+                .tracks
+                .iter()
+                .map(|track| PathBuf::from(&track.path))
+                .collect::<Vec<_>>();
+            let mut result = if admission.tracks.is_empty() {
+                SaveResult {
+                    successful: Vec::new(),
+                    failed: Vec::new(),
+                }
+            } else {
+                save_tracks_blocking(admission.tracks, job_id, app.clone())
+            };
+            let mappings = result
+                .successful
+                .iter()
+                .map(|success| {
+                    (
+                        original_paths[success.index].clone(),
+                        PathBuf::from(&success.path),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if let Err(error) = replace_registered_files_after_commit(&registry, &mappings) {
+                eprintln!("Could not update session registry after save: {error}");
+            }
+            for success in &mut result.successful {
+                success.index = admission.indexes[success.index];
+            }
+            for failure in &mut result.failed {
+                failure.index = admission.indexes[failure.index];
+            }
+            result.failed.extend(admission.failed);
+            result.failed.sort_by_key(|failure| failure.index);
+            result
+        });
+        block_on_unresolved_transactions(&app);
+        operation
     })
     .await
     .map_err(|error| format!("Save worker failed: {error}"))?
@@ -4261,7 +4373,7 @@ pub fn run() {
                     let paths: Vec<String> = urls
                         .into_iter()
                         .filter_map(|url| url.to_file_path().ok())
-                        .map(|path| path.to_string_lossy().to_string())
+                        .filter_map(|path| path.to_str().map(str::to_owned))
                         .collect();
                     forward_open_paths(app, paths);
                 }
@@ -6773,7 +6885,8 @@ mod tests {
             .find(|failure| failure.index == 1)
             .unwrap();
         assert!(rolled_back.error.contains("transaction was rolled back"));
-        assert!(rolled_back.error.contains(&root_error));
+        assert!(rolled_back.error.contains("see the detailed failure"));
+        assert!(rolled_back.error.len() < 128);
         assert_eq!(
             result
                 .failed
@@ -7643,5 +7756,230 @@ mod tests {
         recover_save_transactions(&root.0.join("data")).unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read(&save.original).unwrap(), b"original");
+    }
+    #[test]
+    fn failed_durable_write_flushes_its_deletion() {
+        let root = TestDirectory::new();
+        let path = root.0.join("partial.journal");
+        let calls = std::cell::Cell::new(0);
+        let error = super::create_durable_file_with(
+            &path,
+            b"record",
+            |file, _| {
+                file.write_all(b"{")?;
+                Err(std::io::Error::other("injected write failure"))
+            },
+            |parent| {
+                assert_eq!(parent, root.0);
+                assert!(!path.exists());
+                calls.set(calls.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("injected write failure"));
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn recovery_serialization_bounds_escaped_output() {
+        let text = "\u{1}".repeat(super::MAX_RECOVERY_RECORD_BYTES / 6 + 1);
+        assert!(super::serialize_recovery_record(&text)
+            .unwrap_err()
+            .contains("64 MB"));
+        assert_eq!(
+            super::serialize_recovery_record(&vec!["ordinary"]).unwrap(),
+            br#"["ordinary"]"#
+        );
+    }
+
+    #[test]
+    fn mutation_panic_keeps_lock_usable_and_recovery_authority() {
+        let root = TestDirectory::new();
+        let coordinator = FileMutationCoordinator::default();
+        let guard = coordinator.inner.lock().unwrap();
+        let manifest = super::create_save_preparation_manifest(
+            &root.0,
+            vec![root.0.join(".vauta-partial.staged")],
+        )
+        .unwrap();
+        let result = super::contain_mutation_panic(|| {
+            let _preparation = SavePreparationGuard(Some(manifest.clone()));
+            panic!("injected save panic");
+        });
+        assert!(result.is_err());
+        assert!(super::has_unresolved_transactions(&root.0));
+        drop(guard);
+        assert!(coordinator.inner.lock().is_ok());
+        assert!(!recover_startup_transactions(&root.0).blocked);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imports_reject_fifo_and_non_unicode_without_authorizing_a_lossy_sibling() {
+        use std::os::unix::ffi::OsStringExt;
+        let root = TestDirectory::new();
+        let fifo = root.0.join("blocked.flac");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let registry = SessionFileRegistry::default();
+        assert!(registry.register(&fifo).unwrap_err().contains("regular"));
+        let invalid = root
+            .0
+            .join(std::ffi::OsString::from_vec(b"bad\xff.mp3".to_vec()));
+        let sibling = root.0.join("bad\u{fffd}.mp3");
+        fs::write(&sibling, b"sibling").unwrap();
+        assert!(registry.register(&invalid).unwrap_err().contains("Unicode"));
+        assert!(registry.authorize(&sibling).is_err());
+        assert_eq!(fs::read(sibling).unwrap(), b"sibling");
+    }
+
+    #[test]
+    fn zero_track_filename_saves_preserve_every_format_byte_for_byte() {
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("zero.{extension}");
+            let path = root.0.join(&name);
+            match extension {
+                "mp3" => {
+                    fs::write(&path, test_audio_payload()).unwrap();
+                    let mut tag = Tag::new();
+                    tag.set_track(0);
+                    tag.write_to_path(&path, Version::Id3v23).unwrap();
+                }
+                "m4a" => {
+                    write_m4a_fixture(&path, false);
+                    let mut tag = Mp4Tag::read_from_path(&path).unwrap();
+                    tag.set_track_number(0);
+                    tag.write_to_path(&path).unwrap();
+                }
+                _ => {
+                    write_flac_fixture(&path);
+                    let mut tag = FlacTag::read_from_path(&path).unwrap();
+                    tag.set_vorbis("TRACKNUMBER", vec!["0"]);
+                    tag.save().unwrap();
+                }
+            }
+            let before = fs::read(&path).unwrap();
+            let imported = track_info(path.clone());
+            let mut track = track_to_save(&root.0, &name);
+            track.title = imported.title;
+            track.artist = imported.artist;
+            track.album = imported.album;
+            track.album_artist = imported.album_artist;
+            track.genre = imported.genre;
+            track.filename = format!("renamed.{extension}");
+            assert_eq!(imported.track_number, "");
+            let prepared = prepare_save(0, &track).unwrap();
+            assert_eq!(fs::read(&prepared.staged).unwrap(), before);
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn flac_preparation_writes_only_the_manifest_owned_path() {
+        let root = TestDirectory::new();
+        let path = root.0.join("source.flac");
+        let audio = write_flac_fixture(&path);
+        let original = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "source.flac");
+        track.title = "Changed".to_string();
+        let staged = root.0.join("recorded.staged");
+        let manifest =
+            super::create_save_preparation_manifest(&root.0, vec![staged.clone()]).unwrap();
+        let result =
+            super::prepare_save_at(0, &track, staged.clone(), root.0.join("backup")).unwrap();
+        assert_eq!(flac_audio_payload(&result.staged), audio);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!fs::read_dir(&root.0).unwrap().any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".vauta-flac-write")));
+        super::cleanup_save_preparation(&manifest, &[]).unwrap();
+        assert!(!staged.exists());
+    }
+
+    #[test]
+    fn shared_save_errors_do_not_multiply_large_recovery_details() {
+        let root = TestDirectory::new();
+        let tracks: Vec<_> = (0..100)
+            .map(|i| track_to_save(&root.0, &format!("{i}.mp3")))
+            .collect();
+        let prepared: Vec<_> = (0..100)
+            .map(|i| prepared_save(&root.0, i, &format!("{i}.mp3")))
+            .collect();
+        let result =
+            transaction_failure_result(&tracks, &prepared, vec![], None, "x".repeat(131072));
+        assert_eq!(result.failed.len(), 100);
+        assert!(
+            result
+                .failed
+                .iter()
+                .map(|failure| failure.error.len())
+                .sum::<usize>()
+                < 32768
+        );
+        for character in ['\u{7f}', '\u{85}', '\u{9f}'] {
+            assert!(describe_filename_problem(&format!("bad{character}.mp3"))
+                .unwrap()
+                .contains("control"));
+        }
+    }
+    #[test]
+    fn artwork_cleanup_rejects_oversized_requests_before_deleting_anything() {
+        let path = temp_jpeg_path().unwrap();
+        fs::write(&path, b"owned").unwrap();
+        let paths =
+            vec![path.to_str().unwrap().to_owned(); super::MAX_TEMP_COVER_CLEANUP_PATHS + 1];
+        assert!(remove_temp_cover_images(paths)
+            .unwrap_err()
+            .contains("maximum 512"));
+        assert_eq!(fs::read(&path).unwrap(), b"owned");
+        remove_temp_cover_images(vec![path.to_str().unwrap().to_owned()]).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_scan_exposes_file_directory_and_dangling_symlinks_without_following() {
+        use std::os::unix::fs::symlink;
+        let root = TestDirectory::new();
+        let scanned = root.0.join("scan");
+        fs::create_dir(&scanned).unwrap();
+        let target = root.0.join("audio.mp3");
+        fs::write(&target, b"audio").unwrap();
+        symlink(&target, scanned.join("audio.mp3")).unwrap();
+        symlink(root.0.join("missing"), scanned.join("dangling.mp3")).unwrap();
+        symlink(&root.0, scanned.join("directory")).unwrap();
+        let entries = super::scan_folder_entries(&scanned)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(entries.len(), 3);
+        assert!(entries.iter().all(|(_, symlink)| *symlink));
+        assert!(SessionFileRegistry::default()
+            .register(&scanned.join("audio.mp3"))
+            .is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn picker_paths_report_non_unicode_selections_instead_of_dropping_them() {
+        use std::os::unix::ffi::OsStringExt;
+        let valid = PathBuf::from("/music/valid.mp3");
+        let invalid = PathBuf::from(std::ffi::OsString::from_vec(b"/music/bad\xff.mp3".to_vec()));
+        assert!(super::selected_paths_for_ipc(None).unwrap().is_none());
+        assert_eq!(
+            super::selected_paths_for_ipc(Some(vec![valid.clone()]))
+                .unwrap()
+                .unwrap(),
+            vec!["/music/valid.mp3"]
+        );
+        let error = super::selected_paths_for_ipc(Some(vec![valid, invalid])).unwrap_err();
+        assert!(error.contains("1 selected path(s)"));
+        assert!(error.contains("No files were added"));
     }
 }

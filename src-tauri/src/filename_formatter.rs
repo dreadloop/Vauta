@@ -281,7 +281,7 @@ fn sanitize_generated_stem(value: &str) -> String {
     value
         .chars()
         .filter(|character| {
-            *character > '\u{1f}'
+            !character.is_control()
                 && !matches!(
                     character,
                     '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
@@ -417,7 +417,7 @@ fn accept_music_path(
     if paths.len() + failures.len() >= MAX_IMPORTED_TRACKS {
         return true;
     }
-    let canonical = match candidate.canonicalize() {
+    let canonical = match crate::validate_audio_source(&candidate) {
         Ok(path) => path,
         Err(error) => {
             failures.push(RenamePreviewEntry::failed(
@@ -470,6 +470,9 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
                             );
                         }
                     }
+                    Ok(entry) if entry.file_type().is_symlink() => {
+                        failures.push(RenamePreviewEntry::failed(entry.path(), filename_for_path(entry.path()), "Symbolic link skipped during folder scan; select the file directly to use its target.".to_string()));
+                    }
                     Ok(_) => {}
                     Err(error) => {
                         let error_path = error.path().unwrap_or(&path);
@@ -494,69 +497,91 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
     (paths, failures, limit_reached)
 }
 
+fn destination_occupied(path: &Path) -> bool {
+    // Follow neither dangling links nor inaccessible entries to a false "free" result.
+    match fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    }
+}
+
+// Each destination is inspected once. Removing a source propagates only to
+// renames that depend on that source vacating its path; cycles remain legal.
+fn conflict_reasons(
+    renames: &[&PlannedRename],
+    mut exists: impl FnMut(&Path) -> bool,
+) -> HashMap<usize, String> {
+    let keys: Vec<_> = renames
+        .iter()
+        .map(|r| (portable_path_key(&r.source), portable_path_key(&r.target)))
+        .collect();
+    let mut sources: HashMap<&str, usize> = HashMap::new();
+    let mut dependents: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, (source, target)) in keys.iter().enumerate() {
+        *sources.entry(source).or_default() += 1;
+        dependents.entry(target).or_default().push(index);
+    }
+    let occupied: Vec<_> = renames
+        .iter()
+        .zip(&keys)
+        .map(|(r, (source, target))| source != target && exists(&r.target))
+        .collect();
+    let mut reasons = HashMap::new();
+    let mut queue = std::collections::VecDeque::new();
+    for (index, (_, target)) in keys.iter().enumerate() {
+        let reason = if dependents[target.as_str()].len() > 1 {
+            Some("Another selected file generates the same filename".to_string())
+        } else if occupied[index] && !sources.contains_key(target.as_str()) {
+            Some(format!(
+                "A file named '{}' already exists in this folder",
+                renames[index].proposed_filename
+            ))
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            reasons.insert(renames[index].preview_index, reason);
+            queue.push_back(index);
+        }
+    }
+    while let Some(index) = queue.pop_front() {
+        let source = keys[index].0.as_str();
+        let remaining = sources.get_mut(source).expect("known source");
+        *remaining -= 1;
+        if *remaining != 0 {
+            continue;
+        }
+        for &dependent in dependents.get(source).into_iter().flatten() {
+            if occupied[dependent] && !reasons.contains_key(&renames[dependent].preview_index) {
+                reasons.insert(
+                    renames[dependent].preview_index,
+                    format!(
+                        "A file named '{}' already exists in this folder",
+                        renames[dependent].proposed_filename
+                    ),
+                );
+                queue.push_back(dependent);
+            }
+        }
+    }
+    reasons
+}
+
 fn mark_conflicts(candidates: &mut [RenameCandidate]) {
-    let mut keys: HashMap<usize, (String, String)> = candidates
+    let renames: Vec<_> = candidates
         .iter()
         .filter_map(|candidate| candidate.planned.as_ref())
-        .map(|rename| {
-            (
-                rename.preview_index,
-                (
-                    portable_path_key(&rename.source),
-                    portable_path_key(&rename.target),
-                ),
-            )
-        })
         .collect();
-    loop {
-        let source_keys: HashSet<_> = keys
-            .values()
-            .map(|(source_key, _)| source_key.clone())
-            .collect();
-        let mut target_counts = HashMap::new();
-        for (_, target_key) in keys.values() {
-            *target_counts.entry(target_key.clone()).or_insert(0usize) += 1;
-        }
-        let conflicts: Vec<_> = candidates
-            .iter()
-            .filter_map(|candidate| {
-                candidate
-                    .planned
-                    .as_ref()
-                    .map(|rename| (rename, &keys[&rename.preview_index]))
-            })
-            .filter_map(|(rename, (source_key, target_key))| {
-                if target_counts[target_key] > 1 {
-                    Some((
-                        rename.preview_index,
-                        "Another selected file generates the same filename".to_string(),
-                    ))
-                } else if target_key != source_key
-                    && rename.target.exists()
-                    && !source_keys.contains(target_key)
-                {
-                    Some((
-                        rename.preview_index,
-                        format!(
-                            "A file named '{}' already exists in this folder",
-                            rename.proposed_filename
-                        ),
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if conflicts.is_empty() {
-            break;
-        }
-        for (preview_index, reason) in conflicts {
-            if let Some(candidate) = candidates.get_mut(preview_index) {
-                candidate.planned = None;
-                candidate.preview.status = "failed".to_string();
-                candidate.preview.reason = Some(reason);
-                keys.remove(&preview_index);
-            }
+    let reasons = conflict_reasons(&renames, destination_occupied);
+    for candidate in candidates {
+        if let Some(reason) = candidate
+            .planned
+            .as_ref()
+            .and_then(|rename| reasons.get(&rename.preview_index))
+        {
+            candidate.preview.status = "failed".to_string();
+            candidate.preview.reason = Some(reason.clone());
+            candidate.planned = None;
         }
     }
 }
@@ -730,7 +755,7 @@ fn create_rename_journal(app_data_dir: &Path, journal: &RenameJournal) -> Result
         .map_err(|error| format!("Could not create filename transaction directory: {error}"))?;
     sync_directory(app_data_dir)?;
     let path = transaction_path(&directory, ".journal")?;
-    let contents = serde_json::to_vec(journal)
+    let contents = crate::serialize_recovery_record(journal)
         .map_err(|error| format!("Could not serialize filename transaction: {error}"))?;
     create_durable_file(&path, &contents)?;
     create_transaction_marker(&path, "rollback-v2")?;
@@ -963,69 +988,16 @@ fn mark_apply_conflicts(
     prepared: &mut Vec<PreparedRename>,
     failed: &mut Vec<FilenameRenameFailure>,
 ) {
-    let mut keys: HashMap<usize, (String, String)> = prepared
-        .iter()
-        .map(|rename| {
-            (
-                rename.planned.preview_index,
-                (
-                    portable_path_key(&rename.planned.source),
-                    portable_path_key(&rename.planned.target),
-                ),
-            )
-        })
-        .collect();
-    loop {
-        let source_keys: HashSet<_> = keys
-            .values()
-            .map(|(source_key, _)| source_key.clone())
-            .collect();
-        let mut target_counts = HashMap::new();
-        for (_, target_key) in keys.values() {
-            *target_counts.entry(target_key.clone()).or_insert(0usize) += 1;
+    let renames: Vec<_> = prepared.iter().map(|rename| &rename.planned).collect();
+    let reasons = conflict_reasons(&renames, destination_occupied);
+    prepared.retain(|rename| {
+        if let Some(reason) = reasons.get(&rename.planned.preview_index) {
+            failed.push(failure_for(&rename.planned, reason.clone()));
+            false
+        } else {
+            true
         }
-        let conflicts: Vec<_> = prepared
-            .iter()
-            .filter_map(|rename| {
-                let (source_key, target_key) = &keys[&rename.planned.preview_index];
-                if target_counts[target_key] > 1 {
-                    Some((
-                        rename.planned.preview_index,
-                        "Another selected file now uses the same filename".to_string(),
-                    ))
-                } else if target_key != source_key
-                    && rename.planned.target.exists()
-                    && !source_keys.contains(target_key)
-                {
-                    Some((
-                        rename.planned.preview_index,
-                        format!(
-                            "A file named '{}' now exists in this folder",
-                            rename.planned.proposed_filename
-                        ),
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if conflicts.is_empty() {
-            break;
-        }
-        let indexes: HashSet<_> = conflicts.iter().map(|(index, _)| *index).collect();
-        for (index, error) in conflicts {
-            if let Some(rename) = prepared
-                .iter()
-                .find(|rename| rename.planned.preview_index == index)
-            {
-                failed.push(failure_for(&rename.planned, error));
-            }
-        }
-        prepared.retain(|rename| !indexes.contains(&rename.planned.preview_index));
-        for index in &indexes {
-            keys.remove(index);
-        }
-    }
+    });
 }
 
 fn transaction_failure(
@@ -1241,6 +1213,7 @@ pub(crate) async fn apply_filename_rename_plan(
     mutation_coordinator.begin(FileMutationKind::FilenameRename)?;
     let mutation_lock = mutation_coordinator.inner.clone();
     let registry = registry.inner().clone();
+    let recovery = recovery.inner().clone();
     let guard_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _active = FileMutationGuard::new(
@@ -1250,10 +1223,25 @@ pub(crate) async fn apply_filename_rename_plan(
         );
         let guard = mutation_lock
             .lock()
-            .map_err(|_| "File mutation coordinator is unavailable".to_string())?;
-        let _ = app.emit("filename-rename-started", ());
-        let result = apply_plan_blocking(plan, &app);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         block_on_unresolved_transactions(&app);
+        recovery.ensure_ready()?;
+        let _ = app.emit("filename-rename-started", ());
+        let operation = crate::contain_mutation_panic(|| apply_plan_blocking(plan, &app));
+        block_on_unresolved_transactions(&app);
+        let result = match operation {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = app.emit(
+                    "filename-rename-finished",
+                    FilenameRenameResult {
+                        renamed: Vec::new(),
+                        failed: Vec::new(),
+                    },
+                );
+                return Err(error);
+            }
+        };
         let mappings = result
             .renamed
             .iter()
@@ -1300,6 +1288,12 @@ pub(crate) fn provide_editor_paths(
     if request_id.len() > 128 || paths.len() > MAX_IMPORTED_TRACKS {
         return Err("The editor returned an invalid file list".to_string());
     }
+    crate::validate_request_strings(
+        paths
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(request_id.as_str())),
+    )?;
     app.emit_to(
         "filename-formatter",
         "editor-paths-response",
@@ -1772,5 +1766,64 @@ mod tests {
         assert!(paths.is_empty());
         assert_eq!(failures.len(), MAX_IMPORTED_TRACKS);
         assert!(limited);
+    }
+    #[test]
+    fn conflict_chains_have_one_filesystem_probe_per_destination_and_keep_cycles() {
+        let mut renames: Vec<_> = (0..50_000)
+            .map(|index| PlannedRename {
+                preview_index: index,
+                source: PathBuf::from(format!("/music/{index}.mp3")),
+                target: PathBuf::from(format!("/music/{}.mp3", index + 1)),
+                current_filename: format!("{index}.mp3"),
+                proposed_filename: format!("{}.mp3", index + 1),
+                fingerprint: FileFingerprint {
+                    length: 1,
+                    modified: None,
+                },
+            })
+            .collect();
+        let mut probes = 0;
+        let reasons = conflict_reasons(&renames.iter().collect::<Vec<_>>(), |_| {
+            probes += 1;
+            true
+        });
+        assert_eq!(probes, 50_000);
+        assert_eq!(reasons.len(), 50_000);
+        renames.last_mut().unwrap().target = PathBuf::from("/music/0.mp3");
+        assert!(conflict_reasons(&renames.iter().collect::<Vec<_>>(), |_| true).is_empty());
+        assert_eq!(sanitize_generated_stem("a\u{7f}b\u{85}c"), "abc");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_is_a_conflict_and_cannot_be_overwritten() {
+        use std::os::unix::fs::symlink;
+        let root = TempDir::new();
+        let source = root.0.join("source.mp3");
+        let bytes = tagged_mp3(&source, "Artist", "target", "Album");
+        let target = root.0.join("target.mp3");
+        let missing = root.0.join("missing.mp3");
+        symlink(&missing, &target).unwrap();
+        assert!(!target.exists());
+        assert!(rename_without_replace(&source, &target).is_err());
+        assert_eq!(fs::read_link(&target).unwrap(), missing);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        let candidate = plan_one(source, &parse_scheme("{Title}").unwrap(), 0);
+        let mut prepared = vec![PreparedRename {
+            planned: candidate.planned.clone().unwrap(),
+            temporary: root.0.join("temporary"),
+        }];
+        let mut candidates = vec![candidate];
+        mark_conflicts(&mut candidates);
+        assert_eq!(candidates[0].preview.status, "failed");
+        let mut failures = Vec::new();
+        mark_apply_conflicts(&mut prepared, &mut failures);
+        assert!(prepared.is_empty());
+        assert_eq!(failures.len(), 1);
+        assert_eq!(fs::read_link(&target).unwrap(), missing);
+        let (_, issues, _) = collect_audio_paths(vec![root.0.to_str().unwrap().to_owned()]);
+        assert!(issues.iter().any(|issue| issue
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("Symbolic link skipped"))));
     }
 }

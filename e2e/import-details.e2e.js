@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
 
 export async function runImportDetails(browser) {
+  const withSymlinks = process.platform !== "win32";
+  const skipped = withSymlinks ? 4 : 2;
   await browser.waitForText("#track-count", "3 tracks");
   await browser.waitForText(
     "#status",
-    "Loaded 3 tracks after scanning 5 files. 2 items were not loaded. 2 tracks loaded with unreadable metadata and cannot be saved.",
+    `Loaded 3 tracks after scanning ${withSymlinks ? 7 : 5} files. ${skipped} items were not loaded. 2 tracks loaded with unreadable metadata and cannot be saved.`,
   );
 
   await browser.click("#import-details");
-  await browser.waitForText("#not-loaded-title", "Not loaded (2)");
+  await browser.waitForText("#not-loaded-title", `Not loaded (${skipped})`);
   await browser.waitForText("#loaded-warning-title", "Loaded with warnings (2)");
 
   const notLoaded = await browser.text("#not-loaded-list");
+  if (withSymlinks) {
+    assert.match(notLoaded, /Linked audio\.mp3/);
+    assert.match(notLoaded, /Dangling audio\.mp3/);
+    assert.match(notLoaded, /Symbolic link skipped during folder scan/);
+  }
   assert.match(notLoaded, /Replacement artwork\.png/);
   assert.match(notLoaded, /Unsupported audio\.wav/);
   assert.match(notLoaded, /Vauta currently supports MP3, M4A, and FLAC files only/);

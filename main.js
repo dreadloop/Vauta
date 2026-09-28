@@ -1,4 +1,4 @@
-import { trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMaximums, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -49,6 +49,7 @@ const MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS = 4;
 const MAX_SESSION_TRACKS = 50_000;
 const TEMP_COVER_CLEANUP_DELAY_MS = 100;
 const MAX_TEMP_COVER_CLEANUP_ATTEMPTS = 3;
+const MAX_TEMP_COVER_CLEANUP_PATHS = 512;
 const MAX_FAILED_TEMP_COVER_CLEANUP = 256;
 let tempCoverCleanupFailureReported = false;
 const CANCELLED_COVER_LOAD = Symbol("cancelled-cover-load");
@@ -184,13 +185,14 @@ let modalReturnFocus = null;
 function showModal(modal, explicitReturnFocus = null) {
   const returnFocus = explicitReturnFocus || (settingsPanel.contains(document.activeElement) ? settingsAction : document.activeElement);
   closeSettingsPanel();
-  modalReturnFocus = returnFocus;
+  modalReturnFocus ||= returnFocus;
   modal.classList.remove("hidden");
   const focusTarget = modal.querySelector("button:not([disabled]), [href], input:not([disabled])");
   requestAnimationFrame(() => focusTarget?.focus());
 }
 function hideModal(modal) {
   modal.classList.add("hidden");
+  if (document.querySelector(".modal:not(.hidden)")) return;
   const returnFocus = modalReturnFocus;
   modalReturnFocus = null;
   returnFocus?.focus?.();
@@ -384,9 +386,16 @@ function compareTracks(left, right) {
   return compared ? compared * direction : left.originalIndex - right.originalIndex;
 }
 function applyCurrentSort() {
+  const anchorId = state.tracks[selectionAnchor?.row]?.id;
+  const activeId = state.tracks[activeCell?.row]?.id;
   state.tracks.sort(compareTracks);
   rebuildTrackIndexes();
-  refreshFindResults({ reveal: false });
+  if (selectionAnchor) selectionAnchor = targetForTrackId(anchorId, selectionAnchor.key);
+  if (activeCell) activeCell = targetForTrackId(activeId, activeCell.key);
+  selectionRect = null;
+  lastCellPointerDown = null;
+  invalidateSelectionBounds();
+  refreshFindResults({ preserveViewport: true, reveal: false });
 }
 function sortTracks(column) {
   state.sort = nextSortState(state.sort, column);
@@ -425,7 +434,8 @@ async function runTempCoverCleanup() {
   const candidates = new Set([...failedTempCoverCleanup.keys(), ...pendingTempCoverCleanup]);
   pendingTempCoverCleanup.clear();
   const ownedCandidates = [...candidates].filter(path => ownedTempCoverPaths.has(path));
-  const unused = [...unreferencedCoverPaths(ownedCandidates, state.tracks, state.undo, state.redo, activeTempCoverPaths.keys())];
+  ownedCandidates.slice(MAX_TEMP_COVER_CLEANUP_PATHS).forEach(path => pendingTempCoverCleanup.add(path));
+  const unused = [...unreferencedCoverPaths(ownedCandidates.slice(0, MAX_TEMP_COVER_CLEANUP_PATHS), state.tracks, state.undo, state.redo, activeTempCoverPaths.keys())];
   try {
     if (unused.length) {
       unused.forEach(path => inFlightTempCoverCleanup.add(path));
@@ -786,7 +796,7 @@ function updateHistoryControls() {
 }
 function updateControls() {
   const hasTracks = state.tracks.length > 0;
-  saveButton.disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress;
+  saveButton.disabled = !hasTracks || saveWaiting || savingChanges || revertingSelection || filenameRenameInProgress;
   cleanList.disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress;
   openDirectory.disabled = filenameRenameInProgress;
   openMusicEmpty.disabled = filenameRenameInProgress;
@@ -972,7 +982,13 @@ function render() {
   const editing = editingTarget();
   if (refreshRange && editing && (editing.row < range.start || editing.row >= range.end)) {
     const input = body.querySelector("td.cell input");
-    if (input) { commitEdit(input.value, false); return; }
+    if (input) {
+      if (!commitEdit(input.value, false)) {
+        // Retain invalid text and return the viewport to the row that needs correction.
+        revealRow(editing.row);
+      }
+      return;
+    }
     stopEditing();
   }
   if (refreshRange) rebuildVisibleRows(range);
@@ -1671,6 +1687,17 @@ function commitEdit(value, focusGrid = true) {
       scheduleUiCallback(() => input?.focus());
       return false;
     }
+  }
+  try {
+    for (const target of targets.length ? targets : [fallback]) {
+      if (target.key === "filename") filenameForTrack(state.tracks[targetForTrackId(target.trackId, target.key)?.row ?? row], value);
+    }
+  } catch (error) {
+    status(error.message);
+    const input = body.querySelector("td.cell input");
+    input?.setAttribute("aria-invalid", "true");
+    scheduleUiCallback(() => input?.focus());
+    return false;
   }
   updateTracks((targets.length ? targets : [fallback]).map(({ trackId: targetId, key: targetKey }) => {
     const target = targetForTrackId(targetId, targetKey);
@@ -2403,8 +2430,10 @@ void listenWithRetry("track-save-progress", event => {
 async function saveAll(tracksToSave = null) {
   if (startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress) return false;
   saveWaiting = true;
+  updateControls();
   await Promise.allSettled([...pendingEditOperations]);
   saveWaiting = false;
+  updateControls();
   if (startupRecoveryBlocked || filenameRenameInProgress || !finishActiveEdit()) return false;
   const targets = tracksToSave ? tracksToSave.filter(track => state.tracksById.get(track.id) === track) : state.tracks;
   const changed = targets.filter(track => track.dirty);
@@ -2531,7 +2560,7 @@ function selectionClipboardKind() {
   return "text";
 }
 function updateSelectionControls() {
-  const blocked = state.editing !== null || savingChanges || revertingSelection;
+  const blocked = state.editing !== null || saveWaiting || savingChanges || revertingSelection;
   const selectedCount = state.selected.size;
   const copyEnabled = selectionClipboardKind() !== null;
   const pasteEnabled = selectedCount > 0 && !blocked;
@@ -2747,6 +2776,8 @@ function presentStartupRecovery(statusValue) {
     return;
   }
   startupRecoveryPresented = true;
+  closePromptOpen = false;
+  modalReturnFocus = null;
   document.querySelectorAll(".modal:not(.hidden)").forEach(modal => modal.classList.add("hidden"));
   document.documentElement.dataset.startupMode = "recovery";
   const count = statusValue.issues.length + (statusValue.omittedIssueCount || 0);

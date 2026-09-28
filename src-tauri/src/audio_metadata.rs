@@ -135,8 +135,14 @@ impl AudioMetadata {
 
     pub(crate) fn track_number(&self) -> Option<u32> {
         match self {
-            Self::Mp3(tag) => tag.as_ref().and_then(TagLike::track),
-            Self::M4a(tag) => tag.track_number().map(u32::from),
+            Self::Mp3(tag) => tag
+                .as_ref()
+                .and_then(TagLike::track)
+                .filter(|number| *number > 0),
+            Self::M4a(tag) => tag
+                .track_number()
+                .map(u32::from)
+                .filter(|number| *number > 0),
             Self::Flac(metadata) => parse_flac_track_number(metadata.value(&["TRACKNUMBER"])),
         }
     }
@@ -320,12 +326,28 @@ impl AudioMetadata {
         Ok(())
     }
 
-    pub(crate) fn write_to_path(&self, path: &Path) -> Result<(), String> {
+    pub(crate) fn write_to_staged(&self, source: &Path, staged: &Path) -> Result<(), String> {
+        self.validate_write_size()?;
+        if let Self::Flac(metadata) = self {
+            validate_flac_output(&metadata.tag)?;
+            write_flac_staged(&metadata.tag, source, staged)
+        } else {
+            fs::copy(source, staged).map_err(|error| format!("Could not stage file: {error}"))?;
+            self.write_to_path(staged)
+        }
+    }
+
+    fn validate_write_size(&self) -> Result<(), String> {
         if crate::retained_audio_metadata_bytes(self)
             .is_none_or(|bytes| bytes > MAX_PARSED_TAG_CACHE_BYTES)
         {
             return Err("Metadata exceeds the 128 MB write safety limit".to_string());
         }
+        Ok(())
+    }
+
+    pub(crate) fn write_to_path(&self, path: &Path) -> Result<(), String> {
+        self.validate_write_size()?;
         match self {
             Self::Mp3(Some(tag)) => v1v2::write_to_path(path, tag, Version::Id3v24)
                 .map_err(|error| format!("Could not write ID3 tags: {error}")),
@@ -460,6 +482,8 @@ impl FlacMetadata {
                 FlacBlock::VorbisComment(_) | FlacBlock::Unknown((4, _)) if !replaced => {
                     if let Some(data) = encoded.clone() {
                         rebuilt.push_block(FlacBlock::Unknown((4, data)));
+                    } else {
+                        rebuilt.push_block(block.clone());
                     }
                     replaced = true;
                 }
@@ -683,6 +707,13 @@ fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
     // the required '=' separator. Validate that lower bound before reserving.
     if count > data.len().saturating_sub(offset) / 5 {
         return Err(invalid());
+    }
+    if count
+        .saturating_mul(size_of::<(String, String)>())
+        .saturating_add(data.len())
+        > MAX_PARSED_TAG_CACHE_BYTES
+    {
+        return Err("FLAC comments exceed the 128 MB retained metadata limit".to_string());
     }
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
@@ -927,33 +958,34 @@ fn validate_flac_output(tag: &FlacTag) -> Result<(), String> {
     Ok(())
 }
 
+fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), String> {
+    let mut source =
+        File::open(path).map_err(|error| format!("Could not open FLAC audio: {error}"))?;
+    let audio_offset = flac_audio_offset(&mut source)?;
+    source
+        .seek(SeekFrom::Start(audio_offset))
+        .map_err(|error| error.to_string())?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(staged)
+        .map_err(|error| format!("Could not create staged FLAC metadata file: {error}"))?;
+    let mut rewritten = tag.clone();
+    rewritten
+        .write_to(&mut output)
+        .map_err(|error| format!("Could not write FLAC metadata: {error}"))?;
+    std::io::copy(&mut source, &mut output)
+        .map_err(|error| format!("Could not preserve FLAC audio frames: {error}"))?;
+    output
+        .sync_all()
+        .map_err(|error| format!("Could not persist staged FLAC file: {error}"))
+}
+
 fn write_flac_to_path(tag: &FlacTag, path: &Path) -> Result<(), String> {
     validate_flac_output(tag)?;
     let temporary = flac_rewrite_path(path);
-    let result = (|| {
-        let mut source = File::open(path)
-            .map_err(|error| format!("Could not open staged FLAC audio: {error}"))?;
-        let audio_offset = flac_audio_offset(&mut source)?;
-        source
-            .seek(SeekFrom::Start(audio_offset))
-            .map_err(|error| format!("Could not seek to FLAC audio frames: {error}"))?;
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| format!("Could not create staged FLAC metadata file: {error}"))?;
-        let mut rewritten = tag.clone();
-        rewritten
-            .write_to(&mut output)
-            .map_err(|error| format!("Could not write FLAC metadata: {error}"))?;
-        std::io::copy(&mut source, &mut output)
-            .map_err(|error| format!("Could not preserve FLAC audio frames: {error}"))?;
-        output
-            .sync_all()
-            .map_err(|error| format!("Could not persist staged FLAC file: {error}"))?;
-        drop(output);
-        replace_flac_rewrite(&temporary, path)
-    })();
+    let result = write_flac_staged(tag, path, &temporary)
+        .and_then(|()| replace_flac_rewrite(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -1245,5 +1277,32 @@ mod tests {
         assert!(super::validate_id3_encoded_size(&file.0)
             .unwrap_err()
             .contains("128 MB"));
+    }
+    #[test]
+    fn vorbis_comment_vector_amplification_is_rejected_before_reserving() {
+        let count = 3_000_000u32;
+        let mut data = Vec::new();
+        data.extend(0u32.to_le_bytes());
+        data.extend(count.to_le_bytes());
+        for _ in 0..count {
+            data.extend(1u32.to_le_bytes());
+            data.push(b'=');
+        }
+        assert!(super::parse_raw_vorbis_comment(&data)
+            .unwrap_err()
+            .contains("retained metadata limit"));
+    }
+    #[test]
+    fn absent_parsed_comments_preserve_the_raw_comment_block() {
+        let raw = super::encode_raw_vorbis_comment(&super::RawVorbisComment {
+            vendor_string: "vendor".to_string(),
+            entries: vec![("TITLE".to_string(), "Keep".to_string())],
+        });
+        let mut tag = super::FlacTag::new();
+        tag.push_block(super::FlacBlock::Unknown((4, raw.clone())));
+        let metadata = super::FlacMetadata::new(tag, None);
+        let blocks: Vec<_> = metadata.tag.blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(blocks[0], super::FlacBlock::Unknown((4, bytes)) if bytes == &raw));
     }
 }

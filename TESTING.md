@@ -294,3 +294,22 @@ Windows/Linux execution, production installer builds, file associations on those
 platforms, accessibility review, dependency advisories, and a license audit have
 not been performed. Do not present macOS E2E passes or source-level platform
 fixes as evidence that those checks passed.
+
+Audit boundary regressions additionally execute zero-track-number byte-preserving
+renames in all three formats, FIFO and non-Unicode admission rejection, durable
+write failure deletion flushing, bounded escaped JSON serialization, panic
+containment with retained preparation authority, direct FLAC staging, and a
+50,000-entry conflict chain with counted filesystem probes. Frontend regressions
+execute empty-filename rejection, stable sort anchors, non-navigating Find
+refresh, overlapping-dialog focus return, and invalid-edit viewport correction.
+Desktop coverage opens Quit before runtime recovery and scrolls an invalid edit
+in a 100-track grid before correcting it. Network filesystem stalls remain outside
+these tests; panic containment is tested at the worker helper boundary.
+
+Follow-up regressions verify that a dangling destination symlink survives the
+native no-overwrite rename primitive and is rejected during formatter preflight;
+cleanup rejects oversized requests before deletion and drains bounded frontend
+batches; folder walks expose file, directory, and dangling symlinks without
+following them; picker conversion reports non-Unicode selections; and missing
+parsed FLAC comments preserve a raw comment block. The mixed-folder desktop
+journey reports both regular and dangling symlink skips on Unix.

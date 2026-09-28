@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -133,6 +133,10 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
     path.join(directory, "Unsupported audio.wav"),
   ];
   if (withImportDetails) {
+    if (process.platform !== "win32") {
+      symlinkSync(fixturePath, path.join(directory, "Linked audio.mp3"));
+      symlinkSync(path.join(directory, "Missing target.mp3"), path.join(directory, "Dangling audio.mp3"));
+    }
     writeFileSync(malformedPath, Buffer.from("ID3\x04\x00\x01\x00\x00\x00\x00invalid header flags", "binary"));
     unsupportedPaths.forEach(unsupportedPath => writeFileSync(unsupportedPath, "e2e unsupported audio fixture"));
     writeFileSync(path.join(directory, ".DS_Store"), "hidden metadata");

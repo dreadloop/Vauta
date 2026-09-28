@@ -72,7 +72,7 @@ and restoration-ID changes invalidate that action. Recording, replaying, and
 renaming history enforce both limits. Recording discards Redo; eviction removes
 oldest Undo steps first, then farthest Redo steps without leaving gaps. An
 individually oversized action is not retained. Artwork from every evicted action goes through the normal reachability
-cleanup. Sorted imports remap keyboard focus and the selection anchor by track ID
+cleanup. Sorting and sorted imports remap keyboard focus and the selection anchor by track ID
 and invalidate cached row rectangles.
 
 The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,
@@ -257,7 +257,15 @@ cannot leave an ordering gap that stalls the producer.
 Stopping at the session safety limit remains a separate condition because paths
 not visited after the stop cannot be classified.
 
-Every accepted audio path is also canonicalized into a native session registry.
+Every accepted audio path must resolve to a regular file and have a lossless
+Unicode representation, then is canonicalized into a native session registry.
+Explicit FIFOs/devices and non-Unicode paths are rejected before metadata reads.
+Recursive folder walks do not follow symlink entries; they count each as
+unsupported and retain a bounded explanation. Explicitly chosen symlinks to
+regular files are accepted. File/folder pickers reject a selection containing
+non-Unicode paths with a count and explanation; no part of that selection is
+added, and valid selections keep the existing path-array response. Blocking network filesystem calls still
+depend on OS/filesystem completion; workers have no cancellable I/O deadline.
 Save commands must match that registry independently of frontend state; committed
 editor and formatter renames move an existing authorization to the new canonical
 path. A panic in one import request is caught at the queue boundary, reported as a
@@ -269,6 +277,12 @@ Embedded artwork is not extracted during import. The first supported
 picture is identified as existing artwork; a thumbnail is requested only when its row is
 visible. Identical image bytes share a SHA-256-addressed thumbnail. In-flight work
 is coalesced and the completed cache is capped at 512 least-recently-used entries.
+
+Preview and full-quality extraction commands authorize their source against the
+native imported-file registry before parsing. Full-quality temporary outputs
+remain owned by the existing frontend reachability protocol. Cleanup sends at
+most 512 paths per request and recomputes reachability before each batch; native
+count and text validation happens before any deletion.
 
 Parsed format-specific metadata is cached for preview and full-quality extraction by path plus a
 length/modification-time fingerprint, so scrolling and repeated operations do not
@@ -324,8 +338,10 @@ UI thread or the async workers.
 
 ## Save transaction
 
-Save and Quit first commit the active cell input; invalid Track # text remains in
-the input for correction. At most 32 deliberate asynchronous edits (clipboard,
+Save and Quit first commit the active cell input; invalid Track # text and empty
+filename stems remain in the input for correction. Scrolling an invalid active
+edit out of the mounted range returns the viewport to that row. Save and Revert
+controls are disabled while Save waits for pending edits. At most 32 deliberate asynchronous edits (clipboard,
 artwork picking/drop, and clearing artwork) may be pending. Save waits for admitted
 edits before taking its snapshot and rejects new async edits while waiting; Quit
 is deferred until these operations settle. Revert cannot start while Save is waiting. Clipboard snapshots include the active
@@ -366,7 +382,9 @@ Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`; M4A
 `aART`, genre, and `trkn` atoms; or FLAC `ALBUMARTIST`, `GENRE`, and `TRACKNUMBER`
 Vorbis Comments. They are
 updated only when their requested value differs, so fields hidden by the Spotify
-layout remain preserved. Track-number writes retain an existing total count; M4A
+layout remain preserved. Zero track numbers are normalized to blank on reads for all three formats;
+untouched zero tags therefore remain byte-preserved during filename-only saves.
+Track-number writes retain an existing total count; M4A
 track numbers are bounded to the format's 16-bit field. FLAC recognizes
 `number/total`, `TRACKTOTAL`, and `TOTALTRACKS`; clearing Track # removes its total.
 
@@ -385,8 +403,11 @@ field is displayed; editing that field replaces its values with the grid's singl
 value, while unrelated comments, vendor text, seek tables, cue sheets,
 application/unknown blocks, padding, and untouched pictures remain preserved.
 The validation pass bounds a declared Vorbis Comment count by the bytes that can
-actually encode that many entries before reserving its entry vector.
-Metadata rewrites stream-copy the encoded frames into a sibling preparation file,
+actually encode that many entries and caps the entry-vector overhead plus encoded
+block size at 128 MiB before reserving that vector.
+Production FLAC saves stream-copy the encoded frames directly from the original
+into the exact `.staged` path already recorded in the preparation manifest; they
+do not create an additional unrecorded rewrite file,
 so every frame byte is retained without buffering the audio payload. A front-cover
 picture is preferred for display; an explicit artwork edit replaces every picture
 with at most one front cover.
@@ -450,7 +471,11 @@ deduplicated queue and drained after recovery in batches of at most 512 paths.
 Paths leave this queue only after native admission succeeds (including acceptance
 into the native waiting queue). Rejection retains the batch for retry on import
 progress, a subsequent open request, formatter completion, or recovery completion;
-only one drain runs at a time. Any transaction journal or preparation
+only one drain runs at a time. Save and rename recheck recovery readiness after acquiring the mutation lock.
+Worker panics are caught inside that lock, recovery is checked before unlocking,
+and a started formatter apply emits a terminal event even on panic. Recovery retry
+can acquire a previously poisoned unit mutex to resolve authoritative journals.
+Any transaction journal or preparation
 manifest retained after an in-session operation blocks native mutations before
 the operation releases its lock and emits `recovery-required`. The live session
 is retained behind the recovery screen and becomes usable again after clean recovery.
@@ -468,6 +493,11 @@ same forbidden filename characters, validates empty and reserved names, and
 resolves case/Unicode-normalized conflicts before storing an opaque in-process
 plan. Review, Apply, and Retry are mutually exclusive in the frontend; delayed
 source-picker responses cannot mutate a running review or apply.
+
+Preview and apply conflict checks inspect each destination at most once using
+non-following metadata (dangling symlinks and unreadable entries count as
+occupied) and
+propagate blocked sources through a dependency queue. Legal cycles stay eligible.
 
 Apply consumes that plan once, acquires the same process-wide file-mutation lock
 as `save_tracks`, and rechecks file length, modification time, and all destinations.
@@ -554,6 +584,10 @@ Tauri IPC, local asset images, and data images. Asset-protocol access is scoped 
 temporary Vauta cover files. The frontend capability grants only core defaults,
 toolbar-region dragging and maximize toggling.
 
+The test-only commands `set_e2e_save_delay` (up to 2,000 ms) and
+`set_e2e_commit_failure` inject bounded save delay and commit/revocation failures
+for deterministic desktop regressions.
+
 The `e2e` Cargo feature replaces the single-instance plugin with an embedded
 WebDriver server. It also registers `force_activate_window`, which activates the
 native window (makeKeyAndOrderFront plus activateIgnoringOtherApps). macOS may
@@ -574,14 +608,16 @@ build.
 | Waiting import requests | 32 |
 | Paths per import request | 50,000 |
 | Text in one import/save/formatter-plan request | 64 MiB after IPC deserialization |
-| Recovery record bytes / entries | 64 MiB / 50,000 |
+| Recovery record bytes / entries | 64 MiB during serialization and reading / 50,000 |
 | Recovery records per workflow | 50,000 |
 | Retained recovery errors per workflow | 8, each at most 16 KiB |
+| Shared save-transaction error | One 16 KiB detail plus short per-track references |
 | Tag-read workers | 1–8 |
 | Rust import result batch | 512 tracks |
 | Retained scan failure details | 100 |
 | Concurrent frontend artwork loads | 4 |
 | Pending frontend artwork loads | 128 |
+| Temporary artwork cleanup paths per request | 512, plus the 64 MiB text budget |
 | Thumbnail cache entries | 512 |
 | Parsed-tag cache entries | 512 |
 | Parsed-tag cache retained bytes | 128 MiB |
@@ -598,7 +634,7 @@ build.
 | Parsed clipboard cells or planned paste updates | 250,000 |
 | Find query length | 256 UTF-16 code units |
 | Replacement text length | 256 UTF-16 code units |
-| Retained find matches | 200,000 (4 fields × 50,000 tracks) |
+| Retained find matches | 350,000 (7 searchable Apple Music fields × 50,000 tracks) |
 | Folded find search index | 50,000 entries (one folded value per searchable field) |
 | Combined Undo/Redo history | 50 actions and 64 MiB estimated data |
 | Undoable replacement patch | 32 MB estimated retained patch data |
@@ -623,3 +659,8 @@ An individual entry can still allocate within the record byte limit. Inner
 rollback, cleanup, and directory-flush loops retain at most eight truncated error
 messages, as do outer recovery loops. These are processing and retained-data
 limits, not a total heap bound or a bound on every temporary error string.
+
+The Find match bound is derived from one match per searchable field per admitted
+track, rather than truncating results. Spotify exposes four searchable fields;
+Apple Music exposes seven. Failed durable record writes remove their partial file
+and flush that deletion; a failed cleanup remains an explicit error.

@@ -91,8 +91,7 @@ Lasting rules belong in this guide, the architecture docs, and tests.
   plain-language style.
 - Add a body for nontrivial behavior changes, race conditions, persistence
   changes, performance work, or changes spanning several concerns. Explain the
-  problem, resulting behavior, and important rationale or constraints. Include
-  which checks were run.
+  problem, resulting behavior, and important rationale or constraints.
 - A subject alone is sufficient when it fully explains a simple change. Scale
   detail to the reasoning required, not the number of files.
 - Summarize meaningful secondary changes without listing every file or
