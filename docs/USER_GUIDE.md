@@ -246,7 +246,7 @@ all ID3 picture frames, M4A `covr` images, or FLAC PICTURE blocks with one front
 
 The blue **Save** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label and
 the status bar show how many tracks have unsaved changes; changed cells also carry
-an amber dot. The button returns to **Save all** when the session is clean. A
+an amber corner earmark. The button returns to **Save all** when the session is clean. A
 progress dialog tracks the installation phase. Preparation failures are shown per
 file. If a failure occurs after a multi-file installation starts, Vauta rolls that
 prepared batch back.

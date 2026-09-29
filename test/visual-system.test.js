@@ -53,8 +53,8 @@ test("unsaved work remains visible at both cell and session scope", () => {
   assert.match(source, /const changedTracks = dirtyCounter\.countOf\(state\.tracks\)/);
   assert.match(source, /saveLabel\.textContent = changedTracks \? `Save \$\{changedTracks\}` : "Save all"/);
   assert.match(source, /dirtyCount\.textContent = `\$\{changedTracks\} unsaved track/);
-  assert.match(stylesheet, /td\.cell\.dirty::after \{[^}]*width:\s*6px;[^}]*height:\s*6px;[^}]*border-radius:\s*50%;[^}]*background:\s*var\(--warn\);/);
-  assert.doesNotMatch(stylesheet, /td\.cell\.dirty::after[^}]*border-top:\s*9px/);
+  assert.match(stylesheet, /td\.cell\.dirty::after \{[^}]*top:\s*0;[^}]*right:\s*0;[^}]*width:\s*0;[^}]*height:\s*0;[^}]*border-top:\s*9px solid var\(--warn\);[^}]*border-left:\s*9px solid transparent;[^}]*pointer-events:\s*none;/);
+  assert.doesNotMatch(stylesheet, /td\.cell\.dirty::after[^}]*border-radius:\s*50%/);
 });
 
 test("every track-mutation choke point invalidates the cached dirty count", () => {

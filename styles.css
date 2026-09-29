@@ -947,14 +947,12 @@ td.cell.selected {
 td.cell.dirty::after {
   content: "";
   position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  border: 1px solid color-mix(in srgb, var(--warn) 72%, var(--surface-strong));
-  border-radius: 50%;
-  background: var(--warn);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface-strong) 80%, transparent);
+  top: 0;
+  right: 0;
+  width: 0;
+  height: 0;
+  border-top: 9px solid var(--warn);
+  border-left: 9px solid transparent;
   pointer-events: none;
 }
 
