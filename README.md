@@ -84,8 +84,12 @@ batch back. A startup recovery pass resolves an interrupted transaction.
 
 A filename-only rename skips the tag rewrite. The staged file is a hard link when
 the filesystem supports one and otherwise a byte-identical copy, so renaming a file
-does not touch its metadata, artwork, or audio bytes. For MP3, the original tag
-version is preserved instead of being normalized to ID3v2.4.
+does not touch its metadata, artwork, or audio bytes. Filename-only MP3 saves preserve
+the original tag version; metadata edits write ID3v2.4 and remove a legacy ID3v1 trailer.
+
+Saving rejects files changed since import or their latest successful save. Remove
+and reopen an affected row to read the new disk values before editing again;
+eligible peers can still save.
 
 Files that fail before the transaction begins—for example because of malformed
 ID3, M4A, or FLAC metadata, an invalid filename, or unreadable artwork—are reported individually and

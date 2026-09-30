@@ -14,11 +14,13 @@ const dragAutoScrollScript = `
       const gridRect = grid.getBoundingClientRect();
       const pointerX = startRect.left + (startRect.width / 2);
       const startY = startRect.top + (startRect.height / 2);
+      // Keep synthetic IDs separate from the real mouse, whose hover events can
+      // otherwise end the simulated drag while virtualization updates the DOM.
       const dispatch = (target, type, buttons, clientY) => {
         target.dispatchEvent(new PointerEvent(type, {
           bubbles: true,
           cancelable: true,
-          pointerId: 1,
+          pointerId: 1001,
           pointerType: "mouse",
           button: buttons === 1 ? 0 : -1,
           buttons,
@@ -91,10 +93,10 @@ const dragAutoScrollScript = `
       const clickX = clickRect.left + (clickRect.width / 2);
       const clickY = clickRect.top + (clickRect.height / 2);
       lastCell.dispatchEvent(new PointerEvent("pointerdown", {
-        bubbles: true, cancelable: true, pointerId: 2, pointerType: "mouse", button: 0, buttons: 1, clientX: clickX, clientY: clickY,
+        bubbles: true, cancelable: true, pointerId: 1002, pointerType: "mouse", button: 0, buttons: 1, clientX: clickX, clientY: clickY,
       }));
       window.dispatchEvent(new PointerEvent("pointerup", {
-        bubbles: true, cancelable: true, pointerId: 2, pointerType: "mouse", button: 0, buttons: 0, clientX: clickX, clientY: clickY,
+        bubbles: true, cancelable: true, pointerId: 1002, pointerType: "mouse", button: 0, buttons: 0, clientX: clickX, clientY: clickY,
       }));
       await frame();
       const clickedCell = document.querySelector("td.cell.selected");
@@ -126,7 +128,7 @@ export async function runSelectionDrag(browser) {
   assert.equal(
     drag.reachedBottom,
     true,
-    `auto-scroll should reach the bottom (scrollTop ${drag.scrollTop} of ${drag.maxScrollTop})`,
+    `auto-scroll should reach the bottom: ${JSON.stringify(drag)}`,
   );
   assert.equal(drag.selectionCount, "40 cells", "drag auto-scroll should select the full column range");
   assert(drag.selectedCellsRendered >= 2, `expected a multi-row selection, saw ${drag.selectedCellsRendered} rendered cells`);

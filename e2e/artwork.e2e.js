@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 import { formatCoverCellDiagnostics } from "./webdriver-client.js";
 
@@ -23,13 +25,28 @@ async function dropArtwork(browser, artworkPath, selector = coverSelector) {
   const initialCellValue = await browser.attribute(selector, "data-value");
   const dropError = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];
-    const cell = document.querySelector(arguments[1]);
-    if (!cell) { done("the target cover cell is not mounted"); return; }
-    const rect = cell.getBoundingClientRect();
-    window.__TAURI__.event.emit("tauri://drag-drop", {
-      paths: [arguments[0]],
-      position: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-    }).then(() => done(null), error => done(String(error)));
+    const artwork = arguments[0], selector = arguments[1];
+    // Let initial layout/virtualization paint before taking native drop coordinates.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const cell = document.querySelector(selector);
+      if (!cell) { done("the target cover cell is not mounted"); return; }
+      const rect = cell.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      if (document.elementFromPoint(x, y)?.closest("td.cell") !== cell) {
+        done("the target cover cell is not exposed at its drop point"); return;
+      }
+      const operation = navigator.platform.startsWith("Mac")
+        ? window.__TAURI__.core.invoke("set_e2e_drop_paths", {paths: [artwork]}).then(() => {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([""], artwork.split("/").at(-1)));
+          document.elementFromPoint(x, y).dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: transfer}));
+        })
+        : window.__TAURI__.event.emit("tauri://drag-drop", {
+          paths: [artwork],
+          position: { x: x * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1), y: y * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1) }
+        });
+      operation.then(() => done(null), error => done(String(error)));
+    }));
   `, [artworkPath, selector]);
   assert.equal(dropError, null);
   await browser.waitForCoverCellValue(
@@ -37,6 +54,149 @@ async function dropArtwork(browser, artworkPath, selector = coverSelector) {
     value => value !== initialCellValue && !value?.startsWith("embedded-artwork|"),
     "Expected the dropped artwork to appear in the grid",
   );
+}
+
+export async function runArtworkDropTarget(browser, fixture) {
+  await browser.waitForText("#track-count", "6 tracks");
+  const drag = async (kind, row, fraction = 0.5, paths = [fixture.replacementArtworkPath]) => {
+    const error = await browser.executeAsync(`
+      const done = arguments[arguments.length - 1];
+      const [kind, selector, fraction, paths] = arguments;
+      const cell = document.querySelector(selector), rect = cell.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height * fraction;
+      const operation = navigator.platform.startsWith("Mac")
+        ? (kind === "drop" ? window.__TAURI__.core.invoke("set_e2e_drop_paths", {paths}) : Promise.resolve()).then(() => {
+          const transfer = new DataTransfer();
+          for (const path of paths) transfer.items.add(new File([""], path.split("/").at(-1)));
+          const type = kind === "enter" ? "dragenter" : kind === "over" ? "dragover" : kind === "leave" ? "dragleave" : "drop";
+          const hit = document.elementFromPoint(x, y);
+          if (hit?.closest("td.cell") !== cell) throw new Error("Browser drop coordinates must resolve to the exact cursor cell");
+          hit.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: transfer}));
+        })
+        : window.__TAURI__.event.emit("tauri://drag-" + (kind === "leave" ? "leave" : kind), {
+          paths, position: {x: x * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1), y: y * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1)}
+        });
+      operation.then(() => done(null), error => done(String(error)));
+    `, [kind, coverAtRow(row), fraction, paths]);
+    assert.equal(error, null);
+  };
+  const hasArtworkHighlight = () => browser.executeSync('return !!document.querySelector(".artwork-drop-target, body.artwork-cursor-preview");');
+  const mac = await browser.executeSync('return navigator.platform.startsWith("Mac");');
+  for (const [width, height, zoom] of [[1240, 720, 1], [900, 540, 1], ...(mac ? [[1240, 720, 1.25], [1240, 720, 0.8]] : [])]) {
+    if (mac) {
+      const error = await browser.executeAsync(`
+        const done = arguments[arguments.length - 1];
+        window.__TAURI__.core.invoke("set_e2e_artwork_zoom", {zoom: arguments[0]})
+          .then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))), error => done(String(error)));
+      `, [zoom]);
+      assert.equal(error, null);
+    }
+    let driverScale = 1;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await browser.setWindowRect(Math.round(width * driverScale), Math.round(height * driverScale));
+      const actualWidth = await browser.executeSync("return innerWidth;");
+      if (Math.abs(actualWidth - width) <= 1) break;
+      driverScale *= width / actualWidth;
+    }
+    assert(Math.abs(await browser.executeSync("return innerWidth;") - width) <= 1);
+    await browser.executeAsync('const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(done));');
+    await drag("enter", 0, 0.1);
+    for (const [row, fraction] of [[0, 0.1], [0, 0.9], [1, 0.1], [4, 0.9]]) {
+      await drag("over", row, fraction);
+      assert.equal(await hasArtworkHighlight(), false, "Dragging must not decorate an artwork destination");
+    }
+    await drag("leave", 4);
+    assert.equal(await hasArtworkHighlight(), false);
+  }
+  await drag("enter", 1, 0.9, [fixture.fixturePath]);
+  assert.equal(await hasArtworkHighlight(), false, "Audio files must not decorate an artwork destination");
+  await drag("leave", 1);
+  await drag("enter", 2, 0.9);
+  assert.equal(await hasArtworkHighlight(), false);
+  const original = [];
+  for (let row = 0; row < 6; row++) original.push(await browser.attribute(coverAtRow(row), "data-value"));
+  // Drop at a fresh point: never reuse an earlier hover target.
+  await drag("drop", 3, 0.1);
+  await browser.waitForCoverCellValue(coverAtRow(3), value => value !== original[3], "Drop should reach the cursor row");
+  assert.equal(await hasArtworkHighlight(), false, "Completing a drop must not leave an artwork highlight");
+  for (let row = 0; row < 6; row++) if (row !== 3) assert.equal(await browser.attribute(coverAtRow(row), "data-value"), original[row], "Neighboring artwork must stay unchanged");
+  const targetPath = await browser.executeSync('return document.querySelector(\'tr[data-row="3"] td[data-key="filename"]\').textContent;');
+  await browser.click("#save-all");
+  await waitForStatus(browser, "Saved 1 track.");
+  let modified = 0;
+  for (const track of fixture.trackFixtures) {
+    const saved = fixture.read(track.path);
+    assert.equal(saved.audioHash, track.audioHash);
+    if (saved.artwork.length) {
+      modified++;
+      assert.equal(path.parse(track.path).name, targetPath);
+      assert.deepEqual(saved.artwork[0].dimensions, {width: 96, height: 96});
+    }
+  }
+  assert.equal(modified, 1);
+}
+
+export async function runBmpArtworkDrop(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const bitmap = Buffer.alloc(62);
+  bitmap.write("BM"); bitmap.writeUInt32LE(bitmap.length, 2);
+  bitmap.writeUInt32LE(54, 10); bitmap.writeUInt32LE(40, 14);
+  bitmap.writeInt32LE(2, 18); bitmap.writeInt32LE(1, 22);
+  bitmap.writeUInt16LE(1, 26); bitmap.writeUInt16LE(24, 28);
+  bitmap.writeUInt32LE(8, 34);
+  Buffer.from([0, 0, 255, 0, 255, 0, 0, 0]).copy(bitmap, 54);
+  const source = path.join(fixture.directory, "Cover.BMP");
+  writeFileSync(source, bitmap);
+  await dropArtwork(browser, source);
+  await browser.click("#save-all");
+  await waitForStatus(browser, "Saved 1 track.");
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.artwork.length, 1);
+  assert.equal(saved.artwork[0].mimeType, "image/jpeg");
+  assert.deepEqual(saved.artwork[0].dimensions, { width: 2, height: 1 });
+  assert.equal(saved.audioHash, fixture.audioHash);
+  await reopenTrack(browser, fixture.fixturePath);
+  await browser.waitForElement(`${coverSelector} img.cover`);
+  assert.deepEqual(fixture.read(fixture.fixturePath).artwork, saved.artwork);
+}
+
+export async function runFinderArtworkPaste(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const artwork = path.join(fixture.directory, "Café #%.PNG");
+  copyFileSync(fixture.replacementArtworkPath, artwork);
+  const seed = async paths => {
+    const error = await browser.executeAsync(`
+      const done = arguments[arguments.length - 1];
+      window.__TAURI__.core.invoke("set_e2e_file_clipboard", { paths: arguments[0] })
+        .then(() => done(null), error => done(String(error)));
+    `, [paths]);
+    assert.equal(error, null);
+  };
+  await browser.click(coverSelector);
+  await seed([artwork]);
+  await browser.click("#paste-selected");
+  await waitForStatus(browser, "Pasted cover art.");
+  await browser.waitForElement(`${coverSelector} img.cover`);
+  const pastedValue = await browser.attribute(coverSelector, "data-value");
+  for (const [paths, message] of [
+    [[artwork, artwork], "exactly one"],
+    [[path.join(fixture.directory, "Missing.png")], "could not be found"],
+    [[fixture.fixturePath], "Could not"],
+  ]) {
+    await seed(paths);
+    await browser.click("#paste-selected");
+    await browser.waitUntil(async () => (await browser.text("#status")).includes(message), 5000, message);
+    assert.equal(await browser.attribute(coverSelector, "data-value"), pastedValue, "rejected file copies must retain existing artwork");
+  }
+  await browser.click("#save-all");
+  await waitForStatus(browser, "Saved 1 track.");
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.artwork.length, 1);
+  assert.deepEqual(saved.artwork[0].dimensions, { width: 96, height: 96 }, "paste the referenced artwork, not the competing 1px TIFF icon");
+  assert.equal(saved.audioHash, fixture.audioHash);
+  await reopenTrack(browser, fixture.fixturePath);
+  await browser.waitForElement(`${coverSelector} img.cover`);
+  assert.deepEqual(fixture.read(fixture.fixturePath).artwork, saved.artwork);
 }
 
 export async function runArtworkClipboardPaste(browser, fixture) {
@@ -161,4 +321,47 @@ export async function runArtworkReplacement(browser, fixture) {
   const reopened = fixture.read(fixture.fixturePath);
   assert.deepEqual(reopened.artwork, saved.artwork);
   assert.equal(reopened.audioHash, fixture.audioHash);
+}
+
+export async function runMacosFileDropRouting(browser, fixture) {
+  await browser.waitForText("#track-count", "6 tracks");
+  const artwork = path.join(fixture.directory, "Café #%.PNG");
+  copyFileSync(fixture.replacementArtworkPath, artwork);
+  const drop = async (paths, selector, names = paths.map(value => path.basename(value))) => {
+    const error = await browser.executeAsync(`
+      const done = arguments[arguments.length - 1];
+      const [paths, selector, names] = arguments;
+      window.__TAURI__.core.invoke("set_e2e_drop_paths", {paths}).then(() => {
+        const transfer = new DataTransfer();
+        for (const name of names) transfer.items.add(new File([""], name));
+        const target = document.querySelector(selector);
+        const rect = target.getBoundingClientRect();
+        target.dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, clientX: rect.left + 1, clientY: rect.top + 1, dataTransfer: transfer}));
+        done(null);
+      }, error => done(String(error)));
+    `, [paths, selector, names]);
+    assert.equal(error, null);
+  };
+  await drop([artwork], 'td.cell[data-key="title"]');
+  await waitForStatus(browser, "Drop the image onto an artwork cell.");
+  assert.equal(await browser.text("#track-count"), "6 tracks");
+  assert.equal(await browser.executeSync(`return [...document.querySelectorAll('td.cell[data-key="coverPath"]')].every(cell => cell.dataset.value === "||none");`), true);
+  await drop([artwork], coverSelector, ["Wrong.PNG"]);
+  await waitForStatus(browser, "Could not apply dropped files: The dragged files changed before the drop could be read. Drop them again.");
+  assert.equal(await browser.text("#track-count"), "6 tracks");
+  await drop([artwork], coverSelector);
+  await browser.waitForCoverCellValue(coverSelector, value => value !== "||none" && !value?.startsWith("embedded-artwork|"), "Unicode image filenames must normalize and apply to artwork");
+  const audio = path.join(fixture.directory, "Dropped track.mp3");
+  copyFileSync(fixture.fixturePath, audio);
+  await drop([artwork, audio], 'td.cell[data-key="title"]');
+  await browser.waitForText("#track-count", "7 tracks");
+  await waitForStatus(browser, "Loaded 1 track after scanning 1 file.");
+  const folder = path.join(fixture.directory, "Dropped folder");
+  mkdirSync(folder);
+  for (const name of ["First.mp3", "Second.mp3"]) copyFileSync(fixture.fixturePath, path.join(folder, name));
+  await drop([folder], "#grid-wrap");
+  await browser.waitForText("#track-count", "9 tracks");
+  await waitForStatus(browser, "Loaded 2 tracks after scanning 2 files.");
+  for (const track of fixture.trackFixtures) assert.equal(fixture.read(track.path).audioHash, track.audioHash);
+  for (const file of [audio, path.join(folder, "First.mp3"), path.join(folder, "Second.mp3")]) assert.equal(fixture.read(file).audioHash, fixture.audioHash);
 }

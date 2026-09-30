@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
-import { runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
+import { runDanglingConflict, runExternalChange, runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
+import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runFilenameConflict } from "./filename-conflict.e2e.js";
@@ -209,6 +209,12 @@ await runJourney(
   runArtworkClipboardPaste,
   { batchSize: 2 },
 );
+if (process.platform === "darwin") {
+  await runFormatMatrix("Vauta pasted the Finder artwork file instead of its icon and rejected invalid file copies.", runFinderArtworkPaste);
+}
+await runJourney("Vauta dropped BMP artwork, saved a normalized cover, and reopened it without changing audio.", runBmpArtworkDrop);
+await runJourney("Vauta resolved the exact artwork drop target across native resize, zoom, and row edges without a cell highlight, then saved only the cursor row.", runArtworkDropTarget, { batchSize: 6 });
+if (process.platform === "darwin") await runJourney("Vauta routed macOS browser drops to artwork or audio imports, including folders, without importing image files.", runMacosFileDropRouting, {batchSize: 6});
 await runFormatMatrix(
   "Vauta undid, redid, and selectively reverted edits before reopening the isolated audio file.",
   runUndoRedoSave,
@@ -275,6 +281,10 @@ await runJourney(
 await runFormatMatrix("Audit: Save and Quit include unfinished cell input.", runPendingInput);
 await runFormatMatrix("Audit: Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
 await runFormatMatrix("Audit: A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
+await runFormatMatrix("Audit: External metadata changes require reopening while healthy peers save.", runExternalChange, { batchSize: 2 });
+if (process.platform !== "win32") {
+  await runFormatMatrix("Audit: Dangling destinations do not abort healthy peers.", runDanglingConflict, { batchSize: 2 });
+}
 await runJourney("Audit: Removal Undo and Redo preserve a reimported file.", runReimportUndo);
 
 await runJourney("Audit: Runtime recovery retains edits and keeps the quit confirmation visible.", runRecoveryPresentation);

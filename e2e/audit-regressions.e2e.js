@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 async function edit(browser, row, key, value, commit = true) {
@@ -69,6 +69,59 @@ export async function runMissingPeer(browser, fixture) {
   await browser.waitForText("#dirty-count", "1 unsaved track");
 }
 
+export async function runExternalChange(browser, fixture) {
+  await browser.waitForText("#track-count", "2 tracks");
+  await edit(browser, 0, "title", "Pending title");
+  await edit(browser, 1, "title", "Healthy title");
+  const bytes = readFileSync(fixture.fixturePath);
+  const artist = bytes.indexOf(Buffer.from("Original artist"));
+  assert(artist >= 0);
+  Buffer.from("External artist").copy(bytes, artist);
+  writeFileSync(fixture.fixturePath, bytes);
+  // Force a deterministic fingerprint change even on coarse timestamp filesystems.
+  const later = new Date(Date.now() + 2000);
+  utimesSync(fixture.fixturePath, later, later);
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track; 1 failed.");
+  assert.match(await browser.text("#save-error-list"), /remove and reopen/);
+  assert.deepEqual(readFileSync(fixture.fixturePath), bytes);
+  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "External artist");
+  assert.equal(fixture.read(fixture.fixturePaths[1]).tags.TIT2, "Healthy title");
+  fixture.fixturePaths.forEach((file, index) => assert.equal(fixture.read(file).audioHash, fixture.trackFixtures[index].audioHash));
+  await browser.click("#close-save-errors");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  await browser.click('tr[data-row="0"] td[data-key="title"]');
+  await browser.click("#remove-rows");
+  await browser.click("#confirm-remove");
+  await browser.waitForText("#track-count", "1 track");
+  await emit(browser, "open-paths", [fixture.fixturePath]);
+  await browser.waitForText("#track-count", "2 tracks");
+  assert.equal(await browser.text('tr[data-row="1"] td[data-key="artist"]'), "External artist");
+  await edit(browser, 1, "title", "Reopened title");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "External artist");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Reopened title");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+}
+
+export async function runDanglingConflict(browser, fixture) {
+  await browser.waitForText("#track-count", "2 tracks");
+  const destination = path.join(fixture.directory, `Dangling.${fixture.extension}`);
+  symlinkSync(path.join(fixture.directory, "missing"), destination);
+  const original = readFileSync(fixture.fixturePath);
+  await edit(browser, 0, "filename", "Dangling");
+  await edit(browser, 1, "title", "Healthy peer");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track; 1 failed.");
+  assert.match(await browser.text("#save-error-list"), /already exists/);
+  assert.deepEqual(readFileSync(fixture.fixturePath), original);
+  assert.equal(fixture.read(fixture.fixturePaths[1]).tags.TIT2, "Healthy peer");
+  fixture.fixturePaths.forEach((file, index) => assert.equal(fixture.read(file).audioHash, fixture.trackFixtures[index].audioHash));
+  await browser.click("#close-save-errors");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+}
+
 export async function runReimportUndo(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await browser.click('td[data-key="title"]');
@@ -109,6 +162,9 @@ export async function runInvalidInput(browser, fixture, { app }) {
   await browser.click("#close-settings");
   try {
     await edit(browser, 0, "trackNumber", "invalid", false);
+    await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'spotify'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
+    assert.equal(await browser.executeSync("return document.querySelector('#tag-layout').value"), "appleMusic");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");
     await browser.executeSync("const grid = document.querySelector('#grid-wrap'); grid.scrollTop = grid.scrollHeight; grid.dispatchEvent(new Event('scroll'));");
     await browser.waitUntil(async () => await browser.executeSync("return document.querySelector('#grid-wrap').scrollTop < 100"), 5000, "Invalid edit must return the viewport to its row");
     assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");

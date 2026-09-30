@@ -471,10 +471,16 @@ export function parseClipboardText(text) {
   if (text.length > maxClipboardTextBytes || utf8ByteLength(text) > maxClipboardTextBytes) {
     throw new Error("Clipboard text is larger than 4 MB.");
   }
-  const matrix = text.split(/\r\n|\n|\r/).map(line => line.split("\t"));
-  const cells = matrix.reduce((total, row) => total + row.length, 0);
-  if (cells > maxClipboardCells) throw new Error("Clipboard text contains more than 250,000 cells.");
-  return matrix;
+  // Reject delimiter-heavy input before allocating a row/cell array for it.
+  let cells = 1;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (character === "\t" || character === "\n" || character === "\r") {
+      if (++cells > maxClipboardCells) throw new Error("Clipboard text contains more than 250,000 cells.");
+      if (character === "\r" && text[index + 1] === "\n") index++;
+    }
+  }
+  return text.split(/\r\n|\n|\r/).map(line => line.split("\t"));
 }
 
 export function serializeSelectedText(tracks, selection, fields, bounds) {
@@ -876,8 +882,9 @@ export function savedValues(track) {
   ]));
 }
 
-export function acknowledgeTrackSave(track, submitted, path) {
+export function acknowledgeTrackSave(track, submitted, path, sourceRevision = submitted.sourceRevision) {
   track.path = path;
+  track.sourceRevision = sourceRevision;
   track.canonicalPath = canonicalPathAfterSiblingRename(submitted.canonicalPath || path, path);
   track.originalFilename = submitted.filename;
   track.savedValues = savedValues(submitted);

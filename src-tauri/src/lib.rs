@@ -26,6 +26,10 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 mod audio_metadata;
+#[cfg(target_os = "macos")]
+mod clipboard_artwork_macos;
+#[cfg(target_os = "macos")]
+mod file_drop_macos;
 mod filename_formatter;
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
@@ -802,6 +806,7 @@ impl Drop for RuntimeRollbackGuard {
 struct TrackInfo {
     path: String,
     canonical_path: String,
+    source_revision: Option<String>,
     filename: String,
     title: String,
     artist: String,
@@ -818,6 +823,7 @@ struct TrackInfo {
 #[serde(rename_all = "camelCase")]
 struct TrackSaveInfo {
     path: String,
+    source_revision: Option<String>,
     filename: String,
     title: String,
     artist: String,
@@ -834,6 +840,7 @@ struct TrackSaveInfo {
 struct SaveSuccess {
     index: usize,
     path: String,
+    source_revision: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1374,6 +1381,10 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
 }
 
 fn paste_cover_from_system_clipboard(app: &tauri::AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    if let Some(path) = clipboard_artwork_macos::paste_file_artwork()? {
+        return Ok(path);
+    }
     let image = app
         .clipboard()
         .read_image()
@@ -1523,6 +1534,7 @@ fn cover_mime_type(path: &str) -> &'static str {
 fn track_info_contained(path: PathBuf, read: impl FnOnce(PathBuf) -> TrackInfo) -> TrackInfo {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(path.clone()))).unwrap_or_else(
         |_| TrackInfo {
+            source_revision: None,
             canonical_path: path.to_string_lossy().into_owned(),
             filename: path
                 .file_name()
@@ -1554,14 +1566,21 @@ fn track_info(path: PathBuf) -> TrackInfo {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_owned();
-    let (metadata, tag_error) = match AudioMetadata::read_from_path(&path) {
-        Ok(metadata) => (Some(metadata), None),
-        Err(error) => (None, Some(error)),
+    let read = (|| {
+        let fingerprint = SaveSourceFingerprint::read(&path)?;
+        let metadata = AudioMetadata::read_from_path(&path)?;
+        fingerprint.verify(&path)?;
+        Ok::<_, String>((metadata, fingerprint.revision()))
+    })();
+    let (metadata, source_revision, tag_error) = match read {
+        Ok((metadata, revision)) => (Some(metadata), Some(revision), None),
+        Err(error) => (None, None, Some(error)),
     };
     let has_artwork = metadata.as_ref().and_then(AudioMetadata::artwork).is_some();
     TrackInfo {
         path: path.to_string_lossy().to_string(),
         canonical_path,
+        source_revision,
         filename,
         title: metadata
             .as_ref()
@@ -2459,13 +2478,13 @@ async fn extract_cover_art(source_path: String) -> Result<Option<String>, String
 fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
     let path = PathBuf::from(path)
         .canonicalize()
-        .map_err(|_| "The dropped image could not be found".to_string())?;
+        .map_err(|_| "The artwork file could not be found".to_string())?;
     let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
     if !metadata.is_file() {
-        return Err("Dropped cover art must be a file".to_string());
+        return Err("Cover art must be a file".to_string());
     }
     if metadata.len() > 32 * 1024 * 1024 {
-        return Err("Dropped cover art is larger than 32 MB".to_string());
+        return Err("Cover art is larger than 32 MB".to_string());
     }
     Ok(path)
 }
@@ -2577,6 +2596,24 @@ fn set_e2e_commit_failure() {
     E2E_COMMIT_FAILURE.store(1, Ordering::Release);
 }
 
+#[cfg(all(feature = "e2e", target_os = "macos"))]
+#[tauri::command]
+async fn set_e2e_file_clipboard(paths: Vec<String>, app: tauri::AppHandle) -> Result<(), String> {
+    if paths.is_empty() || paths.len() > 2 {
+        return Err("The clipboard fixture needs one or two files".to_string());
+    }
+    validate_request_strings(paths.iter().map(String::as_str))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // A competing TIFF icon must never win over Finder's actual file URL.
+        app.clipboard()
+            .write_image(&tauri::image::Image::new_owned(vec![0, 255, 0, 255], 1, 1))
+            .map_err(|error| error.to_string())?;
+        clipboard_artwork_macos::set_file_clipboard(&paths)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn portable_text_key(value: &str) -> String {
     // Compatibility normalization catches canonically equivalent spellings and
     // width variants. Full Unicode case folding then catches multi-character
@@ -2659,6 +2696,76 @@ fn portable_path_key(path: &Path) -> String {
     portable_text_key(&path.to_string_lossy())
 }
 
+pub(crate) fn destination_occupied(path: &Path) -> bool {
+    // Follow neither dangling links nor inaccessible entries to a false "free" result.
+    match fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    }
+}
+
+// Each destination is inspected once. Removing a source propagates only to
+// renames that depend on that source vacating its path; cycles remain legal.
+pub(crate) fn filename_conflict_reasons(
+    renames: &[(usize, &Path, &Path, &str)],
+    mut exists: impl FnMut(&Path) -> bool,
+) -> HashMap<usize, String> {
+    let keys: Vec<_> = renames
+        .iter()
+        .map(|r| (portable_path_key(r.1), portable_path_key(r.2)))
+        .collect();
+    let mut sources: HashMap<&str, usize> = HashMap::new();
+    let mut dependents: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, (source, target)) in keys.iter().enumerate() {
+        *sources.entry(source).or_default() += 1;
+        dependents.entry(target).or_default().push(index);
+    }
+    let occupied: Vec<_> = renames
+        .iter()
+        .zip(&keys)
+        .map(|(r, (source, target))| source != target && exists(r.2))
+        .collect();
+    let mut reasons = HashMap::new();
+    let mut queue = std::collections::VecDeque::new();
+    for (index, (_, target)) in keys.iter().enumerate() {
+        let reason = if dependents[target.as_str()].len() > 1 {
+            Some("Another selected file generates the same filename".to_string())
+        } else if occupied[index] && !sources.contains_key(target.as_str()) {
+            Some(format!(
+                "A file named '{}' already exists in this folder",
+                renames[index].3
+            ))
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            reasons.insert(renames[index].0, reason);
+            queue.push_back(index);
+        }
+    }
+    while let Some(index) = queue.pop_front() {
+        let source = keys[index].0.as_str();
+        let remaining = sources.get_mut(source).expect("known source");
+        *remaining -= 1;
+        if *remaining != 0 {
+            continue;
+        }
+        for &dependent in dependents.get(source).into_iter().flatten() {
+            if occupied[dependent] && !reasons.contains_key(&renames[dependent].0) {
+                reasons.insert(
+                    renames[dependent].0,
+                    format!(
+                        "A file named '{}' already exists in this folder",
+                        renames[dependent].3
+                    ),
+                );
+                queue.push_back(dependent);
+            }
+        }
+    }
+    reasons
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SaveSourceFingerprint {
     length: u64,
@@ -2667,6 +2774,11 @@ struct SaveSourceFingerprint {
     identity: (u64, u64),
 }
 impl SaveSourceFingerprint {
+    fn revision(&self) -> String {
+        // An opaque token avoids losing u64 inode/timestamp precision in JavaScript.
+        format!("{:x}", Sha256::digest(format!("{self:?}").as_bytes()))
+    }
+
     fn read(path: &Path) -> Result<Self, String> {
         let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
         if !metadata.is_file() {
@@ -2685,7 +2797,7 @@ impl SaveSourceFingerprint {
     fn verify(&self, path: &Path) -> Result<(), String> {
         if Self::read(path)? != *self {
             return Err(
-                "The source file changed during save preparation; reload it before saving"
+                "The source file changed since it was read; remove and reopen it before saving"
                     .to_string(),
             );
         }
@@ -2695,6 +2807,7 @@ impl SaveSourceFingerprint {
 
 struct PreparedSave {
     fingerprint: SaveSourceFingerprint,
+    replacement_revision: String,
     index: usize,
     original: PathBuf,
     target: PathBuf,
@@ -3313,7 +3426,7 @@ fn bounded_recovery_message(message: String) -> String {
     if message.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES {
         return message;
     }
-    let mut end = MAX_STARTUP_RECOVERY_MESSAGE_BYTES.saturating_sub(1);
+    let mut end = MAX_STARTUP_RECOVERY_MESSAGE_BYTES.saturating_sub("…".len());
     while !message.is_char_boundary(end) {
         end = end.saturating_sub(1);
     }
@@ -3472,6 +3585,7 @@ fn committed_save_result(prepared: &[PreparedSave], failed: Vec<SaveFailure>) ->
             .map(|save| SaveSuccess {
                 index: save.index,
                 path: save.target.to_string_lossy().to_string(),
+                source_revision: save.replacement_revision.clone(),
             })
             .collect(),
         failed,
@@ -3560,6 +3674,9 @@ fn prepare_save_at(
     // A tagless MP3 or FLAC can safely receive native metadata. Malformed metadata
     // remains an error so Vauta never discards data it could not read.
     let fingerprint = SaveSourceFingerprint::read(&original)?;
+    if track.source_revision.as_deref() != Some(fingerprint.revision().as_str()) {
+        return Err("The source file changed or has no verified read baseline; remove and reopen it before saving".to_string());
+    }
     let mut metadata = AudioMetadata::read_from_path(&original)?;
     fingerprint.verify(&original)?;
 
@@ -3576,6 +3693,7 @@ fn prepare_save_at(
         }
         fingerprint.verify(&original)?;
         return Ok(PreparedSave {
+            replacement_revision: SaveSourceFingerprint::read(&staged)?.revision(),
             fingerprint,
             index,
             original,
@@ -3634,6 +3752,7 @@ fn prepare_save_at(
     }
     fingerprint.verify(&original)?;
     Ok(PreparedSave {
+        replacement_revision: SaveSourceFingerprint::read(&staged)?.revision(),
         fingerprint,
         index,
         original,
@@ -3783,81 +3902,33 @@ fn save_tracks_blocking(
             Err(failure) => failed.push(failure),
         }
     }
-    // Remove only the tracks with filename conflicts. Repeat because removing a
-    // failed rename can turn another rename into a collision with its unchanged
-    // source file (for example, A -> B after B has failed to stage).
-    let mut keys: std::collections::HashMap<usize, (String, String)> = prepared
+    // Reject occupied destinations and propagate failed-source dependencies once.
+    // Independent prepared tracks remain eligible; swaps and cycles stay legal.
+    let changes: Vec<_> = prepared
         .iter()
         .map(|save| {
             (
                 save.index,
-                (
-                    portable_path_key(&save.original),
-                    portable_path_key(&save.target),
-                ),
+                save.original.as_path(),
+                save.target.as_path(),
+                tracks[save.index].filename.as_str(),
             )
         })
         .collect();
-    loop {
-        let source_paths: std::collections::HashSet<_> = keys
-            .values()
-            .map(|(source_key, _)| source_key.clone())
-            .collect();
-        let mut target_counts = std::collections::HashMap::new();
-        for (_, target_key) in keys.values() {
-            *target_counts.entry(target_key.clone()).or_insert(0usize) += 1;
-        }
-
-        let conflicts: Vec<_> = prepared
-            .iter()
-            .filter_map(|save| {
-                let (source_key, target_key) = &keys[&save.index];
-                if target_counts[target_key] > 1 {
-                    Some((
-                        save.index,
-                        "Another pending change uses this filename".to_string(),
-                    ))
-                } else if target_key != source_key
-                    && save.target.exists()
-                    && !source_paths.contains(target_key)
-                {
-                    Some((
-                        save.index,
-                        format!(
-                            "A file named '{}' already exists",
-                            tracks[save.index].filename
-                        ),
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if conflicts.is_empty() {
-            break;
-        }
-
-        let conflict_indexes: std::collections::HashSet<_> =
-            conflicts.iter().map(|(index, _)| *index).collect();
-        for (index, error) in conflicts {
+    let conflicts = filename_conflict_reasons(&changes, destination_occupied);
+    prepared.retain(|save| {
+        if let Some(error) = conflicts.get(&save.index) {
             failed.push(SaveFailure {
-                index,
-                filename: tracks[index].filename.clone(),
-                error,
+                index: save.index,
+                filename: tracks[save.index].filename.clone(),
+                error: error.clone(),
             });
+            let _ = fs::remove_file(&save.staged);
+            false
+        } else {
+            true
         }
-        prepared.retain(|save| {
-            if conflict_indexes.contains(&save.index) {
-                let _ = fs::remove_file(&save.staged);
-                false
-            } else {
-                true
-            }
-        });
-        for index in &conflict_indexes {
-            keys.remove(index);
-        }
-    }
+    });
 
     if prepared.is_empty() {
         return SaveResult {
@@ -4135,6 +4206,7 @@ async fn save_tracks(
             .flat_map(|track| {
                 [
                     track.path.as_str(),
+                    track.source_revision.as_deref().unwrap_or(""),
                     track.filename.as_str(),
                     track.title.as_str(),
                     track.artist.as_str(),
@@ -4268,6 +4340,23 @@ fn quit_application(
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        // Let WebKit deliver DOM drops with its own client coordinates and target.
+        // Wry's native handler otherwise suppresses those browser events.
+        if let Some(window) = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|window| window.label == "main")
+        {
+            window.drag_drop_enabled = false;
+        }
+        context
+    };
     let builder = tauri::Builder::default();
     #[cfg(not(feature = "e2e"))]
     let builder = builder
@@ -4311,6 +4400,8 @@ pub fn run() {
             let cwd = std::env::current_dir().unwrap_or_default();
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                file_drop_macos::install(&window)?;
                 schedule_window_reveal_watchdog(window);
             }
             #[cfg(target_os = "macos")]
@@ -4338,6 +4429,8 @@ pub fn run() {
             show_startup_recovery_files,
             reveal_window,
             save_temp_image_from_path,
+            #[cfg(target_os = "macos")]
+            file_drop_macos::read_macos_drop_paths,
             remove_temp_cover_images,
             save_tracks,
             open_filename_formatter,
@@ -4352,9 +4445,15 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             set_e2e_save_delay,
             #[cfg(feature = "e2e")]
-            set_e2e_commit_failure
+            set_e2e_commit_failure,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            set_e2e_file_clipboard,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            file_drop_macos::set_e2e_artwork_zoom,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            file_drop_macos::set_e2e_drop_paths
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .map(|app| {
             app.run(|app, event| {
                 if let tauri::RunEvent::ExitRequested { api, .. } = &event {
@@ -4687,6 +4786,7 @@ mod tests {
 
     fn prepared_save(root: &Path, index: usize, filename: &str) -> PreparedSave {
         PreparedSave {
+            replacement_revision: "test-revision".to_string(),
             fingerprint: super::SaveSourceFingerprint {
                 length: 0,
                 modified: std::time::SystemTime::UNIX_EPOCH,
@@ -4703,6 +4803,9 @@ mod tests {
 
     fn track_to_save(root: &Path, filename: &str) -> TrackSaveInfo {
         TrackSaveInfo {
+            source_revision: super::SaveSourceFingerprint::read(&root.join(filename))
+                .ok()
+                .map(|fingerprint| fingerprint.revision()),
             path: root.join(filename).to_string_lossy().to_string(),
             filename: filename.to_string(),
             title: String::new(),
@@ -7159,7 +7262,7 @@ mod tests {
 
         let bounded = bounded_recovery_message(message);
 
-        assert!(bounded.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES + "…".len());
+        assert!(bounded.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
         assert!(bounded.ends_with('…'));
         assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
     }
@@ -7681,6 +7784,143 @@ mod tests {
         assert!(fingerprint.verify(&source).is_err());
         fs::remove_file(&source).unwrap();
         assert!(fingerprint.verify(&source).is_err());
+    }
+
+    #[test]
+    fn save_rejects_a_stale_import_before_creating_staging_in_every_format() {
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let source = root.0.join(format!("source.{extension}"));
+            match extension {
+                "mp3" => fs::write(&source, test_audio_payload()).unwrap(),
+                "m4a" => {
+                    write_m4a_fixture(&source, false);
+                }
+                _ => {
+                    write_flac_fixture(&source);
+                }
+            }
+            let imported = serde_json::to_value(super::track_info(source.clone())).unwrap();
+            assert_eq!(imported["sourceRevision"].as_str().unwrap().len(), 64);
+            let request = serde_json::json!({
+                "path": source.to_str().unwrap(), "filename": format!("new.{extension}"),
+                "title": "My edit", "artist": "", "albumArtist": "", "album": "",
+                "genre": "", "trackNumber": "", "coverPath": null, "coverChanged": false,
+                "sourceRevision": imported.get("sourceRevision")
+            });
+            // Another editor modifies a field Vauta's user never edited.
+            let mut external = super::AudioMetadata::read_from_path(&source).unwrap();
+            external.set_artist("External artist");
+            external.write_to_path(&source).unwrap();
+            let before = fs::read(&source).unwrap();
+            let track: TrackSaveInfo = serde_json::from_value(request).unwrap();
+            let staged = root.0.join(format!("test.{extension}.staged"));
+            let outcome = super::prepare_save_at(0, &track, staged.clone(), root.0.join("backup"));
+            assert!(outcome.is_err(), "{extension}: stale input was accepted");
+            assert!(!staged.exists());
+            assert_eq!(fs::read(&source).unwrap(), before);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_staging_preserves_private_file_permissions_in_every_format() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("private.{extension}");
+            let source = root.0.join(&name);
+            match extension {
+                "mp3" => fs::write(&source, test_audio_payload()).unwrap(),
+                "m4a" => {
+                    write_m4a_fixture(&source, false);
+                }
+                _ => {
+                    write_flac_fixture(&source);
+                }
+            }
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+            let before = fs::read(&source).unwrap();
+            let payload = |path: &Path| match extension {
+                "mp3" => vec![audio_payload(path)],
+                "m4a" => mdat_payloads(path),
+                _ => vec![flac_audio_payload(path)],
+            };
+            let before_audio = payload(&source);
+            let mut request = track_to_save(&root.0, &name);
+            request.title = "Private edit".to_string();
+            let prepared = prepare_save(0, &request).unwrap();
+            assert_eq!(
+                fs::metadata(&prepared.staged).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{extension}"
+            );
+            let title = match extension {
+                "mp3" => Tag::read_from_path(&prepared.staged)
+                    .unwrap()
+                    .title()
+                    .unwrap()
+                    .to_string(),
+                "m4a" => Mp4Tag::read_from_path(&prepared.staged)
+                    .unwrap()
+                    .title()
+                    .unwrap()
+                    .to_string(),
+                _ => FlacTag::read_from_path(&prepared.staged)
+                    .unwrap()
+                    .get_vorbis("TITLE")
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .to_string(),
+            };
+            assert_eq!(title, "Private edit");
+            assert_eq!(payload(&prepared.staged), before_audio, "{extension}");
+            assert_eq!(fs::read(&source).unwrap(), before);
+            fs::remove_file(prepared.staged).unwrap();
+        }
+    }
+
+    #[test]
+    fn save_conflicts_bound_probes_and_isolate_dangling_destinations() {
+        let root = TestDirectory::new();
+        let paths: Vec<_> = (0..=MAX_IMPORTED_TRACKS)
+            .map(|index| root.0.join(format!("{index}.mp3")))
+            .collect();
+        let changes: Vec<_> = (0..MAX_IMPORTED_TRACKS)
+            .map(|index| {
+                (
+                    index,
+                    paths[index].as_path(),
+                    paths[index + 1].as_path(),
+                    "target.mp3",
+                )
+            })
+            .collect();
+        let mut probes = 0;
+        let reasons = super::filename_conflict_reasons(&changes, |_| {
+            probes += 1;
+            true
+        });
+        assert_eq!(probes, MAX_IMPORTED_TRACKS);
+        assert_eq!(reasons.len(), MAX_IMPORTED_TRACKS);
+
+        #[cfg(unix)]
+        {
+            let blocked = root.0.join("dangling.mp3");
+            std::os::unix::fs::symlink(root.0.join("missing.mp3"), &blocked).unwrap();
+            let changes = [
+                (0, paths[0].as_path(), blocked.as_path(), "dangling.mp3"),
+                (1, paths[1].as_path(), paths[2].as_path(), "2.mp3"),
+            ];
+            let reasons = super::filename_conflict_reasons(&changes, super::destination_occupied);
+            assert_eq!(reasons.len(), 1);
+            assert!(reasons[&0].contains("already exists"));
+            assert!(fs::symlink_metadata(blocked)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+        }
     }
 
     #[test]

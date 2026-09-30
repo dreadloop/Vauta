@@ -48,7 +48,7 @@ test("empty state uses Vauta's identity, a clear instruction, and direct local p
   assert.match(styles, /\.empty-picker-button \{[^}]*min-width:\s*132px;[^}]*padding:\s*10px 22px;[^}]*font-size:\s*14px;[^}]*font-weight:\s*700;/);
   assert.match(styles, /#other-platform-empty-actions \.empty-picker-button \{[^}]*border-color:\s*var\(--accent\);/);
   assert.match(styles, /\.drop-active \.empty-state \{[^}]*border-color:\s*var\(--accent\);/);
-  assert.match(source, /document\.body\.classList\.toggle\("drop-active", event\.payload\.type === "over" && !blocked\)/);
+  assert.match(source, /document\.body\.classList\.toggle\("drop-active", \(type === "enter" \|\| type === "over"\) && !blocked\)/);
 });
 
 test("native picker requests are guarded against overlapping dialogs", () => {

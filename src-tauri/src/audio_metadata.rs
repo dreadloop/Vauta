@@ -644,12 +644,21 @@ fn scan_m4a_container(
     file: &mut File,
     container: M4aAtom,
     retained_metadata_bytes: &mut u64,
+    depth: usize,
 ) -> Result<(), String> {
+    if depth > 64 {
+        return Err(
+            "Could not read M4A metadata: container nesting exceeds the 64-level safety limit"
+                .to_string(),
+        );
+    }
     let mut position = container.content_start;
     while position < container.end {
         let child = read_m4a_atom(file, position, container.end)?;
         match child.kind {
-            kind if kind == *b"udta" => scan_m4a_container(file, child, retained_metadata_bytes)?,
+            kind if kind == *b"udta" => {
+                scan_m4a_container(file, child, retained_metadata_bytes, depth + 1)?
+            }
             kind if kind == *b"meta" => scan_m4a_meta(file, child, retained_metadata_bytes)?,
             _ => {}
         }
@@ -670,7 +679,7 @@ fn validate_m4a_metadata_allocations(path: &Path) -> Result<(), String> {
     while position < file_length {
         let atom = read_m4a_atom(&mut file, position, file_length)?;
         if atom.kind == *b"moov" {
-            scan_m4a_container(&mut file, atom, &mut retained_metadata_bytes)?;
+            scan_m4a_container(&mut file, atom, &mut retained_metadata_bytes, 1)?;
         }
         position = atom.end;
     }
@@ -965,9 +974,15 @@ fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), St
     source
         .seek(SeekFrom::Start(audio_offset))
         .map_err(|error| error.to_string())?;
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Keep private source bytes private throughout staging, before final permissions.
+        options.mode(0o600);
+    }
+    let mut output = options
         .open(staged)
         .map_err(|error| format!("Could not create staged FLAC metadata file: {error}"))?;
     let mut rewritten = tag.clone();
@@ -976,6 +991,13 @@ fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), St
         .map_err(|error| format!("Could not write FLAC metadata: {error}"))?;
     std::io::copy(&mut source, &mut output)
         .map_err(|error| format!("Could not preserve FLAC audio frames: {error}"))?;
+    let permissions = source
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .permissions();
+    output
+        .set_permissions(permissions)
+        .map_err(|error| format!("Could not preserve FLAC file permissions: {error}"))?;
     output
         .sync_all()
         .map_err(|error| format!("Could not persist staged FLAC file: {error}"))
@@ -1304,5 +1326,20 @@ mod tests {
         let blocks: Vec<_> = metadata.tag.blocks().collect();
         assert_eq!(blocks.len(), 1);
         assert!(matches!(blocks[0], super::FlacBlock::Unknown((4, bytes)) if bytes == &raw));
+    }
+
+    #[test]
+    fn m4a_preflight_rejects_excessive_container_nesting() {
+        let file = TestFile::new("m4a");
+        let mut bytes = Vec::new();
+        for index in (0..128).rev() {
+            let mut container = Vec::new();
+            container.extend(((bytes.len() + 8) as u32).to_be_bytes());
+            container.extend(if index == 0 { b"moov" } else { b"udta" });
+            container.extend(bytes);
+            bytes = container;
+        }
+        fs::write(&file.0, bytes).unwrap();
+        assert!(validate_m4a_metadata_allocations(&file.0).is_err());
     }
 }

@@ -11,6 +11,11 @@ clipboard or artwork edits to finish. Invalid Track # text stays in the input so
 you can correct it or press Escape to cancel. A missing source file is reported
 individually; other eligible changed tracks can still save.
 
+If another application changes or replaces a file after it was opened or saved,
+Vauta rejects that row's save and retains its pending edits. Other eligible rows
+can still save. Keep a copy of any pending values you want, remove the affected
+row, and reopen the file to read its current metadata before editing again.
+
 Removing a row from Vauta does not delete the audio file. It only removes the track from
 the current list. If the row has unsaved edits, Vauta asks whether to save them,
 discard them, or cancel. If you reopen that file and later undo its removal,
@@ -158,12 +163,13 @@ a report, and retried.
 ### Find tracks
 
 Use **Find** or **Ctrl/Cmd+F** to search the complete current list by title,
-artist, album, or displayed filename. The chevron beside Find opens Find or Find
+artist, album, or displayed filename. Apple Music layout also searches Album Artist,
+Genre, and Track #. The chevron beside Find opens Find or Find
 and Replace directly; **Ctrl/Cmd+Shift+F** also opens Replace. Matching is literal;
 characters such as `.` or `*` are not treated as patterns. Matching is
 case-insensitive by default.
 Turn on **Match case** when capitalization must match exactly, and use the field
-menu to limit either operation to Title, Artist, Album, or Filename. Cover art and
+menu to limit either operation to a visible metadata field or Filename. Cover art and
 hidden folder paths are not searched.
 
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
@@ -236,7 +242,9 @@ Right-click a cover cell to preview or extract it. The preview's download button
 also saves the full-quality current artwork through a native Save dialog. Select
 exactly one cover cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
 system clipboard. Select one or more cover cells and use Paste or **Ctrl/Cmd+V**
-to paste clipboard artwork.
+to paste clipboard artwork. On macOS, you can also copy one BMP, PNG, JPEG, or
+WebP file in Finder and paste it into the selected cover cells. Vauta reads the
+image file rather than Finder's file icon. Multiple-file copies are rejected.
 Clearing a cover cell removes embedded artwork from that file when saved. If you never
 change a track's artwork,
 all existing embedded artwork is preserved. If you do change it, Vauta replaces
@@ -289,7 +297,9 @@ transaction waits for it to finish and surfaces any errors before asking again.
   **Auto**, **Light**, or **Dark** theme and the **Spotify** or **Apple Music** tag
   layout. Auto follows the operating system's appearance as it changes. Custom is
   shown as a disabled future option. Switching layouts preserves hidden unsaved
-  edits, which still count as unsaved and are included in Save all. The saved theme,
+  edits, which still count as unsaved and are included in Save all. A layout switch
+  first commits active input; invalid input stays available and holds the current layout.
+  The saved theme,
   tag layout, and column widths live in the desktop webview's local storage. Music
   metadata does not.
 

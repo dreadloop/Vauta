@@ -80,6 +80,21 @@ Some are source/configuration assertions. They protect architecture, not complet
 user behavior. Prefer an executable state or desktop test when practical; use a
 source assertion only when the source structure itself is the contract.
 
+Artwork drag regressions execute browser drop-target capture, stable targets after
+asynchronous normalization, pending-edit admission, and blocked-edit handling.
+They assert that hover events do not decorate artwork cells, invoke coordinate
+conversion, or queue work. The desktop journey checks top/bottom row edges and
+neighboring cells after resizing and at macOS page zooms of 80%, 100%, and 125%,
+then saves only the intended row and asserts unchanged audio payloads.
+macOS synthetic tests seed native paths and dispatch DOM drop events; they do not
+establish Finder drag-session capture. Real Finder drops must exercise that native
+boundary separately. Additional desktop coverage checks Unicode filenames, mixed
+image/audio drops, folder imports, and rejected filename mismatches. Rust tests use
+isolated pasteboards and verify local URL bounds, canonical Unicode matching,
+one-time consumption, rejection, expiry, and bounded snapshot retention.
+Queue overflow coverage verifies that each discarded drop is rejected before a
+later same-named file can be served.
+
 ### Rust behavior and filesystem safety
 
 Rust unit tests exercise `src-tauri/src/lib.rs`, the adapter in
@@ -95,8 +110,10 @@ covering:
 - Album Artist, Genre, and Track # import/write/clear behavior, including totals
   retained on number changes and removed on clear;
 - preservation/replacement/removal of pictures and audio payloads;
+- imported/saved source revisions rejecting external metadata changes before
+  staging, and private file permissions preserved by all three metadata writers;
 - M4A AAC/ALAC metadata, `covr` artwork, track limits, unknown-item/chapter
-  preservation, and byte-identical `mdat` payloads;
+  preservation, bounded preflight nesting, and byte-identical `mdat` payloads;
 - FLAC Vorbis Comments, multi-value replacement, PICTURE artwork, track totals,
   metadata-block preservation, and byte-identical encoded audio frames;
 - repeatable rollback after original restoration, legacy ambiguity preservation,
@@ -110,7 +127,8 @@ covering:
 - exact-path recovery of staging files left before a transaction journal exists;
 - native session authorization for save targets and artwork sources;
 - import panic containment and native exit deferral during file mutations;
-- filename-scheme parsing/sanitization, missing fields and conflicts; and
+- filename-scheme parsing/sanitization, missing fields and conflicts;
+- shared linear conflict propagation and bounded formatter transaction errors; and
 - byte-preserving swap-safe rename installation and interrupted-rename recovery.
 
 Filesystem tests create unique temporary directories and isolated audio fixtures.
@@ -196,6 +214,21 @@ the number of selected tracks before confirmation.
 Artwork-drop waits distinguish a newly installed temporary cover from asynchronous
 preview-state changes on the prior embedded cover, so lazy thumbnail completion
 cannot satisfy the drop condition early.
+macOS artwork uses the real DOM drop event target; native session snapshots supply
+paths without converting coordinates. GTK uses view points and Windows uses
+physical pixels. Frontend regressions check platform scaling and ensure images
+outside artwork cannot enter audio import. macOS desktop tests exercise DOM drops
+at multiple native page zooms and sizes.
+BMP coverage verifies native normalization, save, and reopen.
+External-change journeys run across MP3/M4A/FLAC, proving stale rows remain unsaved, healthy peers
+commit, and reopening establishes a usable new baseline. Unix dangling-destination
+journeys prove preflight preserves the link and lets healthy peers commit.
+The macOS Finder-paste matrix places file URLs alongside a competing TIFF icon,
+verifies the actual file's preview/save/reopen, and rejects multiple, missing, or
+non-image file copies without losing existing artwork. A native test uses an
+isolated named pasteboard to check Unicode URL decoding, local-only admission, and
+bounds; it needs the macOS pasteboard service (a sandbox/headless session without
+that service cannot run this test).
 The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture
@@ -291,8 +324,8 @@ cleanup test does not cause an actual filesystem flush failure.
 Desktop E2E has only been verified on macOS and is not cross-platform release
 certification.
 Windows/Linux execution, production installer builds, file associations on those
-platforms, accessibility review, dependency advisories, and a license audit have
-not been performed. Do not present macOS E2E passes or source-level platform
+platforms, accessibility review, Rust dependency advisories, and a full license audit
+have not been performed. Do not present macOS E2E passes or source-level platform
 fixes as evidence that those checks passed.
 
 Audit boundary regressions additionally execute zero-track-number byte-preserving
@@ -303,7 +336,8 @@ containment with retained preparation authority, direct FLAC staging, and a
 execute empty-filename rejection, stable sort anchors, non-navigating Find
 refresh, overlapping-dialog focus return, and invalid-edit viewport correction.
 Desktop coverage opens Quit before runtime recovery and scrolls an invalid edit
-in a 100-track grid before correcting it. Network filesystem stalls remain outside
+in a 100-track grid before correcting it. The invalid-input journey also rejects
+a layout switch without discarding its input. Network filesystem stalls remain outside
 these tests; panic containment is tested at the worker helper boundary.
 
 Follow-up regressions verify that a dangling destination symlink survives the

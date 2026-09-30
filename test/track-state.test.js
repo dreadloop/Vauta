@@ -790,6 +790,24 @@ test("clipboard text parsing preserves TSV structure and bounds bytes and cells"
   );
 });
 
+test("clipboard cell limits are enforced before allocating a split matrix", () => {
+  const text = "\r\n".repeat(maxClipboardCells);
+  const originalSplit = String.prototype.split;
+  let splitCalls = 0;
+  try {
+    String.prototype.split = function (...args) {
+      splitCalls += 1;
+      return originalSplit.apply(this, args);
+    };
+    assert.throws(() => parseClipboardText(text), /more than 250,000 cells/);
+  } finally {
+    String.prototype.split = originalSplit;
+  }
+  assert.equal(splitCalls, 0, "oversized matrices must be rejected before splitting");
+  assert.equal(parseClipboardText("\r\n".repeat(maxClipboardCells - 1)).length, maxClipboardCells);
+  assert.deepEqual(parseClipboardText("a\rb\nc\r\nd\t"), [["a"], ["b"], ["c"], ["d", ""]]);
+});
+
 test("selected text serialization stops before allocating an oversized clipboard result", () => {
   const selection = createCellSelection(["title"]);
   selection.addCell(1, "title");

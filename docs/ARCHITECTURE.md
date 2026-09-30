@@ -42,6 +42,8 @@ controls do not depend on duplicated height calculations.
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
+| `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
+| `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
 | `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
 | `src-tauri/tauri.*.conf.json` | Windows/Linux MP3, M4A, and FLAC file associations |
@@ -84,6 +86,8 @@ fields, and history remain attached to stable tracks.
 Each track keeps:
 
 - current values;
+- an opaque `sourceRevision` fingerprint token from the verified import or latest
+  successful save, retained across history replay and byte-preserving formatter renames;
 - `savedValues`, the baseline that currently exists on disk;
 - `dirtyFields` and derived `dirty`;
 - `coverKey`, the identity used for dirty comparison;
@@ -182,9 +186,10 @@ JavaScript invokes these Rust commands:
 | `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
 | `extract_cover_art` | Save the current full-quality artwork bytes through a native Save dialog |
 | `save_temp_image_from_path` | Validate a dropped image path and normalize it |
+| `read_macos_drop_paths` | Consume the actual native drag snapshot and verify its browser filenames |
 | `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |
 | `write_text_to_clipboard` / `read_text_from_clipboard` | Provide explicit toolbar and context-menu text clipboard operations |
-| `paste_cover_art_from_clipboard` | Read native RGBA clipboard artwork, validate it, and persist a normalized temporary JPEG |
+| `paste_cover_art_from_clipboard` | Read a macOS clipboard image-file reference or native bitmap, validate it, and persist temporary artwork |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Atomically mark the frontend ready and drain OS-opened paths |
 | `startup_recovery_status` | Return the bounded recovery state before the window is revealed |
@@ -308,7 +313,8 @@ a blocking worker. Text copy measures encoded UTF-8 bytes while serializing and
 aborts without writing partial text above 4 MB. Paste snapshots the selected track
 objects before reading the clipboard so sorting or incremental imports cannot
 redirect an asynchronous edit. Parsed input and the resulting update plan are both
-limited to 250,000 cells before update objects or history are constructed.
+limited to 250,000 cells. Input delimiters are counted before allocating the
+parsed matrix; update limits apply before update objects or history are constructed.
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 
@@ -316,8 +322,42 @@ Encoded artwork files and embedded images are capped at 32 MB. Dimension inspect
 and decoded native clipboard images are capped at 40 megapixels, with decoder and
 clipboard RGBA allocation capped at 160 MB. Clipboard artwork is read and normalized
 entirely by the native backend instead of round-tripping through a webview-generated
-image representation. User-supplied BMP, JPEG, PNG, or WebP can be decoded; safe
-compliant JPEG is preserved, otherwise the image is re-encoded at quality 88 and
+image representation. On macOS, the main window disables Tauri's native drag
+interception so WebKit delivers real DOM drag/drop events. The drop event's target
+cell supplies the stable track ID synchronously, before path lookup or artwork
+normalization; neither native coordinates nor `:hover` determine the destination.
+A main-window-only wrapper of WryWebView's drag-destination method captures local file URLs from
+`NSDraggingInfo.draggingPasteboard()` in `performDragOperation:`, then forwards
+the saved Wry/WebKit implementation. The webview class/layout and other windows
+remain unchanged; the normal browser event is preserved.
+The shared named drag pasteboard is not used in production. Snapshots retain only
+Rust paths, expire after 30 seconds, and are bounded to 32 pending drops and 64 MB
+aggregate path text. Each drop admits at most 50,000 items and 32,768 UTF-16 units
+per URL. Overflow discards retained paths but preserves a rejection count for each
+discarded drop, so delayed browser requests cannot consume later snapshots.
+`read_macos_drop_paths` consumes snapshots once in drop/IPC order,
+including blocked/full-queue drops, and verifies filename multiplicity using NFC
+canonical Unicode comparison without changing the actual filesystem paths.
+Rejected native operations remove their snapshot. Remote/non-file URLs are rejected.
+An image outside an artwork cell never enters audio import; mixed drops outside
+artwork import only the other paths. GTK positions are view points; Windows
+WebView2 positions are physical pixels and require display-scale conversion
+before DOM hit testing. Hover events retain the empty-list drop indication but
+do not decorate artwork cells, convert coordinates, or queue hover work.
+Drops join the pending-edit gate before awaiting native results, so Save and Quit
+wait for accepted edits. Native coordinate conversion on other platforms rejects
+a track-structure change; normalization retains the destination's stable track ID.
+Synthetic desktop tests dispatch macOS browser drops with isolated native path
+snapshots at 80%, 100%, and 125% page zoom and after resizing. They validate DOM
+routing and save behavior; actual Finder drags independently exercise native
+session capture. Additional journeys cover Unicode image names, mixed audio/image
+drops, directories, and filename mismatches without changing fixture audio bytes.
+On macOS, clipboard file URLs take precedence over TIFF data because Finder's TIFF
+can represent the file icon. Exactly one local file is read through the same bounded
+validation/normalization pipeline as dropped artwork; invalid file copies fail
+without falling back to an icon. Bitmap-only clipboard data uses the native image
+pipeline. User-supplied BMP, JPEG, PNG, or WebP can be decoded; safe compliant
+JPEG is preserved, otherwise the image is re-encoded at quality 88 and
 resized to fit within 3000×3000. GIF decoding is not compiled in; a safe embedded
 GIF may be exposed unchanged to the webview.
 
@@ -334,11 +374,13 @@ Cover-art selection, drop normalization, and export run as Tauri async commands.
 Their native dialogs are awaited through rfd's async API so no async-runtime
 thread is pinned while a dialog is open, and validation, decoding, normalization,
 and export run on blocking workers. Artwork file I/O therefore never blocks the
-UI thread or the async workers.
+UI thread or the async workers. Artwork export validates the source first, then
+writes the selected destination directly; it does not use the recoverable audio-save
+transaction. An I/O failure can leave an incomplete exported image.
 
 ## Save transaction
 
-Save and Quit first commit the active cell input; invalid Track # text and empty
+Save, Quit, and tag-layout changes first commit the active cell input; invalid Track # text and empty
 filename stems remain in the input for correction. Scrolling an invalid active
 edit out of the mounted range returns the viewport to that row. Save and Revert
 controls are disabled while Save waits for pending edits. At most 32 deliberate asynchronous edits (clipboard,
@@ -354,7 +396,13 @@ artwork stays retained through completion. Saving has two failure domains.
 Native admission checks each source and changed artwork independently, rejects
 duplicate canonical source submissions, and retains original input indexes for
 failures. A missing or unauthorized source does not prevent eligible peers from
-saving. After admission and before any worker can create a staging file, Rust durably records every allocated sibling `.staged` path in one
+saving. Before reading metadata or creating a staging file, preparation compares
+the submitted `sourceRevision` with the current source fingerprint. A missing or
+stale token rejects that row and asks the user to remove and reopen it. Import verifies
+the fingerprint before and after parsing; committed replacements return their new
+token with each `SaveSuccess`, which updates the live track alongside its baseline.
+Tokens hash the native fingerprint representation so JavaScript never rounds an inode
+or timestamp. After admission and before any worker can create a staging file, Rust durably records every allocated sibling `.staged` path in one
 preparation manifest. Normal error paths remove the recorded artifacts and
 manifest; startup performs the same exact-path cleanup after a crash.
 
@@ -408,7 +456,9 @@ block size at 128 MiB before reserving that vector.
 Production FLAC saves stream-copy the encoded frames directly from the original
 into the exact `.staged` path already recorded in the preparation manifest; they
 do not create an additional unrecorded rewrite file,
-so every frame byte is retained without buffering the audio payload. A front-cover
+so every frame byte is retained without buffering the audio payload. The staged
+file starts with private Unix permissions and inherits the source's file permissions
+before installation, matching MP3/M4A copy-based staging. A front-cover
 picture is preferred for display; an explicit artwork edit replaces every picture
 with at most one front cover.
 
@@ -419,7 +469,9 @@ the conflict-resolution pass below keep deterministic ordering.
 
 A failure here excludes only that track. Target filenames are then checked using
 Unicode NFKC normalization plus full case folding. Duplicate targets and occupied
-non-source paths are excluded; legal filename swaps remain eligible.
+non-source paths are excluded; legal filename swaps remain eligible. Save and formatter use
+the same dependency queue: each destination is inspected once without following
+symlinks, and rejecting one source propagates only to changes that need it to vacate its path.
 
 ### Atomic prepared batch
 
@@ -433,7 +485,8 @@ The remaining prepared tracks form one recoverable transaction:
 3. Every original is renamed to a unique sibling `.backup`. Source size and
    modification time (plus device/inode on Unix) are checked after metadata reads,
    after staging, immediately before the move, and against the resulting backup.
-   Detected external changes abort the transaction. These checks do not lock out
+   Detected external changes abort the transaction. The imported/saved revision also
+   detects changes made while the file sat in the editor. These checks do not lock out
    other applications or detect every same-size/timestamp-preserving write.
 4. Directories are flushed, then an `installing` marker is persisted.
 5. Every staged file is moved to its target with a no-overwrite primitive.
@@ -587,6 +640,11 @@ toolbar-region dragging and maximize toggling.
 The test-only commands `set_e2e_save_delay` (up to 2,000 ms) and
 `set_e2e_commit_failure` inject bounded save delay and commit/revocation failures
 for deterministic desktop regressions.
+On macOS, `set_e2e_drop_paths` seeds a bounded native snapshot through the test-only
+named drag pasteboard for synthetic browser drops, and `set_e2e_artwork_zoom` sets bounded
+50–200% native page zoom. `set_e2e_file_clipboard` installs one or two file URLs
+alongside a competing TIFF icon for artwork-paste regressions. These commands are
+absent from normal builds.
 
 The `e2e` Cargo feature replaces the single-instance plugin with an embedded
 WebDriver server. It also registers `force_activate_window`, which activates the
@@ -611,7 +669,7 @@ build.
 | Recovery record bytes / entries | 64 MiB during serialization and reading / 50,000 |
 | Recovery records per workflow | 50,000 |
 | Retained recovery errors per workflow | 8, each at most 16 KiB |
-| Shared save-transaction error | One 16 KiB detail plus short per-track references |
+| Shared save/formatter transaction error | One 16 KiB detail plus short per-track references |
 | Tag-read workers | 1–8 |
 | Rust import result batch | 512 tracks |
 | Retained scan failure details | 100 |
@@ -624,6 +682,7 @@ build.
 | Thumbnail size | 96 px |
 | Encoded artwork bytes | 32 MB |
 | Retained M4A item-list data | 128 MB cumulative |
+| M4A preflight container nesting | 64 levels |
 | Encoded ID3 metadata / cumulative FLAC metadata | 128 MiB |
 | Measured metadata retained before writing | 128 MiB; unmeasurable payloads rejected |
 | One FLAC output block | 16,777,215 bytes (24-bit format limit) |
@@ -651,6 +710,8 @@ These are specific input and retention bounds, not a total process-memory guaran
 In particular, the ID3 dependency can expand compressed frames while parsing, and
 IPC values already exist when command-level request validation runs. Live session
 text and derived search strings do not yet have a shared aggregate byte budget.
+The native OS-open buffer before frontend readiness also has no aggregate cap;
+import admission limits apply after that handoff drains.
 
 Recovery limits bound distinct stages: record reads retain at most 64 MiB of
 encoded JSON (plus one byte to detect excess); collection stops at 50,000 journal

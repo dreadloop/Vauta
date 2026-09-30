@@ -1298,6 +1298,10 @@ function rebuildFindFieldOptions() {
 }
 function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
   const next = sanitizeTagLayout(nextLayout);
+  if (state.editing && !finishActiveEdit()) {
+    tagLayoutControl.value = tagLayout;
+    return;
+  }
   if (!force && next === tagLayout) {
     if (persist) {
       try { localStorage.setItem(TAG_LAYOUT_STORAGE_KEY, tagLayout); }
@@ -2449,10 +2453,10 @@ async function saveAll(tracksToSave = null) {
   try {
     const result = await invoke("save_tracks", { tracks: submitted, jobId: activeSaveJob });
     if (!result || !Array.isArray(result.successful) || !Array.isArray(result.failed)) throw new Error("The save operation returned an invalid result.");
-    result.successful.forEach(({ index, path }) => {
+    result.successful.forEach(({ index, path, sourceRevision }) => {
       const track = changed[index];
       if (!track) return;
-      acknowledgeTrackSave(track, submitted[index], path);
+      acknowledgeTrackSave(track, submitted[index], path, sourceRevision);
       invalidateCells(track.id);
     });
     renameRemovalHistory(state.undo, state.redo, result.successful.map(({ index, path }) => ({ oldPath: submitted[index].canonicalPath || submitted[index].path, newPath: path, filename: submitted[index].filename })));
@@ -2830,34 +2834,110 @@ void listenWithRetry("recovery-required", event => presentStartupRecovery(event.
   .catch(error => status(`Recovery notification is unavailable: ${error}`));
 window.addEventListener("vauta-startup-ready", event => presentStartupRecovery(event.detail), { once: true });
 if (window.__VAUTA_STARTUP_RECOVERY__) presentStartupRecovery(window.__VAUTA_STARTUP_RECOVERY__);
-getCurrentWindow().onDragDropEvent(async event => {
-  const blocked = startupRecoveryBlocked || savingChanges || revertingSelection || filenameRenameInProgress;
-  document.body.classList.toggle("drop-active", event.payload.type === "over" && !blocked);
-  if (event.payload.type !== "drop" || blocked) return;
+function artworkDropBlocked() {
+  return startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress;
+}
+function artworkDropTarget(position) {
+  if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return null;
+  const cell = document.elementFromPoint(position.x, position.y)?.closest("td.cell");
+  return cell?.dataset.key === "coverPath" ? cell : null;
+}
+function artworkImagePath(path) { return /\.(bmp|png|jpe?g|webp)$/i.test(path); }
+async function applyDroppedPaths(paths, targetId) {
+  const image = paths.find(artworkImagePath);
+  if (targetId !== undefined && image) {
+    const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
+    let installed = false;
+    try {
+      const track = state.tracksById.get(targetId);
+      if (track) {
+        await preserveOriginalCovers([track]);
+        installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
+        render();
+      }
+    } finally {
+      releaseActiveTempCoverPath(path, !installed);
+    }
+  } else {
+    // An unresolved image destination must never turn into an audio import.
+    const audioPaths = paths.filter(path => !artworkImagePath(path));
+    if (audioPaths.length) addPaths(audioPaths);
+    else if (image) status("Drop the image onto an artwork cell.");
+  }
+}
+async function handleArtworkDrag(event, updateDragState = true, admitted = false) {
+  const blocked = artworkDropBlocked();
+  const { type, position, paths } = event.payload;
+  if (updateDragState) document.body.classList.toggle("drop-active", (type === "enter" || type === "over") && !blocked);
+  if (type !== "drop" || startupRecoveryBlocked || savingChanges || revertingSelection || filenameRenameInProgress || saveWaiting && !admitted) return;
   try {
-    const target = document.elementFromPoint(event.payload.position.x, event.payload.position.y)?.closest("td.cell");
-    const image = event.payload.paths.find(path => /\.(png|jpe?g|webp)$/i.test(path));
-    if (target?.dataset.key === "coverPath" && image) {
-      const targetId = state.tracks[+target.dataset.row]?.id;
-      if (targetId === undefined) return;
-      await runPendingEdit(async () => {
-        const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
-        let installed = false;
-        try {
-          const track = state.tracksById.get(targetId);
-          if (track) {
-            await preserveOriginalCovers([track]);
-            installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
-            render();
-          }
-        } finally {
-          releaseActiveTempCoverPath(path, !installed);
-        }
-      });
-    } else addPaths(event.payload.paths);
-  } catch (error) { status(`Could not import dropped files: ${error}`); }
-});
-document.addEventListener("dragover", e => e.preventDefault()); document.addEventListener("drop", e => { e.preventDefault(); });
+    const target = artworkDropTarget(position);
+    const targetId = target ? state.tracks[+target.dataset.row]?.id : undefined;
+    await applyDroppedPaths(paths, targetId);
+  } catch (error) { status(`Could not apply dropped files: ${error}`); }
+}
+async function resolveArtworkDragPosition(event) {
+  if (!event.payload.position) return event;
+  const { x, y } = event.payload.position;
+  const scale = navigator.platform.startsWith("Win") ? window.devicePixelRatio || 1 : 1;
+  return {payload: {...event.payload, position: {x: x / scale, y: y / scale}}};
+}
+const artworkDragListener = async event => {
+  const { type } = event.payload;
+  if (type === "enter" || type === "over") return handleArtworkDrag(event);
+  void handleArtworkDrag({ payload: { type: "leave" } });
+  if (type !== "drop" || artworkDropBlocked()) return;
+  const structureVersion = trackStructureVersion;
+  return runPendingEdit(async () => {
+    try {
+      const resolved = await resolveArtworkDragPosition(event);
+      if (structureVersion !== trackStructureVersion) throw new Error("The track list changed during the drop. Drop the image again.");
+      await handleArtworkDrag(resolved, false, true);
+    } catch (error) { status(`Could not locate artwork drop: ${error}`); }
+  });
+};
+function handleMacosFileDrop(event) {
+  event.preventDefault();
+  document.body.classList.toggle("drop-active", false);
+  const files = event.dataTransfer?.files;
+  if (!files?.length || files.length > 50_000) {
+    if (files?.length) void invoke("read_macos_drop_paths", {fileNames: []}).catch(() => {});
+    if (!artworkDropBlocked()) status("Drop between 1 and 50,000 local files or folders.");
+    return Promise.resolve();
+  }
+  // The browser supplies the exact drop target in its own coordinate space.
+  // Snapshot identity before any native IPC; :hover can disappear at release.
+  const cell = event.target?.closest?.("td.cell");
+  const target = cell?.dataset.key === "coverPath" ? cell : null;
+  const targetId = target ? state.tracks[+target.dataset.row]?.id : undefined;
+  const fileNames = Array.from(files, file => file.name);
+  if (artworkDropBlocked()) {
+    return invoke("read_macos_drop_paths", {fileNames}).catch(() => {});
+  }
+  const pathsPromise = invoke("read_macos_drop_paths", {fileNames});
+  // Always consume the native snapshot, including when the edit queue is full.
+  void pathsPromise.catch(() => {});
+  return runPendingEdit(async () => {
+    try {
+      const paths = await pathsPromise;
+      await applyDroppedPaths(paths, targetId);
+    } catch (error) { status(`Could not apply dropped files: ${error}`); }
+  });
+}
+if (navigator.platform.startsWith("Mac")) {
+  document.addEventListener("dragenter", event => {
+    event.preventDefault();
+    document.body.classList.toggle("drop-active", !artworkDropBlocked());
+  });
+  document.addEventListener("dragleave", event => {
+    if (!event.relatedTarget) document.body.classList.toggle("drop-active", false);
+  });
+  document.addEventListener("drop", handleMacosFileDrop);
+} else {
+  getCurrentWindow().onDragDropEvent(artworkDragListener);
+  document.addEventListener("drop", event => event.preventDefault());
+}
+document.addEventListener("dragover", event => event.preventDefault());
 let closePromptOpen = false;
 const closeModal = $("#close-modal");
 async function quitApplication() {

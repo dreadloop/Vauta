@@ -65,11 +65,16 @@ when appropriate, and this document together.
     field replaces its values with one canonical grid value. Track totals survive
     number changes and are removed when Track # is cleared.
 19. FLAC output must fit each 24-bit metadata-block length before any rewrite.
+    A save must reject a missing or stale source revision from import/the latest
+    successful save before staging. Import must verify a stable fingerprint across
+    its metadata read, and successful saves must acknowledge the installed revision.
     Preparation must revalidate source fingerprints across reading, staging, and
     the original-to-backup move; detected external changes must not be overwritten.
-20. M4A item-list bounds and artwork size are validated without reading media
+20. M4A item-list bounds, container depth, and artwork size are validated without reading media
     payloads before retained metadata is allocated. FLAC Vorbis Comment counts
     must be possible within the validated block bytes before reserving entries.
+21. Metadata staging must preserve source file permissions. FLAC stream-copy
+    staging must not make a private file broadly readable when installed.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
@@ -95,6 +100,8 @@ and recovery helpers, and their Rust tests as one unit.
    file fingerprints and destinations are revalidated after the shared mutation
    lock is acquired. Application exit is deferred natively, and the formatter
    window itself cannot close during apply.
+10. Batch transaction failures retain one UTF-8-safe detail of at most 16 KiB;
+    peer failures reference it instead of duplicating it across the batch.
 
 ## Track identity and editing
 
@@ -140,6 +147,17 @@ without Tauri or a DOM.
    allocation limits.
 5. Pasted artwork is read and normalized by the native clipboard pipeline; do not
    round-trip it through frontend binary IPC or introduce Base64 expansion.
+   On macOS, a copied file URL is authoritative over Finder's image/icon data:
+   read exactly one validated local image file or fail without pasting its icon.
+   On macOS, actual drops use the browser drop event's cell and validated paths
+   captured from that exact native drag session before WebKit releases it.
+   Never substitute a shared drag pasteboard, delayed mouse position, or `:hover`.
+   Consume blocked drops too; retained snapshots must be one-use and bounded.
+   Images outside artwork cells must not fall through to audio import.
+   Coordinate fallback on other platforms follows the pinned backend's units;
+   the Tauri position type alone does not establish their units or origin. The
+   release target must be fixed before asynchronous artwork normalization;
+   sorting or importing must not redirect a pending drop to a different track.
 6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
    action, preview, clipboard copy, save, or other active async operation.
 7. Cleanup may delete only paths inside the current process's cover directory.
@@ -158,8 +176,9 @@ without Tauri or a DOM.
    pre-read generation and post-read fingerprint before insertion so subsequent
    reads cannot be served data older than the latest successful save for that path.
 10. Generated clipboard text is byte-bounded before it is joined or written.
-    Parsed clipboard cells and the resulting writable paste targets are bounded
-    before update objects or history are constructed; rejection applies nothing.
+    Clipboard cell counts are checked before allocating the parsed matrix; writable
+    paste targets are bounded before update objects or history are constructed.
+    Rejection applies nothing.
 11. Keyboard, toolbar, and context-menu clipboard reads snapshot stable track
     targets before awaiting native data.
 
