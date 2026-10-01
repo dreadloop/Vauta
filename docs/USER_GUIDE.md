@@ -259,13 +259,12 @@ all ID3 picture frames, M4A `covr` images, or FLAC PICTURE blocks with one front
 
 ## Save and close
 
-The blue **Save** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label and
-the status bar show how many tracks have unsaved changes; changed cells also carry
-an amber corner earmark. On macOS, the red window close button also shows the native
+The blue **Save all** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label
+stays fixed; the status bar shows how many tracks have unsaved changes. Changed
+cells also carry an amber corner earmark. On macOS, the red window close button also shows the native
 unsaved-change dot while any track is dirty. Saving, undoing, or reverting all
 changes clears it; failed or partially saved edits keep it visible.
-The button returns to **Save all** when the session is clean. A
-progress dialog tracks the installation phase. Preparation failures are shown per
+A progress dialog tracks the installation phase. Preparation failures are shown per
 file. If a failure occurs after a multi-file installation starts, Vauta rolls that
 prepared batch back.
 

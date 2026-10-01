@@ -838,10 +838,8 @@ function updateControls() {
   updateFindControls();
   const changedTracks = dirtyCounter.countOf(state.tracks);
   void syncDocumentEdited(changedTracks > 0);
-  saveLabel.textContent = changedTracks ? `Save ${changedTracks}` : "Save all";
-  saveButton.setAttribute("aria-label", changedTracks
-    ? `Save ${changedTracks} changed track${changedTracks === 1 ? "" : "s"}`
-    : "Save all");
+  saveLabel.textContent = "Save all";
+  saveButton.setAttribute("aria-label", "Save all");
   dirtyCount.textContent = `${changedTracks} unsaved track${changedTracks === 1 ? "" : "s"}`;
   dirtyCount.classList.toggle("hidden", changedTracks === 0);
   trackCount.textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;

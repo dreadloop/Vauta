@@ -22,13 +22,21 @@ export async function runGoldenPath(browser, fixture) {
   const savedPath = path.join(path.dirname(originalPath), `Renamed Track.${fixture.extension}`);
 
   await waitForTrackCount(browser, "1 track");
+  const saveGeometry = () => browser.executeSync(`
+    return ["save-all", "settings-action"].map(id => {
+      const rect = document.getElementById(id).getBoundingClientRect();
+      return { left: rect.left, width: rect.width };
+    });
+  `);
+  const cleanSaveGeometry = await saveGeometry();
   await editCell(browser, "title", "Golden title");
   await editCell(browser, "artist", "Golden artist");
   await editCell(browser, "album", "Golden album");
   await editCell(browser, "filename", "Renamed Track");
 
-  await browser.waitForText("#save-label", "Save 1");
+  await browser.waitForText("#save-label", "Save all");
   await browser.waitForText("#dirty-count", "1 unsaved track");
+  assert.deepEqual(await saveGeometry(), cleanSaveGeometry, "unsaved edits must not move or resize Save and Settings");
   const unsavedPresentation = await browser.executeSync(`
     return {
       dirtyCells: document.querySelectorAll("td.cell.dirty").length,
@@ -78,7 +86,8 @@ export async function runGoldenPath(browser, fixture) {
   const renamedAgainPath = path.join(path.dirname(originalPath), `Renamed Again.${fixture.extension}`);
   const beforeRenameBytes = readFileSync(savedPath);
   await editCell(browser, "filename", "Renamed Again");
-  await browser.waitForText("#save-label", "Save 1");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  await browser.waitForText("#save-label", "Save all");
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
   assert.equal(existsSync(savedPath), false);

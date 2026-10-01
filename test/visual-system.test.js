@@ -51,7 +51,8 @@ test("the editor uses artwork-led rows with vertical spreadsheet lines restored"
 test("unsaved work remains visible at both cell and session scope", () => {
   assert.match(html, /id="dirty-count" class="dirty-count hidden">0 unsaved<\/span>/);
   assert.match(source, /const changedTracks = dirtyCounter\.countOf\(state\.tracks\)/);
-  assert.match(source, /saveLabel\.textContent = changedTracks \? `Save \$\{changedTracks\}` : "Save all"/);
+  assert.match(source, /saveLabel\.textContent = "Save all"/);
+  assert.match(source, /saveButton\.setAttribute\("aria-label", "Save all"\)/);
   assert.match(source, /dirtyCount\.textContent = `\$\{changedTracks\} unsaved track/);
   assert.match(stylesheet, /td\.cell\.dirty::after \{[^}]*top:\s*0;[^}]*right:\s*0;[^}]*width:\s*0;[^}]*height:\s*0;[^}]*border-top:\s*9px solid var\(--warn\);[^}]*border-left:\s*9px solid transparent;[^}]*pointer-events:\s*none;/);
   assert.doesNotMatch(stylesheet, /td\.cell\.dirty::after[^}]*border-radius:\s*50%/);
