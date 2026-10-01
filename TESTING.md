@@ -80,6 +80,13 @@ Some are source/configuration assertions. They protect architecture, not complet
 user behavior. Prefer an executable state or desktop test when practical; use a
 source assertion only when the source structure itself is the contract.
 
+`document-edited.test.js` executes native-indicator IPC scheduling, including
+coalesced transitions, deduplication, failures, and platform exclusion. On macOS,
+the history/revert, filename-conflict, and missing-source desktop journeys read
+the actual `NSWindow.isDocumentEdited` property through an E2E-only command to
+verify clean/dirty transitions and failed/partial saves. The visible traffic-light
+appearance still needs native visual inspection.
+
 Artwork drag regressions execute browser drop-target capture, stable targets after
 asynchronous normalization, pending-edit admission, and blocked-edit handling.
 They assert that hover events do not decorate artwork cells, invoke coordinate

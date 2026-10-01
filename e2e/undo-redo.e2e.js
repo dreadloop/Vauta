@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForDocumentEdited } from "./document-edited.js";
 
 const titleSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="title"]';
 
@@ -41,27 +42,34 @@ async function openContextMenu(browser, selector) {
 
 export async function runUndoRedoSave(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
+  await waitForDocumentEdited(browser, false);
   await editTitle(browser, "History title");
+  await waitForDocumentEdited(browser, true);
 
   await browser.click("#undo-action");
   await browser.waitForText("#status", "Undid last change.");
   await browser.waitForText(titleSelector, "Original title");
+  await waitForDocumentEdited(browser, false);
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
 
   await browser.click("#redo-action");
   await browser.waitForText("#status", "Redid last change.");
   await browser.waitForText(titleSelector, "History title");
+  await waitForDocumentEdited(browser, true);
 
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
+  await waitForDocumentEdited(browser, false);
   const saved = fixture.read(fixture.fixturePath);
   assert.equal(saved.tags.TIT2, "History title");
   assert.equal(saved.audioHash, fixture.audioHash);
 
   await editTitle(browser, "Toolbar revert");
+  await waitForDocumentEdited(browser, true);
   await browser.click("#revert-selected");
   await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
   await browser.waitForText(titleSelector, "History title");
+  await waitForDocumentEdited(browser, false);
 
   await browser.click("#undo-action");
   await browser.waitForText(titleSelector, "Toolbar revert");

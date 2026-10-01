@@ -2558,6 +2558,45 @@ fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn native_document_edited(
+    window: &tauri::WebviewWindow,
+    edited: Option<bool>,
+) -> Result<bool, String> {
+    dispatch2::run_on_main(|_| {
+        let pointer = window.ns_window().map_err(|error| error.to_string())?;
+        // SAFETY: Tauri supplies this window's NSWindow. The WebviewWindow
+        // remains alive throughout this call, and AppKit runs on the main thread.
+        let native = unsafe { pointer.cast::<objc2_app_kit::NSWindow>().as_ref() }
+            .ok_or("The native editor window is unavailable")?;
+        if let Some(edited) = edited {
+            native.setDocumentEdited(edited);
+        }
+        Ok(native.isDocumentEdited())
+    })
+}
+
+#[tauri::command]
+fn set_document_edited(window: tauri::WebviewWindow, edited: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the editor window can show unsaved changes.".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    native_document_edited(&window, Some(edited))?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = edited;
+    Ok(())
+}
+
+#[cfg(all(feature = "e2e", target_os = "macos"))]
+#[tauri::command]
+fn get_e2e_document_edited(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Only the editor window can show unsaved changes.".to_string());
+    }
+    native_document_edited(&window, None)
+}
+
 fn schedule_window_reveal_watchdog(window: tauri::WebviewWindow) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(2));
@@ -4428,6 +4467,7 @@ pub fn run() {
             retry_startup_recovery,
             show_startup_recovery_files,
             reveal_window,
+            set_document_edited,
             save_temp_image_from_path,
             #[cfg(target_os = "macos")]
             file_drop_macos::read_macos_drop_paths,
@@ -4442,6 +4482,8 @@ pub fn run() {
             quit_application,
             #[cfg(feature = "e2e")]
             force_activate_window,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            get_e2e_document_edited,
             #[cfg(feature = "e2e")]
             set_e2e_save_delay,
             #[cfg(feature = "e2e")]

@@ -100,6 +100,33 @@ const saveButton = $("#save-all");
 const saveLabel = $("#save-label");
 const dirtyCount = $("#dirty-count");
 const dirtyCounter = createDirtyCounter();
+let desiredDocumentEdited = false;
+let appliedDocumentEdited = null;
+let documentEditedSyncRunning = false;
+
+async function syncDocumentEdited(edited) {
+  if (!navigator.platform.startsWith("Mac")) return;
+  desiredDocumentEdited = edited;
+  if (documentEditedSyncRunning) return;
+  documentEditedSyncRunning = true;
+  try {
+    // Retain only the latest state while one native update is in flight.
+    while (desiredDocumentEdited !== appliedDocumentEdited) {
+      const submitted = desiredDocumentEdited;
+      try {
+        await invoke("set_document_edited", { edited: submitted });
+        appliedDocumentEdited = submitted;
+      } catch (error) {
+        console.error("Could not update the unsaved-change indicator:", error);
+        // Leave the last acknowledgement intact so the next control refresh
+        // retries. A newer state can still be applied immediately.
+        if (desiredDocumentEdited === submitted) break;
+      }
+    }
+  } finally {
+    documentEditedSyncRunning = false;
+  }
+}
 
 const undoAction = $("#undo-action");
 const redoAction = $("#redo-action");
@@ -810,6 +837,7 @@ function updateControls() {
   updateSelectionControls();
   updateFindControls();
   const changedTracks = dirtyCounter.countOf(state.tracks);
+  void syncDocumentEdited(changedTracks > 0);
   saveLabel.textContent = changedTracks ? `Save ${changedTracks}` : "Save all";
   saveButton.setAttribute("aria-label", changedTracks
     ? `Save ${changedTracks} changed track${changedTracks === 1 ? "" : "s"}`

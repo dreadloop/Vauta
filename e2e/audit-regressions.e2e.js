@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { waitForDocumentEdited } from "./document-edited.js";
 
 async function edit(browser, row, key, value, commit = true) {
   const selector = `tr[data-row="${row}"] td[data-key="${key}"]`;
@@ -62,6 +63,7 @@ export async function runMissingPeer(browser, fixture) {
   unlinkSync(fixture.fixturePaths[1]);
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track; 1 failed.");
+  await waitForDocumentEdited(browser, true);
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Healthy saved");
   assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
   assert.equal(existsSync(fixture.fixturePaths[1]), false);

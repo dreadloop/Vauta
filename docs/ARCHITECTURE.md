@@ -134,6 +134,12 @@ a filename invalidates the maximum so it can shrink on the next measurement.
 The session-wide unsaved-track count is derived from current values and cached
 against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.
+On macOS, the same count drives the main window's native document-edited dot.
+Frontend updates are deduplicated and serialized, retaining only the latest
+desired boolean during an in-flight command. Native `NSWindow` access runs on
+the main thread; only the editor window may invoke this command. Other platforms
+do not send updates. An IPC failure is logged and retried on the next control
+refresh without changing editing or save state.
 
 Find operates on the complete in-memory track session rather than mounted DOM
 rows. A literal query checks the active layout's searchable metadata and displayed filename stem
@@ -203,6 +209,7 @@ JavaScript invokes these Rust commands:
 | `retry_startup_recovery` | Serialize and retry both transaction recovery protocols |
 | `show_startup_recovery_files` | Reveal Vauta's recovery directory in the platform file manager |
 | `reveal_window` | Reveal the current Vauta window after its themed frame is ready |
+| `set_document_edited` | Set the editor's native unsaved-change indicator on macOS; a no-op on other platforms |
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
 | `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { waitForDocumentEdited } from "./document-edited.js";
 
 const filenameSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="filename"]';
 
@@ -32,6 +33,7 @@ export async function runFilenameConflict(browser, fixture) {
   await editFilename(browser, "Existing Track");
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await waitForDocumentEdited(browser, true);
   await browser.waitUntil(
     async () => !(await browser.attribute("#save-error-modal", "class")).split(/\s+/).includes("hidden"),
     15_000,
@@ -53,6 +55,7 @@ export async function runFilenameConflict(browser, fixture) {
   await editFilename(browser, "Available Track");
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
+  await waitForDocumentEdited(browser, false);
   assert.equal(existsSync(fixture.fixturePath), false);
   assert.equal(existsSync(resolvedPath), true);
 
