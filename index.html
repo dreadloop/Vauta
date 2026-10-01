@@ -71,25 +71,36 @@
         <h2 id="settings-title">Settings</h2>
         <button id="close-settings" class="settings-close" type="button" aria-label="Close settings">×</button>
       </div>
-      <div class="settings-row">
-        <div class="settings-copy">
-          <span id="dark-mode-label" class="settings-label">Theme</span>
+      <div class="settings-content">
+        <div class="settings-row">
+          <div class="settings-copy">
+            <span id="dark-mode-label" class="settings-label">Theme</span>
+          </div>
+          <div id="dark-mode" class="theme-segmented" role="radiogroup" aria-labelledby="dark-mode-label">
+            <label class="theme-segment"><input type="radio" name="theme" value="auto" /><span>Auto</span></label>
+            <label class="theme-segment"><input type="radio" name="theme" value="light" /><span>Light</span></label>
+            <label class="theme-segment"><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
+          </div>
         </div>
-        <div id="dark-mode" class="theme-segmented" role="radiogroup" aria-labelledby="dark-mode-label">
-          <label class="theme-segment"><input type="radio" name="theme" value="auto" /><span>Auto</span></label>
-          <label class="theme-segment"><input type="radio" name="theme" value="light" /><span>Light</span></label>
-          <label class="theme-segment"><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
+        <div class="settings-row">
+          <label class="settings-copy" for="zoom-level"><span class="settings-label">Zoom</span></label>
+          <select id="zoom-level" aria-label="Zoom" disabled>
+            <option value="80">80%</option><option value="90">90%</option>
+            <option value="100" selected>100%</option><option value="110">110%</option>
+            <option value="120">120%</option><option value="130">130%</option>
+            <option value="140">140%</option><option value="150">150%</option>
+          </select>
         </div>
-      </div>
-      <div class="settings-row">
-        <label class="settings-copy" for="tag-layout">
-          <span class="settings-label">Tag layout</span>
-        </label>
-        <select id="tag-layout" aria-label="Tag layout">
-          <option value="spotify">Spotify</option>
-          <option value="appleMusic">Apple Music</option>
-          <option value="custom" disabled>Custom (coming later)</option>
-        </select>
+        <div class="settings-row">
+          <label class="settings-copy" for="tag-layout">
+            <span class="settings-label">Tag layout</span>
+          </label>
+          <select id="tag-layout" aria-label="Tag layout">
+            <option value="spotify">Spotify</option>
+            <option value="appleMusic">Apple Music</option>
+            <option value="custom" disabled>Custom (coming later)</option>
+          </select>
+        </div>
       </div>
     </div>
     <section id="find-bar" class="find-bar hidden" role="search" aria-label="Find tracks">

@@ -27,7 +27,12 @@ async function dropArtwork(browser, artworkPath, selector = coverSelector) {
     const done = arguments[arguments.length - 1];
     const artwork = arguments[0], selector = arguments[1];
     // Let initial layout/virtualization paint before taking native drop coordinates.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    requestAnimationFrame(() => requestAnimationFrame(async () => {
+      try {
+      const view = window.__TAURI__.window.getCurrentWindow();
+      const [size, scale] = await Promise.all([view.innerSize(), view.scaleFactor()]);
+      const measuredZoom = size.width / scale / innerWidth;
+      const nativeDropScale = navigator.platform.startsWith("Win") ? measuredZoom * scale : measuredZoom;
       const cell = document.querySelector(selector);
       if (!cell) { done("the target cover cell is not mounted"); return; }
       const rect = cell.getBoundingClientRect();
@@ -43,9 +48,10 @@ async function dropArtwork(browser, artworkPath, selector = coverSelector) {
         })
         : window.__TAURI__.event.emit("tauri://drag-drop", {
           paths: [artwork],
-          position: { x: x * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1), y: y * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1) }
+          position: { x: x * (nativeDropScale), y: y * (nativeDropScale) }
         });
       operation.then(() => done(null), error => done(String(error)));
+      } catch (error) { done(String(error)); }
     }));
   `, [artworkPath, selector]);
   assert.equal(dropError, null);
@@ -62,6 +68,10 @@ export async function runArtworkDropTarget(browser, fixture) {
     const error = await browser.executeAsync(`
       const done = arguments[arguments.length - 1];
       const [kind, selector, fraction, paths] = arguments;
+      const view = window.__TAURI__.window.getCurrentWindow();
+      Promise.all([view.innerSize(), view.scaleFactor()]).then(([size, scale]) => {
+      const measuredZoom = size.width / scale / innerWidth;
+      const nativeDropScale = navigator.platform.startsWith("Win") ? measuredZoom * scale : measuredZoom;
       const cell = document.querySelector(selector), rect = cell.getBoundingClientRect();
       const x = rect.left + rect.width / 2, y = rect.top + rect.height * fraction;
       const operation = navigator.platform.startsWith("Mac")
@@ -74,32 +84,41 @@ export async function runArtworkDropTarget(browser, fixture) {
           hit.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: transfer}));
         })
         : window.__TAURI__.event.emit("tauri://drag-" + (kind === "leave" ? "leave" : kind), {
-          paths, position: {x: x * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1), y: y * (navigator.platform.startsWith("Win") ? devicePixelRatio : 1)}
+          paths, position: {x: x * (nativeDropScale), y: y * (nativeDropScale)}
         });
       operation.then(() => done(null), error => done(String(error)));
+      }).catch(error => done(String(error)));
     `, [kind, coverAtRow(row), fraction, paths]);
     assert.equal(error, null);
   };
   const hasArtworkHighlight = () => browser.executeSync('return !!document.querySelector(".artwork-drop-target, body.artwork-cursor-preview");');
   const mac = await browser.executeSync('return navigator.platform.startsWith("Mac");');
-  for (const [width, height, zoom] of [[1240, 720, 1], [900, 540, 1], ...(mac ? [[1240, 720, 1.25], [1240, 720, 0.8]] : [])]) {
-    if (mac) {
+  for (const [width, height, zoom] of [[1240, 720, 1], [900, 540, 1], [1240, 720, 1.5], [1240, 720, 0.8], ...(mac ? [[1240, 720, 1.25]] : [])]) {
+    {
       const error = await browser.executeAsync(`
         const done = arguments[arguments.length - 1];
-        window.__TAURI__.core.invoke("set_e2e_artwork_zoom", {zoom: arguments[0]})
+        (arguments[0] === 1.25
+          ? window.__TAURI__.core.invoke("set_e2e_artwork_zoom", {zoom: arguments[0]})
+          : window.__TAURI__.core.invoke("set_zoom", {percent: Math.round(arguments[0] * 100)}))
           .then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))), error => done(String(error)));
       `, [zoom]);
       assert.equal(error, null);
     }
-    let driverScale = 1;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await browser.setWindowRect(Math.round(width * driverScale), Math.round(height * driverScale));
-      const actualWidth = await browser.executeSync("return innerWidth;");
-      if (Math.abs(actualWidth - width) <= 1) break;
-      driverScale *= width / actualWidth;
-    }
-    assert(Math.abs(await browser.executeSync("return innerWidth;") - width) <= 1);
-    await browser.executeAsync('const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(done));');
+    // 125% is a defensive macOS browser-target regression outside the product
+    // presets. It intentionally bypasses state; macOS never converts native positions.
+    if (zoom !== 1.25) await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.zoomPercent;") === String(Math.round(zoom * 100)), 5000, "Expected canonical zoom state");
+    const dimensions = await browser.executeAsync(`
+      const done = arguments[arguments.length - 1];
+      window.__TAURI__.core.invoke("set_e2e_zoom_window_size", {width: arguments[0], height: arguments[1]})
+        .then(() => requestAnimationFrame(() => requestAnimationFrame(async () => {
+          const view=window.__TAURI__.window.getCurrentWindow();
+          const [size, scale]=await Promise.all([view.innerSize(),view.scaleFactor()]);
+          done({width:size.width/scale, height:size.height/scale, zoom:size.width/scale/innerWidth});
+        })), error=>done({error:String(error)}));
+    `,[width,height]);
+    assert.equal(dimensions.error,undefined);
+    assert.equal(dimensions.width,width); assert.equal(dimensions.height,height);
+    assert(Math.abs(dimensions.zoom-zoom)<0.005, `Expected actual engine zoom ${zoom}, got ${dimensions.zoom}`);
     await drag("enter", 0, 0.1);
     for (const [row, fraction] of [[0, 0.1], [0, 0.9], [1, 0.1], [4, 0.9]]) {
       await drag("over", row, fraction);
@@ -107,6 +126,11 @@ export async function runArtworkDropTarget(browser, fixture) {
     }
     await drag("leave", 4);
     assert.equal(await hasArtworkHighlight(), false);
+    const previousTarget = await browser.attribute(coverAtRow(3), "data-value");
+    const neighbors = await Promise.all([0, 1, 2, 4, 5].map(row => browser.attribute(coverAtRow(row), "data-value")));
+    await drag("drop", 3, 0.1);
+    await browser.waitForCoverCellValue(coverAtRow(3), value => value !== previousTarget, "Zoomed drop should reach the cursor row");
+    for (const [index, row] of [0, 1, 2, 4, 5].entries()) assert.equal(await browser.attribute(coverAtRow(row), "data-value"), neighbors[index]);
   }
   await drag("enter", 1, 0.9, [fixture.fixturePath]);
   assert.equal(await hasArtworkHighlight(), false, "Audio files must not decorate an artwork destination");

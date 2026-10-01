@@ -305,14 +305,31 @@ transaction waits for it to finish and surfaces any errors before asking again.
   minimum width, after which the grid scrolls horizontally. Adjustable widths
   are saved locally.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the
-  **Auto**, **Light**, or **Dark** theme and the **Spotify** or **Apple Music** tag
-  layout. Auto follows the operating system's appearance as it changes. Custom is
+  **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify** or **Apple
+  Music** tag layout. Auto follows the operating system's appearance as it changes. Custom is
   shown as a disabled future option. Switching layouts preserves hidden unsaved
   edits, which still count as unsaved and are included in Save all. A layout switch
   first commits active input; invalid input stays available and holds the current layout.
   The saved theme,
   tag layout, and column widths live in the desktop webview's local storage. Music
   metadata does not.
+
+## Zoom
+
+Settings includes a **Zoom** dropdown from **80% to 150%** in 10% steps,
+with **100%** as the default. The editor and Automatic Filename Formatter share
+one zoom level, including when the formatter is reopened. Zoom is remembered
+across app restarts in `zoom-preference.json` in Vauta's application-data directory.
+A preference-write failure leaves the current zoom applied and reports that it
+could not be remembered.
+
+Use **Cmd−**, **Cmd=** (or **Cmd+**), and **Cmd0** on macOS; use **Ctrl−**,
+**Ctrl=** (or **Ctrl+**), and **Ctrl0** on Windows/Linux. These decrease zoom,
+increase zoom, and restore Actual Size (100%). macOS also exposes the actions in
+**View**, alongside Full Screen. If that menu is unavailable, Settings and the same
+keyboard shortcuts continue to work. Zooming with a shortcut preserves the active edit.
+At larger zoom levels, the grid can scroll horizontally and the formatter's page
+can scroll to keep its controls reachable.
 
 ## Privacy
 

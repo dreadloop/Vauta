@@ -19,6 +19,7 @@ import { createM4aFixture } from "./m4a-fixture.js";
 import { runAlacSmoke } from "./m4a.e2e.js";
 import { createMixedFixture } from "./mixed-fixture.js";
 import { runMixedSave } from "./mixed-save.e2e.js";
+import { runZoom, runZoomLayout, runZoomMenuFallback } from "./zoom.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
@@ -71,33 +72,45 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
   let browser = null;
   let appOutput = "";
   let failure = null;
+  let launchCount = 0;
   try {
-    const port = await availablePort();
+    const launch = async () => {
+      const port = await availablePort();
+      app = spawn(appBinaryPath, fixture.fixturePaths, {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          TAURI_WEBDRIVER_PORT: String(port),
+          WDIO_EMBEDDED_SERVER: "true",
+          VAUTA_E2E_APP_DATA_DIR: appDataDirectory,
+          VAUTA_E2E_ZOOM_MENU_CASE: fixtureOptions?.zoomMenuCases?.[launchCount++] || fixtureOptions?.zoomMenuCase || "",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const retainOutput = chunk => { appOutput = (appOutput + chunk).slice(-65_536); };
+      app.stdout.on("data", retainOutput);
+      app.stderr.on("data", retainOutput);
+      let spawnError;
+      app.once("error", error => { spawnError = error; });
+      await waitForDriver(port, app, () => spawnError);
+      browser = await WebDriverClient.connect(port);
+      await browser.activateWindow();
+      assert.equal(await browser.executeSync(`
+        const previous = localStorage.getItem("vauta-e2e-owner");
+        localStorage.setItem("vauta-e2e-owner", arguments[0]);
+        return previous;
+      `, [fixture.directory]), null, "E2E webview storage must start isolated");
+      return { app, browser };
+    };
     prepareAppData?.(appDataDirectory, fixture);
-    app = spawn(appBinaryPath, fixture.fixturePaths, {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        TAURI_WEBDRIVER_PORT: String(port),
-        WDIO_EMBEDDED_SERVER: "true",
-        VAUTA_E2E_APP_DATA_DIR: appDataDirectory,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const retainOutput = chunk => { appOutput = (appOutput + chunk).slice(-65_536); };
-    app.stdout.on("data", retainOutput);
-    app.stderr.on("data", retainOutput);
-    let spawnError;
-    app.once("error", error => { spawnError = error; });
-    await waitForDriver(port, app, () => spawnError);
-    browser = await WebDriverClient.connect(port);
-    await browser.activateWindow();
-    assert.equal(await browser.executeSync(`
-      const previous = localStorage.getItem("vauta-e2e-owner");
-      localStorage.setItem("vauta-e2e-owner", arguments[0]);
-      return previous;
-    `, [fixture.directory]), null, "E2E webview storage must start isolated");
-    await journey(browser, fixture, { app, appDataDirectory });
+    await launch();
+    const restart = async () => {
+      await browser?.deleteSession().catch(() => {});
+      await stopApp(app);
+      return launch();
+    };
+    const context = { get app() { return app; }, get browser() { return browser; }, appDataDirectory, restart };
+    await journey(browser, fixture, context);
     completedJourneys += 1;
     console.log(`✓ ${name} (${((performance.now() - started) / 1000).toFixed(2)}s)`);
   } catch (error) {
@@ -326,6 +339,10 @@ for (const restoring of [false, true]) {
 await runFormatMatrix("Follow-up: Uncertain commit recovery restores swap identities before editing resumes.", runUncertainSaveRecovery, { batchSize: 2 });
 await runJourney("Follow-up: Uncertain ordinary rename recovery retains edits and save authorization.", runUncertainSaveRecovery);
 await runJourney("Follow-up: Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
+
+await runJourney("[Zoom] Shared controls, native shortcuts, and persisted application zoom", runZoom, {batchSize: 6, zoomMenuCase: "localized"});
+await runJourney("[Zoom] Layouts remain reachable across zoom, themes, and tag layouts", runZoomLayout, {batchSize: 80, zoomMenuCase: "missing"});
+await runJourney("[Zoom] Divergent native titles and unavailable menus preserve startup and zoom controls", runZoomMenuFallback, {zoomMenuCases: ["divergent", "unavailable"]});
 
 assert(completedJourneys > 0, `No E2E journeys matched ${JSON.stringify(journeyFilter)}.`);
 console.log(`Completed ${completedJourneys} E2E journeys in ${((performance.now() - suiteStarted) / 1000).toFixed(2)}s.`);

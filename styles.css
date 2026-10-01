@@ -68,7 +68,7 @@ html.theme-changing *::after {
 }
 
 body {
-  min-width: 760px;
+  min-width: 0;
   height: 100vh;
   margin: 0;
   display: grid;
@@ -666,6 +666,8 @@ html[data-startup-mode="recovery"] .startup-recovery {
   top: 55px;
   right: 14px;
   width: 300px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 69px);
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -685,6 +687,11 @@ html[data-startup-mode="recovery"] .startup-recovery {
   border-left: 1px solid var(--line);
   background: var(--surface-raised);
   transform: rotate(45deg);
+}
+
+.settings-content {
+  max-height: calc(100vh - 145px);
+  overflow: auto;
 }
 
 .settings-header {
@@ -734,6 +741,7 @@ html[data-startup-mode="recovery"] .startup-recovery {
 }
 
 .settings-row select {
+  width: 132px;
   min-width: 132px;
 }
 
@@ -1546,4 +1554,24 @@ body > footer #track-count {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Page zoom can make the CSS viewport narrower than the native minimum. */
+@media (max-width: 650px) {
+  .toolbar { padding: 0 6px; gap: 3px; }
+  .toolbar-leading, .toolbar-actions { gap: 2px; }
+  .selection-toolbar strong { padding: 0 3px; font-size: 10px; }
+  .selection-toolbar button { width: 24px; }
+  .selection-toolbar .clear-selection-action { width: 24px; }
+  .find-row { flex-wrap: wrap; }
+  .find-content { width: 100%; }
+  .find-bar input { flex: 1; min-width: 100px; width: 120px; }
+  .startup-recovery { padding: 12px; overflow: auto; align-items: start; }
+  .startup-recovery-card { padding: 18px; }
+}
+.modal { overflow: auto; }
+.modal-card { max-height: calc(100vh - 48px); overflow: auto; }
+
+@media (max-height: 360px) {
+  .settings-row { min-height: 44px; padding-top: 6px; padding-bottom: 6px; }
 }

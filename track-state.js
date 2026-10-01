@@ -1060,3 +1060,29 @@ export function trimHistory(undo, redo, maxBytes = maxHistoryBytes, maxActions =
 export function trimUndoHistory(actions, maxBytes = maxHistoryBytes, maxActions = 50) {
   return trimHistory(actions, [], maxBytes, maxActions);
 }
+
+// Native macOS menu accelerators own unshifted zoom shortcuts. AppKit may pass
+// shifted '+' to the WebView, so only that alias uses the frontend on macOS.
+export function zoomShortcutAction(event, isMac, nativeShortcuts = true) {
+  if (event.defaultPrevented || event.isComposing || event.altKey) return null;
+  if (isMac) {
+    if (!event.metaKey || event.ctrlKey) return null;
+    if (nativeShortcuts) return event.key === "+" ? "in" : null;
+  } else if (!event.ctrlKey || event.metaKey) return null;
+  return event.key === "-" ? "out" : event.key === "=" || event.key === "+" ? "in" : event.key === "0" ? "reset" : null;
+}
+
+export function isSupportedZoomPercent(percent) {
+  return Number.isInteger(percent) && percent >= 80 && percent <= 150 && percent % 10 === 0;
+}
+
+export function newerZoomSnapshot(current, incoming) {
+  if (!incoming || !isSupportedZoomPercent(incoming.percent) || !Number.isSafeInteger(incoming.revision) || incoming.revision < 0
+    || current && incoming.revision <= current.revision) return current;
+  return incoming;
+}
+
+export function artworkDropScale(platform, devicePixelRatio, zoomPercent) {
+  // WebView2's DPR already includes page zoom. GTK positions are view points.
+  return platform.startsWith("Win") ? devicePixelRatio || 1 : zoomPercent / 100;
+}

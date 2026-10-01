@@ -45,3 +45,14 @@ test("settings interaction manages focus, dismissal, and the existing theme cont
   assert.match(stylesheet, /\.theme-segment input:checked \+ span \{[^}]*background:\s*var\(--accent\);/);
   assert.match(stylesheet, /\.theme-segment input:focus-visible \+ span \{[^}]*outline:\s*2px solid var\(--accent\);/);
 });
+
+
+test("Settings exposes a labeled Zoom select with exactly the supported presets", () => {
+  assert.match(html, /<label[^>]*for="zoom-level"[^>]*>[\s\S]*?class="settings-label">Zoom<\/span><\/label>/);
+  const select = html.match(/<select id="zoom-level"[^>]*>[\s\S]*?<\/select>/)?.[0];
+  assert(select);
+  assert.match(select, /aria-label="Zoom"/); assert.match(select, /disabled/);
+  const options = [...select.matchAll(/<option value="(\d+)"( selected)?>(\d+)%<\/option>/g)];
+  assert.deepEqual(options.map(option=>[Number(option[1]), Number(option[3])]), [80,90,100,110,120,130,140,150].map(value=>[value,value]));
+  assert.deepEqual(options.filter(option=>option[2]).map(option=>Number(option[1])),[100]);
+});

@@ -87,12 +87,43 @@ the actual `NSWindow.isDocumentEdited` property through an E2E-only command to
 verify clean/dirty transitions and failed/partial saves. The visible traffic-light
 appearance still needs native visual inspection.
 
+`zoom.test.js` executes platform shortcut routing, monotonic event/IPC
+reconciliation, bounded serialized requests, unsupported Settings selections,
+failed changes, native error events, partial listener/read failure cleanup, macOS
+shortcut fallback after menu failure, and zoom-aware native drop conversion. macOS browser-target
+regressions prove native coordinate conversion is bypassed at 80%, 100%, and 150%.
+Rust zoom tests cover supported values, limits/reset, bounded preference reads,
+atomic roundtrips, failed writes preserving the last file, and snapshot-lock
+availability during native application and persistence.
+The `[Zoom]` desktop journeys cover Settings, actual AppKit menu equivalents and
+bounds, localized and missing default View menus, native-only title divergence,
+nonfatal menu installation failure, active-input preservation,
+simultaneous native steps, both-window
+synchronization, formatter reopening, persistence failure/retry, and app restart
+with the same isolated preferences. Layout coverage holds native sizes fixed at
+default/minimum sizes for 80%, 100%, and 150%, both themes, and both tag layouts.
+Screenshots use a `zoom-qa` directory inside the journey's operating-system temp
+fixture and are cleaned up with it. For visual inspection, set
+`VAUTA_E2E_SCREENSHOT_DIR` to an explicit directory; those screenshots are retained
+and must be removed by the caller.
+AppKit key equivalents are synthetic native events; WebDriver's ordinary keys
+are DOM events and cannot establish physical menu shortcut delivery. Windows/Linux
+shortcut tests also dispatch synthetic DOM keydown events: they verify routing,
+editable-input handling, default prevention, and one action per event, but do not
+establish that real Ctrl−/=/+/0 reaches WebView2 or WebKitGTK.
+
 Artwork drag regressions execute browser drop-target capture, stable targets after
 asynchronous normalization, pending-edit admission, and blocked-edit handling.
 They assert that hover events do not decorate artwork cells, invoke coordinate
-conversion, or queue work. The desktop journey checks top/bottom row edges and
-neighboring cells after resizing and at macOS page zooms of 80%, 100%, and 125%,
-then saves only the intended row and asserts unchanged audio payloads.
+conversion, or queue work, and that native drops with unknown zoom cannot hit-test,
+install artwork, or import paths. The desktop journey checks top/bottom row edges and
+neighboring cells after resizing and at macOS page zooms of 80%, 100%, 125%, and 150%,
+then saves only the intended row and asserts unchanged audio payloads. Native
+sizes stay fixed during these zoom cases. Each case asserts actual engine zoom
+from native window geometry. GTK and Windows synthetic positions use independently
+measured view/physical scales rather than the frontend dataset or conversion helper. The macOS-only 125% case is an
+intentional test-only bypass of the product's ten-point presets: browser target
+capture must remain correct even with non-preset native zoom.
 macOS synthetic tests seed native paths and dispatch DOM drop events; they do not
 establish Finder drag-session capture. Real Finder drops must exercise that native
 boundary separately. Additional desktop coverage checks Unicode filenames, mixed
@@ -180,8 +211,13 @@ transaction-data directory, so tests never inspect or modify a user's real recov
 records. E2E builds give the editor and formatter disposable, nonpersistent browser
 storage, so journeys do not share `localStorage` or touch real saved preferences.
 The runner checks that each new webview starts with an empty storage marker.
-Preference persistence across app launches is not covered by these disposable
-webviews.
+Frontend `localStorage` persistence across app launches is not covered by these
+disposable webviews. Native zoom preference persistence is covered by restarting
+with the same isolated application-data directory. Journey context exposes live
+`app` and `browser` getters; `restart()` also returns the new `{app, browser}` pair,
+so journeys can refresh any locally captured handles. `e2e-runner.test.js` executes
+restart handle replacement, shutdown, and fixture screenshot cleanup with mocked
+processes and WebDriver clients.
 Startup coverage removes an exactly recorded pre-journal staging artifact.
 A separate recovery journey launches with a corrupt isolated journal,
 verifies that the recovery screen opens without importing the launch fixture,
@@ -336,7 +372,10 @@ release, check on each supported target:
 - file/folder and artwork dialogs;
 - text and image clipboard behavior;
 - drag-and-drop;
-- native close/Quit with dirty and saving states; and
+- native close/Quit with dirty and saving states;
+- physical Ctrl−/=/+/0 delivery on Windows/Linux (Cmd equivalents on macOS) in
+  both windows, including focused editable inputs; verify one ten-point step,
+  bounds, reset, and preservation of the active edit; and
 - the produced application's identity, icons, and file association.
 
 Follow-up regressions exercise actual asynchronous formatter review/apply handlers,

@@ -231,6 +231,15 @@ without Tauri or a DOM.
    renames move, but never create, file authorization. Mapping batches evaluate
    membership against the original registry and update swaps/cycles atomically.
 
+9. Page zoom is natively bounded and shared across the two authorized windows.
+   Zoom preferences are independent of file transactions: invalid preferences or
+   failed preference writes must never block recovery or authorize mutations.
+   Zoom must preserve active input and editing state; native drop coordinates must
+   convert page zoom exactly once before DOM hit testing. When canonical zoom
+   state is unknown, native coordinate drops must reject without choosing a row.
+   macOS browser drop targets remain in CSS coordinates and bypass that conversion.
+   Zoom menu failures must not prevent startup, file opening, or recovery.
+
 ## Change checklists
 
 ### Save or filename changes

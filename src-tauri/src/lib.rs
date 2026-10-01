@@ -31,6 +31,7 @@ mod clipboard_artwork_macos;
 #[cfg(target_os = "macos")]
 mod file_drop_macos;
 mod filename_formatter;
+mod zoom;
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
 
@@ -4339,12 +4340,17 @@ async fn open_filename_formatter(
     .inner_size(940.0, 680.0)
     .min_inner_size(800.0, 600.0)
     .center()
+    .zoom_hotkeys_enabled(false)
     .visible(false);
     #[cfg(feature = "e2e")]
     let window = window.incognito(true);
     let window = window
         .build()
         .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
+    if let Err(error) = zoom::apply_to_window(&window).await {
+        let _ = window.destroy();
+        return Err(error);
+    }
     schedule_window_reveal_watchdog(window);
     Ok(())
 }
@@ -4429,6 +4435,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     let result = builder
         .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(zoom::ZoomState::default())
         .manage(OpenPathState::default())
         .manage(ImportCoordinator::default())
         .manage(SessionFileRegistry::default())
@@ -4437,6 +4444,7 @@ pub fn run() {
         .manage(StartupRecoveryState::default())
         .manage(FilenameRenamePlanStore::default())
         .on_menu_event(|app, event| {
+            zoom::handle_menu(app, event.id().as_ref());
             #[cfg(target_os = "macos")]
             if event.id() == "request-quit" {
                 let _ = app.emit("exit-requested", ());
@@ -4445,6 +4453,12 @@ pub fn run() {
         .setup(|app| {
             cleanup_stale_cover_dirs();
             let app_data_dir = transaction_data_dir(app.handle()).map_err(std::io::Error::other)?;
+            zoom::initialize(app.handle(), &app_data_dir).map_err(std::io::Error::other)?;
+            if let Err(error) = zoom::install_menu(app.handle()) {
+                // Zoom menu failures must not withhold file opening or recovery.
+                // get_zoom reports nativeShortcuts=false so macOS can use DOM keys.
+                eprintln!("Could not install zoom menu: {error}");
+            }
             let recovery_status = recover_startup_transactions(&app_data_dir);
             app.state::<StartupRecoveryState>()
                 .initialize(app_data_dir, recovery_status)
@@ -4481,6 +4495,15 @@ pub fn run() {
             retry_startup_recovery,
             show_startup_recovery_files,
             reveal_window,
+            zoom::get_zoom,
+            zoom::set_zoom,
+            zoom::step_zoom,
+            #[cfg(feature = "e2e")]
+            zoom::set_e2e_zoom_window_size,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            zoom::dispatch_e2e_zoom_key,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            zoom::get_e2e_zoom_menu,
             set_document_edited,
             save_temp_image_from_path,
             #[cfg(target_os = "macos")]

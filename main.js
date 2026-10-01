@@ -1,4 +1,5 @@
-import { trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { installZoomControls } from "./zoom.js";
+import { isSupportedZoomPercent, artworkDropScale, trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -261,6 +262,7 @@ function rebuildTrackIndexes({ trackPaths = true } = {}) {
 
 let columnElements = new Map();
 const columnResizers = new Map();
+let cancelColumnResize = null;
 
 const cellFont = "13px -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", system-ui, sans-serif";
 let measureCanvas = null;
@@ -334,6 +336,7 @@ function setupResizableColumns() {
     });
     handle.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
+      cancelColumnResize?.();
       event.preventDefault(); event.stopPropagation();
       try { handle.setPointerCapture(event.pointerId); } catch { /* Pointer capture is unavailable for some synthetic events. */ }
       handle.classList.add("dragging");
@@ -345,9 +348,12 @@ function setupResizableColumns() {
       const finish = end => {
         if (end?.pointerId !== undefined && end.pointerId !== event.pointerId) return;
         handle.classList.remove("dragging");
+        try { handle.releasePointerCapture(event.pointerId); } catch { /* Capture may already be released. */ }
+        cancelColumnResize = null;
         persistColumnWidths();
         window.removeEventListener("pointermove", resize); window.removeEventListener("pointerup", finish); window.removeEventListener("pointercancel", finish); window.removeEventListener("blur", finish);
       };
+      cancelColumnResize = finish;
       window.addEventListener("pointermove", resize); window.addEventListener("pointerup", finish); window.addEventListener("pointercancel", finish); window.addEventListener("blur", finish, { once: true });
     });
   });
@@ -2910,7 +2916,12 @@ async function handleArtworkDrag(event, updateDragState = true, admitted = false
 async function resolveArtworkDragPosition(event) {
   if (!event.payload.position) return event;
   const { x, y } = event.payload.position;
-  const scale = navigator.platform.startsWith("Win") ? window.devicePixelRatio || 1 : 1;
+  const percent = Number(document.documentElement.dataset.zoomPercent);
+  const revision = Number(document.documentElement.dataset.zoomRevision);
+  if (!isSupportedZoomPercent(percent) || !Number.isSafeInteger(revision) || revision < 0) {
+    throw new Error("Zoom state is not ready. Drop the image again.");
+  }
+  const scale = artworkDropScale(navigator.platform, window.devicePixelRatio, percent);
   return {payload: {...event.payload, position: {x: x / scale, y: y / scale}}};
 }
 const artworkDragListener = async event => {
@@ -2919,10 +2930,12 @@ const artworkDragListener = async event => {
   void handleArtworkDrag({ payload: { type: "leave" } });
   if (type !== "drop" || artworkDropBlocked()) return;
   const structureVersion = trackStructureVersion;
+  const zoomRevision = document.documentElement?.dataset.zoomRevision;
   return runPendingEdit(async () => {
     try {
       const resolved = await resolveArtworkDragPosition(event);
       if (structureVersion !== trackStructureVersion) throw new Error("The track list changed during the drop. Drop the image again.");
+      if (zoomRevision !== document.documentElement?.dataset.zoomRevision) throw new Error("Zoom changed during the drop. Drop the image again.");
       await handleArtworkDrag(resolved, false, true);
     } catch (error) { status(`Could not locate artwork drop: ${error}`); }
   });
@@ -3117,3 +3130,17 @@ void Promise.all([filenameRenameStartedListenerReady, filenameRenameFinishedList
     toolsMenu.querySelector('[data-tool="filename-formatter"]').disabled = true;
     status(`Automatic Filename Formatter integration is unavailable: ${error}`);
   });
+
+void installZoomControls({
+  tauri, document, platform: navigator.platform, control: $("#zoom-level"),
+  onChange() {
+    cancelSelectionDrag();
+    cancelColumnResize?.();
+    pendingCellSelection = null;
+    lastCellPointerDown = null;
+    cachedViewportHeight = grid.clientHeight;
+    applyColumnWidths();
+    scheduleVirtualRender();
+  },
+  onError: message => status(String(message)),
+}).catch(error => status(`Could not initialize zoom controls: ${error}`));

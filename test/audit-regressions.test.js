@@ -1,3 +1,4 @@
+import { artworkDropScale } from "../track-state.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -407,8 +408,8 @@ test("picker rejection explains unsupported paths and releases picker state", as
 });
 
 test("native artwork drops use platform-scaled view coordinates on Windows and GTK", async () => {
-  for (const [platform, ratio, x, y] of [
-    ["Linux x86_64", 2, 10, 20], ["Win32", 2, 20, 40], ["Win32", 1.5, 15, 30],
+  for (const [platform, ratio, zoom, x, y] of [
+    ["Linux x86_64", 2, 100, 10, 20], ["Linux x86_64", 2, 150, 15, 30], ["Win32", 2, 100, 20, 40], ["Win32", 3, 150, 30, 60], ["Win32", 1.5, 100, 15, 30],
   ]) {
     const item = track();
     let handler, normalized = null, imported = false;
@@ -416,8 +417,8 @@ test("native artwork drops use platform-scaled view coordinates on Windows and G
       saveWaiting: false, trackStructureVersion: 0,
       state: { tracks: [item], tracksById: new Map([[item.id, item]]) },
       getCurrentWindow: () => ({ onDragDropEvent(callback) { handler = callback; } }),
-      navigator: { platform }, window: { devicePixelRatio: ratio },
-      document: { querySelector: () => null, body: { classList: { toggle() {} } }, elementFromPoint: (actualX, actualY) => {
+      artworkDropScale, isSupportedZoomPercent:state.isSupportedZoomPercent, navigator: { platform }, window: { devicePixelRatio: ratio },
+      document: { documentElement: {dataset: {zoomPercent: String(zoom), zoomRevision:"0"}}, querySelector: () => null, body: { classList: { toggle() {} } }, elementFromPoint: (actualX, actualY) => {
         assert.equal(actualX, 10, platform); assert.equal(actualY, 20, platform);
         return { closest: () => ({ dataset: { row: "0", key: "coverPath" } }) };
       } },
@@ -436,44 +437,47 @@ test("native artwork drops use platform-scaled view coordinates on Windows and G
 });
 
 test("macOS DOM drop snapshots the browser target when hover is absent and never imports an image", async () => {
-  const intended = {...track(), id: 10}, neighbor = {...track(), id: 20};
-  let finishPaths, installedId, imports = [], message;
-  const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
-    state: {tracks: [intended, neighbor], tracksById: new Map([[10, intended], [20, neighbor]])},
-    navigator: {platform: "MacIntel"}, runPendingEdit: operation => operation(),
-    document: {body: {classList: {toggle(name, enabled) {assert.equal(name, "drop-active"); assert.equal(enabled, false);}}},
-      querySelector() {assert.fail("Drop must not depend on :hover");}, elementFromPoint() {assert.fail("Drop must not reinterpret native coordinates");}},
-    invoke: (command, args) => {
-      if (command === "read_macos_drop_paths") {assert.deepEqual([...args.fileNames], ["cover.png"]); return new Promise(resolve => {finishPaths = resolve;});}
-      assert.equal(command, "save_temp_image_from_path"); return Promise.resolve("/tmp/normalized.jpg");
-    }, registerActiveTempCoverPath: value => value,
-    preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
-    render() {}, releaseActiveTempCoverPath() {}, addPaths: paths => imports.push([...paths]), status: value => {message = value;}};
-  vm.createContext(context);
-  vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
-  const event = cell => ({preventDefault() {}, target: {closest: () => cell}, dataTransfer: {files: [{name: "cover.png"}]}});
-  const pending = context.handleMacosFileDrop(event({dataset: {row: "0", key: "coverPath"}}));
-  context.state.tracks.reverse(); finishPaths(["/tmp/cover.png"]); await pending;
-  assert.equal(installedId, 10, "Native path lookup and sorting cannot redirect the browser's release target");
-  assert.deepEqual(imports, []);
-  const outside = context.handleMacosFileDrop(event({dataset: {row: "0", key: "title"}}));
-  finishPaths(["/tmp/cover.png"]); await outside;
-  assert.deepEqual(imports, [], "An image dropped outside art must never enter audio import");
-  assert.match(message, /artwork cell/);
-  const mixed = context.handleMacosFileDrop(event(null));
-  finishPaths(["/tmp/cover.png", "/tmp/track.mp3"]); await mixed;
-  assert.deepEqual(imports, [["/tmp/track.mp3"]], "Mixed imports exclude images");
-  context.saveWaiting = true; finishPaths = undefined;
-  const blocked = context.handleMacosFileDrop(event(null));
-  assert.equal(typeof finishPaths, "function", "Blocked drops still consume their native snapshot");
-  finishPaths(["/tmp/cover.png"]); await blocked;
-  assert.deepEqual(imports, [["/tmp/track.mp3"]]);
-  assert.equal(installedId, 10, "A blocked drop cannot edit artwork");
-  context.saveWaiting = false; context.runPendingEdit = () => null;
-  finishPaths = undefined; context.handleMacosFileDrop(event(null));
-  assert.equal(typeof finishPaths, "function", "Full edit queues still consume native snapshots");
-  finishPaths(["/tmp/cover.png"]); await Promise.resolve();
-  assert.equal(installedId, 10);
+  for (const percent of [80, 100, 150]) {
+    const intended = {...track(), id: 10}, neighbor = {...track(), id: 20};
+    let finishPaths, installedId, imports = [], message;
+    const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
+      state: {tracks: [intended, neighbor], tracksById: new Map([[10, intended], [20, neighbor]])},
+      artworkDropScale() {assert.fail("Browser drop targets must bypass native zoom conversion");},
+      navigator: {platform: "MacIntel"}, runPendingEdit: operation => operation(),
+      document: {documentElement: {dataset: {zoomPercent: String(percent)}}, body: {classList: {toggle(name, enabled) {assert.equal(name, "drop-active"); assert.equal(enabled, false);}}},
+        querySelector() {assert.fail("Drop must not depend on :hover");}, elementFromPoint() {assert.fail("Drop must not reinterpret native coordinates");}},
+      invoke: (command, args) => {
+        if (command === "read_macos_drop_paths") {assert.deepEqual([...args.fileNames], ["cover.png"]); return new Promise(resolve => {finishPaths = resolve;});}
+        assert.equal(command, "save_temp_image_from_path"); return Promise.resolve("/tmp/normalized.jpg");
+      }, registerActiveTempCoverPath: value => value,
+      preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
+      render() {}, releaseActiveTempCoverPath() {}, addPaths: paths => imports.push([...paths]), status: value => {message = value;}};
+    vm.createContext(context);
+    vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
+    const event = cell => ({preventDefault() {}, target: {closest: () => cell}, dataTransfer: {files: [{name: "cover.png"}]}});
+    const pending = context.handleMacosFileDrop(event({dataset: {row: "0", key: "coverPath"}}));
+    context.state.tracks.reverse(); finishPaths(["/tmp/cover.png"]); await pending;
+    assert.equal(installedId, 10, "Native path lookup and sorting cannot redirect the browser's release target");
+    assert.deepEqual(imports, []);
+    const outside = context.handleMacosFileDrop(event({dataset: {row: "0", key: "title"}}));
+    finishPaths(["/tmp/cover.png"]); await outside;
+    assert.deepEqual(imports, [], "An image dropped outside art must never enter audio import");
+    assert.match(message, /artwork cell/);
+    const mixed = context.handleMacosFileDrop(event(null));
+    finishPaths(["/tmp/cover.png", "/tmp/track.mp3"]); await mixed;
+    assert.deepEqual(imports, [["/tmp/track.mp3"]], "Mixed imports exclude images");
+    context.saveWaiting = true; finishPaths = undefined;
+    const blocked = context.handleMacosFileDrop(event(null));
+    assert.equal(typeof finishPaths, "function", "Blocked drops still consume their native snapshot");
+    finishPaths(["/tmp/cover.png"]); await blocked;
+    assert.deepEqual(imports, [["/tmp/track.mp3"]]);
+    assert.equal(installedId, 10, "A blocked drop cannot edit artwork");
+    context.saveWaiting = false; context.runPendingEdit = () => null;
+    finishPaths = undefined; context.handleMacosFileDrop(event(null));
+    assert.equal(typeof finishPaths, "function", "Full edit queues still consume native snapshots");
+    finishPaths(["/tmp/cover.png"]); await Promise.resolve();
+    assert.equal(installedId, 10);
+  }
 });
 
 test("artwork drops retain the release target through asynchronous normalization and reject blocked edits", async () => {
@@ -542,4 +546,40 @@ test("a macOS drop is admitted before native path lookup so Save and Quit await 
   assert.equal(installedId, undefined);
   context.saveWaiting = true; finishPaths(["/tmp/cover.png"]); await pending;
   assert.equal(installedId, 42, "Save waiting after admission must not discard the pending drop");
+});
+
+
+test("a native artwork drop rejects a zoom transition before hit testing", async () => {
+  let message;
+  const context = {startupRecoveryBlocked: false, savingChanges: false, revertingSelection: false, filenameRenameInProgress: false, saveWaiting: false, trackStructureVersion: 0,
+    document: {documentElement: {dataset: {zoomRevision: "1"}}, body: {classList: {toggle() {}}}},
+    artworkDropBlocked: () => false, runPendingEdit: operation => operation(),
+    handleArtworkDrag: async () => {}, status: text => {message = text;},
+    resolveArtworkDragPosition: async event => {context.document.documentElement.dataset.zoomRevision = "2"; return event;},
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("const artworkDragListener =", "function handleMacosFileDrop(") + ";globalThis.handler = artworkDragListener;", context);
+  let applied = false;
+  context.handleArtworkDrag = async event => {if (event.payload.type === "drop") applied = true;};
+  await context.handler({payload: {type: "drop", paths: ["/tmp/cover.png"], position: {x:10,y:20}}});
+  assert.equal(applied, false);
+  assert.match(message, /Zoom changed during the drop/);
+});
+
+
+test("native artwork drops reject unknown zoom before hit testing or importing paths", async () => {
+  for (const platform of ["Linux x86_64", "Win32"]) for (const dataset of [{}, {zoomPercent:"130"}, {zoomPercent:"115", zoomRevision:"0"}]) {
+    let message;
+    const context = {startupRecoveryBlocked:false, savingChanges:false, revertingSelection:false, filenameRenameInProgress:false, saveWaiting:false, trackStructureVersion:0,
+      document: {documentElement:{dataset}, body:{classList:{toggle(){}}}, elementFromPoint(){assert.fail("Unknown zoom cannot target a row");}},
+      navigator:{platform}, window:{devicePixelRatio:1.3}, artworkDropScale, isSupportedZoomPercent:state.isSupportedZoomPercent,
+      artworkDropBlocked:()=>false, runPendingEdit:operation=>operation(),
+      handleArtworkDrag:async event=>{if(event.payload.type === "drop") assert.fail("Unknown zoom cannot install artwork or import audio");},
+      status:text=>{message=text;},
+    };
+    vm.createContext(context);
+    vm.runInContext(functionSource("async function resolveArtworkDragPosition(", "function handleMacosFileDrop(")+";globalThis.handler=artworkDragListener;",context);
+    await context.handler({payload:{type:"drop", paths:["/tmp/art.png", "/tmp/audio.mp3"], position:{x:130,y:260}}});
+    assert.match(message,/Zoom state is not ready/);
+  }
 });

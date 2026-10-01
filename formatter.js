@@ -1,3 +1,4 @@
+import { installZoomControls } from "./zoom.js";
 import { filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField } from "./track-state.js";
 
 const tauri = window.__TAURI__;
@@ -398,3 +399,9 @@ document.addEventListener("keydown", event => {
 
 updateSourceSummary();
 updateSchemeExample();
+
+void installZoomControls({
+  tauri, document, platform: navigator.platform,
+  onChange: scheduleScrollRender,
+  onError: message => setStatus(String(message)),
+}).catch(error => setStatus(`Could not initialize zoom controls: ${error}`));

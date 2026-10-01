@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { EventEmitter } from "node:events";
+import vm from "node:vm";
 
 test("an unmatched desktop journey filter fails instead of passing zero journeys", () => {
   const result = spawnSync(process.execPath, ["e2e/run.js"], {
@@ -32,4 +34,52 @@ test("a missing desktop binary reports its spawn failure and removes its fixture
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("journey restart returns live handles and cleans fixture screenshots", async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-runner-restart-test-"));
+  const runner = readFileSync(new URL("../e2e/run.js", import.meta.url), "utf8");
+  const zoom = readFileSync(new URL("../e2e/zoom.e2e.js", import.meta.url), "utf8");
+  const apps = [], browsers = [];
+  let cleaned = false;
+  const context = {
+    assert, path, process, performance, Buffer,
+    mkdirSync, writeFileSync,
+    console: {log() {}, error() {}}, journeyFilter: null, completedJourneys: 0, appBinaryPath: "test-binary",
+    createFixture: () => ({directory, fixturePaths: []}),
+    availablePort: async () => 1234, waitForDriver: async () => {},
+    spawn: () => {
+      const app = Object.assign(new EventEmitter(), {exitCode: null, signalCode: null, stdout: new EventEmitter(), stderr: new EventEmitter()});
+      apps.push(app); return app;
+    },
+    stopApp: async app => { app.exitCode = 0; },
+    removeFixtureDirectory: fixtureDirectory => { rmSync(fixtureDirectory, {recursive:true}); cleaned = true; },
+    WebDriverClient: {connect: async () => {
+      const browser = {activateWindow: async () => {}, executeSync: async () => null, deleteSession: async () => {},
+        sessionPath: suffix => suffix, request: async () => Buffer.from("test screenshot").toString("base64")};
+      browsers.push(browser); return browser;
+    }},
+  };
+  vm.createContext(context);
+  vm.runInContext(runner.slice(runner.indexOf("async function runJourney("), runner.indexOf("async function runStartupRecovery(")), context);
+  vm.runInContext(zoom.slice(zoom.indexOf("async function screenshot("), zoom.indexOf("export async function runZoom(")), context);
+  try {
+    await context.runJourney("restart test", async (browser, fixture, journey) => {
+      const previousApp = journey.app;
+      assert.equal(journey.browser, browser);
+      const restarted = await journey.restart();
+      assert.equal(previousApp.exitCode, 0);
+      assert.notEqual(journey.app, previousApp);
+      assert.equal(restarted.app, journey.app);
+      assert.equal(restarted.browser, journey.browser);
+      assert.equal(journey.app.exitCode, null);
+      const screenshots = path.join(fixture.directory, "zoom-qa");
+      await context.screenshot(restarted.browser, screenshots, "sample");
+      assert.deepEqual(readdirSync(screenshots), ["sample.png"]);
+    }, {});
+    assert.equal(apps.length, 2); assert.equal(browsers.length, 2);
+    assert(apps.every(app => app.exitCode === 0));
+    assert(cleaned);
+    assert.throws(() => readdirSync(directory), {code: "ENOENT"});
+  } finally { rmSync(directory, {recursive:true, force:true}); }
 });

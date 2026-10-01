@@ -36,6 +36,8 @@ controls do not depend on duplicated height calculations.
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
+| `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
+| `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
 | `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
@@ -209,6 +211,7 @@ JavaScript invokes these Rust commands:
 | `retry_startup_recovery` | Serialize and retry both transaction recovery protocols |
 | `show_startup_recovery_files` | Reveal Vauta's recovery directory in the platform file manager |
 | `reveal_window` | Reveal the current Vauta window after its themed frame is ready |
+| `get_zoom` / `set_zoom` / `step_zoom` | Read/select/step application-wide zoom; only main and formatter callers, 80–150% in ten-point steps |
 | `set_document_edited` | Set the editor's native unsaved-change indicator on macOS; a no-op on other platforms |
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
@@ -228,7 +231,11 @@ Rust emits:
   of files currently open in the grid;
 - `filename-rename-started` / `filename-rename-finished`: serialize main-window
   file actions and update open tracks from committed old/new path mappings;
-- `open-paths`: paths received by the already-running single instance; and
+- `zoom-changed`: `{percent, revision, warning, nativeShortcuts}`; percentage and
+  monotonically increasing revision are numbers, warning is a string or null, and
+  nativeShortcuts is a boolean indicating macOS menu ownership of zoom keys;
+- `zoom-error`: a string describing a failed native menu zoom action;
+- `open-paths`: paths received by the already-running single instance;
 - `exit-requested`: a native quit that must pass through the unsaved-change flow; and
 - `recovery-required`: a retained uncommitted transaction blocks further native
   mutations and shows recovery while retaining the current editing session.
@@ -354,15 +361,18 @@ including blocked/full-queue drops, and verifies filename multiplicity using NFC
 canonical Unicode comparison without changing the actual filesystem paths.
 Rejected native operations remove their snapshot. Remote/non-file URLs are rejected.
 An image outside an artwork cell never enters audio import; mixed drops outside
-artwork import only the other paths. GTK positions are view points; Windows
+artwork import only the other paths. GTK positions are view points and require page-zoom conversion; Windows
 WebView2 positions are physical pixels and require display-scale conversion
-before DOM hit testing. Hover events retain the empty-list drop indication but
+before DOM hit testing (WebView2 DPR already includes page zoom). Hover events retain the empty-list drop indication but
 do not decorate artwork cells, convert coordinates, or queue hover work.
 Drops join the pending-edit gate before awaiting native results, so Save and Quit
 wait for accepted edits. Native coordinate conversion on other platforms rejects
-a track-structure change; normalization retains the destination's stable track ID.
+a track-structure or zoom-revision change. Native coordinate drops also reject an
+unknown percentage or revision before hit testing, including while zoom controls
+are initializing or after initialization failed. Normalization retains the
+destination's stable track ID.
 Synthetic desktop tests dispatch macOS browser drops with isolated native path
-snapshots at 80%, 100%, and 125% page zoom and after resizing. They validate DOM
+snapshots at 80%, 100%, 125%, and 150% page zoom and after resizing. They validate DOM
 routing and save behavior; actual Finder drags independently exercise native
 session capture. Additional journeys cover Unicode image names, mixed audio/image
 drops, directories, and filename mismatches without changing fixture audio bytes.
@@ -598,6 +608,51 @@ are blocked while the formatter is applying changes. Native exit authorization
 also defers an edge-case close request that arrives before the frontend receives
 the rename-started event.
 
+## Application zoom
+
+`zoom.rs` owns a shared integer percentage (80–150 in steps of ten, default 100),
+a monotonically increasing revision, and an optional persistence warning. Non-regular preference files are rejected;
+on Unix the read also uses nonblocking open so a FIFO cannot stall startup.
+`get_zoom`, `set_zoom`, and `step_zoom` accept only the main and formatter windows.
+Step direction must be -1 or 1; unsupported percentages are rejected natively.
+Changes execute on the native main thread, preserving step ordering without holding
+state on a worker while waiting for native work. The snapshot mutex is released
+before WebView calls and preference I/O; readers see the previous complete revision
+until the change finishes and publishes its new snapshot. Both open WebViews receive the
+same page zoom; a newly built formatter applies current state on that thread too.
+Initial zoom is applied while windows are hidden, before frontend reveal or its
+watchdog. Tauri's unrestricted built-in zoom shortcuts remain disabled.
+
+The preference is a JSON integer in `zoom-preference.json` in application data.
+Reads retain at most 1025 bytes and accept at most 1024; missing, unreadable, invalid,
+or unsupported values default to 100. Writes use a flushed sibling temporary file
+and atomic replacement. Write errors retain session zoom and return a warning;
+they never enter the audio transaction/recovery protocol. E2E builds use their
+isolated application-data directory for this file too.
+
+`zoom-changed` broadcasts `{percent, revision, warning, nativeShortcuts}` after an
+applied change;
+`zoom-error` reports native menu failures. `zoom.js` installs listeners before
+reading state and ignores old revisions. It serializes frontend requests with one
+active request and at most 32 pending actions per window. Initialization failures
+unregister any installed listeners, disable Settings zoom, and clear published
+zoom geometry so native coordinate drops cannot use a stale scale. macOS menu
+accelerators
+own Cmd−/=/0; shifted '+' has a frontend fallback if AppKit passes it through.
+macOS setup identifies native Full Screen candidates by their action selector,
+links them to Tauri submenus by their current titles, and retains the chosen handle
+for later updates. If a candidate's native title differs from Tauri's title, it is
+ignored; when none can be linked, setup adds View with Full Screen and zoom actions.
+Menu installation errors are logged and leave `nativeShortcuts` false rather than
+aborting startup or recovery. With that flag false, macOS handles Cmd−/=/+/0 in
+the shared frontend handler; Settings and native zoom commands remain usable.
+The frontend reports that the native zoom menu is unavailable.
+Windows/Linux use frontend Ctrl−/=/+/0 without adding native menus.
+Zoom events refresh virtualized geometry and cancel transient selection/column
+drags without committing active edits. The Settings dropdown follows native state
+and rejects unsupported selections before invoking IPC; native validation remains
+authoritative.
+
 ## Native lifecycle and security
 
 Production builds register a single-instance plugin first. Later launches forward
@@ -656,7 +711,14 @@ The test-only commands `set_e2e_save_delay` (up to 2,000 ms) and
 for deterministic desktop regressions.
 On macOS, `set_e2e_drop_paths` seeds a bounded native snapshot through the test-only
 named drag pasteboard for synthetic browser drops, and `set_e2e_artwork_zoom` sets bounded
-50–200% native page zoom. `set_e2e_file_clipboard` installs one or two file URLs
+50–200% native page zoom. `dispatch_e2e_zoom_key` exercises the actual AppKit menu accelerator path and
+`get_e2e_zoom_menu` reads its enabled actions, and
+`set_e2e_zoom_window_size` sets bounded logical sizes for fixed-window zoom tests.
+The E2E-only `VAUTA_E2E_ZOOM_MENU_CASE` startup faults (`localized`, `missing`,
+`divergent`, or `unavailable`) exercise submenu discovery, creation, native-only
+title divergence, and nonfatal installation failure. Normal builds never inspect
+this variable.
+`set_e2e_file_clipboard` installs one or two file URLs
 alongside a competing TIFF icon for artwork-paste regressions. These commands are
 absent from normal builds.
 
