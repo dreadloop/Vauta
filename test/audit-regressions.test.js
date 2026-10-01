@@ -321,6 +321,24 @@ test("sort preserves stable anchors and requests a non-navigating Find refresh",
   assert.equal(refresh.preserveViewport, true); assert.equal(refresh.reveal, false);
 });
 
+test("close prompt focuses Continue editing while other modals keep their first control", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /<button id="close-cancel"[^>]*data-initial-focus[^>]*>Continue editing<\/button>/);
+  let focused;
+  const first = { focus() { focused = "first"; } };
+  const continuation = { focus() { focused = "continue"; } };
+  const context = { document: {activeElement: {}, querySelector: () => null},
+    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, requestAnimationFrame: callback => callback() };
+  vm.createContext(context);
+  vm.runInContext(functionSource("let modalReturnFocus =", 'document.addEventListener("keydown"'), context);
+  const modal = preferred => ({ classList: {remove() {}},
+    querySelector: selector => selector.startsWith("[data-initial-focus]") ? preferred : first });
+  context.showModal(modal(continuation));
+  assert.equal(focused, "continue");
+  context.showModal(modal(null));
+  assert.equal(focused, "first");
+});
+
 test("overlapping save modals retain the original focus target until the last closes", () => {
   let focused = 0;
   const visible = new Set();

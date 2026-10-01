@@ -287,7 +287,9 @@ Unicode-normalized, case-folded comparisons. Filename swaps among files in the
 same save batch are supported.
 
 Closing with unsaved changes offers **Save and close**, **Close without saving**,
-and **Cancel**. A close request received during a save or automatic filename
+and **Continue editing**. **Continue editing** receives initial keyboard focus;
+pressing Enter dismisses the prompt and keeps the unsaved edits in the editor.
+A close request received during a save or automatic filename
 transaction waits for it to finish and surfaces any errors before asking again.
 
 ## List and appearance controls

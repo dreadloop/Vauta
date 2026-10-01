@@ -214,7 +214,8 @@ function showModal(modal, explicitReturnFocus = null) {
   closeSettingsPanel();
   modalReturnFocus ||= returnFocus;
   modal.classList.remove("hidden");
-  const focusTarget = modal.querySelector("button:not([disabled]), [href], input:not([disabled])");
+  const focusTarget = modal.querySelector("[data-initial-focus]:not([disabled])")
+    || modal.querySelector("button:not([disabled]), [href], input:not([disabled])");
   requestAnimationFrame(() => focusTarget?.focus());
 }
 function hideModal(modal) {
