@@ -764,6 +764,10 @@ async function revertSelection() {
   }
 }
 function clearSelection() { state.selected.clear(); invalidateSelectionBounds(); clearSelectionClasses(); selectionAnchor = null; selectionRect = null; activeCell = null; updateSelectionControls(); }
+function clearUserSelection() {
+  cancelSelectionDrag();
+  clearSelection();
+}
 function cancelSelectionDrag() {
   selectionDrag = false; selectionAdditiveDrag = false; selectionDragMoved = false;
   selectionPointer = null; selectionPointerId = null; selectionDragOrigin = null;
@@ -2715,7 +2719,7 @@ window.addEventListener("paste", e => {
 $("#copy-selected").onclick = () => { void copySelection(); };
 $("#paste-selected").onclick = () => { void pasteSelection(); };
 $("#revert-selected").onclick = () => { void revertSelection(); };
-$("#clear-selection-action").onclick = clearSelection;
+$("#clear-selection-action").onclick = clearUserSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
 const deferredOpenPaths = new Set();
@@ -3019,6 +3023,24 @@ document.addEventListener("keydown", event => {
     $("#grid-wrap").focus();
   }
 });
+function handleSelectionEscape(event) {
+  if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
+  if (startupRecoveryBlocked || nativePickerOpen || state.editing || saveWaiting || savingChanges || revertingSelection) return;
+  if (!state.selected.size || findState.open || !findMenu.classList.contains("hidden")
+    || !toolsMenu.classList.contains("hidden") || !contextMenu.classList.contains("hidden")
+    || !settingsPanel.classList.contains("hidden") || document.querySelector(".modal:not(.hidden)")) return;
+  if (event.target.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+  event.preventDefault();
+  clearUserSelection();
+}
+document.addEventListener("keydown", handleSelectionEscape);
+// Reserve Escape for editor actions even when there is no selection to clear.
+// Keep this separate: preventing default before document handlers would mask
+// whether an edit, menu, or dialog has already consumed the event.
+function preventEscapeFullscreenExit(event) {
+  if (event.key === "Escape") event.preventDefault();
+}
+window.addEventListener("keydown", preventEscapeFullscreenExit);
 getCurrentWindow().onCloseRequested(async event => {
   event.preventDefault();
   requestAppClose();

@@ -87,6 +87,7 @@ Use:
 - arrow keys to move between cells, or **Shift+Arrow** to extend the selection;
 - **Tab** and **Shift+Tab** to move to the next or previous cell;
 - **Delete** or **Backspace** to clear selected editable cells;
+- **Escape** to clear selection from the grid or toolbar;
 - **Ctrl/Cmd+F** to find track values;
 - **Ctrl/Cmd+Shift+F** to find and replace track values;
 - **Ctrl/Cmd+A** to select all editable cells;
@@ -96,6 +97,12 @@ Use:
   order. Hovering over or focusing a sortable heading reveals its upward arrow.
   The active heading is highlighted and shows the current direction; focus the
   button and press **Enter** or **Space** to sort without a mouse.
+
+Escape first cancels an active cell edit or dismisses an open menu, panel, Find
+bar, or dialog, preserving the selection. Press it again to clear selection.
+Clearing selection leaves values, unsaved changes, and Undo history intact.
+Escape never exits the main editor's fullscreen mode, even with no selection;
+use the normal window fullscreen controls instead.
 
 The primary toolbar remains fixed: Open and Remove are at the left; Revert,
 Copy, Paste, Clear, and clear selection remain in the center; and Undo, Redo,

@@ -77,6 +77,13 @@ individually oversized action is not retained. Artwork from every evicted action
 cleanup. Sorting and sorted imports remap keyboard focus and the selection anchor by track ID
 and invalidate cached row rectangles.
 
+The main editor reserves Escape for editing cancellation, surface dismissal, and
+selection clearing. A document handler clears selection only after existing
+handlers have had the opportunity to consume the event; a separate window handler
+prevents the default fullscreen-exit behavior even when selection clearing is
+ineligible. Explicit user selection clearing cancels scheduled drag work before
+resetting selection state and controls.
+
 The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,
 `album`, `genre`, `trackNumber`, and `filename`. The global Spotify preset exposes
 the original five-field order; Apple Music exposes all eight in its configured

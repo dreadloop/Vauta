@@ -177,4 +177,54 @@ export async function runSelectionDrag(browser) {
   assert.equal(keyboard.reverseGrid, "title", "Shift+Tab should move backward in the grid");
   assert.equal(keyboard.reverseEdit, "coverPath", "Shift+Tab should move backward after committing an edit");
   assert.equal(keyboard.forwardGrid, "title", "Tab should move forward in the grid");
+  const selectionSnapshot = () => browser.executeSync(`
+    return {
+      count: document.querySelector("#selection-count").textContent,
+      highlighted: document.querySelectorAll("td.cell.selected").length,
+      accessible: document.querySelectorAll('td.cell[aria-selected="true"]').length,
+      clearDisabled: document.querySelector("#clear-selection-action").disabled,
+    };
+  `);
+  await browser.pressEnter();
+  const editingInput = await browser.waitForElement("td.cell input");
+  await browser.sendKeys(editingInput, "Cancelled text");
+  await browser.pressEscape();
+  assert.equal((await selectionSnapshot()).count, "1 cell", "cancelling an edit preserves selection");
+  assert.equal(await browser.executeSync('return !!document.querySelector("td.cell input");'), false);
+  await browser.pressEscape();
+  assert.deepEqual(await selectionSnapshot(), { count: "0 cells", highlighted: 0, accessible: 0, clearDisabled: true });
+
+  await browser.pressShortcut("a");
+  await browser.waitForText("#selection-count", "200 cells");
+  await browser.click("#find-action");
+  assert.equal(await browser.attribute("#find-action", "aria-expanded"), "true");
+  await browser.pressEscape();
+  assert.equal((await selectionSnapshot()).count, "200 cells", "closing Find preserves selection");
+  await browser.executeSync('document.querySelector("#find-action").focus();');
+  await browser.pressEscape();
+  assert.equal((await selectionSnapshot()).count, "0 cells", "Escape clears selection with toolbar focus");
+
+  const cancelledDrag = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    const cell = document.querySelector('tbody tr[data-row="39"] td.cell[data-key="artist"]');
+    const rect = cell.getBoundingClientRect();
+    const dispatch = (target, type, buttons, y) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 1100, pointerType: "mouse", button: 0, buttons,
+      clientX: rect.left + 10, clientY: y,
+    }));
+    dispatch(cell, "pointerdown", 1, rect.top + 10);
+    dispatch(window, "pointermove", 1, rect.top - 100);
+    document.querySelector("#grid-wrap").dispatchEvent(new KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, key: "Escape",
+    }));
+    dispatch(window, "pointermove", 1, rect.top - 150);
+    dispatch(window, "pointerup", 0, rect.top - 150);
+    // Observe selection after the next rendering opportunity.
+    requestAnimationFrame(() => requestAnimationFrame(() => done({
+      count: document.querySelector("#selection-count").textContent,
+      selected: document.querySelectorAll('td.cell.selected, td.cell[aria-selected="true"]').length,
+    })));
+  `);
+  assert.deepEqual(cancelledDrag, { count: "0 cells", selected: 0 });
+
 }

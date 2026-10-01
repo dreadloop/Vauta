@@ -46,7 +46,7 @@ test("Remove follows Open while the remaining selection actions stay centered", 
   assert.doesNotMatch(source, /showSelectionTools|selectionToolbar\.classList\.toggle\("hidden"/);
   assert.match(source, /\$\("#clear-selection-action"\)\.disabled = selectedCount === 0 \|\| blocked;/);
   assert.doesNotMatch(source, /findToolbar\.classList\.toggle/);
-  assert.match(source, /\$\("#clear-selection-action"\)\.onclick = clearSelection;/);
+  assert.match(source, /\$\("#clear-selection-action"\)\.onclick = clearUserSelection;/);
 });
 
 test("drag-select defers selection toolbar refreshes to one scheduled frame and flushes on release", () => {

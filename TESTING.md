@@ -95,6 +95,13 @@ one-time consumption, rejection, expiry, and bounded snapshot retention.
 Queue overflow coverage verifies that each discarded drop is rejected before a
 later same-named file can be served.
 
+Escape regressions execute selection clearing, drag callback cancellation, and
+fullscreen-default prevention independently of selection eligibility. The drag
+journey checks edit cancellation, Find dismissal, toolbar focus, and cleared
+selection styling and accessibility state. WebDriver sends synthetic DOM keyboard
+events; native fullscreen behavior requires real macOS Escape keypresses,
+including the empty-selection case, and normal fullscreen controls.
+
 ### Rust behavior and filesystem safety
 
 Rust unit tests exercise `src-tauri/src/lib.rs`, the adapter in
