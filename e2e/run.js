@@ -24,10 +24,12 @@ import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runCloseDuringSave, runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
+import { stopApp } from "./app-process.js";
 
 const binaryName = process.platform === "win32" ? "vauta.exe" : "vauta";
 const appBinaryPath = path.resolve("src-tauri", "target", "debug", binaryName);
 const journeyFilter = process.env.VAUTA_E2E_FILTER?.trim().toLowerCase();
+const suiteStarted = performance.now();
 
 async function availablePort() {
   const server = net.createServer();
@@ -41,10 +43,11 @@ async function availablePort() {
   return address.port;
 }
 
-async function waitForDriver(port, app) {
+async function waitForDriver(port, app, spawnError) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (app.exitCode !== null) throw new Error(`Vauta exited before WebDriver was ready (${app.exitCode}).`);
+    if (spawnError?.()) throw spawnError();
+    if (app.exitCode !== null || app.signalCode !== null) throw new Error(`Vauta exited before WebDriver was ready (${app.exitCode}).`);
     try {
       const response = await fetch(`http://127.0.0.1:${port}/status`);
       const status = response.ok ? await response.json() : null;
@@ -57,25 +60,17 @@ async function waitForDriver(port, app) {
   throw new Error("Vauta's embedded WebDriver server did not become ready.");
 }
 
-async function stopApp(app) {
-  if (app.exitCode !== null) return;
-  app.kill("SIGTERM");
-  await Promise.race([
-    new Promise(resolve => app.once("exit", resolve)),
-    new Promise(resolve => setTimeout(resolve, 3_000)),
-  ]);
-  if (app.exitCode === null) app.kill("SIGKILL");
-}
-
 let completedJourneys = 0;
 
 async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture, prepareAppData = null) {
   if (journeyFilter && !name.toLowerCase().includes(journeyFilter)) return;
   const fixture = fixtureFactory(fixtureOptions);
+  const appDataDirectory = path.join(fixture.directory, "app-data");
+  const started = performance.now();
   let app = null;
   let browser = null;
   let appOutput = "";
-  const appDataDirectory = path.join(fixture.directory, "app-data");
+  let failure = null;
   try {
     const port = await availablePort();
     prepareAppData?.(appDataDirectory, fixture);
@@ -89,22 +84,37 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    app.stdout.on("data", chunk => { appOutput += chunk; });
-    app.stderr.on("data", chunk => { appOutput += chunk; });
-    await waitForDriver(port, app);
+    const retainOutput = chunk => { appOutput = (appOutput + chunk).slice(-65_536); };
+    app.stdout.on("data", retainOutput);
+    app.stderr.on("data", retainOutput);
+    let spawnError;
+    app.once("error", error => { spawnError = error; });
+    await waitForDriver(port, app, () => spawnError);
     browser = await WebDriverClient.connect(port);
     await browser.activateWindow();
+    assert.equal(await browser.executeSync(`
+      const previous = localStorage.getItem("vauta-e2e-owner");
+      localStorage.setItem("vauta-e2e-owner", arguments[0]);
+      return previous;
+    `, [fixture.directory]), null, "E2E webview storage must start isolated");
     await journey(browser, fixture, { app, appDataDirectory });
     completedJourneys += 1;
-    console.log(`✓ ${name}`);
+    console.log(`✓ ${name} (${((performance.now() - started) / 1000).toFixed(2)}s)`);
   } catch (error) {
+    console.error(`✗ ${name}`);
     if (appOutput.trim()) console.error(appOutput.trim());
-    throw error;
+    failure = new Error(name, { cause: error });
   } finally {
     await browser?.deleteSession().catch(() => {});
-    if (app) await stopApp(app);
-    removeFixtureDirectory(fixture.directory);
+    try {
+      // Preserve the fixture if termination fails: the app may still use it.
+      if (app) await stopApp(app);
+      removeFixtureDirectory(fixture.directory);
+    } catch (error) {
+      failure = failure ? new AggregateError([failure, error], name) : error;
+    }
   }
+  if (failure) throw failure;
 }
 
 async function runStartupRecovery(browser, fixture, { appDataDirectory }) {
@@ -318,4 +328,4 @@ await runJourney("Follow-up: Uncertain ordinary rename recovery retains edits an
 await runJourney("Follow-up: Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
 
 assert(completedJourneys > 0, `No E2E journeys matched ${JSON.stringify(journeyFilter)}.`);
-console.log(`Completed ${completedJourneys} E2E journeys.`);
+console.log(`Completed ${completedJourneys} E2E journeys in ${((performance.now() - suiteStarted) / 1000).toFixed(2)}s.`);

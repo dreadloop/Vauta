@@ -15,4 +15,6 @@ test("the embedded WebDriver server is restricted to explicit end-to-end builds"
   assert.match(backend, /#\[cfg\(feature = "e2e"\)\][\s\S]+?tauri_plugin_wdio_webdriver::init/);
   assert.match(scripts.scripts["build:e2e"], /--features e2e/);
   assert.doesNotMatch(scripts.scripts.build, /e2e/);
+  assert.match(backend, /#\[cfg\(feature = "e2e"\)\]\s+let context = \{[\s\S]+?window\.incognito = true;/);
+  assert.match(backend, /#\[cfg\(feature = "e2e"\)\]\s+let window = window\.incognito\(true\);/);
 });

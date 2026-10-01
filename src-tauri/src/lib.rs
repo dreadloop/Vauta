@@ -4339,9 +4339,12 @@ async fn open_filename_formatter(
     .inner_size(940.0, 680.0)
     .min_inner_size(800.0, 600.0)
     .center()
-    .visible(false)
-    .build()
-    .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
+    .visible(false);
+    #[cfg(feature = "e2e")]
+    let window = window.incognito(true);
+    let window = window
+        .build()
+        .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
     schedule_window_reveal_watchdog(window);
     Ok(())
 }
@@ -4380,6 +4383,17 @@ fn quit_application(
 
 pub fn run() {
     let context = tauri::generate_context!();
+    #[cfg(feature = "e2e")]
+    let context = {
+        let mut context = context;
+        // Recovery-directory isolation does not isolate WebKit localStorage.
+        // Test windows use disposable browser storage, leaving real preferences
+        // untouched and giving every journey a fresh preference state.
+        for window in &mut context.config_mut().app.windows {
+            window.incognito = true;
+        }
+        context
+    };
     #[cfg(target_os = "macos")]
     let context = {
         let mut context = context;

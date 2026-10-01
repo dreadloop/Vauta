@@ -159,9 +159,10 @@ pinned exactly to 1.3.0 so clean builds cannot resolve the incompatible 1.2.0
 macOS source. Update that pin only after a clean macOS E2E build and the complete
 suite both pass.
 
-The harness activates the native window through `force_activate_window` right
-after opening each WebDriver session, retrying until the Tauri IPC bridge is
-injected, and waits until it owns focus. WebKit suspends animation frames for
+The harness activates each native window through `force_activate_window` after
+opening its WebDriver session, retrying until the Tauri IPC bridge is injected,
+and waits until it owns focus. Journeys run sequentially, with cleanup completed
+before the next app starts. WebKit suspends animation frames for
 occluded windows, which would otherwise stall the scheduled renders and
 selection-control updates that journeys assert on, so journeys must never assume
 a minimum window visibility beyond this activation. The frontend mirrors that
@@ -169,14 +170,19 @@ contract by racing scheduled UI updates against a watchdog timeout so
 animation-frame starvation in an occluded window can never indefinitely withhold
 the state that journeys assert on. When a startup or cover-cell wait times out,
 the journey appends a live DOM snapshot to the failure message so environmental
-interference is distinguishable from product regressions. Because each journey
-spawns a real focused window, run the suite without interacting with Vauta; an
-accidental quit surfaces as a connection refusal rather than an assertion error.
+interference is distinguishable from product regressions. Because journeys
+spawn real windows and change native focus, run the suite without interacting with
+Vauta; an accidental quit surfaces as a connection refusal rather than an assertion error.
 
 The runner creates isolated MP3/M4A/FLAC files in the operating system's temporary
 directory and starts the real Tauri binary. Every journey also receives an isolated
 transaction-data directory, so tests never inspect or modify a user's real recovery
-records. Startup coverage removes an exactly recorded pre-journal staging artifact.
+records. E2E builds give the editor and formatter disposable, nonpersistent browser
+storage, so journeys do not share `localStorage` or touch real saved preferences.
+The runner checks that each new webview starts with an empty storage marker.
+Preference persistence across app launches is not covered by these disposable
+webviews.
+Startup coverage removes an exactly recorded pre-journal staging artifact.
 A separate recovery journey launches with a corrupt isolated journal,
 verifies that the recovery screen opens without importing the launch fixture,
 retries while still blocked, removes the test fault, and proves that a successful
@@ -246,7 +252,9 @@ that service cannot run this test).
 The undo/redo journey uses the toolbar controls and verifies their saved result.
 
 Each save journey verifies tags and the audio payload. Processes and fixture
-directories are cleaned up whether the journey passes or fails.
+directories are cleaned up whether the journey passes or fails. If process
+termination fails, the runner reports the cleanup error and preserves the fixture
+directory rather than deleting files a possibly live app still uses.
 Track-count timeouts retain the existing 15-second assertion while reporting the
 actual count, status text, apparent import activity, and any available import-issue
 summary so startup handoff failures can be distinguished from slow or failed imports.
@@ -257,6 +265,13 @@ drain and prevents import-state flushing from depending on a visible animation f
 iteration; final verification always uses the unfiltered suite. An unmatched filter
 fails, and successful runs print their completed journey count. Port allocation and
 app-data setup run inside the fixture cleanup boundary.
+
+App logs retain their last 65,536 characters. Spawn errors fail promptly, and
+cleanup awaits graceful or forced process termination before deleting fixtures.
+Journey and cleanup failures are both retained if cleanup also fails. Each success
+prints its duration through verification, including startup; the final summary
+reports total journey-run time, excluding the preceding Cargo build. Timings are
+diagnostic, not pass/fail thresholds.
 
 Audit regressions also exercise commit revocation before repeated recovery,
 preparation cleanup and journal-owned staging cleanup after a simulated handoff
