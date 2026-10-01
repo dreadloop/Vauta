@@ -42,7 +42,7 @@ test("the editor shell uses intrinsic rows and keeps one clearly emphasized save
 
 test("the editor uses artwork-led rows with vertical spreadsheet lines restored", () => {
   assert.match(html, /data-column="row" \/><col data-column="cover_path" \/><col data-column="title"/);
-  assert.match(stylesheet, /td \{[^}]*height:\s*52px;/);
+  assert.match(stylesheet, /td \{[^}]*height:\s*44px;/);
   assert.match(stylesheet, /td \{[^}]*border-right:/);
   assert.match(stylesheet, /th \{[^}]*border-right:/);
   assert.match(stylesheet, /\.cover-placeholder \{[^}]*width:\s*36px;[^}]*border:\s*1px dashed/);

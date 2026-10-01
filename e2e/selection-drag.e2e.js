@@ -58,7 +58,7 @@ const dragAutoScrollScript = `
       for (const probeY of [headerBottom + 30, (headerBottom + afterRect.bottom) / 2, afterRect.bottom - 30]) {
         const cell = document.elementFromPoint(probeX, probeY)?.closest("td.cell");
         const row = cell ? Number(cell.closest("tr").dataset.row) : -1;
-        const expected = Math.max(0, Math.min(totalRows - 1, Math.floor((grid.scrollTop + probeY - headerBottom) / 52)));
+        const expected = Math.max(0, Math.min(totalRows - 1, Math.floor((grid.scrollTop + probeY - headerBottom) / 44)));
         const cellRect = cell?.getBoundingClientRect();
         probes.push({
           probeY,

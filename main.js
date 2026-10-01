@@ -182,7 +182,7 @@ const revertContextAction = contextMenu.querySelector('[data-action="revert"]');
 const clearContextAction = contextMenu.querySelector('[data-action="clear"]');
 const removeContextAction = contextMenu.querySelector('[data-action="remove"]');
 const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]');
-const ROW_HEIGHT = 52;
+const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 36;
 const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;

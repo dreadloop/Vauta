@@ -93,13 +93,13 @@ test("Find and Replace remain one compact transient control group", () => {
   assert.match(stylesheet, /\.find-bar input \{[^}]*width:\s*clamp\(180px, 27\.6vw, 336px\);/);
 });
 
-test("artwork leads the editable metadata hierarchy and anchors taller rows", () => {
+test("artwork leads the editable metadata hierarchy and anchors compact rows", () => {
   assert.match(trackState, /spotify: Object\.freeze\(\["coverPath", "title", "artist", "album", "filename"\]\)/);
   assert.match(trackState, /appleMusic: Object\.freeze\(\["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"\]\)/);
   assert.match(html, /<col data-column="row" \/><col data-column="cover_path" \/><col data-column="title" \/><col data-column="artist" \/><col data-column="album" \/><col data-column="filename" \/>/);
   assert.match(stylesheet, /th \{[^}]*height:\s*36px;/);
-  assert.match(stylesheet, /td \{[^}]*height:\s*52px;/);
-  assert.match(source, /const ROW_HEIGHT = 52;\s*const HEADER_HEIGHT = 36;/);
+  assert.match(stylesheet, /td \{[^}]*height:\s*44px;/);
+  assert.match(source, /const ROW_HEIGHT = 44;\s*const HEADER_HEIGHT = 36;/);
   assert.match(stylesheet, /\.cover \{[^}]*width:\s*36px;[^}]*height:\s*36px;/);
 });
 

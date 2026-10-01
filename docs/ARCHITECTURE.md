@@ -113,7 +113,7 @@ undoable action. Saved cover art is re-extracted from the track on disk with the
 bounded priority artwork queue, while its saved identity remains the dirty-state
 comparison key; this avoids depending on an expired temporary path.
 
-The table is virtualized at a fixed 52-pixel row height beneath a 36-pixel sticky
+The table is virtualized at a fixed 44-pixel row height beneath a 36-pixel sticky
 header. Only the visible range plus overscan is mounted. Cell invalidation allows
 small edits to patch mounted rows without rebuilding the table. Pending renders,
 selection-toolbar refreshes, and drag-selection painting are coalesced onto
@@ -124,7 +124,8 @@ guarantees coalesced updates always commit regardless of window visibility.
 The viewport
 height is cached from the grid's `ResizeObserver` and shared by the scroll path,
 so a scroll event does not re-read layout metrics for every range calculation.
-The same observer feeds a deterministic column layout: Artwork remains 62 pixels,
+The same observer feeds a deterministic column layout: Artwork remains 45 pixels
+(36-pixel thumbnails with 4-pixel padding on each side and a 1-pixel column divider),
 the saved Row number and visible metadata widths remain explicit, and Filename
 receives all residual viewport width down to a 110-pixel minimum. The table then
 grows beyond the viewport instead of redistributing another column, producing

@@ -32,11 +32,11 @@ test("column layout fixes artwork and gives residual viewport width to filename"
 
   assert.deepEqual(layout.widths, {
     row: 42,
-    cover_path: 62,
+    cover_path: 45,
     title: 240,
     artist: 200,
     album: 200,
-    filename: 496,
+    filename: 513,
   });
   assert.equal(layout.tableWidth, 1240);
 });
@@ -83,14 +83,14 @@ test("column layout changes only the adjusted column and filename while room rem
 });
 
 test("column layout holds filename at its minimum and grows the scrollable table", () => {
-  const exact = columnLayout({ availableWidth: 854 });
-  const overflow = columnLayout({ adjustableWidths: { album: 250 }, availableWidth: 854 });
+  const exact = columnLayout({ availableWidth: 837 });
+  const overflow = columnLayout({ adjustableWidths: { album: 250 }, availableWidth: 837 });
 
   assert.equal(exact.widths.filename, 110);
-  assert.equal(exact.tableWidth, 854);
+  assert.equal(exact.tableWidth, 837);
   assert.equal(overflow.widths.filename, 110);
   assert.equal(overflow.widths.album, 250);
-  assert.equal(overflow.tableWidth, 904);
+  assert.equal(overflow.tableWidth, 887);
 });
 
 test("column layout uses defaults when hidden and clamps adjustable minima", () => {
@@ -101,20 +101,20 @@ test("column layout uses defaults when hidden and clamps adjustable minima", () 
 
   assert.deepEqual(layout.widths, {
     row: 32,
-    cover_path: 62,
+    cover_path: 45,
     title: 110,
     artist: 200,
     album: 110,
     filename: 255,
   });
-  assert.equal(layout.tableWidth, 769);
+  assert.equal(layout.tableWidth, 752);
 });
 
 test("column layout accommodates filename content width over residual", () => {
   const layout = columnLayout({ availableWidth: 1240, filenameContentWidth: 800 });
 
   assert.equal(layout.widths.filename, 800);
-  assert.equal(layout.tableWidth, 42 + 62 + 240 + 200 + 200 + 800);
+  assert.equal(layout.tableWidth, 42 + 45 + 240 + 200 + 200 + 800);
 });
 
 test("column layout caps filename content width at maximum", () => {
@@ -126,7 +126,7 @@ test("column layout caps filename content width at maximum", () => {
 test("column layout uses residual when it exceeds content width", () => {
   const layout = columnLayout({ availableWidth: 1240, filenameContentWidth: 300 });
 
-  assert.equal(layout.widths.filename, 496);
+  assert.equal(layout.widths.filename, 513);
   assert.equal(layout.tableWidth, 1240);
 });
 

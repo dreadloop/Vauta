@@ -23,7 +23,7 @@ export const maxReplacementLength = 256;
 export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
 export const filenameSchemeFields = ["Artist", "Title", "Album"];
 export const adjustableColumnNames = ["row", "title", "artist", "album_artist", "album", "genre", "track_number"];
-export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 62, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 90, filename: 255 });
+export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 45, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 90, filename: 255 });
 export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album_artist: 110, album: 110, genre: 110, track_number: 70, filename: 110 });
 export const columnWidthMaximums = Object.freeze({ filename: 2000 });
 

@@ -76,6 +76,12 @@ async function columnSnapshot(browser) {
       .getBoundingClientRect().width;
     const grid = document.querySelector("#grid-wrap");
     const table = document.querySelector("#track-grid");
+    const coverCell = table.querySelector('td.cell[data-key="coverPath"]');
+    const cover = coverCell.firstElementChild;
+    const cellRect = coverCell.getBoundingClientRect();
+    const coverRect = cover.getBoundingClientRect();
+    const borderRight = parseFloat(getComputedStyle(coverCell).borderRightWidth);
+    const artLabel = table.querySelector('th[data-column="cover_path"] .column-sort-label');
     return {
       widths: Object.fromEntries(["row", "cover_path", "title", "artist", "album", "filename"].map(column => [column, width(column)])),
       tableWidth: table.getBoundingClientRect().width,
@@ -85,6 +91,14 @@ async function columnSnapshot(browser) {
       handles: [...document.querySelectorAll(".column-resizer")].map(handle => handle.dataset.column),
       albumHandleRight: document.querySelector('.column-resizer[data-column="album"]').getBoundingClientRect().right,
       stored: JSON.parse(localStorage.getItem("vauta-column-widths") || "{}"),
+      artwork: {
+        width: coverRect.width,
+        height: coverRect.height,
+        rowHeight: cellRect.height,
+        insets: [coverRect.left - cellRect.left, cellRect.right - borderRight - coverRect.right,
+          coverRect.top - cellRect.top, cellRect.bottom - coverRect.bottom],
+        headerFits: artLabel.scrollWidth <= artLabel.clientWidth,
+      },
     };
   `);
 }
@@ -288,8 +302,11 @@ export async function runResponsiveToolbar(browser) {
   await resetAdjustableColumnsToMinimum(browser);
   const wideColumns = await columnSnapshot(browser);
   assert.deepEqual(wideColumns.handles, ["row", "title", "artist", "album"]);
-  assert.equal(wideColumns.widths.cover_path, 62);
-  assert.equal(wideColumns.widths.filename, wideColumns.viewportWidth - 424);
+  assert.equal(wideColumns.widths.cover_path, 45);
+  assert.deepEqual(wideColumns.artwork, {
+    width: 36, height: 36, rowHeight: 44, insets: [4, 4, 4, 4], headerFits: true,
+  }, "artwork keeps four pixels of room on every side without clipping its header");
+  assert.equal(wideColumns.widths.filename, wideColumns.viewportWidth - 407);
   assert.equal(wideColumns.tableWidth, wideColumns.viewportWidth);
   assert(wideColumns.albumHandleRight < wideColumns.windowWidth, "Album's resize handle should remain inside the window edge");
 
@@ -314,7 +331,7 @@ export async function runResponsiveToolbar(browser) {
   await setCssViewportWidth(browser, 760);
   await resetAdjustableColumnsToMinimum(browser);
   const narrowColumns = await columnSnapshot(browser);
-  assert.equal(narrowColumns.widths.filename, narrowColumns.viewportWidth - 424);
+  assert.equal(narrowColumns.widths.filename, narrowColumns.viewportWidth - 407);
   assert.equal(narrowColumns.tableWidth, narrowColumns.viewportWidth);
 
   await browser.executeSync(`
