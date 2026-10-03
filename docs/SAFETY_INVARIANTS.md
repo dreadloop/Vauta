@@ -65,11 +65,19 @@ when appropriate, and this document together.
     field replaces its values with one canonical grid value. Track totals survive
     number changes and are removed when Track # is cleared.
 19. FLAC output must fit each 24-bit metadata-block length before any rewrite.
-    A save must reject a missing or stale source revision from import/the latest
-    successful save before staging. Import must verify a stable fingerprint across
-    its metadata read, and successful saves must acknowledge the installed revision.
+    An ordinary save must reject a missing, invalid, or stale source revision from
+    import/the latest successful save before staging. An explicit authoritative
+    retry may supply the disk revision reported by a pre-staging stale-source
+    failure. It must retain a valid original baseline and reject any mismatch with
+    that expected disk revision; it never disables subsequent fingerprint checks.
+    Revision tokens must contain exactly 64 lowercase hexadecimal characters in
+    both native validation and frontend retry selection. Later fingerprint failures
+    must not grant overwrite authorization during staging or transaction rollback.
+    Import must verify a stable fingerprint across its metadata read, and successful
+    saves must acknowledge the installed revision.
     Preparation must revalidate source fingerprints across reading, staging, and
-    the original-to-backup move; detected external changes must not be overwritten.
+    the original-to-backup move; changes beyond the accepted revision must not be
+    overwritten.
 20. M4A item-list bounds, container depth, and artwork size are validated without reading media
     payloads before retained metadata is allocated. FLAC Vorbis Comment counts
     must be possible within the validated block bytes before reserving entries.

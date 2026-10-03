@@ -1575,3 +1575,12 @@ body > footer #track-count {
 @media (max-height: 360px) {
   .settings-row { min-height: 44px; padding-top: 6px; padding-bottom: 6px; }
 }
+
+#save-error-modal .modal-card {
+  width: min(560px, calc(100vw - 48px));
+}
+#save-error-modal .modal-card > * { flex-shrink: 0; }
+
+.save-error-list li { margin-bottom: 12px; }
+.save-error-list li span { display: block; overflow-wrap: anywhere; }
+.save-error-list li button { margin-top: 6px; }

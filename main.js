@@ -1,5 +1,5 @@
 import { installZoomControls } from "./zoom.js";
-import { isSupportedZoomPercent, artworkDropScale, trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { authoritativeRetryTargets, mergeSaveFailures, isSupportedZoomPercent, artworkDropScale, trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -210,14 +210,20 @@ function statusWithImportIssues(text, counts, issues) {
   importDetailsButton.classList.remove("hidden");
 }
 let modalReturnFocus = null;
+function modalFocusableElements(modal) {
+  return [...modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
+}
 function showModal(modal, explicitReturnFocus = null) {
   const returnFocus = explicitReturnFocus || (settingsPanel.contains(document.activeElement) ? settingsAction : document.activeElement);
   closeSettingsPanel();
   modalReturnFocus ||= returnFocus;
   modal.classList.remove("hidden");
-  const focusTarget = modal.querySelector("[data-initial-focus]:not([disabled])")
-    || modal.querySelector("button:not([disabled]), [href], input:not([disabled])");
-  requestAnimationFrame(() => focusTarget?.focus());
+  requestAnimationFrame(() => {
+    if (modal.classList.contains("hidden")) return;
+    const focusable = modalFocusableElements(modal);
+    (focusable.find(element => element.hasAttribute("data-initial-focus")) || focusable[0])?.focus();
+  });
 }
 function hideModal(modal) {
   modal.classList.add("hidden");
@@ -226,15 +232,16 @@ function hideModal(modal) {
   modalReturnFocus = null;
   returnFocus?.focus?.();
 }
-document.addEventListener("keydown", event => {
+function trapModalFocus(event) {
   const modal = [...document.querySelectorAll(".modal:not(.hidden)")].at(-1);
   if (!modal || event.key !== "Tab") return;
-  const focusable = [...modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+  const focusable = modalFocusableElements(modal);
   if (!focusable.length) { event.preventDefault(); return; }
   const index = focusable.indexOf(document.activeElement);
   const next = event.shiftKey ? (index <= 0 ? focusable.length - 1 : index - 1) : (index === focusable.length - 1 ? 0 : index + 1);
   event.preventDefault(); focusable[next].focus();
-}, true);
+}
+document.addEventListener("keydown", trapModalFocus, true);
 const assetUrl = (path) => path ? convertFileSrc(path) : "";
 function savedColumnWidths() {
   try {
@@ -654,12 +661,14 @@ function ensureTrackCover(track) {
   const existing = originalCoverLoadPromises.get(track.id);
   if (existing) return existing;
   cancelQueuedCoverPreviewForTrack(track.id);
+  const revision = track.sourceRevision;
+  const sourcePath = track.path;
   const promise = queueCoverLoad("load_track_cover", track.path, { priority: true }).then(loadedPath => {
     const path = registerActiveTempCoverPath(loadedPath);
     let installed = false;
     try {
       const current = state.tracksById.get(track.id);
-      if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) return null;
+      if (current !== track || track.sourceRevision !== revision || track.path !== sourcePath || currentCoverKey(track) !== embeddedArtworkKey) return null;
       if (!path) return null;
       track.coverPath = path;
       installed = true;
@@ -674,7 +683,7 @@ function ensureTrackCover(track) {
   }).catch(error => {
     console.error(`Could not load artwork for ${track.filename}`, error);
     return null;
-  }).finally(() => originalCoverLoadPromises.delete(track.id));
+  }).finally(() => { if (originalCoverLoadPromises.get(track.id) === promise) originalCoverLoadPromises.delete(track.id); });
   originalCoverLoadPromises.set(track.id, promise);
   return promise;
 }
@@ -685,9 +694,11 @@ function ensureTrackCoverPreview(track) {
   if (existing) return existing;
   track.coverPreviewState = "loading";
   invalidateCells(track.id, ["coverPath"]);
+  const revision = track.sourceRevision;
+  const sourcePath = track.path;
   const promise = queueCoverLoad("load_track_cover_preview", track.path, { trackId: track.id }).then(path => {
     const current = state.tracksById.get(track.id);
-    if (current !== track || currentCoverKey(track) !== embeddedArtworkKey) return null;
+    if (current !== track || track.sourceRevision !== revision || track.path !== sourcePath || currentCoverKey(track) !== embeddedArtworkKey) return null;
     if (path === CANCELLED_COVER_LOAD) {
       track.coverPreviewState = "idle";
       invalidateCells(track.id, ["coverPath"]);
@@ -705,14 +716,14 @@ function ensureTrackCoverPreview(track) {
     scheduleVirtualRender();
     return path;
   }).catch(error => {
-    if (state.tracksById.get(track.id) === track && currentCoverKey(track) === embeddedArtworkKey) {
+    if (state.tracksById.get(track.id) === track && track.sourceRevision === revision && track.path === sourcePath && currentCoverKey(track) === embeddedArtworkKey) {
       track.coverPreviewState = "error";
       invalidateCells(track.id, ["coverPath"]);
       scheduleVirtualRender();
     }
     console.error(`Could not load artwork preview for ${track.filename}`, error);
     return null;
-  }).finally(() => coverPreviewLoadPromises.delete(track.id));
+  }).finally(() => { if (coverPreviewLoadPromises.get(track.id) === promise) coverPreviewLoadPromises.delete(track.id); });
   coverPreviewLoadPromises.set(track.id, promise);
   return promise;
 }
@@ -835,6 +846,9 @@ function updateHistoryControls() {
 function updateControls() {
   const hasTracks = state.tracks.length > 0;
   saveButton.disabled = !hasTracks || saveWaiting || savingChanges || revertingSelection || filenameRenameInProgress;
+  saveErrorModal.querySelectorAll("button").forEach(button => {
+    button.disabled = saveWaiting || savingChanges || revertingSelection || filenameRenameInProgress || startupRecoveryBlocked;
+  });
   cleanList.disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress;
   openDirectory.disabled = filenameRenameInProgress;
   openMusicEmpty.disabled = filenameRenameInProgress;
@@ -2433,11 +2447,47 @@ $("#save-and-remove").onclick = async () => {
   if (!tracks) return;
   pendingRemovalTracks = null;
   hideModal(removeModal);
-  await saveAll(tracks);
-  const retained = removeTracks(tracks, true);
-  if (retained) status(`Removed ${tracks.length - retained} track${tracks.length - retained === 1 ? "" : "s"}; ${retained} could not be saved and remain in the list.`);
+  await saveAll(tracks, { removeAfterSave: true });
 };
-function showSaveErrors(failed) { const list = $("#save-error-list"); list.replaceChildren(...failed.map(({ filename, error }) => { const item = document.createElement("li"); item.textContent = `${filename}: ${error}`; return item; })); showModal(saveErrorModal); }
+let saveFailureRecords = [];
+let saveRemovalIds = new Set();
+function showSaveErrors() {
+  const eligible = authoritativeRetryTargets(state.tracksById, saveFailureRecords);
+  const eligibleIds = new Set(eligible.map(({ track }) => track.id));
+  const list = $("#save-error-list");
+  list.replaceChildren(...saveFailureRecords.map(({ trackId, filename, error }) => {
+    filename = state.tracksById.get(trackId)?.filename || filename;
+    const item = document.createElement("li");
+    const message = document.createElement("span");
+    message.textContent = `${filename}: ${error}`;
+    item.append(message);
+    if (eligibleIds.has(trackId)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Save Vauta values";
+      button.dataset.trackId = trackId;
+      button.setAttribute("aria-label", `Save Vauta values for ${filename}`);
+      button.onclick = () => { void retryAuthoritativeSave(new Set([trackId])); };
+      item.append(button);
+    }
+    return item;
+  }));
+  $("#save-overwrite-warning").classList.toggle("hidden", !eligible.length);
+  saveErrorModal.setAttribute("aria-describedby", eligible.length ? "save-error-summary save-overwrite-warning" : "save-error-summary");
+  const bulk = $("#save-vauta-values-all");
+  bulk.classList.toggle("hidden", eligible.length < 2);
+  bulk.textContent = `Save Vauta values for all ${eligible.length} files`;
+  updateControls();
+  showModal(saveErrorModal);
+}
+async function retryAuthoritativeSave(ids = null) {
+  if (startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress) return status("Wait for the current operation to finish before retrying the save.");
+  const targets = authoritativeRetryTargets(state.tracksById, saveFailureRecords, ids);
+  if (!targets.length) { showSaveErrors(); return status("These files are no longer eligible for this retry. Save again to check their current state."); }
+  const overwriteRevisions = new Map(targets.map(({ track, overwriteSourceRevision }) => [track.id, overwriteSourceRevision]));
+  await saveAll(targets.map(({ track }) => track), { overwriteRevisions });
+}
+$("#save-vauta-values-all").onclick = () => { void retryAuthoritativeSave(); };
 let savingChanges = false;
 let revertingSelection = false;
 let activeSaveJob = null;
@@ -2448,7 +2498,13 @@ function continueQueuedClose() {
   closeRequestedAfterSave = false;
   requestAppClose();
 }
-$("#close-save-errors").onclick = () => { hideModal(saveErrorModal); continueQueuedClose(); };
+function dismissSaveErrors() {
+  saveFailureRecords = [];
+  saveRemovalIds.clear();
+  hideModal(saveErrorModal);
+  continueQueuedClose();
+}
+$("#close-save-errors").onclick = dismissSaveErrors;
 const pendingSaveProgress = { jobId: null, completed: 0, total: 0 };
 let saveProgressFrame = null;
 function flushSaveProgress() {
@@ -2468,18 +2524,47 @@ void listenWithRetry("track-save-progress", event => {
   pendingSaveProgress.total = total;
   if (saveProgressFrame === null) saveProgressFrame = requestAnimationFrame(flushSaveProgress);
 }).catch(error => status(`Save progress is unavailable: ${error}`));
-async function saveAll(tracksToSave = null) {
-  if (startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress) return false;
+async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeAfterSave = false, closeAfterSave = false } = {}) {
+  if (startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress) {
+    status("Wait for the current operation to finish before saving.");
+    return false;
+  }
   saveWaiting = true;
   updateControls();
   await Promise.allSettled([...pendingEditOperations]);
   saveWaiting = false;
   updateControls();
-  if (startupRecoveryBlocked || filenameRenameInProgress || !finishActiveEdit()) return false;
+  if (startupRecoveryBlocked || filenameRenameInProgress) {
+    status("The save did not start. Finish recovery or filename changes before saving again.");
+    return false;
+  }
+  if (!finishActiveEdit()) return false;
   const targets = tracksToSave ? tracksToSave.filter(track => state.tracksById.get(track.id) === track) : state.tracks;
-  const changed = targets.filter(track => track.dirty);
-  if (!changed.length) { status("There are no changes to save."); continueQueuedClose(); return true; }
-  const submitted = changed.map(track => structuredClone(track));
+  const retryTargets = overwriteRevisions ? new Map(authoritativeRetryTargets(state.tracksById, saveFailureRecords, new Set(overwriteRevisions.keys())).map(target => [target.track.id, target.overwriteSourceRevision])) : null;
+  const changed = targets.filter(track => track.dirty && (!retryTargets || (retryTargets.has(track.id) && retryTargets.get(track.id) === overwriteRevisions.get(track.id))));
+  if (!changed.length) {
+    if (overwriteRevisions) { showSaveErrors(); status("These files are no longer eligible for this retry. Save again to check their current state."); return false; }
+    saveFailureRecords = [];
+    saveRemovalIds.clear();
+    if (removeAfterSave) {
+      const remaining = removeTracks(targets, true);
+      status(`Removed ${targets.length - remaining} track${targets.length - remaining === 1 ? "" : "s"} from the list.`);
+    } else status("There are no changes to save.");
+    if (closeAfterSave) closeRequestedAfterSave = true;
+    continueQueuedClose(); return true;
+  }
+  if (closeAfterSave) closeRequestedAfterSave = true;
+  if (!overwriteRevisions) {
+    saveFailureRecords = [];
+    saveRemovalIds = new Set(removeAfterSave ? targets.map(track => track.id) : []);
+  }
+  const submitted = changed.map(track => {
+    const snapshot = structuredClone(track);
+    if (overwriteRevisions) snapshot.overwriteSourceRevision = overwriteRevisions.get(track.id);
+    return snapshot;
+  });
+  const removeOnSuccess = removeAfterSave ? targets.filter(track => !track.dirty) : [];
+  hideModal(saveErrorModal);
   const retainedCovers = submitted.map(track => track.coverPath).filter(path => retainActiveTempCoverPath(path));
   savingChanges = true;
   updateControls();
@@ -2490,10 +2575,16 @@ async function saveAll(tracksToSave = null) {
   try {
     const result = await invoke("save_tracks", { tracks: submitted, jobId: activeSaveJob });
     if (!result || !Array.isArray(result.successful) || !Array.isArray(result.failed)) throw new Error("The save operation returned an invalid result.");
-    result.successful.forEach(({ index, path, sourceRevision }) => {
+    result.successful.forEach(({ index, path, sourceRevision, hasArtwork }) => {
       const track = changed[index];
       if (!track) return;
-      acknowledgeTrackSave(track, submitted[index], path, sourceRevision);
+      const oldCoverPath = track.coverPath;
+      acknowledgeTrackSave(track, submitted[index], path, sourceRevision, hasArtwork);
+      if (oldCoverPath && oldCoverPath !== track.coverPath) queueTempCoverCleanup([oldCoverPath]);
+      cancelQueuedCoverPreviewForTrack(track.id);
+      originalCoverLoadPromises.delete(track.id);
+      coverPreviewLoadPromises.delete(track.id);
+      if (saveRemovalIds.has(track.id)) removeOnSuccess.push(track);
       invalidateCells(track.id);
     });
     renameRemovalHistory(state.undo, state.redo, result.successful.map(({ index, path }) => ({ oldPath: submitted[index].canonicalPath || submitted[index].path, newPath: path, filename: submitted[index].filename })));
@@ -2501,14 +2592,16 @@ async function saveAll(tracksToSave = null) {
     if (result.successful.length) dirtyCounter.bump();
     if (result.successful.length) selectionControlsCacheValid = false;
     if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => trackFileIdentity(track)));
-    const saved = result.successful.length, failed = result.failed.length;
+    saveFailureRecords = mergeSaveFailures(saveFailureRecords, submitted, result.successful, result.failed);
+    const saved = result.successful.length, failed = saveFailureRecords.length;
     status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} failed.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);
     render();
-    if (failed) { if (!startupRecoveryBlocked) showSaveErrors(result.failed); return false; }
+    if (failed) { if (!startupRecoveryBlocked) showSaveErrors(); return false; }
     return true;
   } catch (error) {
     console.error("Vauta save failed", error);
     status(`Save failed: ${typeof error === "string" ? error : error?.message || error}`);
+    if (saveFailureRecords.length && !startupRecoveryBlocked) showSaveErrors();
     return false;
   } finally {
     retainedCovers.forEach(path => releaseActiveTempCoverPath(path));
@@ -2519,6 +2612,12 @@ async function saveAll(tracksToSave = null) {
     flushSaveProgress();
     activeSaveJob = null;
     savingChanges = false;
+    if (removeOnSuccess.length) {
+      removeTracks(removeOnSuccess, true);
+      const removed = removeOnSuccess.filter(track => !state.tracksById.has(track.id));
+      for (const track of removed) saveRemovalIds.delete(track.id);
+      if (removed.length) status(`Removed ${removed.length} track${removed.length === 1 ? "" : "s"} from the list.${saveFailureRecords.length ? ` ${saveFailureRecords.length} could not be saved and remain in the list.` : ""}`);
+    }
     hideModal(progressModal);
     updateControls();
     continueQueuedClose();
@@ -3027,9 +3126,7 @@ $("#close-save").onclick = async () => {
   if (savingChanges) return;
   closePromptOpen = false;
   hideModal(closeModal);
-  const saved = await saveAll();
-  if (!saved) return;
-  void quitApplication();
+  await saveAll(null, { closeAfterSave: true });
 };
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;

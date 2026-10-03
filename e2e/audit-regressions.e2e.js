@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { dropArtwork } from "./artwork.e2e.js";
+import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
+import { createM4aFixture } from "./m4a-fixture.js";
+import { createFlacFixture } from "./flac-fixture.js";
 import { waitForDocumentEdited } from "./document-edited.js";
 
 async function edit(browser, row, key, value, commit = true) {
@@ -253,5 +257,280 @@ export async function runUncertainFormatterRecovery(browser, fixture) {
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
   assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "Retained artist");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+}
+
+let externalWriteSequence = 0;
+function changeExternalArtist(fixture, file, fill = "E") {
+  const artist = fixture.read(file).tags.TPE1;
+  const bytes = readFileSync(file);
+  const offset = bytes.indexOf(Buffer.from(artist));
+  assert(offset >= 0);
+  Buffer.from(fill.repeat(Buffer.byteLength(artist))).copy(bytes, offset);
+  writeFileSync(file, bytes);
+  const modified = new Date(Date.now() + 2000 + (++externalWriteSequence) * 1000);
+  utimesSync(file, modified, modified);
+  return bytes;
+}
+
+async function assertSaveDialogLayout(browser, name) {
+  if (process.platform !== "darwin") return;
+  await invoke(browser, "set_e2e_zoom_window_size", {width: 760, height: 480});
+  const directory = "/tmp/vauta-authoritative-save-ui";
+  mkdirSync(directory, {recursive: true});
+  for (const theme of ["light", "dark"]) {
+    await browser.executeSync('const control = document.querySelector(`#dark-mode input[value="${arguments[0]}"]`); control.checked = true; control.dispatchEvent(new Event("change", {bubbles:true}));', [theme]);
+    const error = await browser.executeAsync(`const done = arguments[arguments.length - 1]; window.__TAURI__.core.invoke("set_zoom", {percent: 150}).then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))), error => done(String(error)));`);
+    assert.equal(error, null);
+    const geometry = await browser.executeSync(`
+      const rect = document.querySelector('#save-error-modal .modal-card').getBoundingClientRect();
+      const list = document.querySelector('#save-error-list');
+      return {left:rect.left, right:rect.right, top:rect.top, bottom:rect.bottom, width:innerWidth, height:innerHeight, listHeight:list.clientHeight, scrollWidth:list.scrollWidth, clientWidth:list.clientWidth};
+    `);
+    await browser.executeSync('document.querySelector("#save-error-modal .modal-card").scrollTop = 0');
+    const data = await browser.request("GET", browser.sessionPath("/screenshot"));
+    writeFileSync(path.join(directory, `${name}-${theme}.png`), Buffer.from(data, "base64"));
+    await browser.executeSync('const card = document.querySelector("#save-error-modal .modal-card"); card.scrollTop = card.scrollHeight;');
+    const actions = await browser.request("GET", browser.sessionPath("/screenshot"));
+    writeFileSync(path.join(directory, `${name}-${theme}-actions.png`), Buffer.from(actions, "base64"));
+    assert.equal(await browser.executeSync('const button = document.querySelector("#save-vauta-values-all"); const r = button.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === button'), true, "The bulk action must remain reachable by scrolling");
+    assert(geometry.left >= 0 && geometry.right <= geometry.width && geometry.top >= 0 && geometry.bottom <= geometry.height && geometry.scrollWidth <= geometry.clientWidth + 1 && geometry.listHeight >= 60, `The error dialog and long messages must fit: ${JSON.stringify(geometry)}`);
+  }
+  await browser.executeAsync(`const done = arguments[arguments.length - 1]; window.__TAURI__.core.invoke("set_zoom", {percent: 100}).then(() => done(null), error => done(String(error)));`);
+  await invoke(browser, "set_e2e_zoom_window_size", {width: 1240, height: 720});
+}
+
+export async function runAuthoritativeSave(browser, fixture) {
+  await browser.waitForText("#track-count", "5 tracks");
+  const [a, b, c, healthy, missing] = fixture.fixturePaths;
+  const retrySelector = `#save-error-list button[data-track-id="${await browser.attribute('tr[data-row="0"]', "data-track-id")}"]`;
+  const originals = fixture.fixturePaths.map(file => fixture.read(file));
+  for (let row = 0; row < 5; row++) await edit(browser, row, "title", `Vauta title ${row}`);
+  changeExternalArtist(fixture, a);
+  changeExternalArtist(fixture, b);
+  changeExternalArtist(fixture, c);
+  unlinkSync(missing);
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track; 4 failed.");
+  await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id') === "close-save-errors", 5000, "The error dialog must focus Close after its scheduled frame");
+  assert.equal(await browser.executeSync('return document.querySelectorAll("#save-error-list button").length'), 3);
+  assert.equal(await browser.attribute("#save-error-modal", "aria-describedby"), "save-error-summary save-overwrite-warning");
+  assert.equal(await browser.text("#save-vauta-values-all"), "Save Vauta values for all 3 files");
+  await browser.pressTab();
+  assert.equal(await browser.executeSync('return document.activeElement.id'), "save-vauta-values-all");
+  await browser.pressTab();
+  assert.equal(await browser.executeSync('return Boolean(document.activeElement.closest("#save-error-list"))'), true);
+  const healthyBytes = readFileSync(healthy);
+  // Every retry accepts only the revision previously reported to the dialog.
+  const changedAgain = changeExternalArtist(fixture, a, "F");
+  await browser.click(retrySelector);
+  await browser.waitForText("#status", "Saved 0 tracks; 4 failed.");
+  assert.deepEqual(readFileSync(a), changedAgain);
+  // Exercise long-content layout without changing the values the retry submits.
+  if (fixture.extension === "mp3") {
+    await browser.executeSync('document.querySelector("#save-error-list li span").textContent += arguments[0]', [" LongFilename".repeat(20)]);
+    await assertSaveDialogLayout(browser, "multiple-failures");
+  }
+  await browser.click(retrySelector);
+  await browser.waitForText("#status", "Saved 1 track; 3 failed.");
+  assert.equal(fixture.read(a).tags.TPE1, originals[0].tags.TPE1);
+  assert.equal(fixture.read(a).tags.TIT2, "Vauta title 0");
+  assert.equal(await browser.text("#save-vauta-values-all"), "Save Vauta values for all 2 files");
+  await browser.click("#save-vauta-values-all");
+  await browser.waitForText("#status", "Saved 2 tracks; 1 failed.");
+  assert.equal(await browser.executeSync('return document.querySelectorAll("#save-error-list button").length'), 0);
+  assert.equal(await browser.attribute("#save-error-modal", "aria-describedby"), "save-error-summary");
+  assert.match(await browser.text("#save-error-list"), /could not find imported file/i);
+  await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id') === "close-save-errors", 5000, "Close must receive focus for the non-retryable failure");
+  await browser.pressTab();
+  assert.equal(await browser.executeSync('return document.activeElement.id'), "close-save-errors");
+  [a,b,c,healthy].forEach((file, index) => {
+    const result = fixture.read(file);
+    assert.equal(result.tags.TIT2, `Vauta title ${index}`);
+    assert.equal(result.tags.TPE1, originals[index].tags.TPE1);
+    assert.equal(result.audioHash, originals[index].audioHash);
+  });
+  assert.deepEqual(readFileSync(healthy), healthyBytes, "A successfully saved peer must not be rewritten by retries");
+  await browser.click("#close-save-errors");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+}
+
+export async function runAuthoritativeArtwork(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const selector = 'tr[data-row="0"] td[data-key="coverPath"]';
+  if (fixture.seedArtwork) {
+    await dropArtwork(browser, fixture.originalArtworkPath, selector);
+    await browser.waitForText("#dirty-count", "1 unsaved track");
+    await browser.click("#save-all");
+    await browser.waitForText("#status", "Saved 1 track.");
+    await browser.waitForText("#dirty-count", "0 unsaved tracks");
+  }
+  await browser.waitUntil(async () => await browser.executeSync('const image = document.querySelector(arguments[0] + " img"); return Boolean(image?.complete && image.naturalWidth > 0)', [selector]), 15000, "Original artwork must be visible before the external replacement");
+  const factories = {mp3: createFixture, m4a: createM4aFixture, flac: createFlacFixture};
+  const external = factories[fixture.extension]();
+  try {
+    assert.equal(external.read(external.fixturePath).audioHash, fixture.read(fixture.fixturePath).audioHash);
+    copyFileSync(external.fixturePath, fixture.fixturePath);
+    if (fixture.extension === "flac") {
+      // The base FLAC fixture includes two pictures even without withArtwork.
+      const contents = readFileSync(fixture.fixturePath);
+      const blocks = [];
+      let offset = 4, last = false;
+      while (!last) {
+        const type = contents[offset] & 0x7f;
+        last = Boolean(contents[offset] & 0x80);
+        const length = contents.readUIntBE(offset + 1, 3);
+        if (type !== 6) {
+          const block = Buffer.from(contents.subarray(offset, offset + 4 + length));
+          block[0] = type;
+          blocks.push(block);
+        }
+        offset += 4 + length;
+      }
+      blocks.at(-1)[0] |= 0x80;
+      writeFileSync(fixture.fixturePath, Buffer.concat([contents.subarray(0, 4), ...blocks, contents.subarray(offset)]));
+    }
+  } finally { removeFixtureDirectory(external.directory); }
+  await edit(browser, 0, "title", "Keep Vauta text");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(fixture.read(fixture.fixturePath).artwork.length, 0);
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Keep Vauta text");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+  await browser.waitUntil(async () => await browser.executeSync('const cell = document.querySelector(arguments[0]); return !cell.querySelector("img") && cell.querySelector(".cover-placeholder")?.getAttribute("aria-label") === "No artwork"', [selector]), 5000, "Vauta must stop displaying externally removed artwork");
+  await waitForDocumentEdited(browser, false);
+}
+
+export async function runAuthoritativeClose(browser, fixture, {app}) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Authoritative close");
+  changeExternalArtist(fixture, fixture.fixturePath);
+  await emit(browser, "exit-requested", null);
+  await browser.click("#close-save");
+  await browser.waitUntil(async () => await browser.executeSync('return document.querySelectorAll("#save-error-list button").length') === 1, 5000, "Save and close must expose its external-change failure before retrying");
+  assert.equal(app.exitCode, null);
+  await browser.click("#save-error-list button");
+  await browser.waitUntil(() => app.exitCode !== null, 5000, "Resolving the failed save must complete Save and close");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Authoritative close");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+}
+
+export async function runAuthoritativeCloseDismiss(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Keep after dismissal");
+  const external = changeExternalArtist(fixture, fixture.fixturePath);
+  await emit(browser, "exit-requested", null);
+  await browser.click("#close-save");
+  await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id') === "close-save-errors", 5000, "The single-failure dialog must receive focus");
+  await browser.pressTab();
+  assert.equal(await browser.executeSync('return Boolean(document.activeElement.closest("#save-error-list"))'), true, "Tab must skip the hidden bulk button");
+  await browser.pressTab({ shift: true });
+  assert.equal(await browser.executeSync('return document.activeElement.id'), "close-save-errors");
+  await browser.click("#close-save-errors");
+  await browser.waitUntil(async () => !(await browser.attribute("#close-modal", "class")).includes("hidden"), 5000, "Dismissal must re-prompt for unsaved edits");
+  assert.equal(app.exitCode, null);
+  assert.deepEqual(readFileSync(fixture.fixturePath), external);
+  await browser.click("#close-cancel");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  assert.equal(await browser.text('td[data-key="title"]'), "Keep after dismissal");
+  await browser.click("#save-all");
+  await browser.waitUntil(async () => await browser.executeSync('return !document.querySelector("#save-error-modal").classList.contains("hidden") && document.querySelectorAll("#save-error-list button").length === 1'), 5000, "A later save must retain external-change protection");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#status", "Saved 1 track.");
+  await waitForDocumentEdited(browser, false);
+  assert.equal(app.exitCode, null, "Continue editing must cancel the old close intent");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Keep after dismissal");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+}
+
+export async function runAuthoritativeArtworkReplacement(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const selector = 'tr[data-row="0"] td[data-key="coverPath"]';
+  if (fixture.seedArtwork) {
+    await dropArtwork(browser, fixture.originalArtworkPath, selector);
+    await browser.waitForText("#dirty-count", "1 unsaved track");
+    await browser.click("#save-all");
+    await browser.waitForText("#status", "Saved 1 track.");
+    await browser.waitForText("#dirty-count", "0 unsaved tracks");
+    await waitForDocumentEdited(browser, false);
+  }
+  const original = readFileSync(fixture.fixturePath);
+  const originalHashes = fixture.read(fixture.fixturePath).artwork.map(picture => picture.hash);
+  // Prepare a valid replacement with Vauta's writer, then reopen the original.
+  // The later external copy therefore changes artwork without changing audio.
+  await dropArtwork(browser, fixture.replacementArtworkPath, selector);
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  await waitForDocumentEdited(browser, true);
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  await browser.waitForText("#dirty-count", "0 unsaved tracks");
+  await waitForDocumentEdited(browser, false);
+  const replacement = readFileSync(fixture.fixturePath);
+  const replacementHashes = fixture.read(fixture.fixturePath).artwork.map(picture => picture.hash);
+  assert.notDeepEqual(replacementHashes, originalHashes);
+  writeFileSync(fixture.fixturePath, original);
+  await browser.click(selector);
+  await browser.click("#remove-rows");
+  await browser.waitForText("#track-count", "0 tracks");
+  await emit(browser, "open-paths", [fixture.fixturePath]);
+  await browser.waitForText("#track-count", "1 track");
+  await browser.waitUntil(async () => await browser.executeSync('const image = document.querySelector(arguments[0] + " img"); return Boolean(image?.complete && image.naturalWidth > 0)', [selector]), 15000, "The reopened original artwork must be visible");
+  const originalPreview = await browser.attribute(`${selector} img`, "src");
+  writeFileSync(fixture.fixturePath, replacement);
+  const later = new Date(Date.now() + 5000);
+  utimesSync(fixture.fixturePath, later, later);
+  await edit(browser, 0, "title", "Keep text with new disk artwork");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#status", "Saved 1 track.");
+  const result = fixture.read(fixture.fixturePath);
+  assert.deepEqual(result.artwork.map(picture => picture.hash), replacementHashes);
+  assert.equal(result.tags.TIT2, "Keep text with new disk artwork");
+  assert.equal(result.audioHash, fixture.audioHash);
+  await browser.waitUntil(async () => await browser.executeSync('const image = document.querySelector(arguments[0] + " img"); return Boolean(image?.complete && image.naturalWidth > 0 && image.getAttribute("src") !== arguments[1])', [selector, originalPreview]), 15000, "Vauta must load the replacement disk artwork into its preview");
+  await waitForDocumentEdited(browser, false);
+}
+
+export async function runAuthoritativeRemove(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Authoritative remove");
+  changeExternalArtist(fixture, fixture.fixturePath);
+  await browser.click('tr[data-row="0"] td[data-key="title"]');
+  await browser.click("#remove-rows");
+  await browser.click("#save-and-remove");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#track-count", "0 tracks");
+  await browser.waitForText("#status", "Removed 1 track from the list.");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Authoritative remove");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+}
+
+export async function runAuthoritativeRecovery(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Authoritative recovery");
+  const external = changeExternalArtist(fixture, fixture.fixturePath);
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await invoke(browser, "set_e2e_commit_failure");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#startup-recovery-summary", "One recovery problem still needs attention.");
+  await browser.waitUntil(async () => await browser.executeSync("return document.querySelector('#progress-modal').classList.contains('hidden')"), 5000, "The retry must settle before recovery");
+  await browser.click("#retry-startup-recovery");
+  await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.startupMode") === "editor", 5000, "Recovery must restore the external disk version");
+  assert.deepEqual(readFileSync(fixture.fixturePath), external);
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  assert.equal(await browser.text('tr[data-row="0"] td[data-key="title"]'), "Authoritative recovery");
+  // A failed authoritative save must not have advanced the baseline.
+  await browser.click("#save-all");
+  await browser.waitUntil(async () => await browser.executeSync(`return !document.querySelector('#save-error-modal').classList.contains('hidden') && document.querySelector('#progress-modal').classList.contains('hidden') && document.querySelectorAll('#save-error-list button').length === 1`), 5000, "The new ordinary save must finish rejecting the stale baseline before retrying");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await browser.click("#save-error-list button");
+  try { await browser.waitForText("#status", "Saved 1 track."); }
+  catch (error) { error.message += ` (status: ${await browser.text("#status")}; errors: ${await browser.text("#save-error-list")})`; throw error; }
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Authoritative recovery");
   assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
 }

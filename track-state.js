@@ -882,13 +882,48 @@ export function savedValues(track) {
   ]));
 }
 
-export function acknowledgeTrackSave(track, submitted, path, sourceRevision = submitted.sourceRevision) {
+export function acknowledgeTrackSave(track, submitted, path, sourceRevision = submitted.sourceRevision, hasArtwork) {
+  const refreshArtwork = Boolean(submitted.overwriteSourceRevision) && !submitted.coverChanged && typeof hasArtwork === "boolean";
+  const previousCoverKey = currentCoverKey(track);
   track.path = path;
   track.sourceRevision = sourceRevision;
   track.canonicalPath = canonicalPathAfterSiblingRename(submitted.canonicalPath || path, path);
   track.originalFilename = submitted.filename;
   track.savedValues = savedValues(submitted);
+  if (refreshArtwork) {
+    track.savedValues.coverPath = hasArtwork ? embeddedArtworkKey : "";
+    if (previousCoverKey === currentCoverKey(submitted)) {
+      track.coverPath = "";
+      track.coverKey = track.savedValues.coverPath;
+      track.hasArtwork = hasArtwork;
+      track.coverPreviewPath = "";
+    }
+  }
   Object.assign(track, trackPatch(track, { ...Object.fromEntries(supportedEditableTrackFields.map(key => [key, track[key]])), coverKey: currentCoverKey(track) }));
+}
+
+export function mergeSaveFailures(previous, submitted, successful, failed) {
+  const records = new Map(previous.map(record => [record.trackId, record]));
+  for (const success of successful) records.delete(submitted[success.index]?.id);
+  for (const failure of failed) {
+    const track = submitted[failure.index];
+    if (!track) continue;
+    const { index: _submissionIndex, ...details } = failure;
+    records.set(track.id, { ...details, trackId: track.id, sourceIdentity: trackFileIdentity(track), baselineRevision: track.sourceRevision });
+  }
+  return [...records.values()];
+}
+
+export function authoritativeRetryTargets(tracksById, records, ids = null) {
+  const targets = [];
+  for (const record of records) {
+    if (ids && !ids.has(record.trackId)) continue;
+    const track = tracksById.get(record.trackId);
+    if (record.kind !== "sourceChanged" || !/^[0-9a-f]{64}$/.test(record.observedSourceRevision || "")) continue;
+    if (!track?.dirty || trackFileIdentity(track) !== record.sourceIdentity || track.sourceRevision !== record.baselineRevision) continue;
+    targets.push({ track, overwriteSourceRevision: record.observedSourceRevision });
+  }
+  return targets;
 }
 
 export function trackFileIdentity(track) {

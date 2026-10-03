@@ -825,6 +825,7 @@ struct TrackInfo {
 struct TrackSaveInfo {
     path: String,
     source_revision: Option<String>,
+    overwrite_source_revision: Option<String>,
     filename: String,
     title: String,
     artist: String,
@@ -842,11 +843,22 @@ struct SaveSuccess {
     index: usize,
     path: String,
     source_revision: String,
+    has_artwork: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SaveFailureKind {
+    SourceChanged,
+    Other,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveFailure {
+    kind: SaveFailureKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_source_revision: Option<String>,
     index: usize,
     filename: String,
     error: String,
@@ -2837,7 +2849,7 @@ impl SaveSourceFingerprint {
     fn verify(&self, path: &Path) -> Result<(), String> {
         if Self::read(path)? != *self {
             return Err(
-                "The source file changed since it was read; remove and reopen it before saving"
+                "The source file changed during this operation. Try again to check its current state."
                     .to_string(),
             );
         }
@@ -2846,6 +2858,7 @@ impl SaveSourceFingerprint {
 }
 
 struct PreparedSave {
+    has_artwork: bool,
     fingerprint: SaveSourceFingerprint,
     replacement_revision: String,
     index: usize,
@@ -3607,6 +3620,8 @@ fn transaction_failure_result(
             root_error.clone()
         };
         SaveFailure {
+            kind: SaveFailureKind::Other,
+            observed_source_revision: None,
             index: save.index,
             filename: tracks[save.index].filename.clone(),
             error,
@@ -3626,6 +3641,7 @@ fn committed_save_result(prepared: &[PreparedSave], failed: Vec<SaveFailure>) ->
                 index: save.index,
                 path: save.target.to_string_lossy().to_string(),
                 source_revision: save.replacement_revision.clone(),
+                has_artwork: save.has_artwork,
             })
             .collect(),
         failed,
@@ -3694,19 +3710,66 @@ where
     sync_staged_file(staged).map_err(|error| format!("Could not persist staged file: {error}"))
 }
 
+fn valid_source_revision(revision: &str) -> bool {
+    revision.len() == 64
+        && revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[derive(Debug)]
+enum SavePreparationError {
+    SourceChanged(String),
+    Other(String),
+}
+impl std::fmt::Display for SavePreparationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SourceChanged(_) => formatter.write_str("The source file changed outside Vauta; remove and reopen it to use disk values, or choose Save Vauta values"),
+            Self::Other(error) => formatter.write_str(error),
+        }
+    }
+}
+impl From<String> for SavePreparationError {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+impl From<&str> for SavePreparationError {
+    fn from(error: &str) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+impl SavePreparationError {
+    fn failure(self, index: usize, filename: String) -> SaveFailure {
+        let error = self.to_string();
+        let (kind, observed_source_revision) = match self {
+            Self::SourceChanged(revision) => (SaveFailureKind::SourceChanged, Some(revision)),
+            Self::Other(_) => (SaveFailureKind::Other, None),
+        };
+        SaveFailure {
+            kind,
+            observed_source_revision,
+            index,
+            filename,
+            error,
+        }
+    }
+}
+
 fn prepare_save_at(
     index: usize,
     track: &TrackSaveInfo,
     staged: PathBuf,
     backup: PathBuf,
-) -> Result<PreparedSave, String> {
+) -> Result<PreparedSave, SavePreparationError> {
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
     if let Some(reason) = describe_filename_problem(&track.filename) {
-        return Err(reason);
+        return Err(reason.into());
     }
     if !preserves_original_extension(&original, &track.filename) {
-        return Err("Changing a file extension is not supported".to_string());
+        return Err("Changing a file extension is not supported".into());
     }
     let track_number = requested_track_number(&track.track_number)?;
     let target = parent.join(&track.filename);
@@ -3714,8 +3777,21 @@ fn prepare_save_at(
     // A tagless MP3 or FLAC can safely receive native metadata. Malformed metadata
     // remains an error so Vauta never discards data it could not read.
     let fingerprint = SaveSourceFingerprint::read(&original)?;
-    if track.source_revision.as_deref() != Some(fingerprint.revision().as_str()) {
-        return Err("The source file changed or has no verified read baseline; remove and reopen it before saving".to_string());
+    let baseline = track
+        .source_revision
+        .as_deref()
+        .filter(|revision| valid_source_revision(revision))
+        .ok_or("The source has no verified read baseline; remove and reopen it before saving")?;
+    let expected = track
+        .overwrite_source_revision
+        .as_deref()
+        .unwrap_or(baseline);
+    if !valid_source_revision(expected) {
+        return Err("Invalid overwrite source revision".into());
+    }
+    let observed = fingerprint.revision();
+    if expected != observed {
+        return Err(SavePreparationError::SourceChanged(observed));
     }
     let mut metadata = AudioMetadata::read_from_path(&original)?;
     fingerprint.verify(&original)?;
@@ -3729,10 +3805,11 @@ fn prepare_save_at(
             fs::hard_link(source, destination)
         }) {
             let _ = fs::remove_file(&staged);
-            return Err(error);
+            return Err(error.into());
         }
         fingerprint.verify(&original)?;
         return Ok(PreparedSave {
+            has_artwork: metadata.artwork().is_some(),
             replacement_revision: SaveSourceFingerprint::read(&staged)?.revision(),
             fingerprint,
             index,
@@ -3784,14 +3861,15 @@ fn prepare_save_at(
 
     if let Err(error) = metadata.write_to_staged(&original, &staged) {
         let _ = fs::remove_file(&staged);
-        return Err(error);
+        return Err(error.into());
     }
     if let Err(error) = sync_staged_file(&staged) {
         let _ = fs::remove_file(&staged);
-        return Err(format!("Could not persist staged metadata: {error}"));
+        return Err(format!("Could not persist staged metadata: {error}").into());
     }
     fingerprint.verify(&original)?;
     Ok(PreparedSave {
+        has_artwork: metadata.artwork().is_some(),
         replacement_revision: SaveSourceFingerprint::read(&staged)?.revision(),
         fingerprint,
         index,
@@ -3812,6 +3890,7 @@ fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, Str
         transaction_path(parent, ".staged")?,
         transaction_path(parent, ".backup")?,
     )
+    .map_err(|error| error.to_string())
 }
 
 fn save_tracks_blocking(
@@ -3837,6 +3916,8 @@ fn save_tracks_blocking(
                     .iter()
                     .enumerate()
                     .map(|(index, track)| SaveFailure {
+                        kind: SaveFailureKind::Other,
+                        observed_source_revision: None,
                         index,
                         filename: track.filename.clone(),
                         error: format!("Could not begin recoverable staging: {error}"),
@@ -3866,6 +3947,8 @@ fn save_tracks_blocking(
                     .iter()
                     .enumerate()
                     .map(|(index, track)| SaveFailure {
+                        kind: SaveFailureKind::Other,
+                        observed_source_revision: None,
                         index,
                         filename: track.filename.clone(),
                         error: format!("Could not reserve recoverable staging: {error}"),
@@ -3889,6 +3972,8 @@ fn save_tracks_blocking(
                     .iter()
                     .enumerate()
                     .map(|(index, track)| SaveFailure {
+                        kind: SaveFailureKind::Other,
+                        observed_source_revision: None,
                         index,
                         filename: track.filename.clone(),
                         error: format!("Could not begin recoverable staging: {error}"),
@@ -3921,11 +4006,7 @@ fn save_tracks_blocking(
                     let track = &tracks[index];
                     let (staged, backup) = &planned_paths[index];
                     let result = prepare_save_at(index, track, staged.clone(), backup.clone())
-                        .map_err(|error| SaveFailure {
-                            index,
-                            filename: track.filename.clone(),
-                            error,
-                        });
+                        .map_err(|error| error.failure(index, track.filename.clone()));
                     results
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)[index] = Some(result);
@@ -3959,6 +4040,8 @@ fn save_tracks_blocking(
     prepared.retain(|save| {
         if let Some(error) = conflicts.get(&save.index) {
             failed.push(SaveFailure {
+                kind: SaveFailureKind::Other,
+                observed_source_revision: None,
                 index: save.index,
                 filename: tracks[save.index].filename.clone(),
                 error: error.clone(),
@@ -4206,6 +4289,8 @@ fn admit_save_tracks(tracks: Vec<TrackSaveInfo>, registry: &SessionFileRegistry)
                 candidates.push((index, track));
             }
             Err(error) => admission.failed.push(SaveFailure {
+                kind: SaveFailureKind::Other,
+                observed_source_revision: None,
                 index,
                 filename: track.filename,
                 error,
@@ -4215,6 +4300,8 @@ fn admit_save_tracks(tracks: Vec<TrackSaveInfo>, registry: &SessionFileRegistry)
     for (index, track) in candidates {
         if counts[&track.path] > 1 {
             admission.failed.push(SaveFailure {
+                kind: SaveFailureKind::Other,
+                observed_source_revision: None,
                 index,
                 filename: track.filename,
                 error: "The same source file was submitted more than once".to_string(),
@@ -4247,6 +4334,7 @@ async fn save_tracks(
                 [
                     track.path.as_str(),
                     track.source_revision.as_deref().unwrap_or(""),
+                    track.overwrite_source_revision.as_deref().unwrap_or(""),
                     track.filename.as_str(),
                     track.title.as_str(),
                     track.artist.as_str(),
@@ -4582,7 +4670,7 @@ mod tests {
         transaction_failure_result, transaction_path, unsupported_file_reason,
         validate_artwork_byte_length, validate_clipboard_text, validated_dropped_image_path,
         FileMutationCoordinator, FileMutationKind, ImportCoordinator, ImportRequest, OpenPathState,
-        ParsedTagCache, PreparedSave, SaveFailure, SaveJournal, SaveJournalEntry,
+        ParsedTagCache, PreparedSave, SaveFailure, SaveFailureKind, SaveJournal, SaveJournalEntry,
         SavePreparationGuard, SessionFileRegistry, StartupRecoveryState, ThumbnailCache,
         TrackSaveInfo, MAX_ARTWORK_BYTES, MAX_ARTWORK_DECODE_BYTES, MAX_ARTWORK_DIMENSION,
         MAX_ARTWORK_PIXELS, MAX_CLIPBOARD_TEXT_BYTES, MAX_IMPORTED_TRACKS,
@@ -4865,6 +4953,7 @@ mod tests {
 
     fn prepared_save(root: &Path, index: usize, filename: &str) -> PreparedSave {
         PreparedSave {
+            has_artwork: false,
             replacement_revision: "test-revision".to_string(),
             fingerprint: super::SaveSourceFingerprint {
                 length: 0,
@@ -4882,6 +4971,7 @@ mod tests {
 
     fn track_to_save(root: &Path, filename: &str) -> TrackSaveInfo {
         TrackSaveInfo {
+            overwrite_source_revision: None,
             source_revision: super::SaveSourceFingerprint::read(&root.join(filename))
                 .ok()
                 .map(|fingerprint| fingerprint.revision()),
@@ -7008,6 +7098,8 @@ mod tests {
             prepared_save(&root.0, 2, "saved-b.mp3"),
         ];
         let failed = vec![SaveFailure {
+            kind: SaveFailureKind::Other,
+            observed_source_revision: None,
             index: 1,
             filename: "failed.mp3".to_string(),
             error: "Could not stage file".to_string(),
@@ -7041,6 +7133,8 @@ mod tests {
             prepared_save(&root.0, 2, "root-failure.mp3"),
         ];
         let failed = vec![SaveFailure {
+            kind: SaveFailureKind::Other,
+            observed_source_revision: None,
             index: 0,
             filename: tracks[0].filename.clone(),
             error: "Could not stage file".to_string(),
@@ -7853,6 +7947,20 @@ mod tests {
     }
 
     #[test]
+    fn source_revision_tokens_require_lowercase_hex() {
+        let root = TestDirectory::new();
+        let source = root.0.join("source.mp3");
+        write(&source, "original");
+        let revision = super::SaveSourceFingerprint::read(&source)
+            .unwrap()
+            .revision();
+        assert!(super::valid_source_revision(&revision));
+        for invalid in ["A".repeat(64), "a".repeat(63), "g".repeat(64)] {
+            assert!(!super::valid_source_revision(&invalid));
+        }
+    }
+
+    #[test]
     fn source_fingerprint_rejects_external_changes_and_replacement() {
         let root = TestDirectory::new();
         let source = root.0.join("source.mp3");
@@ -7860,7 +7968,9 @@ mod tests {
         let fingerprint = super::SaveSourceFingerprint::read(&source).unwrap();
         fingerprint.verify(&source).unwrap();
         write(&source, "external change");
-        assert!(fingerprint.verify(&source).is_err());
+        let error = fingerprint.verify(&source).unwrap_err();
+        assert!(error.contains("changed during this operation"));
+        assert!(!error.contains("remove and reopen"));
         fs::remove_file(&source).unwrap();
         assert!(fingerprint.verify(&source).is_err());
     }
@@ -7898,6 +8008,154 @@ mod tests {
             assert!(outcome.is_err(), "{extension}: stale input was accepted");
             assert!(!staged.exists());
             assert_eq!(fs::read(&source).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn authoritative_save_accepts_only_the_observed_revision_in_every_format() {
+        let root = TestDirectory::new();
+        let artwork = jpeg_bytes(8, 8);
+        let replacement = jpeg_bytes(12, 12);
+        let cover_path = root.0.join("cover.jpg");
+        fs::write(&cover_path, &replacement).unwrap();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("authoritative.{extension}");
+            let source = root.0.join(&name);
+            match extension {
+                "mp3" => fs::write(&source, test_audio_payload()).unwrap(),
+                "m4a" => {
+                    write_m4a_fixture(&source, false);
+                }
+                _ => {
+                    write_flac_fixture(&source);
+                }
+            }
+            let payload = |path: &Path| match extension {
+                "mp3" => vec![audio_payload(path)],
+                "m4a" => mdat_payloads(path),
+                _ => vec![flac_audio_payload(path)],
+            };
+            let before_audio = payload(&source);
+            let mut request = track_to_save(&root.0, &name);
+            request.title = "Vauta title".to_string();
+            request.artist = "Vauta artist".to_string();
+            request.album_artist = "Vauta hidden value".to_string();
+            // An external edit also changes artwork and a hidden text field.
+            let mut external = super::AudioMetadata::read_from_path(&source).unwrap();
+            external.set_artist("External artist");
+            external.set_genre("External genre");
+            external
+                .replace_artwork(Some(("image/jpeg", artwork.clone())))
+                .unwrap();
+            external.write_to_path(&source).unwrap();
+            let staged = root.0.join(format!("retry.{extension}.staged"));
+            let backup = root.0.join(format!("retry.{extension}.backup"));
+            let error = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
+                .err()
+                .unwrap();
+            let failure = error.failure(0, name.clone());
+            assert_eq!(failure.kind, SaveFailureKind::SourceChanged);
+            assert!(!staged.exists());
+            request.overwrite_source_revision = failure.observed_source_revision;
+            // A second external edit invalidates the explicit retry.
+            external.set_album("External album changed again");
+            external.write_to_path(&source).unwrap();
+            let bytes = fs::read(&source).unwrap();
+            let error = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
+                .err()
+                .unwrap();
+            let failure = error.failure(0, name.clone());
+            assert_eq!(failure.kind, SaveFailureKind::SourceChanged);
+            assert!(!staged.exists());
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            request.overwrite_source_revision = failure.observed_source_revision;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let prepared =
+                super::prepare_save_at(0, &request, staged.clone(), backup.clone()).unwrap();
+            let read_staged = || {
+                let readable = root.0.join(format!("verified.{extension}"));
+                fs::copy(&staged, &readable).unwrap();
+                super::AudioMetadata::read_from_path(&readable).unwrap()
+            };
+            let saved = read_staged();
+            assert_eq!(saved.title(), "Vauta title");
+            assert_eq!(saved.artist(), "Vauta artist");
+            assert_eq!(saved.album_artist(), "Vauta hidden value");
+            assert_eq!(saved.genre(), "");
+            assert_eq!(saved.album(), "");
+            assert_eq!(saved.artwork(), Some(artwork.as_slice()));
+            assert!(prepared.has_artwork);
+            assert_eq!(payload(&staged), before_audio);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+            fs::remove_file(&staged).unwrap();
+            // Explicit cover replacement and removal still follow cover_changed.
+            request.cover_changed = true;
+            request.cover_path = Some(cover_path.to_string_lossy().to_string());
+            super::prepare_save_at(0, &request, staged.clone(), backup.clone()).unwrap();
+            assert_eq!(read_staged().artwork(), Some(replacement.as_slice()));
+            assert_eq!(payload(&staged), before_audio);
+            fs::remove_file(&staged).unwrap();
+            request.cover_path = None;
+            let prepared =
+                super::prepare_save_at(0, &request, staged.clone(), backup.clone()).unwrap();
+            assert!(!prepared.has_artwork);
+            assert!(read_staged().artwork().is_none());
+            assert_eq!(payload(&staged), before_audio);
+            fs::remove_file(&staged).unwrap();
+            // Accepting an external revision never disables later fingerprint checks.
+            external.set_title("Another write during preparation");
+            external.write_to_path(&source).unwrap();
+            assert!(prepared.fingerprint.verify(&source).is_err());
+            request.overwrite_source_revision = Some(
+                super::SaveSourceFingerprint::read(&source)
+                    .unwrap()
+                    .revision(),
+            );
+            request.filename = "../escape.mp3".to_string();
+            let invalid_name = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
+                .err()
+                .unwrap();
+            assert_eq!(
+                invalid_name.failure(0, name.clone()).kind,
+                SaveFailureKind::Other
+            );
+            assert!(!staged.exists());
+            request.filename = name.clone();
+            request.cover_path = Some(
+                root.0
+                    .join("missing-cover.jpg")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+            let missing_cover = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
+                .err()
+                .unwrap();
+            assert_eq!(
+                missing_cover.failure(0, name.clone()).kind,
+                SaveFailureKind::Other
+            );
+            assert!(!staged.exists());
+            request.cover_path = None;
+            for baseline in [None, Some("invalid".to_string())] {
+                request.source_revision = baseline;
+                let error = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
+                    .err()
+                    .unwrap();
+                assert_eq!(error.failure(0, name.clone()).kind, SaveFailureKind::Other);
+                assert!(!staged.exists());
+            }
         }
     }
 

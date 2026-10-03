@@ -423,9 +423,39 @@ duplicate canonical source submissions, and retains original input indexes for
 failures. A missing or unauthorized source does not prevent eligible peers from
 saving. Before reading metadata or creating a staging file, preparation compares
 the submitted `sourceRevision` with the current source fingerprint. A missing or
-stale token rejects that row and asks the user to remove and reopen it. Import verifies
+invalid token rejects that row without an overwrite action. A stale token rejects
+the row with `SaveFailure.kind = "sourceChanged"` and `observedSourceRevision`;
+other failures use `kind = "other"`. The dialog offers per-file and bulk explicit
+retries. Each retry submits `overwriteSourceRevision` for only its chosen tracks;
+preparation compares that token with disk instead of the imported revision. The
+original verified baseline is still required. A second mismatch returns a fresh
+observed revision and requires another explicit click. The token is an expected
+fingerprint, not a file lock or a persistent overwrite setting. Import verifies
 the fingerprint before and after parsing; committed replacements return their new
-token with each `SaveSuccess`, which updates the live track alongside its baseline.
+token and `hasArtwork` with each `SaveSuccess`, which updates the live track
+alongside its baseline. Untouched artwork in authoritative retries follows the
+current file, so acknowledgement resets the saved artwork identity and stale lazy
+preview references without losing later edits. In-flight full-cover and preview
+loads capture the source revision and path. Save acknowledgement synchronously
+invalidates the prior requests before rendering can start requests for the installed
+revision. Older response and completion callbacks cannot replace the new artwork
+state or delete a replacement request from its promise map.
+Failure records retain stable track IDs, source identities, baseline revisions,
+and observed revisions, with at most one record per submitted track. Submission
+indices are discarded, and the dialog uses the live filename when the track remains
+in the list. Retries keep the dialog visible while waiting for pending edits, disable
+its actions during that wait, recheck the revision authorized by the click, and take
+fresh immutable snapshots. An aborted or ineligible retry reports why it did not
+start. Modal focus includes only visible, enabled controls. Selected
+successes leave the failure list; unselected failures remain. Dismissal clears the
+retry context. Save and close queues a close only after save admission, and dismissing
+its failures re-prompts if dirty tracks remain. Save and remove reports the number
+removed and retains failed tracks for retries. A clean ordinary save clears stale
+retry and removal context. Existing 50,000-track and 64 MiB request-text limits
+include retry tokens. Tokens contain exactly 64 lowercase hexadecimal characters.
+Fingerprint failures during reading, staging, or installation remain ordinary
+failures and ask the user to retry the operation. They cannot authorize an overwrite
+against a revision that has not passed the initial per-file admission check.
 Tokens hash the native fingerprint representation so JavaScript never rounds an inode
 or timestamp. After admission and before any worker can create a staging file, Rust durably records every allocated sibling `.staged` path in one
 preparation manifest. Normal error paths remove the recorded artifacts and

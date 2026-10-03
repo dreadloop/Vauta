@@ -21,7 +21,7 @@ async function waitForStatus(browser, expected) {
   }
 }
 
-async function dropArtwork(browser, artworkPath, selector = coverSelector) {
+export async function dropArtwork(browser, artworkPath, selector = coverSelector) {
   const initialCellValue = await browser.attribute(selector, "data-value");
   const dropError = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];

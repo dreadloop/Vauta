@@ -156,7 +156,11 @@ covering:
   retained on number changes and removed on clear;
 - preservation/replacement/removal of pictures and audio payloads;
 - imported/saved source revisions rejecting external metadata changes before
-  staging, and private file permissions preserved by all three metadata writers;
+  staging, explicit authoritative retries bound to their observed disk revision,
+  repeated changes rejected without staging, missing baselines remaining ineligible,
+  and private file permissions preserved by all three metadata writers;
+- authoritative text and hidden/blank field writes, unchanged audio payloads,
+  untouched artwork preservation, and explicit artwork replacement/removal;
 - M4A AAC/ALAC metadata, `covr` artwork, track limits, unknown-item/chapter
   preservation, bounded preflight nesting, and byte-identical `mdat` payloads;
 - FLAC Vorbis Comments, multi-value replacement, PICTURE artwork, track totals,
@@ -415,3 +419,22 @@ batches; folder walks expose file, directory, and dangling symlinks without
 following them; picker conversion reports non-Unicode selections; and missing
 parsed FLAC comments preserve a raw comment block. The mixed-folder desktop
 journey reports both regular and dangling symlink skips on Unix.
+
+### Authoritative save retries
+
+`test/authoritative-save.test.js` exercises stable-ID retry selection, retained
+unselected failures without submission indices, lowercase retry tokens, installed
+artwork baselines, stale full-cover responses, and visible modal focus targets.
+`test/audit-regressions.test.js` executes the actual save orchestration with pending
+edits, partial retries, invalidated retry contexts, aborted retries, close admission,
+and removal feedback. A shared source-section helper rejects missing or ambiguous
+function boundaries in these isolated orchestration tests. The `[Authoritative]`
+desktop journeys cover per-file and bulk choices, a second external write, healthy
+peers and unrelated failures, external artwork removal and replacement preview
+reloads in all formats, keyboard navigation with zero, one, and multiple eligible
+failures, Save and close, dismissal followed by Continue editing, and Save and
+remove feedback. An uncertain-commit journey verifies rollback to the external version
+and rejection against the unchanged editor baseline after recovery. The ordinary
+external-change rejection/reopen journey remains separate.
+The MP3 retry journey captures the dialog with long messages at the minimum window
+size and 150% zoom in both themes under `/tmp/vauta-authoritative-save-ui` on macOS.

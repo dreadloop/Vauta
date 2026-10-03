@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import * as state from "../track-state.js";
+import { sourceSection } from "./helpers/source-section.js";
+
+const baseline = "a".repeat(64), observed = "b".repeat(64);
+function track(id = 1, values = {}) {
+  const track = { id, path: `/music/${id}.mp3`, canonicalPath: `/music/${id}.mp3`, filename: `${id}.mp3`, title: "Old", coverKey: "", coverPath: "", sourceRevision: baseline, ...values };
+  track.savedValues = state.savedValues(track);
+  Object.assign(track, state.trackPatch(track, { title: "Pending" }));
+  return track;
+}
+const failure = (index = 0) => ({ index, filename: `${index + 1}.mp3`, kind: "sourceChanged", observedSourceRevision: observed, error: "Changed" });
+
+test("retry selection uses stable IDs, source identities and baseline revisions", () => {
+  const a = track(), b = track(2);
+  const records = state.mergeSaveFailures([], [a, b], [], [failure(), failure(1)]);
+  const tracks = new Map([[b.id, b], [a.id, a]]);
+  assert.deepEqual(state.authoritativeRetryTargets(tracks, records, new Set([a.id])), [{ track: a, overwriteSourceRevision: observed }]);
+  assert.equal(state.authoritativeRetryTargets(tracks, records).length, 2);
+  a.sourceRevision = "c".repeat(64);
+  b.canonicalPath = "/music/renamed.mp3";
+  assert.deepEqual(state.authoritativeRetryTargets(tracks, records), []);
+  tracks.delete(a.id);
+  assert.deepEqual(state.authoritativeRetryTargets(tracks, records), []);
+});
+
+test("a retry preserves unselected failures and replaces the chosen failure", () => {
+  const a = track(), b = track(2), c = track(3);
+  const records = state.mergeSaveFailures([], [a, b, c], [], [failure(), failure(1), { ...failure(2), kind: "other" }]);
+  assert.equal(state.authoritativeRetryTargets(new Map([[1,a],[2,b],[3,c]]), records).length, 2);
+  const fresh = { ...failure(), observedSourceRevision: "c".repeat(64) };
+  const retry = state.mergeSaveFailures(records, [a], [], [fresh]);
+  assert.equal(retry.length, 3);
+  assert.equal(retry[0].observedSourceRevision, fresh.observedSourceRevision);
+  const finished = state.mergeSaveFailures(retry, [a], [{ index: 0 }], []);
+  assert.deepEqual(finished.map(record => record.trackId), [2, 3]);
+});
+
+test("authoritative acknowledgement refreshes untouched artwork without losing later edits", () => {
+  for (const hasArtwork of [true, false]) {
+    const live = track(1, { hasArtwork: true, coverKey: state.embeddedArtworkKey, coverPath: "/tmp/old.jpg", coverPreviewPath: "/tmp/old-preview.jpg" });
+    const submitted = { ...structuredClone(live), overwriteSourceRevision: observed, coverChanged: false };
+    state.acknowledgeTrackSave(live, submitted, live.path, "c".repeat(64), hasArtwork);
+    assert.equal(live.hasArtwork, hasArtwork);
+    assert.equal(live.coverPath, "");
+    assert.equal(live.coverPreviewPath, "");
+    assert.equal(live.savedValues.coverPath, hasArtwork ? state.embeddedArtworkKey : "");
+    assert.equal(live.coverPreviewState, hasArtwork ? "idle" : "none");
+    assert.equal(live.dirty, false);
+  }
+  const live = track();
+  const submitted = { ...structuredClone(live), overwriteSourceRevision: observed, coverChanged: false };
+  Object.assign(live, state.trackPatch(live, { coverPath: "/tmp/new.jpg", title: "Later" }));
+  state.acknowledgeTrackSave(live, submitted, live.path, "c".repeat(64), true);
+  assert.equal(live.coverPath, "/tmp/new.jpg");
+  assert.equal(live.title, "Later");
+  assert.deepEqual(live.dirtyFields, { title: true, coverPath: true });
+});
+
+const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+function extract(start, end) { return sourceSection(source, start, end); }
+test("closing save errors discards retry and removal context while preserving pending edits", () => {
+  const live = track();
+  const button = {};
+  let closed = false, continued = false;
+  const context = { saveFailureRecords: state.mergeSaveFailures([], [live], [], [failure()]),
+    saveRemovalIds: new Set([1]), saveErrorModal: {}, $: () => button,
+    hideModal() { closed = true; }, continueQueuedClose() { continued = true; } };
+  vm.createContext(context);
+  vm.runInContext(extract('function dismissSaveErrors()', '$("#close-save-errors").onclick'), context);
+  context.dismissSaveErrors();
+  assert.equal(context.saveFailureRecords.length, 0);
+  assert.equal(context.saveRemovalIds.size, 0);
+  assert.equal(live.title, "Pending");
+  assert.equal(live.dirty, true);
+  assert.equal(closed && continued, true);
+});
+
+test("failure records discard submission indices and reject uppercase or malformed retry tokens", () => {
+  const live = track();
+  const records = state.mergeSaveFailures([], [live], [], [failure()]);
+  assert.equal(Object.hasOwn(records[0], "index"), false);
+  for (const revision of [observed.toUpperCase(), "b".repeat(63), "g".repeat(64)]) {
+    assert.deepEqual(state.authoritativeRetryTargets(new Map([[1, live]]), [{ ...records[0], observedSourceRevision: revision }]), []);
+  }
+});
+
+test("retained save errors display the live filename after a pending rename", () => {
+  const live = track();
+  const records = state.mergeSaveFailures([], [live], [], [failure()]);
+  Object.assign(live, state.trackPatch(live, { filename: "Renamed.mp3" }));
+  const node = () => ({ children: [], attributes: {}, dataset: {}, classList: { toggle() {} },
+    append(child) { this.children.push(child); },
+    replaceChildren(...children) { this.children = children; },
+    setAttribute(key, value) { this.attributes[key] = value; } });
+  const nodes = new Map();
+  const context = { ...state, state: { tracksById: new Map([[1, live]]) }, saveFailureRecords: records,
+    saveErrorModal: node(), document: { createElement: node },
+    $: selector => { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); },
+    updateControls() {}, showModal() {} };
+  vm.createContext(context);
+  vm.runInContext(extract("function showSaveErrors()", "async function retryAuthoritativeSave("), context);
+  context.showSaveErrors();
+  const item = nodes.get("#save-error-list").children[0];
+  assert.equal(item.children[0].textContent, "Renamed.mp3: Changed");
+  assert.equal(item.children[1].attributes["aria-label"], "Save Vauta values for Renamed.mp3");
+  assert.equal(records[0].filename, "1.mp3", "Rendering must not mutate the submitted failure details");
+});
+
+test("modal keyboard navigation skips hidden and disabled controls in both directions", () => {
+  let handler;
+  const document = { activeElement: null, addEventListener: (_event, callback) => { handler = callback; } };
+  const button = (name, visible = true, disabled = false, visibility = "visible") => ({
+    name, disabled, visibility, getClientRects: () => visible ? [{}] : [],
+    focus() { document.activeElement = this; },
+  });
+  const retry = button("retry"), close = button("close"), bulk = button("bulk", false);
+  const modal = { querySelectorAll: () => [retry, close, bulk, button("disabled", true, true), button("invisible", true, false, "hidden")] };
+  document.querySelectorAll = () => [modal];
+  const context = { document, getComputedStyle: element => ({ visibility: element.visibility }) };
+  vm.createContext(context);
+  vm.runInContext(extract("function modalFocusableElements(", "function showModal(") + extract("function trapModalFocus(", "const assetUrl"), context);
+  document.activeElement = close;
+  handler({ key: "Tab", shiftKey: false, preventDefault() {} });
+  assert.equal(document.activeElement, retry);
+  handler({ key: "Tab", shiftKey: true, preventDefault() {} });
+  assert.equal(document.activeElement, close);
+});
+
+test("late artwork responses cannot replace covers from an acknowledged source revision", async () => {
+  const live = track(1, { hasArtwork: true, coverKey: state.embeddedArtworkKey });
+  let finish;
+  const releases = [];
+  const context = { ...state, state: { tracksById: new Map([[1, live]]) },
+    originalCoverLoadPromises: new Map(), cancelQueuedCoverPreviewForTrack() {},
+    queueCoverLoad: () => new Promise(resolve => { finish = resolve; }),
+    registerActiveTempCoverPath: path => path, releaseActiveTempCoverPath: (...args) => releases.push(args),
+    invalidateCells() {}, scheduleVirtualRender() {}, console };
+  vm.createContext(context);
+  vm.runInContext(extract("function ensureTrackCover(track)", "function ensureTrackCoverPreview(") + ";this.load=ensureTrackCover", context);
+  const pending = context.load(live);
+  live.sourceRevision = observed;
+  const newer = Promise.resolve("newer");
+  context.originalCoverLoadPromises.set(1, newer);
+  finish("/tmp/stale.jpg");
+  assert.equal(await pending, null);
+  assert.equal(live.coverPath, "");
+  assert.deepEqual(releases, [["/tmp/stale.jpg", true]]);
+  assert.equal(context.originalCoverLoadPromises.get(1), newer);
+});

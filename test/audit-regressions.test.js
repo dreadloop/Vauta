@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import * as state from "../track-state.js";
+import { sourceSection } from "./helpers/source-section.js";
 
 function track(values = {}) {
   const track = { id: 1, path: "/music/A.mp3", canonicalPath: "/music/A.mp3", filename: "A.mp3", title: "Original", artist: "Artist", coverPath: "", coverKey: "", ...values };
@@ -111,14 +112,17 @@ test("append-only width measurement is linear and invalidation can shrink the ma
 // Execute the actual orchestration with controlled native completion. The UI
 // journeys independently cover event wiring and the real metadata writers.
 const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
-function functionSource(start, end) { return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))); }
+function functionSource(start, end) { return sourceSection(source, start, end); }
 function saveHarness() {
   const live = track();
   let submitted;
   const context = {
-    ...state, structuredClone, state: { tracks: [live] }, startupRecoveryBlocked: false,
+    ...state, structuredClone, state: { tracks: [live], tracksById: new Map([[live.id, live]]) }, startupRecoveryBlocked: false,
+    saveFailureRecords: [], saveRemovalIds: new Set(), saveErrorModal: {},
+    originalCoverLoadPromises: new Map(), coverPreviewLoadPromises: new Map(),
+    queueTempCoverCleanup() {}, cancelQueuedCoverPreviewForTrack() {}, removeTracks() {}, showSaveErrors() {},
     savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
-    activeSaveJob: null, saveProgressFrame: null, selectionControlsCacheValid: true,
+    activeSaveJob: null, saveProgressFrame: null, selectionControlsCacheValid: true, closeRequestedAfterSave: false,
     crypto: { randomUUID: () => "test-job" }, console,
     updateControls() {}, showModal() {}, hideModal() {}, status() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false,
@@ -188,6 +192,135 @@ test("Save excludes rows removed while it waits for a pending edit", async () =>
   Object.assign(harness.live, state.trackPatch(harness.live, { title: "Detached edit" }));
   finish(); await pending; await saving;
   assert.equal(harness.submitted(), undefined);
+});
+
+test("authoritative retry retains unrelated failures and does not save successful peers again", async () => {
+  const harness = saveHarness();
+  const live = harness.live;
+  live.sourceRevision = "a".repeat(64);
+  Object.assign(live, state.trackPatch(live, { title: "Vauta" }));
+  const peer = track({ id: 2, path: "/music/B.mp3", canonicalPath: "/music/B.mp3", sourceRevision: "a".repeat(64) });
+  Object.assign(peer, state.trackPatch(peer, { title: "Missing" }));
+  harness.context.state.tracks.push(peer);
+  harness.context.state.tracksById.set(peer.id, peer);
+  const failure = { index: 0, kind: "sourceChanged", observedSourceRevision: "b".repeat(64), filename: "A.mp3", error: "Changed" };
+  harness.context.saveFailureRecords = state.mergeSaveFailures([], [live, peer], [], [failure, { index: 1, kind: "other", filename: "B.mp3", error: "Missing" }]);
+  let submitted;
+  harness.context.invoke = async (_command, args) => {
+    submitted = args.tracks;
+    return { successful: [{ index: 0, path: live.path, sourceRevision: "c".repeat(64), hasArtwork: false }], failed: [] };
+  };
+  assert.equal(await harness.context.save([live], { overwriteRevisions: new Map([[live.id, "b".repeat(64)]]) }), false);
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].overwriteSourceRevision, "b".repeat(64));
+  assert.equal(live.sourceRevision, "c".repeat(64));
+  assert.equal(live.dirty, false);
+  assert.equal(peer.dirty, true);
+  assert.deepEqual(harness.context.saveFailureRecords.map(record => record.trackId), [2]);
+});
+
+test("authoritative retry rechecks eligibility after pending edits and preserves the baseline on failure", async () => {
+  const harness = saveHarness();
+  const live = harness.live;
+  live.sourceRevision = "a".repeat(64);
+  Object.assign(live, state.trackPatch(live, { title: "Vauta" }));
+  const failure = { index: 0, kind: "sourceChanged", observedSourceRevision: "b".repeat(64), filename: "A.mp3", error: "Changed" };
+  harness.context.saveFailureRecords = state.mergeSaveFailures([], [live], [], [failure]);
+  let finish;
+  const pending = harness.context.startEdit(() => new Promise(resolve => { finish = resolve; }));
+  const saving = harness.context.save([live], { overwriteRevisions: new Map([[live.id, "b".repeat(64)]]) });
+  live.sourceRevision = "c".repeat(64);
+  finish(); await pending;
+  assert.equal(await saving, false);
+  assert.equal(harness.submitted(), undefined);
+  assert.equal(live.savedValues.title, "Original");
+  assert.equal(live.dirty, true);
+});
+
+test("aborted saves keep the retry dialog open and do not queue a later close", async () => {
+  for (const reason of ["recovery", "rename", "invalid"]) {
+    const { context, live, submitted } = saveHarness();
+    const hidden = [], statuses = [];
+    context.hideModal = modal => hidden.push(modal);
+    context.status = text => statuses.push(text);
+    Object.assign(live, state.trackPatch(live, { title: "Pending" }));
+    let finish;
+    const pending = context.startEdit(() => new Promise(resolve => { finish = resolve; }));
+    const saving = context.save([live], { overwriteRevisions: new Map([[1, "b".repeat(64)]]), closeAfterSave: true });
+    assert.equal(hidden.includes(context.saveErrorModal), false, "Waiting must preserve the visible retry dialog");
+    if (reason === "recovery") context.startupRecoveryBlocked = true;
+    if (reason === "rename") context.filenameRenameInProgress = true;
+    if (reason === "invalid") context.finishActiveEdit = () => { context.status("Invalid track number."); return false; };
+    finish(); await pending;
+    assert.equal(await saving, false);
+    assert.equal(submitted(), undefined);
+    assert.equal(hidden.includes(context.saveErrorModal), false);
+    assert.equal(context.closeRequestedAfterSave, false);
+    assert(statuses.at(-1).length > 0);
+    assert.equal(live.dirty, true);
+  }
+});
+
+test("a Save and close rejected before waiting cannot close after an unrelated save", async () => {
+  const { context, live } = saveHarness();
+  context.filenameRenameInProgress = true;
+  assert.equal(await context.save(null, { closeAfterSave: true }), false);
+  assert.equal(context.closeRequestedAfterSave, false);
+  context.filenameRenameInProgress = false;
+  Object.assign(live, state.trackPatch(live, { title: "Later save" }));
+  assert.equal(await context.save(), true);
+  assert.equal(context.closeRequestedAfterSave, false);
+});
+
+test("a pending edit cannot substitute a new retry authorization token", async () => {
+  const { context, live, submitted } = saveHarness();
+  live.sourceRevision = "a".repeat(64);
+  Object.assign(live, state.trackPatch(live, { title: "Pending" }));
+  const failure = { index: 0, kind: "sourceChanged", observedSourceRevision: "b".repeat(64) };
+  context.saveFailureRecords = state.mergeSaveFailures([], [live], [], [failure]);
+  const statuses = [];
+  context.status = text => statuses.push(text);
+  let finish;
+  const pending = context.startEdit(() => new Promise(resolve => { finish = resolve; }));
+  const saving = context.save([live], { overwriteRevisions: new Map([[1, "b".repeat(64)]]) });
+  context.saveFailureRecords[0].observedSourceRevision = "c".repeat(64);
+  finish(); await pending;
+  assert.equal(await saving, false);
+  assert.equal(submitted(), undefined);
+  assert.match(statuses.at(-1), /no longer eligible/);
+});
+
+test("a clean save clears stale retry context and save-and-remove reports its removal", async () => {
+  for (const removeAfterSave of [false, true]) {
+    const { context, live } = saveHarness();
+    context.saveFailureRecords = [{ trackId: live.id }];
+    context.saveRemovalIds.add(live.id);
+    const statuses = [];
+    context.status = text => statuses.push(text);
+    let removed = false;
+    context.removeTracks = () => { removed = true; return 0; };
+    assert.equal(await context.save(null, { removeAfterSave }), true);
+    assert.equal(context.saveFailureRecords.length, 0);
+    assert.equal(context.saveRemovalIds.size, 0);
+    assert.equal(removed, removeAfterSave);
+    assert.equal(statuses.at(-1), removeAfterSave ? "Removed 1 track from the list." : "There are no changes to save.");
+  }
+});
+
+test("save-and-remove confirms removed successes while retaining failed peers", async () => {
+  const { context, live } = saveHarness();
+  const peer = track({ id: 2 });
+  for (const item of [live, peer]) Object.assign(item, state.trackPatch(item, { title: "Pending" }));
+  context.state.tracks.push(peer);
+  context.state.tracksById.set(peer.id, peer);
+  const statuses = [];
+  context.status = text => statuses.push(text);
+  context.removeTracks = tracks => { for (const track of tracks) context.state.tracksById.delete(track.id); };
+  context.invoke = async () => ({ successful: [{ index: 0, path: live.path }], failed: [{ index: 1, kind: "other", error: "Missing file" }] });
+  assert.equal(await context.save([live, peer], { removeAfterSave: true }), false);
+  assert.equal(statuses.at(-1), "Removed 1 track from the list. 1 could not be saved and remain in the list.");
+  assert.equal(context.saveRemovalIds.has(peer.id), true);
+  assert.equal(context.saveRemovalIds.has(live.id), false);
 });
 
 test("filename replacement preserves extension-like text already in the stem", () => {
@@ -326,14 +459,14 @@ test("close prompt focuses Continue editing while other modals keep their first 
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.match(html, /<button id="close-cancel"[^>]*data-initial-focus[^>]*>Continue editing<\/button>/);
   let focused;
-  const first = { focus() { focused = "first"; } };
-  const continuation = { focus() { focused = "continue"; } };
+  const first = { getClientRects: () => [{}], hasAttribute: () => false, focus() { focused = "first"; } };
+  const continuation = { getClientRects: () => [{}], hasAttribute: () => true, focus() { focused = "continue"; } };
   const context = { document: {activeElement: {}, querySelector: () => null},
-    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, requestAnimationFrame: callback => callback() };
+    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, getComputedStyle: () => ({ visibility: "visible" }), requestAnimationFrame: callback => callback() };
   vm.createContext(context);
-  vm.runInContext(functionSource("let modalReturnFocus =", 'document.addEventListener("keydown"'), context);
-  const modal = preferred => ({ classList: {remove() {}},
-    querySelector: selector => selector.startsWith("[data-initial-focus]") ? preferred : first });
+  vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
+  const modal = preferred => ({ classList: {remove() {}, contains: () => false},
+    querySelectorAll: () => preferred ? [first, preferred] : [first] });
   context.showModal(modal(continuation));
   assert.equal(focused, "continue");
   context.showModal(modal(null));
@@ -348,7 +481,7 @@ test("overlapping save modals retain the original focus target until the last cl
   const context = { document: {activeElement: {focus: () => focused++}, querySelector: () => visible.size ? {} : null},
     settingsPanel: {contains: () => false}, closeSettingsPanel() {}, requestAnimationFrame() {} };
   vm.createContext(context);
-  vm.runInContext(functionSource("let modalReturnFocus =", 'document.addEventListener("keydown"'), context);
+  vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
   context.showModal(first);
   context.document.activeElement = {focus() {throw new Error("Focus returned to hidden progress dialog");}};
   context.showModal(second); context.hideModal(first);

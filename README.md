@@ -87,9 +87,12 @@ the filesystem supports one and otherwise a byte-identical copy, so renaming a f
 does not touch its metadata, artwork, or audio bytes. Filename-only MP3 saves preserve
 the original tag version; metadata edits write ID3v2.4 and remove a legacy ID3v1 trailer.
 
-Saving rejects files changed since import or their latest successful save. Remove
-and reopen an affected row to read the new disk values before editing again;
-eligible peers can still save.
+Saving rejects files changed since import or their latest successful save; eligible
+peers can still save. The error dialog offers **Save Vauta values** for each
+externally changed file or all eligible files. This explicitly replaces supported
+text tags with Vauta's current values, including hidden and blank fields. Artwork
+changes only if edited in Vauta. Another disk change invalidates the retry.
+Remove and reopen a row instead when you want to edit the latest disk values.
 
 Files that fail before the transaction begins—for example because of malformed
 ID3, M4A, or FLAC metadata, an invalid filename, or unreadable artwork—are reported individually and

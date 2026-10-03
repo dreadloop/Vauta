@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { runDanglingConflict, runExternalChange, runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
+import { runAuthoritativeRecovery, runAuthoritativeSave, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement, runAuthoritativeClose, runAuthoritativeCloseDismiss, runAuthoritativeRemove, runDanglingConflict, runExternalChange, runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
 import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
@@ -305,6 +305,13 @@ await runFormatMatrix("Audit: Save and Quit include unfinished cell input.", run
 await runFormatMatrix("Audit: Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
 await runFormatMatrix("Audit: A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
 await runFormatMatrix("Audit: External metadata changes require reopening while healthy peers save.", runExternalChange, { batchSize: 2 });
+await runFormatMatrix("[Authoritative] Explicit per-file and bulk retries retain other failures and reject repeated changes.", runAuthoritativeSave, { batchSize: 5 });
+await runFormatMatrix("[Authoritative] Externally removed artwork clears after an explicit retry.", runAuthoritativeArtwork, { withArtwork: true });
+await runFormatMatrix("[Authoritative] Different external artwork reloads after an explicit retry.", runAuthoritativeArtworkReplacement, { withArtwork: true });
+await runJourney("[Authoritative] Explicit retry completes Save and close.", runAuthoritativeClose);
+await runJourney("[Authoritative] Dismissing Save and close failures prompts again and preserves edits.", runAuthoritativeCloseDismiss);
+await runJourney("[Authoritative] Explicit retry completes Save and remove.", runAuthoritativeRemove);
+await runJourney("[Authoritative] Uncertain commit recovery preserves edits and requires a new explicit retry.", runAuthoritativeRecovery);
 if (process.platform !== "win32") {
   await runFormatMatrix("Audit: Dangling destinations do not abort healthy peers.", runDanglingConflict, { batchSize: 2 });
 }

@@ -13,8 +13,22 @@ individually; other eligible changed tracks can still save.
 
 If another application changes or replaces a file after it was opened or saved,
 Vauta rejects that row's save and retains its pending edits. Other eligible rows
-can still save. Keep a copy of any pending values you want, remove the affected
-row, and reopen the file to read its current metadata before editing again.
+can still save. Choose **Save Vauta values** beside a failed file, or use the bulk
+button for all eligible failures, to make Vauta's values authoritative. This writes
+Title, Artist, Album, Album Artist, Genre, Track #, and the requested filename,
+including blank values and fields hidden by your current layout. Artwork changes
+only if you edited it in Vauta; otherwise Vauta keeps the current disk artwork and
+refreshes its preview after saving. Audio and unrelated metadata remain preserved.
+
+If the file changes again before or during a retry, Vauta stops and retains your
+pending edits. A newly detected revision requires another explicit choice. Missing
+read baselines and failures caused by missing sources, malformed metadata, or
+filename conflicts do not get this action. Save and close or Save and remove completes its
+original action when the affected files save successfully. Closing the error
+dialog discards the retry choice and leaves unresolved edits in the grid.
+
+To use the other application's values instead, keep a copy of any pending values
+you want, remove the affected row, and reopen the file to read its current metadata.
 
 Removing a row from Vauta does not delete the audio file. It only removes the track from
 the current list. If the row has unsaved edits, Vauta asks whether to save them,

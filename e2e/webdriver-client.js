@@ -124,6 +124,17 @@ export class WebDriverClient {
     });
   }
 
+  async pressTab({ shift = false } = {}) {
+    await this.request("POST", this.sessionPath("/actions"), {
+      actions: [{ type: "key", id: "keyboard", actions: [
+        ...(shift ? [{ type: "keyDown", value: SHIFT }] : []),
+        { type: "keyDown", value: "\uE004" },
+        { type: "keyUp", value: "\uE004" },
+        ...(shift ? [{ type: "keyUp", value: SHIFT }] : []),
+      ] }],
+    });
+  }
+
   async pressShortcut(key, { shift = false } = {}) {
     const modifiers = [CONTROL, ...(shift ? [SHIFT] : [])];
     await this.request("POST", this.sessionPath("/actions"), {
