@@ -63,7 +63,9 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
 
 - Put pure, deterministic editing/state logic in `track-state.js` and export it for
   Node tests.
-- Keep DOM wiring, Tauri calls, and session orchestration in `main.js`.
+- Keep DOM wiring, Tauri calls, and session orchestration in `main.js`. Cohesive
+  UI controllers such as `zoom.js` and `artwork-drop.js` may own their bounded
+  interaction state; `main.js` connects them to the editor and native events.
 - Keep Automatic Filename Formatter DOM orchestration in `formatter.js`; shared
   deterministic filename/session transitions still belong in `track-state.js`.
 - Put filesystem, native dialog, format-specific metadata, image, clipboard, lifecycle, and durable

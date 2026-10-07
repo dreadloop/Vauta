@@ -4618,6 +4618,8 @@ pub fn run() {
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             file_drop_macos::set_e2e_artwork_zoom,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
+            file_drop_macos::set_e2e_artwork_drag_hint,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
             file_drop_macos::set_e2e_drop_paths
         ])
         .build(context)

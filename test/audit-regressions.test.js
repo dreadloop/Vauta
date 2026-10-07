@@ -1,3 +1,4 @@
+import { createArtworkDropPreview } from "../artwork-drop.js";
 import { artworkDropScale } from "../track-state.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -560,7 +561,9 @@ test("native artwork drops use platform-scaled view coordinates on Windows and G
       preserveOriginalCovers: async () => {}, updateTracks: () => true, render() {}, releaseActiveTempCoverPath() {},
       addPaths() { imported = true; }, status(message) { assert.fail(message); },
     };
+    context.artworkDropPreview = { nativeHover() {}, end() {} };
     vm.createContext(context);
+    context.artworkImagePath = state.artworkImagePath;
     vm.runInContext(functionSource("function artworkDropBlocked()", "function handleMacosFileDrop("), context);
     handler = vm.runInContext("artworkDragListener", context);
     await handler({ payload: { type: "drop", paths: ["/tmp/art.BMP"], position: { x, y } } });
@@ -585,7 +588,9 @@ test("macOS DOM drop snapshots the browser target when hover is absent and never
       }, registerActiveTempCoverPath: value => value,
       preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
       render() {}, releaseActiveTempCoverPath() {}, addPaths: paths => imports.push([...paths]), status: value => {message = value;}};
+    context.artworkDropPreview = { nativeHover() {}, end() {} };
     vm.createContext(context);
+    context.artworkImagePath = state.artworkImagePath;
     vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
     const event = cell => ({preventDefault() {}, target: {closest: () => cell}, dataTransfer: {files: [{name: "cover.png"}]}});
     const pending = context.handleMacosFileDrop(event({dataset: {row: "0", key: "coverPath"}}));
@@ -616,7 +621,7 @@ test("macOS DOM drop snapshots the browser target when hover is absent and never
 test("artwork drops retain the release target through asynchronous normalization and reject blocked edits", async () => {
   const first = {...track(), id: 10}, second = {...track(), id: 20};
   const cells = [0, 1].map(row => ({dataset: {row: String(row), key: "coverPath"},
-    classList: {add() {assert.fail("No artwork hover decoration");}, remove() {assert.fail("No retained hover decoration");}}}));
+    classList: {add() {}, remove() {}}}));
   let hit = cells[0], installedId, resolveImage;
   const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
     state: {tracks: [first, second], tracksById: new Map([[10, first], [20, second]])},
@@ -627,7 +632,9 @@ test("artwork drops retain the release target through asynchronous normalization
     preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
     render() {}, releaseActiveTempCoverPath() {}, addPaths() {assert.fail("Image drop should not import audio");}, status: message => assert.fail(message),
   };
+  context.artworkDropPreview = { nativeHover() {}, end() {} };
   vm.createContext(context);
+  context.artworkImagePath = state.artworkImagePath;
   vm.runInContext(functionSource("function artworkDropBlocked()", "async function resolveArtworkDragPosition("), context);
   const event = type => context.handleArtworkDrag({payload: {type, paths: ["/tmp/cover.png"], position: {x: 10, y: 20}}});
   await event("enter"); hit = cells[1]; await event("over"); await event("leave");
@@ -638,25 +645,34 @@ test("artwork drops retain the release target through asynchronous normalization
   assert.equal(installedId, second.id, "An async drop must retain the identity hit at release even after reorder");
 });
 
-test("artwork hover events do not convert coordinates, queue work, or select a destination", async () => {
+test("native artwork hover converts coordinates and decorates without IPC or pending edits", async () => {
   for (const platform of ["Win32", "Linux x86_64"]) {
-    let handler;
-    const toggles = [];
+    const classes = new Set();
+    let hitTests = 0;
+    const scheduled = new Set();
     const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
-      navigator: {platform}, getCurrentWindow: () => ({onDragDropEvent: callback => {handler = callback;}}),
-      listenWithRetry: (_name, callback) => {handler = callback; return Promise.resolve();},
-      document: {body: {classList: {toggle: (name, enabled) => {assert.equal(name, "drop-active"); toggles.push(enabled);}}},
-        querySelector() {assert.fail("Hover must not select a destination");}, elementFromPoint() {assert.fail("Hover must not hit test a destination");}},
-      invoke() {assert.fail("Hover must not invoke native coordinate conversion");}, status: message => assert.fail(message),
+      navigator: {platform}, window: {devicePixelRatio: 2}, artworkDropScale, isSupportedZoomPercent: state.isSupportedZoomPercent,
+      document: {documentElement: {dataset: {zoomPercent: "100", zoomRevision: "0"}}, body: {classList: {toggle() {}}},
+        elementFromPoint(x, y) {hitTests++; assert.equal(x, 10); assert.equal(y, 20); return {closest: () => ({dataset: {key: "coverPath"}, classList: {add: name => classes.add(name), remove: name => classes.delete(name)}})};}},
+      invoke() {assert.fail("Hover cannot invoke IPC");}, runPendingEdit() {assert.fail("Hover cannot join the edit queue");}, status: message => assert.fail(message),
     };
     vm.createContext(context);
+    context.artworkImagePath = state.artworkImagePath;
     vm.runInContext(functionSource("function artworkDropBlocked()", "function handleMacosFileDrop("), context);
-    handler = vm.runInContext("artworkDragListener", context);
-    const event = (type, x) => handler({payload: {type, paths: ["/tmp/cover.png"], position: {x, y: 20}, native: platform === "MacIntel"}});
-    await event("enter", 0);
-    for (let x = 1; x <= 100; x++) await event("over", x);
-    await event("leave", 100);
-    assert.equal(toggles.length, 102); assert.equal(toggles.at(-1), false);
+    context.artworkDropPreview = createArtworkDropPreview({
+      blocked: context.artworkDropBlocked, targetAtPoint: context.artworkDropTarget,
+      resolvePosition: context.resolveArtworkDragCoordinates,
+      schedule: callback => {scheduled.add(callback); return callback;}, cancel: callback => scheduled.delete(callback),
+    });
+    const handler = vm.runInContext("artworkDragListener", context);
+    const position = platform === "Win32" ? {x:20,y:40} : {x:10,y:20};
+    await handler({payload: {type: "enter", paths: ["/tmp/a.png"], position}});
+    for (let i = 0; i < 100; i++) await handler({payload: {type: "over", position}});
+    assert.equal(scheduled.size, 1);
+    for (const callback of [...scheduled]) {scheduled.delete(callback); callback();}
+    assert.equal(hitTests, 1); assert(classes.has("artwork-drop-target"));
+    await handler({payload: {type: "leave"}});
+    assert.equal(classes.size, 0); assert.equal(scheduled.size, 0);
   }
 });
 
@@ -672,7 +688,9 @@ test("a macOS drop is admitted before native path lookup so Save and Quit await 
     addPaths() {assert.fail("Image must not be imported as audio");}, status: message => assert.fail(message),
     runPendingEdit: operation => {pendingRegistered = true; return operation();},
   };
+  context.artworkDropPreview = { end() {} };
   vm.createContext(context);
+  context.artworkImagePath = state.artworkImagePath;
   vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
   const pending = context.handleMacosFileDrop({preventDefault() {}, target: {closest: () => ({dataset: {row: "0", key: "coverPath"}})}, dataTransfer: {files: [{name: "cover.png"}]}});
   assert.equal(pendingRegistered, true);
@@ -711,7 +729,7 @@ test("native artwork drops reject unknown zoom before hit testing or importing p
       status:text=>{message=text;},
     };
     vm.createContext(context);
-    vm.runInContext(functionSource("async function resolveArtworkDragPosition(", "function handleMacosFileDrop(")+";globalThis.handler=artworkDragListener;",context);
+    vm.runInContext(functionSource("function resolveArtworkDragCoordinates(", "function handleMacosFileDrop(")+";globalThis.handler=artworkDragListener;",context);
     await context.handler({payload:{type:"drop", paths:["/tmp/art.png", "/tmp/audio.mp3"], position:{x:130,y:260}}});
     assert.match(message,/Zoom state is not ready/);
   }

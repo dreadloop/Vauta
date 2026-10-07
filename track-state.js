@@ -1121,3 +1121,8 @@ export function artworkDropScale(platform, devicePixelRatio, zoomPercent) {
   // WebView2's DPR already includes page zoom. GTK positions are view points.
   return platform.startsWith("Win") ? devicePixelRatio || 1 : zoomPercent / 100;
 }
+
+// Keep file-drop classification shared between the advisory preview and release.
+export function artworkImagePath(path) {
+  return typeof path === "string" && /\.(bmp|png|jpe?g|webp)$/i.test(path);
+}

@@ -114,12 +114,22 @@ establish that real Ctrl−/=/+/0 reaches WebView2 or WebKitGTK.
 
 Artwork drag regressions execute browser drop-target capture, stable targets after
 asynchronous normalization, pending-edit admission, and blocked-edit handling.
-They assert that hover events do not decorate artwork cells, invoke coordinate
-conversion, or queue work, and that native drops with unknown zoom cannot hit-test,
+`artwork-drop.test.js` executes target movement, retained entry classification,
+protected macOS hover, stale hints, cancellation, blocked edits, geometry changes,
+lost native exits, DOM child transitions, coalesced scroll refreshes,
+and virtualized cell refresh. Hover converts known native coordinates but never
+invokes native IPC or joins the pending-edit queue. Regressions also assert that
+native drops with unknown zoom cannot hit-test,
 install artwork, or import paths. The desktop journey checks top/bottom row edges and
 neighboring cells after resizing and at macOS page zooms of 80%, 100%, 125%, and 150%,
-then saves only the intended row and asserts unchanged audio payloads. Native
-sizes stay fixed during these zoom cases. Each case asserts actual engine zoom
+then saves only the intended row and asserts unchanged audio payloads.
+The journey also compares drop styling with a selected dirty cell, verifies that
+selection survives, and captures occupied/empty targets in both themes. Set
+`VAUTA_E2E_SCREENSHOT_DIR` to retain those screenshots for visual review. By
+default, screenshots live in the temporary fixture directory and its cleanup
+removes them. The journey also verifies that an open modal blocks both the
+preview and artwork replacement. Negative highlight checks wait for native hints.
+Native sizes stay fixed during these zoom cases. Each case asserts actual engine zoom
 from native window geometry. GTK and Windows synthetic positions use independently
 measured view/physical scales rather than the frontend dataset or conversion helper. The macOS-only 125% case is an
 intentional test-only bypass of the product's ten-point presets: browser target
@@ -129,7 +139,10 @@ establish Finder drag-session capture. Real Finder drops must exercise that nati
 boundary separately. Additional desktop coverage checks Unicode filenames, mixed
 image/audio drops, folder imports, and rejected filename mismatches. Rust tests use
 isolated pasteboards and verify local URL bounds, canonical Unicode matching,
-one-time consumption, rejection, expiry, and bounded snapshot retention.
+one-time consumption, rejection, expiry, and bounded snapshot retention. Objective-C
+test classes verify that missing or incompatible hover hooks leave the release
+reader installed; classification tests include dotfiles and an invalid URL after
+a valid image.
 Queue overflow coverage verifies that each discarded drop is rejected before a
 later same-named file can be served.
 

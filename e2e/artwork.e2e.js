@@ -64,10 +64,10 @@ export async function dropArtwork(browser, artworkPath, selector = coverSelector
 
 export async function runArtworkDropTarget(browser, fixture) {
   await browser.waitForText("#track-count", "6 tracks");
-  const drag = async (kind, row, fraction = 0.5, paths = [fixture.replacementArtworkPath]) => {
+  const drag = async (kind, row, fraction = 0.5, paths = [fixture.replacementArtworkPath], coveredByModal = false) => {
     const error = await browser.executeAsync(`
       const done = arguments[arguments.length - 1];
-      const [kind, selector, fraction, paths] = arguments;
+      const [kind, selector, fraction, paths, coveredByModal] = arguments;
       const view = window.__TAURI__.window.getCurrentWindow();
       Promise.all([view.innerSize(), view.scaleFactor()]).then(([size, scale]) => {
       const measuredZoom = size.width / scale / innerWidth;
@@ -75,23 +75,30 @@ export async function runArtworkDropTarget(browser, fixture) {
       const cell = document.querySelector(selector), rect = cell.getBoundingClientRect();
       const x = rect.left + rect.width / 2, y = rect.top + rect.height * fraction;
       const operation = navigator.platform.startsWith("Mac")
-        ? (kind === "drop" ? window.__TAURI__.core.invoke("set_e2e_drop_paths", {paths}) : Promise.resolve()).then(() => {
+        ? (kind === "drop" ? window.__TAURI__.core.invoke("set_e2e_drop_paths", {paths})
+          : kind === "enter" || kind === "leave" ? window.__TAURI__.core.invoke("set_e2e_artwork_drag_hint", {phase: kind, paths}) : Promise.resolve()).then(() => {
           const transfer = new DataTransfer();
-          for (const path of paths) transfer.items.add(new File([""], path.split("/").at(-1)));
+          // Protected hover has no readable FileList or filename. Only the native
+          // metadata hint can classify it; release supplies the browser files.
+          if (kind === "drop") for (const path of paths) transfer.items.add(new File([""], path.split("/").at(-1)));
           const type = kind === "enter" ? "dragenter" : kind === "over" ? "dragover" : kind === "leave" ? "dragleave" : "drop";
           const hit = document.elementFromPoint(x, y);
-          if (hit?.closest("td.cell") !== cell) throw new Error("Browser drop coordinates must resolve to the exact cursor cell");
+          if (coveredByModal ? !hit?.closest(".modal") : hit?.closest("td.cell") !== cell) throw new Error("Browser drag must hit the expected cell or covering modal");
           hit.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: transfer}));
         })
         : window.__TAURI__.event.emit("tauri://drag-" + (kind === "leave" ? "leave" : kind), {
-          paths, position: {x: x * (nativeDropScale), y: y * (nativeDropScale)}
+          ...(kind === "over" ? {} : {paths}), position: {x: x * (nativeDropScale), y: y * (nativeDropScale)}
         });
-      operation.then(() => done(null), error => done(String(error)));
+      operation.then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))), error => done(String(error)));
       }).catch(error => done(String(error)));
-    `, [kind, coverAtRow(row), fraction, paths]);
+    `, [kind, coverAtRow(row), fraction, paths, coveredByModal]);
     assert.equal(error, null);
   };
-  const hasArtworkHighlight = () => browser.executeSync('return !!document.querySelector(".artwork-drop-target, body.artwork-cursor-preview");');
+  const hasArtworkHighlight = () => browser.executeSync('return !!document.querySelector(".artwork-drop-target");');
+  const expectNoTarget = () => browser.waitUntil(async () => !await hasArtworkHighlight(), 5000, "Expected the artwork destination highlight to clear");
+  const expectTarget = async row => {
+    await browser.waitUntil(async () => await browser.executeSync('const cells=[...document.querySelectorAll(".artwork-drop-target")];return cells.length===1 && cells[0].dataset.row===String(arguments[0]);', [row]), 5000, "Expected only the cursor artwork cell to be highlighted");
+  };
   const mac = await browser.executeSync('return navigator.platform.startsWith("Mac");');
   for (const [width, height, zoom] of [[1240, 720, 1], [900, 540, 1], [1240, 720, 1.5], [1240, 720, 0.8], ...(mac ? [[1240, 720, 1.25]] : [])]) {
     {
@@ -122,27 +129,67 @@ export async function runArtworkDropTarget(browser, fixture) {
     await drag("enter", 0, 0.1);
     for (const [row, fraction] of [[0, 0.1], [0, 0.9], [1, 0.1], [4, 0.9]]) {
       await drag("over", row, fraction);
-      assert.equal(await hasArtworkHighlight(), false, "Dragging must not decorate an artwork destination");
+      await expectTarget(row);
     }
     await drag("leave", 4);
-    assert.equal(await hasArtworkHighlight(), false);
+    await expectNoTarget();
     const previousTarget = await browser.attribute(coverAtRow(3), "data-value");
     const neighbors = await Promise.all([0, 1, 2, 4, 5].map(row => browser.attribute(coverAtRow(row), "data-value")));
     await drag("drop", 3, 0.1);
     await browser.waitForCoverCellValue(coverAtRow(3), value => value !== previousTarget, "Zoomed drop should reach the cursor row");
     for (const [index, row] of [0, 1, 2, 4, 5].entries()) assert.equal(await browser.attribute(coverAtRow(row), "data-value"), neighbors[index]);
   }
+  // Compare the transient green treatment with an actual selected, dirty cell.
+  await browser.executeAsync(`const done=arguments[arguments.length-1];window.__TAURI__.core.invoke("set_zoom",{percent:100}).then(()=>done(null),error=>done(String(error)));`);
+  await browser.waitUntil(async () => await browser.executeSync('return document.documentElement.dataset.zoomPercent;') === "100", 5000, "Expected 100% zoom before visual review");
+  await browser.click(coverAtRow(3));
+  assert.equal(await browser.attribute(coverAtRow(3), "aria-selected"), "true");
+  const screenshotDirectory = process.env.VAUTA_E2E_SCREENSHOT_DIR
+    ? path.resolve(process.env.VAUTA_E2E_SCREENSHOT_DIR) : path.join(fixture.directory, "artwork-drop-qa");
+  mkdirSync(screenshotDirectory, {recursive: true});
+  for (const theme of ["light", "dark"]) {
+    await browser.executeSync('const control=document.querySelector(`#dark-mode input[value="${arguments[0]}"]`);control.checked=true;control.dispatchEvent(new Event("change",{bubbles:true}));', [theme]);
+    const selectedStyle = await browser.executeSync('return getComputedStyle(document.querySelector(arguments[0])).boxShadow;', [coverAtRow(3)]);
+    await drag("enter", 3); await expectTarget(3);
+    const dropStyle = await browser.executeSync('return getComputedStyle(document.querySelector(arguments[0])).boxShadow;', [coverAtRow(3)]);
+    assert.notEqual(dropStyle, selectedStyle, "Drop treatment must differ from selection");
+    assert.equal(await browser.attribute(coverAtRow(3), "aria-selected"), "true");
+    const selectedImage = await browser.request("GET", browser.sessionPath("/screenshot"));
+    writeFileSync(path.join(screenshotDirectory, `artwork-drop-${theme}-selected.png`), Buffer.from(selectedImage, "base64"));
+    await drag("over", 2); await expectTarget(2);
+    const emptyImage = await browser.request("GET", browser.sessionPath("/screenshot"));
+    writeFileSync(path.join(screenshotDirectory, `artwork-drop-${theme}-empty.png`), Buffer.from(emptyImage, "base64"));
+    await drag("leave", 2);
+    await expectNoTarget();
+    assert.equal(await browser.attribute(coverAtRow(3), "aria-selected"), "true");
+    assert.equal(await browser.executeSync('return getComputedStyle(document.querySelector(arguments[0])).boxShadow;', [coverAtRow(3)]), selectedStyle);
+  }
+  // A full-window modal must block both preview and replacement at the cell's point.
+  const beforeModal = await Promise.all([0, 1, 2, 3, 4, 5].map(row => browser.attribute(coverAtRow(row), "data-value")));
+  await browser.click("#remove-rows");
+  await browser.waitForElement("#remove-modal:not(.hidden)");
+  await drag("enter", 3, 0.5, undefined, true); await expectNoTarget();
+  await drag("drop", 3, 0.5, undefined, true);
+  await waitForStatus(browser, "Drop the image onto an artwork cell.");
+  assert.deepEqual(await Promise.all([0, 1, 2, 3, 4, 5].map(row => browser.attribute(coverAtRow(row), "data-value"))), beforeModal);
+  await browser.click("#cancel-remove");
   await drag("enter", 1, 0.9, [fixture.fixturePath]);
   assert.equal(await hasArtworkHighlight(), false, "Audio files must not decorate an artwork destination");
   await drag("leave", 1);
   await drag("enter", 2, 0.9);
-  assert.equal(await hasArtworkHighlight(), false);
+  await expectTarget(2);
+  if (mac) {
+    // WebKit can report a null relatedTarget and (0,0) for a child transition.
+    await browser.executeSync('document.dispatchEvent(new DragEvent("dragleave",{bubbles:true,clientX:0,clientY:0}));');
+    await expectNoTarget();
+    await drag("over", 2, 0.9); await expectTarget(2);
+  }
   const original = [];
   for (let row = 0; row < 6; row++) original.push(await browser.attribute(coverAtRow(row), "data-value"));
   // Drop at a fresh point: never reuse an earlier hover target.
   await drag("drop", 3, 0.1);
   await browser.waitForCoverCellValue(coverAtRow(3), value => value !== original[3], "Drop should reach the cursor row");
-  assert.equal(await hasArtworkHighlight(), false, "Completing a drop must not leave an artwork highlight");
+  await expectNoTarget();
   for (let row = 0; row < 6; row++) if (row !== 3) assert.equal(await browser.attribute(coverAtRow(row), "data-value"), original[row], "Neighboring artwork must stay unchanged");
   const targetPath = await browser.executeSync('return document.querySelector(\'tr[data-row="3"] td[data-key="filename"]\').textContent;');
   await browser.click("#save-all");

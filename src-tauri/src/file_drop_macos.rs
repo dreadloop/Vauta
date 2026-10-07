@@ -1,20 +1,22 @@
 use objc2::rc::autoreleasepool;
-use objc2::runtime::{AnyObject, Bool, Imp, ProtocolObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, ProtocolObject, Sel};
 use objc2::sel;
 #[cfg(feature = "e2e")]
 use objc2_app_kit::NSPasteboardNameDrag;
-use objc2_app_kit::{NSDraggingInfo, NSPasteboard, NSPasteboardTypeFileURL};
+use objc2_app_kit::{NSDragOperation, NSDraggingInfo, NSPasteboard, NSPasteboardTypeFileURL};
 #[cfg(any(feature = "e2e", test))]
 use objc2_foundation::NSArray;
 use objc2_foundation::NSURL;
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tauri::Emitter;
 use unicode_normalization::UnicodeNormalization;
 
-fn captured_paths(board: &NSPasteboard) -> Result<Vec<String>, String> {
+// Visit one URL at a time so hover classification does not retain a path list.
+fn visit_paths(board: &NSPasteboard, mut visit: impl FnMut(String)) -> Result<(), String> {
     let count = board.changeCount();
     let items = board
         .pasteboardItems()
@@ -22,7 +24,6 @@ fn captured_paths(board: &NSPasteboard) -> Result<Vec<String>, String> {
     if items.is_empty() || items.count() > crate::MAX_IMPORTED_TRACKS {
         return Err("Drop between 1 and 50,000 local files or folders".to_string());
     }
-    let mut paths = Vec::with_capacity(items.count());
     let mut bytes = 0usize;
     for item in &items {
         let value = item
@@ -51,12 +52,35 @@ fn captured_paths(board: &NSPasteboard) -> Result<Vec<String>, String> {
         if bytes > crate::MAX_NATIVE_REQUEST_BYTES {
             return Err("Dropped paths exceed the 64 MB text safety limit".to_string());
         }
-        paths.push(path);
+        visit(path);
     }
     if board.changeCount() != count {
         return Err("The dragged files changed while they were being captured".into());
     }
+    Ok(())
+}
+
+fn captured_paths(board: &NSPasteboard) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    visit_paths(board, |path| paths.push(path))?;
     Ok(paths)
+}
+
+fn has_image_file(board: &NSPasteboard) -> bool {
+    let mut found = false;
+    let valid = visit_paths(board, |path| {
+        found |= Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.rsplit_once('.').map(|(_, ext)| ext))
+            .is_some_and(|ext| {
+                ["bmp", "png", "jpg", "jpeg", "webp"]
+                    .iter()
+                    .any(|supported| ext.eq_ignore_ascii_case(supported))
+            });
+    })
+    .is_ok();
+    valid && found
 }
 
 fn match_file_names(paths: &[String], file_names: &[String]) -> Result<(), String> {
@@ -174,7 +198,69 @@ static DROP_INBOX: Mutex<DropInbox> = Mutex::new(DropInbox {
 type DropImplementation =
     unsafe extern "C-unwind" fn(&AnyObject, Sel, &ProtocolObject<dyn NSDraggingInfo>) -> Bool;
 static ORIGINAL_DROP: OnceLock<DropImplementation> = OnceLock::new();
+type EnterImplementation = unsafe extern "C-unwind" fn(
+    &AnyObject,
+    Sel,
+    &ProtocolObject<dyn NSDraggingInfo>,
+) -> NSDragOperation;
+type ExitImplementation =
+    unsafe extern "C-unwind" fn(&AnyObject, Sel, &ProtocolObject<dyn NSDraggingInfo>);
+static ORIGINAL_ENTER: OnceLock<EnterImplementation> = OnceLock::new();
+static ORIGINAL_EXIT: OnceLock<ExitImplementation> = OnceLock::new();
 static MAIN_WEBVIEW: AtomicUsize = AtomicUsize::new(0);
+static MAIN_WINDOW: OnceLock<tauri::WebviewWindow> = OnceLock::new();
+static HINT_SESSION: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtworkDragHint {
+    session_id: u64,
+    phase: &'static str,
+    has_image_file: bool,
+}
+
+fn emit_hint(phase: &'static str, has_image_file: bool) {
+    let session_id = if phase == "enter" {
+        HINT_SESSION.fetch_add(1, Ordering::Relaxed) + 1
+    } else {
+        HINT_SESSION.load(Ordering::Relaxed)
+    };
+    if let Some(window) = MAIN_WINDOW.get() {
+        let _ = window.emit_to(
+            "main",
+            "artwork-drag-hint",
+            ArtworkDragHint {
+                session_id,
+                phase,
+                has_image_file,
+            },
+        );
+    }
+}
+
+unsafe extern "C-unwind" fn enter_drag(
+    this: &AnyObject,
+    cmd: Sel,
+    info: &ProtocolObject<dyn NSDraggingInfo>,
+) -> NSDragOperation {
+    if this as *const AnyObject as usize == MAIN_WEBVIEW.load(Ordering::Relaxed) {
+        let image = autoreleasepool(|_| has_image_file(&info.draggingPasteboard()));
+        emit_hint("enter", image);
+    }
+    // Installation validates and stores all original implementations first.
+    unsafe { ORIGINAL_ENTER.get().unwrap()(this, cmd, info) }
+}
+
+unsafe extern "C-unwind" fn exit_drag(
+    this: &AnyObject,
+    cmd: Sel,
+    info: &ProtocolObject<dyn NSDraggingInfo>,
+) {
+    if this as *const AnyObject as usize == MAIN_WEBVIEW.load(Ordering::Relaxed) {
+        emit_hint("leave", false);
+    }
+    unsafe { ORIGINAL_EXIT.get().unwrap()(this, cmd, info) }
+}
 
 unsafe extern "C-unwind" fn perform_drop(
     this: &AnyObject,
@@ -189,6 +275,7 @@ unsafe extern "C-unwind" fn perform_drop(
     if this as *const AnyObject as usize != MAIN_WEBVIEW.load(Ordering::Relaxed) {
         return unsafe { original(this, cmd, info) };
     }
+    emit_hint("drop", false);
     let board = info.draggingPasteboard();
     let id = autoreleasepool(|_| {
         // Text/link/image-data drags have no browser FileList to consume a
@@ -219,40 +306,108 @@ unsafe extern "C-unwind" fn perform_drop(
 }
 
 pub(crate) fn install(window: &tauri::WebviewWindow) -> Result<(), tauri::Error> {
-    window.with_webview(|webview| {
+    let main_window = window.clone();
+    window.with_webview(move |webview| {
         // Tauri supplies the live main-thread WKWebView. KVO may wrap its class;
         // validate the actual selector ABI instead of assuming a class name.
         let object = unsafe { &*webview.inner().cast::<AnyObject>() };
-        if let Err(error) = unsafe { install_reader(object) } {
+        if let Err(error) = unsafe { install_reader(object, main_window) } {
             eprintln!("Could not install the native file-drop reader: {error}");
         }
     })
 }
 
-unsafe fn install_reader(object: &AnyObject) -> Result<(), String> {
+unsafe fn install_reader(object: &AnyObject, window: tauri::WebviewWindow) -> Result<(), String> {
     let class = object.class();
+    unsafe { install_drop_reader(class, &ORIGINAL_DROP) }?;
+    MAIN_WEBVIEW.store(object as *const AnyObject as usize, Ordering::Relaxed);
+    MAIN_WINDOW
+        .set(window)
+        .map_err(|_| "Native drag window already installed")?;
+    // Hover is optional. Missing or incompatible hover methods must not disable
+    // the existing release-time snapshot reader.
+    if let Err(error) = unsafe { install_hover_reader(class) } {
+        eprintln!("Could not install the artwork drag preview: {error}");
+    }
+    Ok(())
+}
+
+unsafe fn install_drop_reader(
+    class: &AnyClass,
+    original_drop: &OnceLock<DropImplementation>,
+) -> Result<(), String> {
     class
         .verify_sel::<(&ProtocolObject<dyn NSDraggingInfo>,), Bool>(sel!(performDragOperation:))
         .map_err(|error| error.to_string())?;
     let method = class
         .instance_method(sel!(performDragOperation:))
         .ok_or("Missing native file-drop method")?;
-    if ORIGINAL_DROP.get().is_some() {
-        return Err("Native file-drop reader already installed".into());
-    }
-    // AppKit/KVO retain the original class and layout. The selector ABI was
-    // verified above; setup and destination callbacks run on the main thread.
-    // Keep the original implementation and forward other webviews untouched.
-    let original =
-        unsafe { std::mem::transmute::<Imp, DropImplementation>(method.implementation()) };
-    ORIGINAL_DROP
-        .set(original)
+    // AppKit/KVO retain the original class and layout. Setup and destination
+    // callbacks run on the main thread. Store the ABI-verified original first.
+    original_drop
+        .set(unsafe { std::mem::transmute::<Imp, DropImplementation>(method.implementation()) })
         .map_err(|_| "Native file-drop reader already installed")?;
-    MAIN_WEBVIEW.store(object as *const AnyObject as usize, Ordering::Relaxed);
     unsafe {
         method.set_implementation(std::mem::transmute::<DropImplementation, Imp>(perform_drop));
     }
     Ok(())
+}
+
+unsafe fn install_hover_reader(class: &AnyClass) -> Result<(), String> {
+    class
+        .verify_sel::<(&ProtocolObject<dyn NSDraggingInfo>,), NSDragOperation>(
+            sel!(draggingEntered:),
+        )
+        .map_err(|error| error.to_string())?;
+    class
+        .verify_sel::<(&ProtocolObject<dyn NSDraggingInfo>,), ()>(sel!(draggingExited:))
+        .map_err(|error| error.to_string())?;
+    let enter = class
+        .instance_method(sel!(draggingEntered:))
+        .ok_or("Missing native drag-entry method")?;
+    let exit = class
+        .instance_method(sel!(draggingExited:))
+        .ok_or("Missing native drag-exit method")?;
+    ORIGINAL_ENTER
+        .set(unsafe { std::mem::transmute::<Imp, EnterImplementation>(enter.implementation()) })
+        .map_err(|_| "Native drag-entry reader already installed")?;
+    ORIGINAL_EXIT
+        .set(unsafe { std::mem::transmute::<Imp, ExitImplementation>(exit.implementation()) })
+        .map_err(|_| "Native drag-exit reader already installed")?;
+    unsafe {
+        enter.set_implementation(std::mem::transmute::<EnterImplementation, Imp>(enter_drag));
+        exit.set_implementation(std::mem::transmute::<ExitImplementation, Imp>(exit_drag));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "e2e")]
+#[tauri::command]
+pub(crate) fn set_e2e_artwork_drag_hint(
+    window: tauri::WebviewWindow,
+    phase: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    if window.label() != "main" || paths.len() > crate::MAX_IMPORTED_TRACKS {
+        return Err("Invalid artwork drag hint".into());
+    }
+    crate::validate_request_strings(paths.iter().map(String::as_str))?;
+    match phase.as_str() {
+        "enter" => autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let result = put_paths(&board, &paths);
+            let image = result.as_ref().is_ok_and(|_| has_image_file(&board));
+            board.clearContents();
+            result?;
+            emit_hint("enter", image);
+            Ok(())
+        }),
+        "leave" => {
+            emit_hint("leave", false);
+            Ok(())
+        }
+        _ => Err("Invalid artwork drag phase".into()),
+    }
 }
 
 #[tauri::command]
@@ -332,6 +487,80 @@ mod tests {
         let paths = captured_paths(board)?;
         match_file_names(&paths, names)?;
         Ok(paths)
+    }
+    #[test]
+    fn artwork_hover_classifies_bounded_local_file_urls_without_creating_drop_snapshots() {
+        autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            for extension in ["bmp", "PNG", "JpG", "jpeg", "WebP"] {
+                put_paths(&board, &[format!("/tmp/.{extension}")]).unwrap();
+                assert!(has_image_file(&board));
+                put_paths(
+                    &board,
+                    &["/tmp/audio.mp3".into(), format!("/tmp/Café #%.{extension}")],
+                )
+                .unwrap();
+                assert!(has_image_file(&board));
+            }
+            for paths in [
+                vec![],
+                vec!["/tmp/audio.flac".into()],
+                vec!["/tmp/art.gif".into()],
+                vec!["/tmp/art.png.txt".into()],
+            ] {
+                put_paths(&board, &paths).unwrap();
+                assert!(!has_image_file(&board));
+            }
+            board.clearContents();
+            assert!(!has_image_file(&board));
+        });
+    }
+    #[test]
+    fn optional_hover_hook_failure_preserves_installed_drop_reader() {
+        use objc2::runtime::{ClassBuilder, NSObject};
+        use objc2::ClassType;
+        unsafe extern "C-unwind" fn original(
+            _this: &AnyObject,
+            _cmd: Sel,
+            _info: *const ProtocolObject<dyn NSDraggingInfo>,
+        ) -> Bool {
+            Bool::YES
+        }
+        for (name, incompatible_hover) in [
+            (c"VautaDropWithoutHoverTests", false),
+            (c"VautaDropWithIncompatibleHoverTests", true),
+        ] {
+            let mut builder = ClassBuilder::new(name, NSObject::class()).unwrap();
+            unsafe {
+                builder.add_method(
+                    sel!(performDragOperation:),
+                    original as unsafe extern "C-unwind" fn(_, _, _) -> _,
+                );
+                if incompatible_hover {
+                    // BOOL is incompatible with NSDragOperation's NSUInteger ABI.
+                    builder.add_method(
+                        sel!(draggingEntered:),
+                        original as unsafe extern "C-unwind" fn(_, _, _) -> _,
+                    );
+                }
+            }
+            let class = builder.register();
+            let saved = OnceLock::new();
+            unsafe { install_drop_reader(class, &saved) }.unwrap();
+            assert!(unsafe { install_hover_reader(class) }.is_err());
+            assert_eq!(
+                *saved.get().unwrap() as usize,
+                original as *const () as usize
+            );
+            assert_eq!(
+                class
+                    .instance_method(sel!(performDragOperation:))
+                    .unwrap()
+                    .implementation() as usize,
+                perform_drop as *const () as usize,
+                "Optional hook failure must leave the release reader installed"
+            );
+        }
     }
     #[test]
     fn drop_snapshots_are_consumed_once_in_order_and_bounded() {
@@ -421,6 +650,29 @@ mod tests {
                     board.writeObjects(&NSArray::arrayWithObject(ProtocolObject::from_ref(&*item)))
                 );
                 assert!(checked_paths(&board, &["a.png".into()]).is_err());
+                assert!(!has_image_file(&board));
+                // NSPasteboardItems cannot be written twice. Prepare fresh items
+                // for the image-first validation case on this isolated board.
+                let invalid = NSPasteboardItem::new();
+                assert!(
+                    invalid.setString_forType(&NSString::from_str(&url), unsafe {
+                        NSPasteboardTypeFileURL
+                    })
+                );
+                let image = NSPasteboardItem::new();
+                assert!(image
+                    .setString_forType(&NSString::from_str("file:///tmp/art.png"), unsafe {
+                        NSPasteboardTypeFileURL
+                    }));
+                board.clearContents();
+                assert!(board.writeObjects(&NSArray::from_slice(&[
+                    ProtocolObject::from_ref(&*image),
+                    ProtocolObject::from_ref(&*invalid),
+                ])));
+                assert!(
+                    !has_image_file(&board),
+                    "An image cannot bypass validation of later items"
+                );
             }
             board.clearContents();
         });

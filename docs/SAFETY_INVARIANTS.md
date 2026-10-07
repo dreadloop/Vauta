@@ -166,6 +166,9 @@ without Tauri or a DOM.
    the Tauri position type alone does not establish their units or origin. The
    release target must be fixed before asynchronous artwork normalization;
    sorting or importing must not redirect a pending drop to a different track.
+   Hover decoration is advisory and must never determine the release target,
+   change selection, or admit an artwork edit. Retain at most one preview target
+   and one scheduled hover callback; discard stale session hints and callbacks.
 6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
    action, preview, clipboard copy, save, or other active async operation.
 7. Cleanup may delete only paths inside the current process's cover directory.

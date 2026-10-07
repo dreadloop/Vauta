@@ -236,7 +236,7 @@ if (process.platform === "darwin") {
   await runFormatMatrix("Vauta pasted the Finder artwork file instead of its icon and rejected invalid file copies.", runFinderArtworkPaste);
 }
 await runJourney("Vauta dropped BMP artwork, saved a normalized cover, and reopened it without changing audio.", runBmpArtworkDrop);
-await runJourney("Vauta resolved the exact artwork drop target across native resize, zoom, and row edges without a cell highlight, then saved only the cursor row.", runArtworkDropTarget, { batchSize: 6 });
+await runJourney("Vauta highlighted the exact artwork drop target across native resize, zoom, and row edges, then saved only the release row.", runArtworkDropTarget, { batchSize: 6 });
 if (process.platform === "darwin") await runJourney("Vauta routed macOS browser drops to artwork or audio imports, including folders, without importing image files.", runMacosFileDropRouting, {batchSize: 6});
 await runFormatMatrix(
   "Vauta undid, redid, and selectively reverted edits before reopening the isolated audio file.",

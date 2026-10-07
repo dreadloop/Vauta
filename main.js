@@ -1,5 +1,6 @@
 import { installZoomControls } from "./zoom.js";
-import { authoritativeRetryTargets, mergeSaveFailures, isSupportedZoomPercent, artworkDropScale, trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { createArtworkDropPreview } from "./artwork-drop.js";
+import { artworkImagePath, authoritativeRetryTargets, mergeSaveFailures, isSupportedZoomPercent, artworkDropScale, trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -152,6 +153,13 @@ let importIssueReport = null;
 const body = $("#track-grid tbody");
 const grid = $("#grid-wrap");
 const table = $("#track-grid");
+const artworkDropPreview = createArtworkDropPreview({
+  schedule: scheduleUiCallback,
+  cancel: cancelUiCallback,
+  blocked: artworkDropBlocked,
+  targetAtPoint: position => document.querySelector(".modal:not(.hidden)") ? null : artworkDropTarget(position),
+  resolvePosition: position => resolveArtworkDragCoordinates(position),
+});
 const contextMenu = $("#cell-context-menu");
 const findBar = $("#find-bar");
 const startupRecovery = $("#startup-recovery");
@@ -844,6 +852,7 @@ function updateHistoryControls() {
   redoAction.disabled = blocked || state.redo.length === 0;
 }
 function updateControls() {
+  artworkDropPreview.refresh();
   const hasTracks = state.tracks.length > 0;
   saveButton.disabled = !hasTracks || saveWaiting || savingChanges || revertingSelection || filenameRenameInProgress;
   saveErrorModal.querySelectorAll("button").forEach(button => {
@@ -1015,6 +1024,7 @@ function render() {
   table.setAttribute("aria-rowcount", String(state.tracks.length + 1));
   table.setAttribute("aria-colcount", String(editable.length + 1));
   if (!hasTracks) {
+    artworkDropPreview.invalidatePosition();
     cancelStaleCoverPreviewLoads({ start: 0, end: 0 });
     body.replaceChildren();
     renderedRowsByIndex = new Map();
@@ -1046,6 +1056,7 @@ function render() {
   else patchInvalidatedCells();
   if (findState.findHighlightsDirty) refreshFindHighlights();
   invalidatedCells.clear();
+  artworkDropPreview.refresh();
 }
 function refreshSelection() {
   selectionRect = null;
@@ -2908,6 +2919,7 @@ function startupRecoveryDetails(statusValue) {
 }
 function presentStartupRecovery(statusValue) {
   startupRecoveryBlocked = Boolean(statusValue.blocked);
+  if (startupRecoveryBlocked) artworkDropPreview.cancelDrag();
   $("#close-save").disabled = startupRecoveryBlocked;
   if (!startupRecoveryBlocked) {
     document.documentElement.dataset.startupMode = "editor";
@@ -2978,7 +2990,6 @@ function artworkDropTarget(position) {
   const cell = document.elementFromPoint(position.x, position.y)?.closest("td.cell");
   return cell?.dataset.key === "coverPath" ? cell : null;
 }
-function artworkImagePath(path) { return /\.(bmp|png|jpe?g|webp)$/i.test(path); }
 async function applyDroppedPaths(paths, targetId) {
   const image = paths.find(artworkImagePath);
   if (targetId !== undefined && image) {
@@ -3004,7 +3015,11 @@ async function applyDroppedPaths(paths, targetId) {
 async function handleArtworkDrag(event, updateDragState = true, admitted = false) {
   const blocked = artworkDropBlocked();
   const { type, position, paths } = event.payload;
-  if (updateDragState) document.body.classList.toggle("drop-active", (type === "enter" || type === "over") && !blocked);
+  if (updateDragState) {
+    document.body.classList.toggle("drop-active", (type === "enter" || type === "over") && !blocked);
+    if (type === "enter" || type === "over") artworkDropPreview.nativeHover(event.payload);
+    else artworkDropPreview.end();
+  }
   if (type !== "drop" || startupRecoveryBlocked || savingChanges || revertingSelection || filenameRenameInProgress || saveWaiting && !admitted) return;
   try {
     const target = artworkDropTarget(position);
@@ -3012,16 +3027,19 @@ async function handleArtworkDrag(event, updateDragState = true, admitted = false
     await applyDroppedPaths(paths, targetId);
   } catch (error) { status(`Could not apply dropped files: ${error}`); }
 }
-async function resolveArtworkDragPosition(event) {
-  if (!event.payload.position) return event;
-  const { x, y } = event.payload.position;
+function resolveArtworkDragCoordinates(position) {
+  if (!position) return null;
+  const { x, y } = position;
   const percent = Number(document.documentElement.dataset.zoomPercent);
   const revision = Number(document.documentElement.dataset.zoomRevision);
   if (!isSupportedZoomPercent(percent) || !Number.isSafeInteger(revision) || revision < 0) {
     throw new Error("Zoom state is not ready. Drop the image again.");
   }
   const scale = artworkDropScale(navigator.platform, window.devicePixelRatio, percent);
-  return {payload: {...event.payload, position: {x: x / scale, y: y / scale}}};
+  return { x: x / scale, y: y / scale };
+}
+async function resolveArtworkDragPosition(event) {
+  return { payload: { ...event.payload, position: resolveArtworkDragCoordinates(event.payload.position) } };
 }
 const artworkDragListener = async event => {
   const { type } = event.payload;
@@ -3041,6 +3059,7 @@ const artworkDragListener = async event => {
 };
 function handleMacosFileDrop(event) {
   event.preventDefault();
+  artworkDropPreview.end();
   document.body.classList.toggle("drop-active", false);
   const files = event.dataTransfer?.files;
   if (!files?.length || files.length > 50_000) {
@@ -3068,12 +3087,26 @@ function handleMacosFileDrop(event) {
   });
 }
 if (navigator.platform.startsWith("Mac")) {
-  document.addEventListener("dragenter", event => {
+  void listenWithRetry("artwork-drag-hint", event => {
+    if (artworkDropPreview.nativeHint(event.payload) && event.payload.phase !== "enter") {
+      document.body.classList.toggle("drop-active", false);
+    }
+  })
+    .catch(error => console.error("Artwork drag preview is unavailable", error));
+  const updateMacosDragPreview = event => {
     event.preventDefault();
     document.body.classList.toggle("drop-active", !artworkDropBlocked());
-  });
+    artworkDropPreview.domHover({ x: event.clientX, y: event.clientY });
+  };
+  document.addEventListener("dragenter", updateMacosDragPreview);
+  document.addEventListener("dragover", updateMacosDragPreview);
   document.addEventListener("dragleave", event => {
-    if (!event.relatedTarget) document.body.classList.toggle("drop-active", false);
+    // WebKit child transitions can report null relatedTarget and edge coordinates.
+    // Clear the pointer here; only the native exit ends image classification.
+    if (event.relatedTarget || event.clientX > 0 && event.clientX < window.innerWidth
+      && event.clientY > 0 && event.clientY < window.innerHeight) return;
+    artworkDropPreview.invalidatePosition();
+    document.body.classList.toggle("drop-active", false);
   });
   document.addEventListener("drop", handleMacosFileDrop);
 } else {
@@ -3081,6 +3114,16 @@ if (navigator.platform.startsWith("Mac")) {
   document.addEventListener("drop", event => event.preventDefault());
 }
 document.addEventListener("dragover", event => event.preventDefault());
+grid.addEventListener("scroll", () => artworkDropPreview.scheduleRefresh(), { passive: true });
+window.addEventListener("resize", () => artworkDropPreview.invalidatePosition());
+function cancelArtworkDragPreview() {
+  artworkDropPreview.cancelDrag();
+  document.body.classList.toggle("drop-active", false);
+}
+window.addEventListener("blur", cancelArtworkDragPreview);
+document.addEventListener("visibilitychange", () => { if (document.hidden) cancelArtworkDragPreview(); });
+document.addEventListener("dragend", () => { artworkDropPreview.end(); document.body.classList.toggle("drop-active", false); });
+document.addEventListener("keydown", event => { if (event.key === "Escape") cancelArtworkDragPreview(); }, true);
 let closePromptOpen = false;
 const closeModal = $("#close-modal");
 async function quitApplication() {
@@ -3231,6 +3274,7 @@ void Promise.all([filenameRenameStartedListenerReady, filenameRenameFinishedList
 void installZoomControls({
   tauri, document, platform: navigator.platform, control: $("#zoom-level"),
   onChange() {
+    artworkDropPreview.invalidatePosition();
     cancelSelectionDrag();
     cancelColumnResize?.();
     pendingCellSelection = null;

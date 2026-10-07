@@ -257,6 +257,11 @@ temporary artwork file still being available.
 
 Click or edit a cover cell to choose BMP, PNG, JPEG, or WebP artwork. You can also drop
 an image onto a cover cell or paste an image into one or more selected cover cells.
+While you drag a local BMP, PNG, JPEG, or WebP file over the grid, a green ring and
+soft glow mark the cover cell that would receive it. This differs from the blue
+selection box and leaves your selection unchanged. The cell under the pointer at
+release receives the first supported image in the drop. The highlight marks the
+destination; Vauta still validates the image before replacing artwork.
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 
 Right-click a cover cell to preview or extract it. The preview's download button

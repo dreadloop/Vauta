@@ -37,6 +37,7 @@ controls do not depend on duplicated height calculations.
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
+| `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
@@ -364,8 +365,31 @@ Rejected native operations remove their snapshot. Remote/non-file URLs are rejec
 An image outside an artwork cell never enters audio import; mixed drops outside
 artwork import only the other paths. GTK positions are view points and require page-zoom conversion; Windows
 WebView2 positions are physical pixels and require display-scale conversion
-before DOM hit testing (WebView2 DPR already includes page zoom). Hover events retain the empty-list drop indication but
-do not decorate artwork cells, convert coordinates, or queue hover work.
+before DOM hit testing (WebView2 DPR already includes page zoom).
+Hover marks one artwork cell with a green ring, glow, and tint while preserving
+selection and `aria-selected`. Windows/GTK retain image classification from native
+entry paths because subsequent hover events contain only positions. macOS uses
+DOM client coordinates and a native `artwork-drag-hint` event, targeted only to
+the main window, because browser file lists are protected during hover.
+The native entry/exit wrappers verify their selector ABIs, preserve WebKit's
+implementations, and classify the actual drag pasteboard's local file URLs using
+the existing count, URL, and aggregate text bounds. Classification visits one URL
+at a time without retaining paths, reading image contents, or creating a drop
+snapshot. Every item must pass validation, even after finding an image. Non-file
+and remote references do not qualify. The release reader installs independently;
+a missing or incompatible optional hover hook disables only the preview.
+The hint payload is `{sessionId, phase, hasImageFile}`. Session IDs increase on
+entry; phases are `enter`, `leave`, and `drop`. Stale hints cannot revive completed
+sessions. Replacing a live session discards its old pointer, including non-image
+sessions. A new native session clears cancellation suppression. DOM child leave
+transitions clear only the pointer; native leave/drop ends classification.
+The preview retains one pointer, one target, and at most one scheduled
+UI callback. Hover never joins the pending-edit queue or performs native IPC.
+Scroll refreshes share the scheduled hover callback; render refreshes immediately
+hit-test the current mounted cells; geometry/zoom changes
+discard the pointer until fresh hover. Cancellation, blur, hidden documents,
+blocked edits, and completion remove the decoration. The preview is advisory:
+actual drops always capture the release target independently.
 Drops join the pending-edit gate before awaiting native results, so Save and Quit
 wait for accepted edits. Native coordinate conversion on other platforms rejects
 a track-structure or zoom-revision change. Native coordinate drops also reject an
@@ -742,7 +766,9 @@ The test-only commands `set_e2e_save_delay` (up to 2,000 ms) and
 for deterministic desktop regressions.
 On macOS, `set_e2e_drop_paths` seeds a bounded native snapshot through the test-only
 named drag pasteboard for synthetic browser drops, and `set_e2e_artwork_zoom` sets bounded
-50–200% native page zoom. `dispatch_e2e_zoom_key` exercises the actual AppKit menu accelerator path and
+50–200% native page zoom. `set_e2e_artwork_drag_hint` classifies isolated pasteboard
+file URLs and emits production hover hints without creating drop snapshots.
+`dispatch_e2e_zoom_key` exercises the actual AppKit menu accelerator path and
 `get_e2e_zoom_menu` reads its enabled actions, and
 `set_e2e_zoom_window_size` sets bounded logical sizes for fixed-window zoom tests.
 The E2E-only `VAUTA_E2E_ZOOM_MENU_CASE` startup faults (`localized`, `missing`,
