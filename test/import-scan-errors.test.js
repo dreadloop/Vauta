@@ -24,7 +24,7 @@ test("final import status uses rows actually appended and reports already-open f
   assert.match(frontend, /job\.loaded \+= appended\.addedTracks\.length/);
   assert.match(frontend, /Loaded \$\{job\.loaded\} track/);
   assert.match(frontend, /Already open in Vauta\./);
-  assert.match(frontend, /job\.issueCounts\.duplicate \+= 1/);
+  assert.match(frontend, /job\.issueCounts\[issue\.category\] \+= 1/);
   assert.match(frontend, /if \(!track\.tagError\) continue/);
   assert.match(frontend, /category: "tagRead"/);
 });

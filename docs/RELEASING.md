@@ -1,0 +1,125 @@
+# Preparing a Vauta release
+
+## Current distribution
+
+Vauta 1.0.0 targets Apple Silicon Macs. It is ad hoc signed, not Apple
+Developer ID signed or notarized. Windows, Linux, Intel Macs, and older macOS
+versions still need release verification. The application identifier remains
+`com.vauta`, preserving its existing application-data and recovery location.
+
+## Prepare the version and notes
+
+Update the version in `package.json`, `src-tauri/Cargo.toml`, and
+`src-tauri/tauri.conf.json`. Synchronize the root entries in `package-lock.json`
+and `src-tauri/Cargo.lock`. Add `docs/releases/<version>.md` with the changes,
+download instructions, and relevant limits. The release tag must be `v<version>`.
+
+## Generate dependency notices
+
+Install the notice generator outside the app's dependency graph:
+
+```sh
+cargo install --locked --version 0.9.2 --features cli cargo-about
+cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target aarch64-apple-darwin --fail --output-file docs/THIRD_PARTY_NOTICES.html scripts/licenses.hbs
+```
+
+Regenerate the checked-in notices whenever the Rust lockfile changes. Normalize
+line endings to LF and remove trailing whitespace without changing license text. The selected
+licenses cover normal macOS dependencies; build tools, test tools, and other
+platform dependencies are excluded. Review generator warnings and retain upstream
+copyright notices. Dependency links in the output point to their published source.
+The Tauri bundle includes the generated third-party notices and Vauta's MIT license under
+`Vauta.app/Contents/Resources`.
+
+The maintainer generated the app artwork. [Project assets](ASSETS.md) records
+its provenance and the synthetic test fixtures. Review new assets before adding
+them; dependency license generation does not cover project artwork.
+
+## Verify and build locally
+
+```sh
+npm ci
+npm run check
+npm run test:e2e
+rustup target add aarch64-apple-darwin
+npm run release:macos
+```
+
+Desktop tests use isolated synthetic fixtures and require a macOS desktop session.
+They change focus and the clipboard. Avoid interacting with the mouse or keyboard
+while those journeys run.
+
+The release command performs a locked production build with the explicit ad hoc
+overlay. It clears inherited Apple credentials and alternate Tauri configuration,
+then checks the ad hoc signing identity, Apple Silicon architecture, version, and
+bundled notices. Compiler path mappings remove local home, temporary, and project
+paths from the binary. The command rejects private paths or identifying PNG
+metadata in the app and rejects known test-only commands. ZIP creation omits
+extended attributes and resource forks. A failed build removes stale release
+downloads rather than leaving an older file ready for upload.
+Production never enables the test-only `e2e` feature.
+
+The Apple Silicon bundle declares macOS 11.0 as its technical minimum, matching
+the binary's architecture requirement. That declaration is not evidence of testing
+on macOS 11. Older macOS versions still require compatibility checks.
+
+Files appear under `src-tauri/target/release-assets/<version>/`:
+
+- `Vauta_<version>_aarch64.dmg`;
+- `Vauta_<version>_aarch64.app.zip`;
+- `SHA256SUMS.txt`; and
+- `RELEASE_NOTES.md`.
+
+Verify the disk image and ZIP contents, then perform the manual release checks in
+[TESTING.md](../TESTING.md). Ad hoc signing does not establish Apple trust or
+notarization. Downloaded copies may need approval through macOS Privacy & Security.
+Do not disable Gatekeeper globally.
+
+## GitHub automation
+
+`Check` runs `npm run check` on macOS for pushes to `main`, pull requests, and manual
+runs. Its token has read-only repository access.
+
+`Draft macOS release` runs when a version tag is pushed or when started manually
+against a commit with its matching version tag. It checks the tag, runs the quality
+gate and full desktop suite, builds the production downloads, and retains them as
+workflow artifacts for seven days. It then creates a draft release with the DMG,
+ZIP, and checksums. A separate job creates the draft from the verified artifact;
+only that job can write release contents. Build and test jobs have read-only access.
+
+The workflow never publishes a draft automatically. Review the downloads and
+release notes before publishing it.
+
+Build and test jobs run on macOS; the draft-release job runs on Ubuntu. Validate
+the workflow logs and downloaded artifacts as part of each release.
+
+Dependabot proposes monthly npm, Cargo, and Actions updates. Review and test those
+pull requests; dependency updates are not merged automatically.
+
+## Advisory review
+
+Run a maintained secret scanner over the repository history and check
+the npm and Rust lockfiles before release. Keep one-off audit evidence local.
+
+The lockfile includes `quick-xml` 0.39.4 denial-of-service advisories through
+Linux's `wayland-scanner`, an `event-listener` 5.4.1 unsoundness notice in the Linux
+async stack, and a `glib` 0.18.5 unsoundness notice. Those versions are absent from
+the normal macOS graph. The macOS graph does include `quick-xml` 0.41.0 and
+unmaintained `unic-*` dependencies. Review the current advisory database and the
+affected target's normal/build dependencies before each release. Do not describe
+the full Rust lockfile as free of advisories or claim Linux support from macOS checks.
+
+## Future notarized downloads
+
+Developer ID signing and notarization can simplify first launch for public macOS
+downloads. Review identity disclosure before choosing that setup. Apple's
+[Developer ID certificate policy](https://images.apple.com/certificateauthority/pdf/Apple_Developer_ID_CPS_v3.2.pdf)
+associates the certificate with the subscriber's individual or organization name.
+A pseudonymous GitHub account does not conceal that signing identity.
+
+The current release command deliberately uses ad hoc signing and discards
+Apple credentials. Changing that policy requires updating the command, workflow,
+documentation, and tests. Never commit certificates, private keys, or passwords.
+
+See [Tauri's signing guide](https://v2.tauri.app/distribute/sign/macos/) for the
+Developer ID and notarization requirements.

@@ -1,0 +1,500 @@
+//! Bound decoded ID3 data before passing an immutable tag snapshot to the parser.
+use flate2::read::ZlibDecoder;
+use id3::{no_tag_ok, Tag};
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::{self, Cursor, Read},
+    path::Path,
+};
+
+const MAX_DEPTH: usize = 16;
+const MAX_FRAMES: usize = 65_536;
+const FRAME_OVERHEAD: usize = 256;
+
+fn invalid() -> String {
+    "Could not read ID3 tags: malformed frame or extended header".to_string()
+}
+
+fn exceeded() -> String {
+    "Decoded ID3 metadata exceeds the 128 MB safety limit".to_string()
+}
+
+fn synchsafe(bytes: &[u8]) -> Result<usize, String> {
+    if bytes.iter().any(|byte| byte & 0x80 != 0) {
+        return Err(invalid());
+    }
+    Ok(bytes
+        .iter()
+        .fold(0, |size, byte| (size << 7) | usize::from(*byte)))
+}
+
+fn deunsynchronise(bytes: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(bytes.len());
+    let mut previous_ff = false;
+    for &byte in bytes {
+        if previous_ff && byte == 0 {
+            previous_ff = false;
+            continue;
+        }
+        result.push(byte);
+        previous_ff = byte == 0xff;
+    }
+    result
+}
+
+struct Budget {
+    remaining: usize,
+    frames: usize,
+}
+
+impl Budget {
+    fn charge(&mut self, bytes: usize) -> Result<(), String> {
+        self.remaining = self.remaining.checked_sub(bytes).ok_or_else(exceeded)?;
+        Ok(())
+    }
+}
+
+fn after_string(bytes: &[u8]) -> Result<&[u8], String> {
+    let end = bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or_else(invalid)?;
+    Ok(&bytes[end + 1..])
+}
+
+fn validate_frames(
+    mut bytes: &[u8],
+    version: u8,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err("ID3 chapter nesting exceeds the safety limit".to_string());
+    }
+    let header_length = if version == 2 { 6 } else { 10 };
+    while !bytes.is_empty() && bytes[0] != 0 {
+        let header = bytes.get(..header_length).ok_or_else(invalid)?;
+        let size = match version {
+            2 => header[3..6]
+                .iter()
+                .fold(0, |size, byte| (size << 8) | usize::from(*byte)),
+            3 => u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize,
+            4 => synchsafe(&header[4..8])?,
+            _ => return Err(invalid()),
+        };
+        let end = header_length.checked_add(size).ok_or_else(invalid)?;
+        let mut content = bytes.get(header_length..end).ok_or_else(invalid)?;
+        bytes = &bytes[end..];
+        budget.frames += 1;
+        if budget.frames > MAX_FRAMES {
+            return Err("ID3 frame count exceeds the safety limit".to_string());
+        }
+        budget.charge(FRAME_OVERHEAD)?;
+        let flags = if version == 2 { 0 } else { header[9] };
+        if (version == 3 && flags & 0x60 != 0) || (version == 4 && flags & 0x44 != 0) {
+            return Err(
+                "Could not read ID3 tags: encryption and grouping are unsupported".to_string(),
+            );
+        }
+        let compressed = (version == 3 && flags & 0x80 != 0) || (version == 4 && flags & 0x08 != 0);
+        if (version == 3 && compressed) || (version == 4 && flags & 1 != 0) {
+            // Declared decoded lengths are untrusted. Count actual zlib output.
+            content = content.get(4..).ok_or_else(invalid)?;
+        }
+        let mut decoded = if version == 4 && flags & 2 != 0 {
+            Cow::Owned(deunsynchronise(content))
+        } else {
+            Cow::Borrowed(content)
+        };
+        let nested = version != 2 && matches!(&header[..4], b"CHAP" | b"CTOC");
+        if compressed {
+            // One extra byte distinguishes exact-budget output from overflow.
+            let mut reader = ZlibDecoder::new(decoded.as_ref()).take(budget.remaining as u64 + 1);
+            if nested {
+                let mut expanded = Vec::new();
+                reader
+                    .read_to_end(&mut expanded)
+                    .map_err(|error| format!("Could not decompress ID3 frame: {error}"))?;
+                budget.charge(expanded.len())?;
+                decoded = Cow::Owned(expanded);
+            } else {
+                let length = io::copy(&mut reader, &mut io::sink())
+                    .map_err(|error| format!("Could not decompress ID3 frame: {error}"))?;
+                budget.charge(length as usize)?;
+            }
+        } else {
+            budget.charge(decoded.len())?;
+        }
+        if nested {
+            let mut children = after_string(decoded.as_ref())?;
+            if &header[..4] == b"CHAP" {
+                children = children.get(16..).ok_or_else(invalid)?;
+            } else {
+                let count = *children.get(1).ok_or_else(invalid)?;
+                children = children.get(2..).ok_or_else(invalid)?;
+                for _ in 0..count {
+                    children = after_string(children)?;
+                }
+            }
+            validate_frames(children, version, depth + 1, budget)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<(), String> {
+    let header = bytes.get(..10).ok_or_else(invalid)?;
+    let version = header[3];
+    if !(2..=4).contains(&version) || (version == 2 && header[5] & 0x40 != 0) {
+        return Err(
+            "Could not read ID3 tags: unsupported tag version or whole-tag compression".to_string(),
+        );
+    }
+    let mut body = bytes.get(10..).ok_or_else(invalid)?;
+    if version != 2 && header[5] & 0x40 != 0 {
+        // Match the locked parser's extended-header framing before frame scanning.
+        let size = synchsafe(body.get(..4).ok_or_else(invalid)?)?;
+        if size < 6 {
+            return Err(invalid());
+        }
+        body = body.get(size..).ok_or_else(invalid)?;
+    }
+    let unsynchronised;
+    if version != 4 && header[5] & 0x80 != 0 {
+        unsynchronised = deunsynchronise(body);
+        body = &unsynchronised;
+    }
+    validate_frames(
+        body,
+        version,
+        0,
+        &mut Budget {
+            remaining: limit,
+            frames: 0,
+        },
+    )
+}
+
+pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
+    let mut file = File::open(path).map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+    let mut header = [0; 10];
+    if file.read_exact(&mut header).is_err() || &header[..3] != b"ID3" {
+        // The legacy reader seeks only to its fixed-size trailer. Do not let a
+        // second path read admit a different, unchecked ID3v2 header.
+        return no_tag_ok(id3::v1::Tag::read_from(file).map(Into::into))
+            .map_err(|error| format!("Could not read ID3 tags: {error}"));
+    }
+    let size = synchsafe(&header[6..])?;
+    if size > crate::MAX_PARSED_TAG_CACHE_BYTES {
+        return Err("Encoded ID3 metadata exceeds the 128 MB safety limit".to_string());
+    }
+    let length = size + header.len();
+    if file
+        .metadata()
+        .map_err(|error| format!("Could not read ID3 tags: {error}"))?
+        .len()
+        < length as u64
+    {
+        return Err(invalid());
+    }
+    let mut snapshot = vec![0; length];
+    snapshot[..10].copy_from_slice(&header);
+    file.read_exact(&mut snapshot[10..])
+        .map_err(|_| invalid())?;
+    validate_snapshot(&snapshot, crate::MAX_PARSED_TAG_CACHE_BYTES)?;
+    Tag::read_from2(Cursor::new(snapshot))
+        .map(Some)
+        .map_err(|error| format!("Could not read ID3 tags: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use id3::{Encoder, TagLike, Version};
+    use std::io::Write;
+
+    fn encoded(tag: &Tag, version: Version, compressed: bool, unsynchronised: bool) -> Vec<u8> {
+        let mut plain = Vec::new();
+        Encoder::new()
+            .version(version)
+            .encode(tag, &mut plain)
+            .unwrap();
+        if !compressed {
+            let mut result = Vec::new();
+            Encoder::new()
+                .version(version)
+                .unsynchronisation(unsynchronised)
+                .encode(tag, &mut result)
+                .unwrap();
+            return result;
+        }
+        // Encoder::compression does not currently set v2.3/v2.4 frame flags.
+        // Build actual compressed frames so these tests exercise zlib ingress.
+        let mut frames = Vec::new();
+        let mut remaining = &plain[10..];
+        while !remaining.is_empty() {
+            let header = &remaining[..10];
+            let size = if version == Version::Id3v23 {
+                u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize
+            } else {
+                synchsafe(&header[4..8]).unwrap()
+            };
+            let content = &remaining[10..10 + size];
+            let mut compressor =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            compressor.write_all(content).unwrap();
+            let mut payload = compressor.finish().unwrap();
+            if version == Version::Id3v24 && unsynchronised {
+                payload = synchronise(&payload);
+            }
+            frames.extend(&header[..4]);
+            let length = payload.len() + 4;
+            frames.extend(if version == Version::Id3v23 {
+                (length as u32).to_be_bytes()
+            } else {
+                safe_size(length)
+            });
+            frames.extend([
+                0,
+                if version == Version::Id3v23 {
+                    0x80
+                } else {
+                    9 | if unsynchronised { 2 } else { 0 }
+                },
+            ]);
+            frames.extend(if version == Version::Id3v23 {
+                (size as u32).to_be_bytes()
+            } else {
+                safe_size(size)
+            });
+            frames.extend(payload);
+            remaining = &remaining[10 + size..];
+        }
+        if version == Version::Id3v23 && unsynchronised {
+            frames = synchronise(&frames);
+        }
+        plain.truncate(10);
+        plain[5] = if unsynchronised { 0x80 } else { 0 };
+        plain[6..10].copy_from_slice(&safe_size(frames.len()));
+        plain.extend(frames);
+        plain
+    }
+
+    fn safe_size(size: usize) -> [u8; 4] {
+        std::array::from_fn(|i| ((size >> ((3 - i) * 7)) & 0x7f) as u8)
+    }
+
+    fn synchronise(bytes: &[u8]) -> Vec<u8> {
+        let mut result = Vec::new();
+        for (index, byte) in bytes.iter().enumerate() {
+            result.push(*byte);
+            if *byte == 0xff && bytes.get(index + 1) == Some(&0) {
+                result.push(0);
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn id3_compressed_frames_share_one_actual_decoded_budget() {
+        let mut tag = Tag::new();
+        tag.set_title("a".repeat(1024));
+        tag.set_artist("b".repeat(1024));
+        for version in [Version::Id3v23, Version::Id3v24] {
+            for unsynchronised in [false, true] {
+                let bytes = encoded(&tag, version, true, unsynchronised);
+                assert!(bytes.len() < 200);
+                assert!(validate_snapshot(&bytes, 1600)
+                    .unwrap_err()
+                    .contains("Decoded ID3"));
+                validate_snapshot(&bytes, 8192).unwrap();
+                let parsed = Tag::read_from2(Cursor::new(bytes)).unwrap();
+                assert_eq!(parsed.title(), tag.title());
+            }
+        }
+    }
+
+    #[test]
+    fn id3_nested_compressed_frames_cannot_bypass_the_budget() {
+        let mut tag = Tag::new();
+        tag.add_frame(id3::frame::Chapter {
+            element_id: "chapter".into(),
+            start_time: 0,
+            end_time: 1,
+            start_offset: 0,
+            end_offset: 0,
+            frames: vec![id3::Frame::text("TIT2", "x".repeat(4096))],
+        });
+        let bytes = encoded(&tag, Version::Id3v24, true, false);
+        assert!(validate_snapshot(&bytes, 1024).is_err());
+        validate_snapshot(&bytes, 16_384).unwrap();
+        // A forged size never authorizes unchecked allocation.
+        let mut malformed = bytes;
+        malformed[14..18].copy_from_slice(&[0x7f; 4]);
+        assert!(validate_snapshot(&malformed, 16_384).is_err());
+    }
+
+    fn container(id: &[u8; 4], content: Vec<u8>) -> Vec<u8> {
+        let mut frame = id.to_vec();
+        frame.extend(safe_size(content.len()));
+        frame.extend([0, 0]);
+        frame.extend(content);
+        frame
+    }
+
+    fn snapshot(frames: Vec<u8>) -> Vec<u8> {
+        let mut bytes = b"ID3\x04\0\0".to_vec();
+        bytes.extend(safe_size(frames.len()));
+        bytes.extend(frames);
+        bytes
+    }
+
+    #[test]
+    fn id3_compression_inside_chapters_and_contents_is_counted() {
+        let mut child = Tag::new();
+        child.set_title("x".repeat(4096));
+        let compressed = encoded(&child, Version::Id3v24, true, false);
+        for id in [b"CHAP", b"CTOC"] {
+            let mut content = b"chapter\0".to_vec();
+            if id == b"CHAP" {
+                content.extend([0; 16]);
+            } else {
+                content.extend([0, 1]);
+                content.extend(b"child\0");
+            }
+            content.extend(&compressed[10..]);
+            let bytes = snapshot(container(id, content));
+            assert!(bytes.len() < 200);
+            assert!(validate_snapshot(&bytes, 1024)
+                .unwrap_err()
+                .contains("Decoded ID3"));
+            validate_snapshot(&bytes, 16_384).unwrap();
+            Tag::read_from2(Cursor::new(bytes)).unwrap();
+        }
+    }
+
+    #[test]
+    fn id3_deep_nesting_and_forged_extended_headers_are_rejected() {
+        let mut frames = Vec::new();
+        for _ in 0..MAX_DEPTH + 2 {
+            let mut content = b"x\0".to_vec();
+            content.extend([0; 16]);
+            content.extend(frames);
+            frames = container(b"CHAP", content);
+        }
+        assert!(validate_snapshot(&snapshot(frames), 1_048_576)
+            .unwrap_err()
+            .contains("nesting"));
+        let mut extended = snapshot(vec![0, 0, 0, 6, 1, 0]);
+        extended[5] = 0x40;
+        validate_snapshot(&extended, 4096).unwrap();
+        Tag::read_from2(Cursor::new(&extended)).unwrap();
+        extended[10..14].copy_from_slice(&[0x7f; 4]);
+        assert!(validate_snapshot(&extended, 4096).is_err());
+    }
+
+    #[test]
+    fn id3_extended_headers_match_both_pinned_parser_versions() {
+        let mut tag = Tag::new();
+        tag.set_title("Extended title");
+        for version in [Version::Id3v23, Version::Id3v24] {
+            let plain = encoded(&tag, version, false, false);
+            let mut body = vec![0, 0, 0, 6, 1, 0];
+            body.extend(&plain[10..]);
+            let mut bytes = plain[..6].to_vec();
+            bytes[5] |= 0x40;
+            bytes.extend(safe_size(body.len()));
+            bytes.extend(body);
+            validate_snapshot(&bytes, 4096).unwrap();
+            assert_eq!(
+                Tag::read_from2(Cursor::new(bytes)).unwrap().title(),
+                Some("Extended title")
+            );
+        }
+    }
+
+    #[test]
+    fn id3_read_rejects_oversized_and_malformed_snapshots_without_writing() {
+        let mut tag = Tag::new();
+        tag.set_title("Keep this title");
+        let plain = encoded(&tag, Version::Id3v24, false, false);
+        let mut oversized = plain[..6].to_vec();
+        oversized.extend(safe_size(crate::MAX_PARSED_TAG_CACHE_BYTES + 1));
+        let mut trailing = plain.clone();
+        trailing.extend(b"TIT");
+        let size = safe_size(trailing.len() - 10);
+        trailing[6..10].copy_from_slice(&size);
+        let mut invalid_size = plain.clone();
+        invalid_size[14] |= 0x80;
+        let mut overdeclared = plain.clone();
+        overdeclared[14..18].copy_from_slice(&safe_size(4096));
+        let cases = [
+            oversized,
+            plain[..plain.len() - 1].to_vec(),
+            trailing,
+            invalid_size,
+            overdeclared,
+        ];
+        let path =
+            std::env::temp_dir().join(format!("vauta-id3-malformed-{}.mp3", std::process::id()));
+        for (index, bytes) in cases.iter().enumerate() {
+            std::fs::write(&path, bytes).unwrap();
+            let result = read(&path);
+            let after = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert!(result.is_err(), "Case {index} must fail closed");
+            if index == 0 {
+                assert!(result.unwrap_err().contains("Encoded ID3"));
+            }
+            assert_eq!(&after, bytes);
+        }
+    }
+
+    #[test]
+    fn id3_snapshot_supports_legacy_and_unsynchronised_tags() {
+        let mut tag = Tag::new();
+        tag.set_title("Music ÿ\0 title");
+        for version in [Version::Id3v22, Version::Id3v23, Version::Id3v24] {
+            let bytes = encoded(&tag, version, false, true);
+            validate_snapshot(&bytes, 4096).unwrap();
+            assert!(Tag::read_from2(Cursor::new(bytes))
+                .unwrap()
+                .title()
+                .is_some());
+        }
+    }
+
+    #[test]
+    fn id3_read_rejects_bombs_without_changing_the_source() {
+        let mut tag = Tag::new();
+        tag.set_title("x".repeat(8192));
+        let mut bytes = encoded(&tag, Version::Id3v24, true, false);
+        // Replace the compressed payload with output over the real production
+        // budget, without ever constructing that expanded payload in the test.
+        let mut compressor =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        io::copy(
+            &mut io::repeat(b'x').take(crate::MAX_PARSED_TAG_CACHE_BYTES as u64 + 1),
+            &mut compressor,
+        )
+        .unwrap();
+        let payload = compressor.finish().unwrap();
+        bytes.truncate(20);
+        bytes[19] = 8;
+        bytes.extend(payload);
+        for (range, size) in [(6..10, bytes.len() - 10), (14..18, bytes.len() - 20)] {
+            for (i, byte) in bytes[range].iter_mut().enumerate() {
+                *byte = ((size >> ((3 - i) * 7)) & 0x7f) as u8;
+            }
+        }
+        let path = std::env::temp_dir().join(format!("vauta-id3-limit-{}.mp3", std::process::id()));
+        let mut file = File::create(&path).unwrap();
+        file.write_all(&bytes).unwrap();
+        let result = read(&path);
+        let after = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(result.unwrap_err().contains("Decoded ID3"));
+        assert_eq!(after, bytes);
+    }
+}

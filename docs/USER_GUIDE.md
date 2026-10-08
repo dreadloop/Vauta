@@ -6,7 +6,7 @@ Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # metadata
 the file's name, and front cover artwork. It leaves the audio payload alone. Fields
 and filenames are changed on disk only when you save.
 
-Save and Quit include text you are still typing into a cell and wait for pending
+Save and closing the app include text you are still typing into a cell and wait for pending
 clipboard or artwork edits to finish. Invalid Track # text stays in the input so
 you can correct it or press Escape to cancel. A missing source file is reported
 individually; other eligible changed tracks can still save.
@@ -55,9 +55,9 @@ rollback during use, the same recovery screen appears while your current edits
 remain in memory. Resolve recovery before continuing; quitting still requires
 confirmation when those edits are unsaved.
 
-On macOS, **Open…** and **Cmd+O** go directly to one native picker that accepts
+On macOS, **Open** and **Cmd+O** go directly to one native picker that accepts
 one or more MP3, M4A, or FLAC files, folders, or a mixture of them. On Windows and Linux,
-**Open…** and **Ctrl+O** show a compact choice between files and folders. The
+**Open** and **Ctrl+O** show a compact choice between files and folders. The
 empty screen provides those two choices directly. Folder imports include supported audio files in
 nested folders. Folder scans ignore dot-prefixed entries and common OS metadata:
 `Thumbs.db`, `ehthumbs.db`, `desktop.ini`, `__MACOSX`, and `@eaDir`. Name matching
@@ -216,10 +216,10 @@ stem and preserves the existing audio extension. The replacement field is
 cleared when Replace is hidden or the Find surface is closed.
 
 Each Replace action is one unsaved, undoable edit. If a prepared replacement is
-too large for Vauta's 32 MB replacement-Undo budget, Vauta applies nothing and
+too large for Vauta's 32 MiB replacement-Undo budget, Vauta applies nothing and
 asks whether to cancel or continue without Undo. Continuing clears the existing
 Undo and Redo history so later Undo commands cannot skip past the replacement.
-Files are still unchanged until the blue **Save** button is used.
+Files are still unchanged until the blue **Save all** button is used.
 
 ### Batch editing
 
@@ -240,7 +240,14 @@ menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
 
 Artwork cells are skipped during text paste.
 
-Clipboard text is limited to 4 MB and 250,000 tab-separated cells.
+Clipboard text is limited to 4 MiB and 250,000 tab-separated cells.
+Each editable text field is limited to 65,536 characters (UTF-16 code units).
+The session also has a 128 MiB text budget. An oversized paste or replacement
+applies no changes. Over-budget imports appear in the import details.
+Removing tracks frees their text reservations; shrinking an edited field keeps
+its reservation while the track remains open, so Undo and save completion remain
+safe. A rejected Undo or Redo keeps its action available for retry after removing
+other tracks.
 
 ### Revert to saved
 
@@ -313,7 +320,7 @@ transaction waits for it to finish and surfaces any errors before asking again.
 
 ## List and appearance controls
 
-- **Remove from list** removes selected tracks from the current list, never from
+- **Remove** removes selected tracks from the current list, never from
   disk. The context menu states the number of affected tracks when several rows
   are represented by the selection.
 - **Tools → Clean list** removes all tracks that have no unsaved changes.
@@ -325,8 +332,8 @@ transaction waits for it to finish and surfaces any errors before asking again.
   are saved locally.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the
   **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify** or **Apple
-  Music** tag layout. Auto follows the operating system's appearance as it changes. Custom is
-  shown as a disabled future option. Switching layouts preserves hidden unsaved
+  Music** tag layout. Auto follows the operating system's appearance as it changes.
+  Switching layouts preserves hidden unsaved
   edits, which still count as unsaved and are included in Save all. A layout switch
   first commits active input; invalid input stays available and holds the current layout.
   The saved theme,

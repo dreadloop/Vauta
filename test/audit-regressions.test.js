@@ -114,6 +114,28 @@ test("append-only width measurement is linear and invalidation can shrink the ma
 // journeys independently cover event wiring and the real metadata writers.
 const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 function functionSource(start, end) { return sourceSection(source, start, end); }
+
+test("rejected typed edits retain the input, grid value, and validation status", () => {
+  const live = track();
+  const input = { value: "x".repeat(65_537), attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, focus() {} };
+  const editing = { trackId: live.id, key: "title" };
+  let message = "";
+  const context = { ...state, state: { tracks: [live], editing }, savingChanges: false,
+    editingTarget: () => ({ row: 0, key: "title" }), selectedCells: () => [],
+    targetForTrackId: () => ({ row: 0 }), body: { querySelector: () => input },
+    updateTracks() { message = "Safety limit rejected this edit"; return null; },
+    scheduleUiCallback: callback => callback(), status: value => { message = value; },
+    stopEditing() { assert.fail("Rejected input was discarded"); }, render() { assert.fail("Rejected input was replaced"); } };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function commitEdit(", "function nextCellInRowOrder("), context);
+  assert.equal(context.commitEdit(input.value), false);
+  assert.equal(context.state.editing, editing);
+  assert.equal(live.title, "Original");
+  assert.equal(input.value.length, 65_537);
+  assert.equal(input.attributes["aria-invalid"], "true");
+  assert.equal(context.finishActiveEdit(), false);
+  assert.equal(message, "Safety limit rejected this edit");
+});
 function saveHarness() {
   const live = track();
   let submitted;
@@ -359,7 +381,7 @@ test("sorted arrivals remap keyboard focus and selection anchor to stable tracks
   const context = {
     ...state, state: { tracks: [existing], tracksById: new Map([[1, existing]]), rowsByTrackId: new Map([[1, 0]]),
       trackPaths: new Set([existing.path]), nextTrackId: 2, nextOriginalIndex: 1, sort: { column: "title", direction: 1 } },
-    MAX_SESSION_TRACKS: 50000, lastCellPointerDown: null, selectionAnchor: { row: 0, key: "title" }, activeCell: { row: 0, key: "artist" }, selectionRect: {},
+    MAX_SESSION_TRACKS: 50000, sessionTextBudget: state.createSessionTextBudget(), lastCellPointerDown: null, selectionAnchor: { row: 0, key: "title" }, activeCell: { row: 0, key: "artist" }, selectionRect: {},
     filenameContentWidthCache: { append() {} }, compareTracks: (a, b) => a.title.localeCompare(b.title),
     dirtyCounter: { bump() {} }, selectionControlsCacheValid: true,
     invalidateSelectionBounds() {}, refreshFindResults() {}, applyColumnWidths() {},
@@ -397,8 +419,8 @@ test("OS-open events during recovery drain once even after editor startup", asyn
   const imports = [];
   const context = {
     startupRecoveryBlocked: true, editorStartupActivated: true, filenameRenameInProgress: false,
-    MAX_SESSION_TRACKS: 50000, status() {}, console, trackLoadProgressListenerReady: Promise.resolve(),
-    listenWithRetry(_name, callback) { listener = callback; return Promise.resolve(); },
+    MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: state.maxDeferredOpenPathBytes, status() {}, console, trackLoadProgressListenerReady: Promise.resolve(),
+    listenWithRetry(name, callback) { if (name === "open-paths") listener = callback; return Promise.resolve(); },
     addPaths: async paths => { imports.push(paths); return true; },
   };
   vm.createContext(context);

@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile, readdir } from "node:fs/promises";
+import { assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion } from "../scripts/release-macos.mjs";
+import { assertReleasePrivacy } from "../scripts/publication-privacy.mjs";
+
+test("production binary checks cover every e2e-gated native command", async () => {
+  const commands = [];
+  for (const module of ["lib", "zoom", "file_drop_macos"]) {
+    const source = await readFile(new URL(`../src-tauri/src/${module}.rs`, import.meta.url), "utf8");
+    for (const match of source.matchAll(/((?:#\[[^\n]+\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(/g)) {
+      if (match[1].includes('#[tauri::command]') && /#\[cfg\([^\n]*feature = "e2e"/.test(match[1])) commands.push(match[2]);
+    }
+  }
+  assert(commands.length > 0, "No e2e commands found in native modules");
+  assert.deepEqual([...e2eCommands].sort(), commands.sort());
+  for (const command of commands) {
+    assert.throws(() => assertProductionCommands(Buffer.from(`\0${command}\0`)), /test-only commands/);
+  }
+  assert.doesNotThrow(() => assertProductionCommands(Buffer.from("save_tracks\0get_zoom\0")));
+});
+
+test("release versions reject mismatched tags and path-like input", () => {
+  assert.equal(validateReleaseVersion("1.0.0", "v1.0.0"), "1.0.0");
+  assert.equal(validateReleaseVersion("1.0.0"), "1.0.0");
+  for (const value of ["../1.0.0", "1.0", "1.0.0-beta", "1.0.0/extra", ""]) {
+    assert.throws(() => validateReleaseVersion(value));
+  }
+  assert.throws(() => validateReleaseVersion("1.0.0", "v0.1.0"));
+});
+
+test("ad hoc releases cannot inherit Apple credentials or alternate build configuration", () => {
+  const input = {
+    PATH: "/usr/bin", APPLE_ID: "test@example.invalid", APPLE_PASSWORD: "test-only",
+    APPLE_CERTIFICATE: "test-only", APPLE_CERTIFICATE_PASSWORD: "test-only",
+    APPLE_TEAM_ID: "test-only", APPLE_API_ISSUER: "test-only", APPLE_API_KEY: "test-only",
+    APPLE_API_KEY_PATH: "/test-only", APPLE_SIGNING_IDENTITY: "test-only",
+    TAURI_CONFIG: "test-only", CARGO_TARGET_DIR: "/test-only",
+  };
+  const result = releaseEnvironment(input);
+  assert.equal(result.PATH, "/usr/bin");
+  assert.equal(result.APPLE_SIGNING_IDENTITY, "-");
+  for (const key of Object.keys(input).filter(key => !["PATH", "APPLE_SIGNING_IDENTITY"].includes(key))) {
+    assert.equal(result[key], undefined, key);
+  }
+  assert.equal(input.APPLE_SIGNING_IDENTITY, "test-only");
+});
+
+test("release compilation replaces inherited flags and maps private paths, including spaces", () => {
+  const result = releaseEnvironment({ RUSTFLAGS: "--cfg e2e", CARGO_ENCODED_RUSTFLAGS: "--cfg=e2e" }, {
+    home: "/home/build user", temporary: "/private/var/folders/build session",
+    projectRoot: "/home/build user/Project Folder",
+  });
+  assert.equal(result.RUSTFLAGS, undefined);
+  assert.deepEqual(result.CARGO_ENCODED_RUSTFLAGS.split("\x1f"), [
+    "--remap-path-prefix=/home/build user=/build/host",
+    "--remap-path-prefix=/private/var/folders/build session=/build/temp",
+    "--remap-path-prefix=/home/build user/Project Folder=/build/vauta",
+  ]);
+});
+
+test("release privacy rejects private paths in binary strings and image metadata", () => {
+  for (const value of ["/Users/builder/project/src/lib.rs", "/home/builder/.cargo/source.rs",
+    "C:\\Users\\builder\\project", "/private/var/folders/build-session/file", "/custom/build-root/file"]) {
+    for (const encoding of ["utf8", "utf16le"]) {
+      assert.throws(() => assertReleasePrivacy(Buffer.from(`\0${value}\0`, encoding), ["/custom/build-root"]), /private build path/);
+    }
+  }
+  assert.doesNotThrow(() => assertReleasePrivacy(Buffer.from("/build/vauta/src/lib.rs\0/rustc/compiler/library")));
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  for (const type of ["caBX", "eXIf", "tEXt", "iTXt", "zTXt", "tIME"]) {
+    const chunk = Buffer.alloc(12);
+    chunk.write(type, 4, "ascii");
+    assert.throws(() => assertReleasePrivacy(Buffer.concat([signature, chunk])), /identifying image metadata/);
+  }
+  assert.throws(() => assertReleasePrivacy(Buffer.concat([signature, Buffer.alloc(3)])), /malformed PNG/);
+});
+
+test("project artwork contains no identifying image metadata or private build paths", async () => {
+  const files = [new URL("../app-icon.png", import.meta.url), new URL("../app-icon-large.png", import.meta.url),
+    new URL("../e2e/replacement-artwork.png", import.meta.url)];
+  async function collect(directory) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const file = new URL(entry.name + (entry.isDirectory() ? "/" : ""), directory);
+      if (entry.isDirectory()) await collect(file);
+      else if (entry.name.endsWith(".png")) files.push(file);
+    }
+  }
+  await collect(new URL("../src-tauri/icons/", import.meta.url));
+  for (const file of files) assertReleasePrivacy(await readFile(file));
+});

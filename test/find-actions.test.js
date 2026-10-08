@@ -1,3 +1,4 @@
+import { sourceSection } from "./helpers/source-section.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -42,33 +43,27 @@ test("find searches track state and highlights virtualized cells by stable ident
 });
 
 test("replacement text is cleared whenever Replace is hidden or Find is closed", () => {
-  const replaceVisibility = source.slice(
-    source.indexOf("function setReplaceOpen"),
-    source.indexOf("function openFind"),
-  );
-  const closeFind = source.slice(
-    source.indexOf("function closeFind"),
-    source.indexOf("function closeFindMenu"),
-  );
+  const replaceVisibility = sourceSection(source, "function setReplaceOpen", "function openFind");
+  const closeFind = sourceSection(source, "function closeFind(", "function closeFindMenu");
 
   assert.match(replaceVisibility, /if \(!open\) \{\s+findState\.replacement = "";\s+replaceQuery\.value = "";/);
   assert.match(closeFind, /findState\.replaceOpen = false;\s+findState\.replacement = "";\s+replaceQuery\.value = "";/);
 });
 
 test("opening and navigating find do not replace the user's cell selection", () => {
-  const findFunctions = source.slice(source.indexOf("function refreshFindResults"), source.indexOf("function rebuildFindFieldOptions"));
+  const findFunctions = sourceSection(source, "function refreshFindResults", "function rebuildFindFieldOptions");
   assert.doesNotMatch(findFunctions, /clearSelection\(|state\.selected\s*=/);
 });
 
 test("track mutations detach a vanished current match without repositioning the viewport", () => {
-  const applyAction = source.slice(source.indexOf("function applyAction"), source.indexOf("function stopEditing"));
+  const applyAction = sourceSection(source, "function applyAction", "function stopEditing");
   assert.match(applyAction, /refreshFindResults\(\{ preserveViewport: true, reveal: false \}\)/);
   assert.match(source, /else if \(preserveViewport\) \{\s+findState\.currentIndex = -1/);
   assert.match(source, /findMatchIndexFromAnchor\(findState\.matches, findState\.anchor, state\.rowsByTrackId, offset, searchable\)/);
 });
 
 test("track mutations re-run find only when a searchable field or the track set changes", () => {
-  const applyAction = source.slice(source.indexOf("function applyAction"), source.indexOf("function stopEditing"));
+  const applyAction = sourceSection(source, "function applyAction", "function stopEditing");
   assert.match(applyAction, /tagFieldDefinitions\[key\]\?\.searchable/);
   assert.match(applyAction, /if \(touchesSearchableFields\) refreshFindResults\(\{ preserveViewport: true, reveal: false \}\)/);
 });
@@ -76,7 +71,7 @@ test("track mutations re-run find only when a searchable field or the track set 
 test("replacement reuses atomic patch history and warns only beyond its undo budget", () => {
   assert.match(source, /findReplaceAction\(state\.tracks, matches, findState\.query, findState\.replacement/);
   assert.match(source, /plan\.undoBytes <= maxFindReplaceUndoBytes/);
-  assert.match(source, /applyAction\(plan\.action, true\);\s+if \(undoable\) record\(plan\.action\)/);
+  assert.match(source, /if \(!applyAction\(plan\.action, true\)\) return;\s+if \(!undoable\) clearHistory\(\);\s+if \(undoable\) record\(plan\.action\)/);
   assert.match(source, /if \(!undoable\) clearHistory\(\)/);
   assert.match(html, /id="replace-undo-modal"[^>]*aria-labelledby="replace-undo-title"[^>]*aria-describedby="replace-undo-warning"/);
   assert.match(html, /id="cancel-replace-without-undo"[^>]*class="primary"/);
@@ -87,10 +82,7 @@ test("replacement reuses atomic patch history and warns only beyond its undo bud
 });
 
 test("replacement preserves Find's selection and viewport contracts", () => {
-  const replacementFunctions = source.slice(
-    source.indexOf("function replacementStatus"),
-    source.indexOf("function scheduleVirtualRender"),
-  );
+  const replacementFunctions = sourceSection(source, "function replacementStatus", "function scheduleVirtualRender");
   assert.doesNotMatch(replacementFunctions, /clearSelection\(|state\.selected\s*=/);
   assert.match(replacementFunctions, /if \(mode === "current"\) moveFindMatch\(1\)/);
   assert.match(replacementFunctions, /replaceAll\.onclick = \(\) => requestReplacement\(\[\.\.\.findState\.matches\], "all"\)/);

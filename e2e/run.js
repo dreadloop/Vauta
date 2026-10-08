@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { runAuthoritativeRecovery, runAuthoritativeSave, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement, runAuthoritativeClose, runAuthoritativeCloseDismiss, runAuthoritativeRemove, runDanglingConflict, runExternalChange, runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
+import { runResourceLimits, runAuthoritativeRecovery, runAuthoritativeSave, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement, runAuthoritativeClose, runAuthoritativeCloseDismiss, runAuthoritativeRemove, runDanglingConflict, runExternalChange, runUncertainSaveRecovery, runUncertainFormatterRecovery, runPendingInput, runSwapThenSave, runMissingPeer, runReimportUndo, runRecoveryPresentation, runInvalidInput } from "./audit-regressions.e2e.js";
 import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
@@ -301,10 +301,11 @@ await runJourney(
   createM4aFixture,
 );
 
-await runFormatMatrix("Audit: Save and Quit include unfinished cell input.", runPendingInput);
-await runFormatMatrix("Audit: Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
-await runFormatMatrix("Audit: A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
-await runFormatMatrix("Audit: External metadata changes require reopening while healthy peers save.", runExternalChange, { batchSize: 2 });
+await runFormatMatrix("Save and Quit include unfinished cell input.", runPendingInput);
+await runFormatMatrix("[Resource limits] Oversized paste and typed input preserve pending edits, Undo, and audio bytes.", runResourceLimits);
+await runFormatMatrix("Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
+await runFormatMatrix("A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
+await runFormatMatrix("External metadata changes require reopening while healthy peers save.", runExternalChange, { batchSize: 2 });
 await runFormatMatrix("[Authoritative] Explicit per-file and bulk retries retain other failures and reject repeated changes.", runAuthoritativeSave, { batchSize: 5 });
 await runFormatMatrix("[Authoritative] Externally removed artwork clears after an explicit retry.", runAuthoritativeArtwork, { withArtwork: true });
 await runFormatMatrix("[Authoritative] Different external artwork reloads after an explicit retry.", runAuthoritativeArtworkReplacement, { withArtwork: true });
@@ -313,14 +314,14 @@ await runJourney("[Authoritative] Dismissing Save and close failures prompts aga
 await runJourney("[Authoritative] Explicit retry completes Save and remove.", runAuthoritativeRemove);
 await runJourney("[Authoritative] Uncertain commit recovery preserves edits and requires a new explicit retry.", runAuthoritativeRecovery);
 if (process.platform !== "win32") {
-  await runFormatMatrix("Audit: Dangling destinations do not abort healthy peers.", runDanglingConflict, { batchSize: 2 });
+  await runFormatMatrix("Dangling destinations do not abort healthy peers.", runDanglingConflict, { batchSize: 2 });
 }
-await runJourney("Audit: Removal Undo and Redo preserve a reimported file.", runReimportUndo);
+await runJourney("Removal Undo and Redo preserve a reimported file.", runReimportUndo);
 
-await runJourney("Audit: Runtime recovery retains edits and keeps the quit confirmation visible.", runRecoveryPresentation);
-await runJourney("Audit: Invalid input blocks Save and Quit without discarding the input.", runInvalidInput, { batchSize: 100 });
+await runJourney("Runtime recovery retains edits and keeps the quit confirmation visible.", runRecoveryPresentation);
+await runJourney("Invalid input blocks Save and Quit without discarding the input.", runInvalidInput, { batchSize: 100 });
 for (const restoring of [false, true]) {
-  await runJourney(`Audit: Startup preserves a restored original (${restoring ? "restoration phase" : "legacy ambiguity"}).`,
+  await runJourney(`Startup preserves a restored original (${restoring ? "restoration phase" : "legacy ambiguity"}).`,
     async (browser, fixture, { appDataDirectory }) => {
       if (restoring) {
         await browser.waitForText("#track-count", "1 track");
@@ -343,9 +344,9 @@ for (const restoring of [false, true]) {
     });
 }
 
-await runFormatMatrix("Follow-up: Uncertain commit recovery restores swap identities before editing resumes.", runUncertainSaveRecovery, { batchSize: 2 });
-await runJourney("Follow-up: Uncertain ordinary rename recovery retains edits and save authorization.", runUncertainSaveRecovery);
-await runJourney("Follow-up: Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
+await runFormatMatrix("Uncertain commit recovery restores swap identities before editing resumes.", runUncertainSaveRecovery, { batchSize: 2 });
+await runJourney("Uncertain ordinary rename recovery retains edits and save authorization.", runUncertainSaveRecovery);
+await runJourney("Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
 
 await runJourney("[Zoom] Shared controls, native shortcuts, and persisted application zoom", runZoom, {batchSize: 6, zoomMenuCase: "localized"});
 await runJourney("[Zoom] Layouts remain reachable across zoom, themes, and tag layouts", runZoomLayout, {batchSize: 80, zoomMenuCase: "missing"});

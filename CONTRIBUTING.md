@@ -50,3 +50,7 @@ when handing off a change for review.
 Generated build output, dependencies, local configuration, and personal music
 fixtures must not be committed. Tests must create isolated files under an
 operating-system temporary directory and clean them up.
+
+Use synthetic examples in issues and pull requests. Redact private paths and
+personal tags from logs and screenshots. See [Security](SECURITY.md) for
+vulnerability reports and [Project assets](docs/ASSETS.md) before adding artwork.

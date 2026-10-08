@@ -24,6 +24,50 @@ async function emit(browser, event, payload) {
   assert.equal(error, null);
 }
 
+export async function runResourceLimits(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const original = readFileSync(fixture.fixturePath);
+  await edit(browser, 0, "artist", "Pending artist");
+  await browser.click('tr[data-row="0"] td[data-key="title"]');
+  await browser.executeSync(`
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: {
+      types: ["text/plain"], getData: () => "x".repeat(65537)
+    } });
+    document.querySelector("#grid-wrap").dispatchEvent(event);
+  `);
+  await browser.waitForText("#status", "A tag field exceeds Vauta's 65,536 UTF-16 code unit safety limit. No changes were applied.");
+  assert.equal(await browser.text('tr[data-row="0"] td[data-key="title"]'), "Original title");
+  assert.equal(await browser.text('tr[data-row="0"] td[data-key="artist"]'), "Pending artist");
+  assert.deepEqual(readFileSync(fixture.fixturePath), original);
+  await browser.pressEnter();
+  await browser.waitForElement('tr[data-row="0"] td[data-key="title"] input');
+  await browser.executeSync(`
+    const input = document.querySelector('tr[data-row="0"] td[data-key="title"] input');
+    input.value = "x".repeat(65537);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  `);
+  await browser.pressEnter();
+  await browser.waitUntil(async () => await browser.attribute('td.cell input', 'aria-invalid') === 'true', 5000, 'Rejected typed input must remain open');
+  assert.equal(await browser.executeSync('return document.querySelector("td.cell input").value.length'), 65537);
+  await browser.pressShortcut("s");
+  assert.equal(await browser.executeSync('return document.querySelector("td.cell input").value.length'), 65537);
+  assert.deepEqual(readFileSync(fixture.fixturePath), original);
+  await browser.pressEscape();
+  await browser.waitForText('tr[data-row="0"] td[data-key="title"]', "Original title");
+  assert.equal(await browser.text('tr[data-row="0"] td[data-key="artist"]'), "Pending artist");
+  await browser.click("#undo-action");
+  await browser.waitForText('tr[data-row="0"] td[data-key="artist"]', "Original artist");
+  await browser.click("#redo-action");
+  await browser.waitForText('tr[data-row="0"] td[data-key="artist"]', "Pending artist");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.tags.TIT2, "Original title");
+  assert.equal(saved.tags.TPE1, "Pending artist");
+  assert.equal(saved.audioHash, fixture.audioHash);
+}
+
 export async function runPendingInput(browser, fixture, { app }) {
   await browser.waitForText("#track-count", "1 track");
   await edit(browser, 0, "title", "Saved while typing", false);
@@ -273,10 +317,11 @@ function changeExternalArtist(fixture, file, fill = "E") {
   return bytes;
 }
 
-async function assertSaveDialogLayout(browser, name) {
+async function assertSaveDialogLayout(browser, fixture, name) {
   if (process.platform !== "darwin") return;
   await invoke(browser, "set_e2e_zoom_window_size", {width: 760, height: 480});
-  const directory = "/tmp/vauta-authoritative-save-ui";
+  const directory = process.env.VAUTA_E2E_SCREENSHOT_DIR
+    ? path.resolve(process.env.VAUTA_E2E_SCREENSHOT_DIR) : path.join(fixture.directory, "save-dialog-qa");
   mkdirSync(directory, {recursive: true});
   for (const theme of ["light", "dark"]) {
     await browser.executeSync('const control = document.querySelector(`#dark-mode input[value="${arguments[0]}"]`); control.checked = true; control.dispatchEvent(new Event("change", {bubbles:true}));', [theme]);
@@ -329,7 +374,7 @@ export async function runAuthoritativeSave(browser, fixture) {
   // Exercise long-content layout without changing the values the retry submits.
   if (fixture.extension === "mp3") {
     await browser.executeSync('document.querySelector("#save-error-list li span").textContent += arguments[0]', [" LongFilename".repeat(20)]);
-    await assertSaveDialogLayout(browser, "multiple-failures");
+    await assertSaveDialogLayout(browser, fixture, "multiple-failures");
   }
   await browser.click(retrySelector);
   await browser.waitForText("#status", "Saved 1 track; 3 failed.");

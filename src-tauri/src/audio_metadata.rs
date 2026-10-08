@@ -3,7 +3,7 @@ use crate::sync_directory;
 use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
-    no_tag_ok, v1v2, Tag as Id3Tag, TagLike, Version,
+    v1v2, Tag as Id3Tag, TagLike, Version,
 };
 use metaflac::{
     block::{PictureType as FlacPictureType, SeekPoint},
@@ -59,13 +59,8 @@ pub(crate) enum AudioMetadata {
 
 impl AudioMetadata {
     pub(crate) fn read_from_path(path: &Path) -> Result<Self, String> {
-        match AudioFormat::from_path(path) {
-            Some(AudioFormat::Mp3) => {
-                validate_id3_encoded_size(path)?;
-                no_tag_ok(v1v2::read_from_path(path))
-                    .map(Self::Mp3)
-                    .map_err(|error| format!("Could not read ID3 tags: {error}"))
-            }
+        let metadata = match AudioFormat::from_path(path) {
+            Some(AudioFormat::Mp3) => crate::id3_limits::read(path).map(Self::Mp3),
             Some(AudioFormat::M4a) => {
                 validate_m4a_metadata_allocations(path)?;
                 let config = ReadConfig {
@@ -87,7 +82,22 @@ impl AudioMetadata {
                     .map_err(|error| format!("Could not read FLAC metadata: {error}"))
             }
             None => Err("Unsupported audio file type".to_string()),
+        }?;
+        let retained = crate::retained_audio_metadata_bytes(&metadata)
+            .ok_or_else(|| "Could not measure decoded metadata safely".to_string())?;
+        if retained > MAX_PARSED_TAG_CACHE_BYTES {
+            return Err(
+                "Decoded metadata exceeds the 128 MB retained-data safety limit".to_string(),
+            );
         }
+        crate::validate_track_text([
+            metadata.title(),
+            metadata.artist(),
+            metadata.album_artist(),
+            metadata.album(),
+            metadata.genre(),
+        ])?;
+        Ok(metadata)
     }
 
     pub(crate) fn title(&self) -> &str {
@@ -686,24 +696,6 @@ fn validate_m4a_metadata_allocations(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_id3_encoded_size(path: &Path) -> Result<(), String> {
-    let mut file = File::open(path).map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-    let mut header = [0u8; 10];
-    // Short/tagless streams remain the parser's responsibility.
-    if file.read_exact(&mut header).is_ok() && &header[..3] == b"ID3" {
-        if header[6..].iter().any(|byte| byte & 0x80 != 0) {
-            return Err("Invalid ID3 tag size".to_string());
-        }
-        let bytes = header[6..]
-            .iter()
-            .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
-        if bytes > MAX_PARSED_TAG_CACHE_BYTES {
-            return Err("Encoded ID3 metadata exceeds the 128 MB safety limit".to_string());
-        }
-    }
-    Ok(())
-}
-
 fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
     let invalid = || "Could not read FLAC metadata: malformed Vorbis Comment".to_string();
     let mut offset = 0;
@@ -1283,22 +1275,6 @@ mod tests {
         assert!(super::validate_flac_output(&tag)
             .unwrap_err()
             .contains("24-bit"));
-    }
-    #[test]
-    fn encoded_id3_limit_is_checked_from_the_header_before_parsing() {
-        let file = TestFile::new("mp3");
-        let mut header = *b"ID3\x04\x00\x00\x00\x00\x00\x00";
-        let size = MAX_PARSED_TAG_CACHE_BYTES;
-        for (index, byte) in header[6..].iter_mut().enumerate() {
-            *byte = ((size >> ((3 - index) * 7)) & 0x7f) as u8;
-        }
-        fs::write(&file.0, header).unwrap();
-        assert!(super::validate_id3_encoded_size(&file.0).is_ok());
-        header[9] += 1;
-        fs::write(&file.0, header).unwrap();
-        assert!(super::validate_id3_encoded_size(&file.0)
-            .unwrap_err()
-            .contains("128 MB"));
     }
     #[test]
     fn vorbis_comment_vector_amplification_is_rejected_before_reserving() {

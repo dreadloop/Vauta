@@ -1,0 +1,119 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { assertReleasePrivacy } from "./publication-privacy.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+export const e2eCommands = Object.freeze([
+  "dispatch_e2e_zoom_key",
+  "force_activate_window",
+  "get_e2e_document_edited",
+  "get_e2e_zoom_menu",
+  "set_e2e_artwork_drag_hint",
+  "set_e2e_artwork_zoom",
+  "set_e2e_commit_failure",
+  "set_e2e_drop_paths",
+  "set_e2e_file_clipboard",
+  "set_e2e_save_delay",
+  "set_e2e_zoom_window_size",
+]);
+
+export function assertProductionCommands(binary) {
+  for (const command of e2eCommands) {
+    if (binary.includes(Buffer.from(command))) throw new Error("The release contains test-only commands.");
+  }
+}
+
+export function validateReleaseVersion(version, tag) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("A release needs a three-part numeric version.");
+  if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match version ${version}.`);
+  return version;
+}
+
+export function releaseEnvironment(environment, {
+  home = homedir(), temporary = tmpdir(), projectRoot = root,
+} = {}) {
+  const result = { ...environment, APPLE_SIGNING_IDENTITY: "-" };
+  for (const key of [
+    "APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_ID", "APPLE_PASSWORD",
+    "APPLE_TEAM_ID", "APPLE_API_ISSUER", "APPLE_API_KEY", "APPLE_API_KEY_PATH",
+    "TAURI_CONFIG", "CARGO_TARGET_DIR", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+  ]) delete result[key];
+  const mappings = [[home, "/build/host"], [temporary, "/build/temp"],
+    [environment.CARGO_HOME, "/build/cargo"], [environment.RUSTUP_HOME, "/build/rustup"],
+    [projectRoot, "/build/vauta"]];
+  result.CARGO_ENCODED_RUSTFLAGS = mappings.filter(([source]) => source)
+    .map(([source, destination]) => `--remap-path-prefix=${source}=${destination}`).join("\x1f");
+  return result;
+}
+
+async function verifyAppPrivacy(directory, privatePaths) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) await verifyAppPrivacy(file, privatePaths);
+    else if (entry.isFile()) assertReleasePrivacy(await readFile(file), privatePaths);
+    else throw new Error("The app contains an unexpected non-regular resource.");
+  }
+}
+
+async function release() {
+  if (process.platform !== "darwin") throw new Error("Build macOS releases on macOS.");
+  const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  const version = validateReleaseVersion(manifest.version,
+    process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined);
+  const notes = await readFile(path.join(root, "docs", "releases", `${version}.md`), "utf8");
+  const output = path.join(root, "src-tauri", "target", "release-assets", version);
+  await rm(output, { recursive: true, force: true });
+  const env = releaseEnvironment(process.env);
+  const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, env, stdio: "inherit", ...options });
+
+  run("npm", ["run", "build", "--", "--target", "aarch64-apple-darwin", "--bundles", "app,dmg",
+    "--config", "src-tauri/tauri.adhoc.conf.json", "--ci", "--", "--locked"]);
+
+  const bundle = path.join(root, "src-tauri", "target", "aarch64-apple-darwin", "release", "bundle");
+  const app = path.join(bundle, "macos", "Vauta.app");
+  run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+  const signature = spawnSync("codesign", ["-dv", "--verbose=4", app],
+    { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (signature.status !== 0 || !signature.stderr.includes("Signature=adhoc")
+    || !signature.stderr.includes("TeamIdentifier=not set")) {
+    throw new Error("Expected an ad hoc signature without a developer team identifier.");
+  }
+  const arch = run("lipo", ["-archs", path.join(app, "Contents", "MacOS", "vauta")], { stdio: "pipe" }).toString().trim();
+  if (arch !== "arm64") throw new Error(`Expected an Apple Silicon binary, received ${arch}.`);
+  const appVersion = run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString",
+    path.join(app, "Contents", "Info.plist")], { stdio: "pipe" }).toString().trim();
+  if (appVersion !== version) throw new Error(`The app version ${appVersion} does not match ${version}.`);
+  for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.html"]) {
+    await readFile(path.join(app, "Contents", "Resources", name));
+  }
+  await verifyAppPrivacy(app, [root, homedir(), tmpdir(), env.CARGO_HOME, env.RUSTUP_HOME]);
+  const binary = await readFile(path.join(app, "Contents", "MacOS", "vauta"));
+  assertProductionCommands(binary);
+
+  await mkdir(output, { recursive: true });
+  const dmgName = `Vauta_${version}_aarch64.dmg`;
+  const zipName = `Vauta_${version}_aarch64.app.zip`;
+  const zipPath = path.join(output, zipName);
+  await copyFile(path.join(bundle, "dmg", dmgName), path.join(output, dmgName));
+  await rm(zipPath, { force: true });
+  run("ditto", ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--keepParent", app, zipPath]);
+  const checksums = [];
+  for (const name of [dmgName, zipName]) {
+    checksums.push(`${createHash("sha256").update(await readFile(path.join(output, name))).digest("hex")}  ${name}`);
+  }
+  await writeFile(path.join(output, "SHA256SUMS.txt"), `${checksums.join("\n")}\n`);
+  await writeFile(path.join(output, "RELEASE_NOTES.md"), notes);
+  console.log(`Release files: ${output}`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  release().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

@@ -17,6 +17,10 @@ declared in `src-tauri/Cargo.toml` and locked in `src-tauri/Cargo.lock`.
 Use `npm install` instead when intentionally changing JavaScript dependencies and
 the lockfile. Routine Cargo test, build, and lint scripts pass `--locked`; update
 the Rust lockfile explicitly when intentionally changing Rust dependencies.
+`id3` and the WebDriver plugin are exact pins. Before raising them, review
+`id3_limits.rs` preflight/parser framing parity and verify a clean desktop E2E
+build for the WebDriver plugin. CI configures Node.js 24 and installs stable Rust;
+the workflow files record the runner configuration.
 
 ## Common commands
 
@@ -24,6 +28,7 @@ the Rust lockfile explicitly when intentionally changing Rust dependencies.
 | --- | --- |
 | `npm run dev` | Start the Tauri development app |
 | `npm run build` | Build platform distributables |
+| `npm run release:macos` | Build and verify an ad hoc signed Apple Silicon app, DMG, ZIP, and checksums |
 | `npm test` | Run JavaScript and Rust tests |
 | `npm run check` | Check Rust formatting and packaged JavaScript syntax, then run JavaScript tests, Rust tests, and strict Rust clippy |
 | `npm run check:frontend:syntax` | Parse every packaged JavaScript module with Node without executing it |
@@ -81,7 +86,9 @@ to reduce line counts or move tightly coupled transaction steps apart.
 
 `src-tauri/tauri.conf.json` defines the packaged frontend, main window, CSP,
 temporary-cover asset scope, icons, and bundle behavior. Windows and Linux file
-associations are in platform-specific overlays. macOS native integration also uses
+associations are in `tauri.windows.conf.json` and `tauri.linux.conf.json`, which
+Tauri merges automatically for the target platform. The macOS release command
+adds `tauri.adhoc.conf.json` explicitly for ad hoc signing. macOS native integration also uses
 `src-tauri/Info.plist` and conditional Rust code.
 
 Production uses the single-instance plugin. The `e2e` Cargo feature intentionally
@@ -93,7 +100,10 @@ Application version currently appears in:
 - `src-tauri/Cargo.toml`; and
 - `src-tauri/tauri.conf.json`.
 
-Update all three together for a release.
+Update all three and the root package entries in `package-lock.json` and
+`src-tauri/Cargo.lock` together for a release. The version regression checks all
+five files. See the [release guide](RELEASING.md) for the macOS packaging command,
+license notices, and GitHub draft workflow.
 
 ## Debugging notes
 
@@ -123,7 +133,10 @@ Documentation is organized by audience:
 - `docs/ARCHITECTURE.md`: implementation and runtime contracts;
 - `docs/SAFETY_INVARIANTS.md`: regression-prevention rules;
 - `TESTING.md`: test strategy, commands, and coverage map;
-- `CONTRIBUTING.md`: contribution expectations; and
+- `CONTRIBUTING.md`: contribution expectations;
+- `docs/RELEASING.md`: release preparation, signing, downloads, and draft automation;
+- `docs/ASSETS.md`: artwork and fixture provenance;
+- `SECURITY.md`: security reporting; and
 - `AGENTS.md`: repository instructions for coding agents.
 
 Avoid copying volatile details into multiple files. Commands belong here and in the

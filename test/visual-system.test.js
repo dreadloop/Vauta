@@ -84,7 +84,7 @@ test("every track-mutation choke point invalidates the cached dirty count", () =
 
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {
   assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon-large\.png"/);
-  assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon\.png"[\s\S]+?Automatic Filename Formatter/);
+  assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon-large\.png"[\s\S]+?Automatic Filename Formatter/);
   for (const css of [stylesheet, formatterStylesheet]) {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(css, /@import|https?:\/\//);

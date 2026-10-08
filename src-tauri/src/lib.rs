@@ -31,6 +31,7 @@ mod clipboard_artwork_macos;
 #[cfg(target_os = "macos")]
 mod file_drop_macos;
 mod filename_formatter;
+mod id3_limits;
 mod zoom;
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
@@ -311,7 +312,12 @@ impl ParsedTagCache {
 struct OpenPathHandoff {
     frontend_ready: bool,
     pending: Vec<String>,
+    pending_bytes: usize,
+    rejected: usize,
 }
+
+const MAX_OPEN_PATH_BYTES: usize = 4 * 1024 * 1024;
+const MAX_OPEN_PATH_LENGTH: usize = 32_768;
 
 #[derive(Default)]
 struct OpenPathState {
@@ -327,12 +333,35 @@ impl OpenPathState {
             .handoff
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if handoff.frontend_ready {
-            Some(paths)
+        let mut admitted = Vec::new();
+        let mut bytes = if handoff.frontend_ready {
+            0
         } else {
-            handoff.pending.extend(paths);
-            None
+            handoff.pending_bytes
+        };
+        let mut count = if handoff.frontend_ready {
+            0
+        } else {
+            handoff.pending.len()
+        };
+        for path in paths {
+            if path.len() > MAX_OPEN_PATH_LENGTH
+                || count >= MAX_IMPORTED_TRACKS
+                || bytes.saturating_add(path.len()) > MAX_OPEN_PATH_BYTES
+            {
+                handoff.rejected = handoff.rejected.saturating_add(1);
+                continue;
+            }
+            bytes += path.len();
+            count += 1;
+            admitted.push(path);
         }
+        if handoff.frontend_ready {
+            return (!admitted.is_empty()).then_some(admitted);
+        }
+        handoff.pending_bytes = bytes;
+        handoff.pending.extend(admitted);
+        None
     }
 
     fn mark_frontend_ready_and_take_pending(&self) -> Vec<String> {
@@ -341,7 +370,20 @@ impl OpenPathState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         handoff.frontend_ready = true;
+        handoff.pending_bytes = 0;
         std::mem::take(&mut handoff.pending)
+    }
+
+    fn take_rejected_count(&self) -> usize {
+        let mut handoff = self
+            .handoff
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if handoff.frontend_ready {
+            std::mem::take(&mut handoff.rejected)
+        } else {
+            0
+        }
     }
 }
 
@@ -590,6 +632,10 @@ fn forward_open_paths(app: &tauri::AppHandle, paths: Vec<String>) {
     let state = app.state::<OpenPathState>();
     if let Some(paths) = state.accept(paths) {
         let _ = app.emit("open-paths", paths);
+    }
+    let rejected = state.take_rejected_count();
+    if rejected != 0 {
+        let _ = app.emit("open-paths-rejected", rejected);
     }
 }
 
@@ -2553,8 +2599,16 @@ async fn paste_cover_art_from_clipboard(app: tauri::AppHandle) -> Result<String,
 }
 
 #[tauri::command]
-fn take_pending_open_paths(state: tauri::State<'_, OpenPathState>) -> Vec<String> {
-    state.mark_frontend_ready_and_take_pending()
+fn take_pending_open_paths(
+    state: tauri::State<'_, OpenPathState>,
+    app: tauri::AppHandle,
+) -> Vec<String> {
+    let paths = state.mark_frontend_ready_and_take_pending();
+    let rejected = state.take_rejected_count();
+    if rejected != 0 {
+        let _ = app.emit("open-paths-rejected", rejected);
+    }
+    paths
 }
 
 #[tauri::command]
@@ -2911,6 +2965,21 @@ fn push_recovery_record_path(paths: &mut Vec<PathBuf>, path: PathBuf) -> Result<
 
 const MAX_RECOVERY_RECORD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_NATIVE_REQUEST_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TRACK_FIELD_CODE_UNITS: usize = 65_536;
+
+fn validate_track_text<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    for value in values {
+        if value
+            .encode_utf16()
+            .take(MAX_TRACK_FIELD_CODE_UNITS + 1)
+            .count()
+            > MAX_TRACK_FIELD_CODE_UNITS
+        {
+            return Err("A tag field exceeds the 65,536 UTF-16 code unit safety limit".to_string());
+        }
+    }
+    Ok(())
+}
 
 fn validate_request_strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
     let mut bytes = 0usize;
@@ -3763,6 +3832,14 @@ fn prepare_save_at(
     staged: PathBuf,
     backup: PathBuf,
 ) -> Result<PreparedSave, SavePreparationError> {
+    validate_track_text([
+        track.title.as_str(),
+        track.artist.as_str(),
+        track.album_artist.as_str(),
+        track.album.as_str(),
+        track.genre.as_str(),
+        track.track_number.as_str(),
+    ])?;
     let original = PathBuf::from(&track.path);
     let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
     if let Some(reason) = describe_filename_problem(&track.filename) {
@@ -4751,6 +4828,87 @@ mod tests {
             Some(vec!["after.flac".into()])
         );
         assert!(state.mark_frontend_ready_and_take_pending().is_empty());
+    }
+
+    #[test]
+    fn resource_open_paths_share_a_byte_budget_until_the_startup_drain() {
+        let state = OpenPathState::default();
+        let path = "p".repeat(super::MAX_OPEN_PATH_LENGTH);
+        let count = super::MAX_OPEN_PATH_BYTES / path.len();
+        assert_eq!(state.accept(vec![path.clone(); count]), None);
+        assert_eq!(state.accept(vec!["overflow.mp3".into()]), None);
+        assert_eq!(
+            state.take_rejected_count(),
+            0,
+            "Keep rejection reporting until listeners are ready"
+        );
+        let admitted = state.mark_frontend_ready_and_take_pending();
+        assert_eq!(admitted.len(), count);
+        assert_eq!(
+            admitted.iter().map(String::len).sum::<usize>(),
+            super::MAX_OPEN_PATH_BYTES
+        );
+        assert_eq!(state.take_rejected_count(), 1);
+        assert_eq!(state.take_rejected_count(), 0);
+        assert_eq!(
+            state.accept(vec!["later.mp3".into()]),
+            Some(vec!["later.mp3".into()])
+        );
+    }
+
+    #[test]
+    fn resource_open_paths_limit_count_and_individual_paths() {
+        let state = OpenPathState::default();
+        state.accept(vec!["a".into(); MAX_IMPORTED_TRACKS]);
+        state.accept(vec!["extra".into()]);
+        assert_eq!(
+            state.mark_frontend_ready_and_take_pending().len(),
+            MAX_IMPORTED_TRACKS
+        );
+        assert_eq!(state.take_rejected_count(), 1);
+        assert_eq!(
+            state.accept(vec![
+                "x".repeat(super::MAX_OPEN_PATH_LENGTH + 1),
+                "valid.mp3".into()
+            ]),
+            Some(vec!["valid.mp3".into()])
+        );
+        assert_eq!(state.take_rejected_count(), 1);
+        assert_eq!(
+            state.accept(vec!["x".repeat(super::MAX_OPEN_PATH_LENGTH + 1)]),
+            None
+        );
+        assert_eq!(
+            state.take_rejected_count(),
+            1,
+            "Report rejection without an empty open event"
+        );
+    }
+
+    #[test]
+    fn resource_track_text_checks_utf16_and_rejects_save_before_staging() {
+        let maximum = "😀".repeat(super::MAX_TRACK_FIELD_CODE_UNITS / 2);
+        assert!(super::validate_track_text([maximum.as_str()]).is_ok());
+        assert!(super::validate_track_text([format!("{maximum}x").as_str()]).is_err());
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let original = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "x".repeat(super::MAX_TRACK_FIELD_CODE_UNITS + 1);
+        assert!(prepare_save(0, &track)
+            .err()
+            .expect("oversized field must fail")
+            .contains("65,536"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.set_album_artist(&track.title);
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        let imported = track_info(path);
+        assert!(imported.tag_error.unwrap().contains("65,536"));
+        assert!(imported.album_artist.is_empty());
+        assert!(imported.source_revision.is_none());
     }
 
     fn decode_hex_fixture(contents: &str) -> Vec<u8> {
@@ -8276,9 +8434,15 @@ mod tests {
         let root = TestDirectory::new();
         let path = root.0.join("source.flac");
         let audio = write_flac_fixture(&path);
+        // Keep the editable field within its new limit. An unrelated comment
+        // puts the original block near the FLAC format limit, so a valid edit
+        // must still fail the independent 24-bit output check.
+        let mut metadata = FlacTag::read_from_path(&path).unwrap();
+        metadata.set_vorbis("COMMENT", vec!["x".repeat(0x00ff_ffff - 1024)]);
+        metadata.write_to_path(&path).unwrap();
         let original = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "source.flac");
-        track.title = "x".repeat(0x0100_0000);
+        track.title = "x".repeat(super::MAX_TRACK_FIELD_CODE_UNITS);
         assert!(prepare_save(0, &track).err().unwrap().contains("24-bit"));
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(flac_audio_payload(&path), audio);

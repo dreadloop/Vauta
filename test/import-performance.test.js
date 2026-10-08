@@ -1,3 +1,4 @@
+import { sourceSection } from "./helpers/source-section.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -57,10 +58,7 @@ test("background import arrivals preserve the user's active selection", async ()
 
 test("sorted incremental imports never rebuild the path dedupe set wholesale per batch", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const appendTracks = frontend.slice(
-    frontend.indexOf("function appendTracks"),
-    frontend.indexOf("async function addPaths"),
-  );
+  const appendTracks = sourceSection(frontend, "function appendTracks", "async function addPaths");
 
   assert.match(appendTracks, /rebuildTrackIndexes\(\{ trackPaths: false \}\)/);
   assert.match(appendTracks, /mergeSortedTracks\(state\.tracks, newTracks, compareTracks\)/);

@@ -45,11 +45,18 @@ controls do not depend on duplicated height calculations.
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
+| `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
 | `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
-| `src-tauri/tauri.*.conf.json` | Windows/Linux MP3, M4A, and FLAC file associations |
+| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux MP3, M4A, and FLAC file associations |
+| `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
+| `scripts/release-macos.mjs` | Apple Silicon production packaging, bundle checks, ZIP, and checksums |
+| `scripts/publication-privacy.mjs` | Release byte checks for private build paths and identifying PNG metadata |
+| `about.toml` / `scripts/licenses.hbs` | macOS dependency license selection and notice generation |
+| `.github/workflows/` | Standard quality checks and gated draft macOS releases |
+| `.github/dependabot.yml` | Monthly dependency and Actions update proposals |
 | `src-tauri/capabilities/default.json` | Narrow frontend permissions |
 | `test/` | Fast JavaScript behavior and structural regression tests |
 | `e2e/` | Isolated real-desktop journeys and audio fixture tooling |
@@ -183,7 +190,7 @@ grid, or saves files.
 Hiding Replace or closing the Find surface clears the replacement input so stale
 replacement text is never carried into a later operation.
 
-Prepared replacement patches up to 32 MB are retained as one Undo action. A larger
+Prepared replacement patches up to 32 MiB are retained as one Undo action. A larger
 patch is not applied until the user explicitly accepts a non-undoable operation;
 that path clears both history stacks before applying the patch. This history
 barrier prevents a later Undo from acting on an older edit while leaving the
@@ -223,11 +230,17 @@ JavaScript invokes these Rust commands:
 | `request_editor_paths` / `provide_editor_paths` | Hand the formatter a current snapshot of paths open in the editing grid |
 | `quit_application` | Authorize one native exit after frontend confirmation |
 
+The `e2e` feature additionally exposes bounded test-only commands, including
+`get_e2e_document_edited` for checking macOS `NSWindow.isDocumentEdited`. The
+release helper rejects every command listed in its tested `e2eCommands` list.
+
 Rust emits:
 
 - `track-load-progress`: ordered track batches plus scan/load counters, completion,
   limit status, and categorized, bounded import issues;
 - `track-save-progress`: installed/total counts for the current job;
+- `artwork-drag-hint`: `{sessionId, phase, hasImageFile}` on the main window;
+  phases are `enter`, `leave`, and `drop`, and the session ID rejects stale hints;
 - `filename-rename-plan-progress`: completed/total tag reads for the active preview;
 - `formatter-paths-request` / `editor-paths-response`: request-correlated transfer
   of files currently open in the grid;
@@ -238,6 +251,7 @@ Rust emits:
   nativeShortcuts is a boolean indicating macOS menu ownership of zoom keys;
 - `zoom-error`: a string describing a failed native menu zoom action;
 - `open-paths`: paths received by the already-running single instance;
+- `open-paths-rejected`: the number of OS-open paths rejected by native queue limits;
 - `exit-requested`: a native quit that must pass through the unsaved-change flow; and
 - `recovery-required`: a retained uncommitted transaction blocks further native
   mutations and shows recovery while retaining the current editing session.
@@ -333,7 +347,7 @@ receive priority.
 Keyboard clipboard events and explicit toolbar/context-menu actions share the same
 frontend copy/paste commands. Explicit actions use the native clipboard plugin on
 a blocking worker. Text copy measures encoded UTF-8 bytes while serializing and
-aborts without writing partial text above 4 MB. Paste snapshots the selected track
+aborts without writing partial text above 4 MiB. Paste snapshots the selected track
 objects before reading the clipboard so sorting or incremental imports cannot
 redirect an asynchronous edit. Parsed input and the resulting update plan are both
 limited to 250,000 cells. Input delimiters are counted before allocating the
@@ -341,7 +355,7 @@ parsed matrix; update limits apply before update objects or history are construc
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 
-Encoded artwork files and embedded images are capped at 32 MB. Dimension inspection
+Encoded artwork files and embedded images are capped at 32 MiB. Dimension inspection
 and decoded native clipboard images are capped at 40 megapixels, with decoder and
 clipboard RGBA allocation capped at 160 MB. Clipboard artwork is read and normalized
 entirely by the native backend instead of round-tripping through a webview-generated
@@ -354,7 +368,7 @@ A main-window-only wrapper of WryWebView's drag-destination method captures loca
 the saved Wry/WebKit implementation. The webview class/layout and other windows
 remain unchanged; the normal browser event is preserved.
 The shared named drag pasteboard is not used in production. Snapshots retain only
-Rust paths, expire after 30 seconds, and are bounded to 32 pending drops and 64 MB
+Rust paths, expire after 30 seconds, and are bounded to 32 pending drops and 64 MiB
 aggregate path text. Each drop admits at most 50,000 items and 32,768 UTF-16 units
 per URL. Overflow discards retained paths but preserves a rejection count for each
 discarded drop, so delayed browser requests cannot consume later snapshots.
@@ -518,7 +532,7 @@ track numbers are bounded to the format's 16-bit field. FLAC recognizes
 The M4A adapter reads iTunes-style metadata items and `covr` artwork through
 `mp4ameta`. Before that dependency parses retained item payloads, a seek-only
 container preflight validates top-level and metadata atom bounds, rejects an
-individual `covr` payload above 32 MB, and rejects more than 128 MB of cumulative
+individual `covr` payload above 32 MiB, and rejects more than 128 MiB of cumulative
 item-list data. It does not read or count `mdat` audio payloads. Metadata saves
 write only that item list, leaving chapter atoms, unknown container data, and
 AAC/ALAC `mdat` payloads untouched. Untouched artwork is retained; an explicit
@@ -715,7 +729,7 @@ supported audio/folder arguments to the active window. Frontend readiness and th
 pending path queue share one mutex-protected transition: paths accepted before the
 transition are returned once by `take_pending_open_paths`, while paths accepted
 after it are emitted through `open-paths`. The frontend does not make that transition
-until both the `open-paths` and `track-load-progress` listeners are installed, so a
+until the `open-paths`, `open-paths-rejected`, and `track-load-progress` listeners are installed, so a
 fast startup import cannot finish before its result listener exists. Listener
 registration is retried once, and persistent integration failures are reported in
 the status bar. The native window starts hidden. Before revealing it, the pre-paint initializer obtains the native recovery
@@ -799,6 +813,8 @@ the E2E feature is included in a normal development or production build.
 | Unique imported tracks per process | 50,000 |
 | Waiting import requests | 32 |
 | Paths per import request | 50,000 |
+| Native queued OS-open paths / path text | 50,000 / 4 MiB UTF-8; each path at most 32,768 bytes |
+| Frontend deferred OS-open paths / path text | 50,000 / 4 MiB estimated UTF-16; each path at most 32,768 code units |
 | Text in one import/save/formatter-plan request | 64 MiB after IPC deserialization |
 | Recovery record bytes / entries | 64 MiB during serialization and reading / 50,000 |
 | Recovery records per workflow | 50,000 |
@@ -814,23 +830,29 @@ the E2E feature is included in a normal development or production build.
 | Parsed-tag cache entries | 512 |
 | Parsed-tag cache retained bytes | 128 MiB |
 | Thumbnail size | 96 px |
-| Encoded artwork bytes | 32 MB |
-| Retained M4A item-list data | 128 MB cumulative |
+| Encoded artwork bytes | 32 MiB |
+| Retained M4A item-list data | 128 MiB cumulative |
 | M4A preflight container nesting | 64 levels |
 | Encoded ID3 metadata / cumulative FLAC metadata | 128 MiB |
+| Decoded ID3 frame data plus frame overhead | 128 MiB per tag, shared across frames and nested chapter/contents frames |
+| ID3 frames / chapter nesting | 65,536 frames / 16 levels |
+| Measured metadata retained after parsing | 128 MiB per file; unmeasurable payloads rejected |
 | Measured metadata retained before writing | 128 MiB; unmeasurable payloads rejected |
 | One FLAC output block | 16,777,215 bytes (24-bit format limit) |
 | Artwork pixels | 40,000,000 |
 | Artwork decode allocation | 160 MB |
 | Normalized artwork maximum axis | 3000 px |
-| Clipboard text | 4 MB |
+| Clipboard text | 4 MiB |
 | Parsed clipboard cells or planned paste updates | 250,000 |
 | Find query length | 256 UTF-16 code units |
 | Replacement text length | 256 UTF-16 code units |
-| Retained find matches | 350,000 (7 searchable Apple Music fields × 50,000 tracks) |
-| Folded find search index | 50,000 entries (one folded value per searchable field) |
+| Retained find matches | 200,000 in Spotify or 350,000 in Apple Music (all searchable fields × 50,000 tracks) |
+| Editable tag field length | 65,536 UTF-16 code units, validated on native metadata reads and before save staging |
+| Live session text reservations | 128 MiB for current/saved tag values and source paths |
+| Folded find search index | 32 MiB estimated strings and entry overhead; uncached fields still searched |
+| Planned replacement result text | 128 MiB before atomic session admission |
 | Combined Undo/Redo history | 50 actions and 64 MiB estimated data |
-| Undoable replacement patch | 32 MB estimated retained patch data |
+| Undoable replacement patch | 32 MiB estimated retained patch data |
 | Filename scheme | 256 UTF-16 code units |
 | Filename formatter entries, including failures | 50,000 |
 | Filename formatter tag-read workers | 1–8 |
@@ -841,11 +863,47 @@ covers. Staging flushes open writable handles on Windows; Unix retains read-only
 handle support for filename-only saves.
 
 These are specific input and retention bounds, not a total process-memory guarantee.
-In particular, the ID3 dependency can expand compressed frames while parsing, and
-IPC values already exist when command-level request validation runs. Live session
-text and derived search strings do not yet have a shared aggregate byte budget.
-The native OS-open buffer before frontend readiness also has no aggregate cap;
-import admission limits apply after that handoff drains.
+IPC values already exist when command-level request validation runs. Decoder
+scratch space, object overhead, active-operation snapshots, and concurrent readers
+add memory beyond retained-data budgets.
+
+ID3 reads snapshot only the bounded tag bytes, validate actual decompressed output
+with a shared budget, and parse that same immutable snapshot with the exactly pinned
+`id3` 1.17.2 parser. The preflight handles ID3v2.2/2.3/2.4, whole-tag and per-frame
+unsynchronisation, compressed frames, extended headers, and nested CHAP/CTOC
+frames. It counts nested decoded data and 256 bytes per frame conservatively;
+declared decompressed sizes never authorize an allocation. ID3v1 fallback reads
+only its fixed-size trailer. All format adapters reject measured retained
+metadata beyond 128 MiB after parsing as well as their format-specific preflights.
+Malformed tag/frame sizes, truncated snapshots or trailing frame headers, and
+non-synchsafe sizes fail closed. Vauta does not expose partial tags from these
+inputs even when the dependency can recover them. This prevents save preparation
+from silently discarding unread metadata.
+
+The session text budget reserves two UTF-16 copies at each field's largest
+admitted length, including hidden fields. It also reserves source parent paths
+with room for a native 255-character sibling rename. Reservations stay until a
+track is removed, so a save acknowledgment of an earlier submitted value cannot
+increase the reserved amount. Imports reject over-budget rows with an access
+issue. Patches, paste, replacement, and Undo/Redo pass atomic admission before
+mutating tracks or history. Rejected history replay keeps its action available.
+Artwork references follow their separate bounded ownership/cache protocols.
+
+The folded search cache evicts complete entries when its byte budget is full.
+Search still visits every admitted track and computes uncached fields as needed.
+Replacement checks its projected field length before constructing expanded text
+and bounds accumulated result text before planning more changes.
+
+Native OS-open admission counts pending paths and bytes across startup events.
+Rejected counts remain pending until the frontend listeners are ready, then emit
+through `open-paths-rejected`. The frontend applies its own aggregate deferred-path
+budget during recovery and after startup. Successful native import admission
+releases that frontend batch's bytes; rejected handoffs retain them for retry.
+Queue-limit rejections appear once per batch in a session-level status message.
+They are not attributed to an unrelated import job. Native path limits count
+UTF-8 bytes; frontend limits count UTF-16 storage. Each layer must admit a path.
+After readiness, native admission bounds each emitted batch rather than retaining
+a cumulative queue; the frontend bounds all paths still waiting for import.
 
 Recovery limits bound distinct stages: record reads retain at most 64 MiB of
 encoded JSON (plus one byte to detect excess); collection stops at 50,000 journal

@@ -10,14 +10,30 @@ src-tauri/gen/
 .vscode/
 
 # Local configuration and secrets
+/local-evaluations/
 .env
 .env.*
 !.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.p8
+*.cer
+*.keychain
+*.keychain-db
 
 # Packaged application artifacts
+/release-assets/
 src-tauri/binaries/
 src-tauri/bundle/
+*.dmg
+*.app/
+*.app.zip
 
 # Local cross-agent audit reports (not repository docs)
-*AUDIT*.md
-*audit*.md
+/AUDIT_REVIEW.md
+/LOFTY_EVALUATION_AUDIT.md
+/STARTUP-PIPELINE-AUDIT.md
+/docs/AUDIT_REVIEW.md

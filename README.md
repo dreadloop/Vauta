@@ -26,6 +26,7 @@ telemetry, or network-backed product features.
 The default Spotify tag layout keeps the original compact Title, Artist, and Album
 grid. An Apple Music layout adds Album Artist, Genre, and Track # without changing
 or discarding metadata when layouts are switched.
+These are field layouts; Vauta does not connect to either service.
 
 ## Start here
 
@@ -37,8 +38,18 @@ or discarding metadata when layouts are switched.
 | Change save, import, artwork, or editing behavior | [Safety invariants](docs/SAFETY_INVARIANTS.md) |
 | Add or choose regression tests | [Testing guide](TESTING.md) |
 | Contribute a change | [Contributing guide](CONTRIBUTING.md) |
+| Report a security problem | [Security policy](SECURITY.md) |
+| Prepare a download or release | [Release guide](docs/RELEASING.md) |
 
 Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
+
+## Downloads
+
+Vauta 1.0.0 targets Apple Silicon Macs. The app is ad hoc signed and is not
+notarized by Apple. See [GitHub Releases](https://github.com/dreadloop/Vauta/releases)
+for published downloads and the [release notes](docs/releases/1.0.0.md) for
+installation instructions and known limits. Windows, Linux, and Intel Mac
+downloads have not been verified.
 
 ## Quick start
 
@@ -54,11 +65,14 @@ npm ci
 npm run dev
 ```
 
-Build a distributable application:
+Build a local platform bundle:
 
 ```sh
 npm run build
 ```
+
+For Apple Silicon downloads with signing and privacy checks, use
+`npm run release:macos` as described in the [release guide](docs/RELEASING.md).
 
 Run the standard local quality gate:
 
@@ -113,11 +127,13 @@ of irreplaceable music.
 - Artwork selection/drop: BMP, PNG, JPEG, or WebP. Embedded GIF artwork can be
   recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
 - One session: at most 50,000 unique tracks and 32 queued import requests.
-- Encoded artwork files and embedded images: at most 32 MB. Decoded clipboard
+- Session text: a 128 MiB reservation budget and at most 65,536 UTF-16 code units
+  per editable field. An oversized edit applies no changes.
+- Encoded artwork files and embedded images: at most 32 MiB. Decoded clipboard
   images: at most 40 megapixels and 160 MB. Accepted user-supplied images are
   normalized to JPEG and resized to fit within 3000×3000.
 
-See [Architecture](docs/ARCHITECTURE.md) for the exact runtime limits and ownership
+See [Architecture](docs/ARCHITECTURE.md) for the runtime limits and ownership
 model.
 
 ## Technology
@@ -133,3 +149,6 @@ Vauta is a Tauri v2 desktop app:
 ## License
 
 [MIT](LICENSE)
+
+See [Project assets](docs/ASSETS.md) for artwork and fixture provenance, and
+[third-party notices](docs/THIRD_PARTY_NOTICES.html) for macOS dependency licenses.

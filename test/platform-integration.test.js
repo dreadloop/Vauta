@@ -1,3 +1,4 @@
+import { sourceSection } from "./helpers/source-section.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -34,15 +35,12 @@ test("startup installs path and import-progress listeners before draining launch
 
   assert.match(frontend, /const trackLoadProgressListenerReady = listenWithRetry\("track-load-progress"/);
   assert.match(frontend, /const openPathsListenerReady = listenWithRetry\("open-paths"/);
-  assert.match(frontend, /Promise\.all\(\[trackLoadProgressListenerReady, openPathsListenerReady\]\)[\s\S]+?invoke\("take_pending_open_paths"\)/);
+  assert.match(frontend, /Promise\.all\(\[trackLoadProgressListenerReady, openPathsListenerReady, openPathRejectionsListenerReady\]\)[\s\S]+?invoke\("take_pending_open_paths"\)/);
 });
 
 test("import progress flushing does not depend on a visible animation frame", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const progressListener = frontend.slice(
-    frontend.indexOf('const trackLoadProgressListenerReady = listenWithRetry("track-load-progress"'),
-    frontend.indexOf("const importDetailsModal"),
-  );
+  const progressListener = sourceSection(frontend, 'const trackLoadProgressListenerReady = listenWithRetry("track-load-progress"', "const importDetailsModal");
 
   assert.match(progressListener, /queueMicrotask\(flushLoadProgress\)/);
   assert.doesNotMatch(progressListener, /requestAnimationFrame/);

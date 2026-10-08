@@ -21,6 +21,81 @@ export const maxClipboardCells = 250_000;
 export const maxFindQueryLength = 256;
 export const maxReplacementLength = 256;
 export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
+export const maxSessionTextBytes = 128 * 1024 * 1024;
+export const maxTrackFieldLength = 65_536;
+export const maxSearchIndexBytes = 32 * 1024 * 1024;
+export const maxDeferredOpenPathBytes = 4 * 1024 * 1024;
+
+// Reserve both current and saved strings at each field's largest admitted
+// length. Save acknowledgments and older submitted baselines then need no new
+// reservation. Removal releases it; replay must pass admission again.
+export function createSessionTextBudget(limit = maxSessionTextBytes) {
+  const entries = new Map();
+  let retainedBytes = 0;
+  return {
+    get retainedBytes() { return retainedBytes; },
+    admit(tracks, removedIds = []) {
+      const pending = new Map();
+      const removed = new Set(removedIds);
+      let nextBytes = retainedBytes;
+      for (const id of removed) nextBytes -= entries.get(id)?.bytes || 0;
+      for (const track of tracks) {
+        const previous = removed.has(track.id) ? null : (pending.get(track.id) || entries.get(track.id));
+        const lengths = {};
+        for (const key of supportedEditableTrackFields.filter(key => key !== "coverPath")) {
+          const current = String(track[key] ?? "").length;
+          const saved = String(track.savedValues?.[key] ?? "").length;
+          if (Math.max(current, saved) > maxTrackFieldLength) return "A tag field exceeds Vauta's 65,536 UTF-16 code unit safety limit. No changes were applied.";
+          lengths[key] = Math.max(previous?.lengths[key] || 0, current, saved, key === "filename" ? 255 : 0);
+        }
+        let bytes = Object.values(lengths).reduce((total, length) => total + length * 4, 0);
+        for (const key of ["path", "canonicalPath"]) {
+          const path = String(track[key] ?? "");
+          if (path.length > 32_768) return "An audio path exceeds Vauta's safety limit.";
+          // Native saves and formatter operations only rename within a parent,
+          // with filenames capped at 255 bytes/code units.
+          bytes += 2 * (path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).length + 255);
+        }
+        bytes += 2 * String(track.tagError ?? "").length;
+        const entry = { lengths, bytes: Math.max(previous?.bytes || 0, bytes) };
+        nextBytes += entry.bytes - (previous?.bytes || 0);
+        pending.set(track.id, entry);
+      }
+      if (nextBytes > limit) return "The session text safety limit was reached. Remove tracks before adding more files or applying this change. No changes were applied.";
+      for (const id of removed) entries.delete(id);
+      for (const [id, entry] of pending) entries.set(id, entry);
+      retainedBytes = nextBytes;
+      return null;
+    },
+  };
+}
+
+export function createBoundedSearchIndex(limit = maxSearchIndexBytes) {
+  const entries = new Map();
+  let retainedBytes = 0;
+  const cache = {
+    get retainedBytes() { return retainedBytes; },
+    get size() { return entries.size; },
+    get(id) { return entries.get(id)?.value; },
+    delete(id) {
+      const old = entries.get(id);
+      if (!old) return false;
+      retainedBytes -= old.bytes;
+      return entries.delete(id);
+    },
+    clear() { entries.clear(); retainedBytes = 0; },
+    set(id, value) {
+      const bytes = Object.values(value).reduce((total, text) => total + String(text).length * 2, 64);
+      cache.delete(id);
+      if (bytes > limit) return cache;
+      while (entries.size && retainedBytes + bytes > limit) cache.delete(entries.keys().next().value);
+      entries.set(id, { value: Object.freeze({ ...value }), bytes });
+      retainedBytes += bytes;
+      return cache;
+    },
+  };
+  return cache;
+}
 export const filenameSchemeFields = ["Artist", "Title", "Album"];
 export const adjustableColumnNames = ["row", "title", "artist", "album_artist", "album", "genre", "track_number"];
 export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 45, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 90, filename: 255 });
@@ -88,7 +163,9 @@ export function normalizeTrackNumber(value) {
   const text = String(value ?? "").trim();
   if (!text) return { valid: true, value: "" };
   if (!/^[0-9]+$/.test(text)) return { valid: false, error: "Track # must be blank or a positive whole number." };
-  const number = BigInt(text);
+  const significant = text.replace(/^0+/, "");
+  if (significant.length > 10) return { valid: false, error: "Track # must be blank or a positive whole number." };
+  const number = BigInt(significant || "0");
   if (number < 1n) return { valid: true, value: "" };
   if (number > 4_294_967_295n) {
     return { valid: false, error: "Track # must be blank or a positive whole number." };
@@ -297,7 +374,10 @@ export function findTrackMatches(tracks, query, { caseSensitive = false, field =
       if (normalized === undefined) {
         const value = key === "filename" ? filenameStem(track.filename || "") : track[key];
         normalized = normalizedFindText(value, caseSensitive);
-        if (entry) entry[key] = normalized;
+        if (entry) {
+          entry = { ...entry, [key]: normalized };
+          searchIndex.set(track.id, entry);
+        }
       }
       if (normalized.includes(normalizedQuery)) matches.push({ trackId: track.id, key });
     }
@@ -361,15 +441,20 @@ export function replaceLiteralText(value, query, replacement, { caseSensitive = 
   const inserted = String(replacement ?? "").slice(0, maxReplacementLength);
   const { normalized, ranges } = normalizedTextRanges(source, caseSensitive);
   const spans = [];
+  let projectedLength = source.length;
   for (let index = normalized.indexOf(normalizedQuery); index >= 0;) {
     const first = ranges[index];
     const last = ranges[index + normalizedQuery.length - 1];
     if (!first || !last) break;
     const span = { start: first.start, end: last.end };
     const previous = spans.at(-1);
-    if (!previous || span.start >= previous.end) spans.push(span);
+    if (!previous || span.start >= previous.end) {
+      projectedLength += inserted.length - (span.end - span.start);
+      spans.push(span);
+    }
     index = normalized.indexOf(normalizedQuery, index + normalizedQuery.length);
   }
+  if (projectedLength > maxTrackFieldLength) return { value: source, replacements: 0, error: "The replacement exceeds Vauta's tag-field safety limit. No changes were applied." };
   if (!spans.length) return { value: source, replacements: 0 };
   let result = "";
   let cursor = 0;
@@ -380,11 +465,12 @@ export function replaceLiteralText(value, query, replacement, { caseSensitive = 
   return { value: result + source.slice(cursor), replacements: spans.length };
 }
 
-export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false, tracksById = null, searchableFields = searchableTrackFields } = {}) {
+export function findReplaceAction(tracks, matches, query, replacement, { caseSensitive = false, tracksById = null, searchableFields = searchableTrackFields, maxPlanBytes = maxSessionTextBytes } = {}) {
   const trackIndex = tracksById ?? new Map(tracks.map(track => [track.id, track]));
   const pendingByTrackId = new Map();
   const seen = new Set();
   let replacements = 0;
+  let plannedBytes = 0;
   for (const match of matches) {
     const identity = `${match.trackId}:${match.key}`;
     if (seen.has(identity) || !searchableFields.includes(match.key)) continue;
@@ -393,6 +479,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     if (!track) continue;
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
     const result = replaceLiteralText(source, query, replacement, { caseSensitive });
+    if (result.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: result.error };
     if (match.key === "filename" && !result.value.replace(/[.\s]/g, "")) {
       return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "Filename cannot be empty." };
     }
@@ -403,6 +490,8 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
       nextValue = normalized.value;
     }
     if (nextValue === track[match.key]) continue;
+    plannedBytes += nextValue.length * 2;
+    if (plannedBytes > maxPlanBytes) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "The replacement plan exceeds Vauta's text safety limit. No changes were applied." };
     const pending = pendingByTrackId.get(track.id) || { track, values: {} };
     pending.values[match.key] = nextValue;
     pendingByTrackId.set(track.id, pending);

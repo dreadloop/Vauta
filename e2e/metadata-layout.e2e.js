@@ -38,13 +38,15 @@ export async function runMetadataLayouts(browser, fixture) {
     await browser.click("#settings-action");
     const settings = await browser.executeSync(`return {
       selected: document.querySelector("#tag-layout").value,
-      customDisabled: document.querySelector('#tag-layout option[value="custom"]').disabled,
+      layouts: [...document.querySelector('#tag-layout').options].map(option => ({value: option.value, disabled: option.disabled})),
       panelInViewport: (() => {
         const rect = document.querySelector("#settings-panel").getBoundingClientRect();
         return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
       })(),
     };`);
-    assert.deepEqual(settings, { selected: "spotify", customDisabled: true, panelInViewport: true });
+    assert.deepEqual(settings, { selected: "spotify", layouts: [
+      {value: "spotify", disabled: false}, {value: "appleMusic", disabled: false},
+    ], panelInViewport: true });
 
     await chooseLayout(browser, "appleMusic");
     assert.deepEqual(await headerLabels(browser), ["#", "Art", "Title", "Artist", "Album Artist", "Album", "Genre", "Track #", "Filename"]);

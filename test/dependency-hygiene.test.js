@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+test("ID3 parser framing depends on an exactly pinned dependency", async () => {
+  const cargo = await readFile(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
+  assert.match(cargo, /^id3 = "=\d+\.\d+\.\d+"$/m);
+});
+
 test("package manifests declare the repository license", async () => {
   const [npmManifest, cargoManifest] = await Promise.all([
     readFile(new URL("../package.json", import.meta.url), "utf8").then(JSON.parse),

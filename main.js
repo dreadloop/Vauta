@@ -1,6 +1,6 @@
 import { installZoomControls } from "./zoom.js";
 import { createArtworkDropPreview } from "./artwork-drop.js";
-import { artworkImagePath, authoritativeRetryTargets, mergeSaveFailures, isSupportedZoomPercent, artworkDropScale, trimHistory, invalidateHistoryAction, acknowledgeTrackSave, renameRemovalHistory, restorableRemovalEntries, trackFileIdentity, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateTrackCells as markInvalidatedCells, isDarkTheme, maxFindReplaceUndoBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackTarget, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -32,8 +32,9 @@ const findState = {
   findHighlightsDirty: false,
 };
 // Folded searchable text per track, reused across Find/Replace scans. Bounded
-// by the session track count and invalidated on every searchable field change.
-const findSearchIndex = new Map();
+// by bytes and invalidated on every searchable field change.
+const findSearchIndex = createBoundedSearchIndex();
+const sessionTextBudget = createSessionTextBudget();
 const originalCoverLoadPromises = new Map();
 const coverPreviewLoadPromises = new Map();
 const coverLoadQueue = [];
@@ -562,6 +563,15 @@ function clearHistory() {
   updateHistoryControls();
 }
 function applyAction(action, forward) {
+  const restored = action.type === "remove" && !forward ? restorableRemovalEntries(state.tracks, action.removed) : [];
+  const removed = action.type === "remove" && forward
+    ? (action.restoredIds ? action.removed.filter(item => action.restoredIds.has(item.track.id)) : action.removed) : [];
+  const updates = action.type === "patch" ? action.changes.flatMap(change => {
+    const track = state.tracksById.get(change.id);
+    return track ? [{ ...track, ...(forward ? change.after : change.before) }] : [];
+  }) : restored.map(item => item.track);
+  const budgetError = sessionTextBudget.admit(updates, removed.map(item => item.track.id));
+  if (budgetError) { status(budgetError); return false; }
   let touchesFilenames = action.type === "remove";
   if (action.type === "patch") {
     action.changes.forEach(change => {
@@ -580,7 +590,6 @@ function applyAction(action, forward) {
       state.tracks = removeTracksForAction(state.tracks, action.restoredIds ? action.removed.filter(item => action.restoredIds.has(item.track.id)) : action.removed);
       action.removed.forEach(({ track }) => findSearchIndex.delete(track.id));
     } else {
-      const restored = restorableRemovalEntries(state.tracks, action.removed);
       action.skippedRestorations = action.removed.length - restored.length;
       action.restoredIds = new Set(restored.map(item => item.track.id));
       state.tracks = restoreTracksForAction(state.tracks, restored);
@@ -594,6 +603,7 @@ function applyAction(action, forward) {
   if (touchesSearchableFields) refreshFindResults({ preserveViewport: true, reveal: false });
   dirtyCounter.bump();
   selectionControlsCacheValid = false;
+  return true;
 }
 function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
@@ -616,7 +626,9 @@ function updateTracks(updates) {
   }
   const changes = normalizedUpdates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
   if (!changes.length) return false;
-  const action = { type: "patch", changes }; applyAction(action, true); record(action); return true;
+  const action = { type: "patch", changes };
+  if (!applyAction(action, true)) return null;
+  record(action); return true;
 }
 function cancelQueuedCoverLoad(index) {
   const [task] = coverLoadQueue.splice(index, 1);
@@ -801,7 +813,10 @@ async function revertSelection() {
       (total, { values }) => total + editable.filter(key => Object.hasOwn(values, key)).length,
       0,
     );
-    if (!reverted || !updateTracks(updates)) return status("The selected cells already match their last saved values.");
+    if (!reverted) return status("The selected cells already match their last saved values.");
+    const result = updateTracks(updates);
+    if (result === null) return;
+    if (result === false) return status("The selected cells already match their last saved values.");
     render();
     applyColumnWidths();
     status(reverted === 1
@@ -837,13 +852,15 @@ function undo() {
   const action = state.undo.at(-1);
   if (!action) return status("Nothing to undo.");
   if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Undo…");
-  state.undo.pop(); applyAction(action, false); state.redo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal; kept ${action.skippedRestorations} track${action.skippedRestorations === 1 ? "" : "s"} already open.` : "Undid last change.");
+  if (!applyAction(action, false)) return;
+  state.undo.pop(); state.redo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal; kept ${action.skippedRestorations} track${action.skippedRestorations === 1 ? "" : "s"} already open.` : "Undid last change.");
 }
 function redo() {
   const action = state.redo.at(-1);
   if (!action) return status("Nothing to redo.");
   if (historyActionTouchesDeletingCover(action)) return status("Finishing temporary artwork cleanup before Redo…");
-  state.redo.pop(); applyAction(action, true); state.undo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status("Redid last change.");
+  if (!applyAction(action, true)) return;
+  state.redo.pop(); state.undo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status("Redid last change.");
 }
 function selectedRows() { return [...new Set(selectedTargets().map(target => target.row))]; }
 function updateHistoryControls() {
@@ -1521,8 +1538,8 @@ function applyReplacement(plan, mode, { undoable = true } = {}) {
     if (mode === "current") moveFindMatch(1);
     return status("The replacement would not change any matching fields.");
   }
+  if (!applyAction(plan.action, true)) return;
   if (!undoable) clearHistory();
-  applyAction(plan.action, true);
   if (undoable) record(plan.action);
   render();
   if (mode === "current") moveFindMatch(1);
@@ -1765,13 +1782,19 @@ function commitEdit(value, focusGrid = true) {
     scheduleUiCallback(() => input?.focus());
     return false;
   }
-  updateTracks((targets.length ? targets : [fallback]).map(({ trackId: targetId, key: targetKey }) => {
+  const result = updateTracks((targets.length ? targets : [fallback]).map(({ trackId: targetId, key: targetKey }) => {
     const target = targetForTrackId(targetId, targetKey);
     if (!target) return null;
     const { row: targetRow } = target;
     const track = state.tracks[targetRow];
     return { track, values: { [targetKey]: targetKey === "filename" ? filenameForTrack(track, value) : value, dirty: true } };
   }).filter(Boolean));
+  if (result === null) {
+    const input = body.querySelector("td.cell input");
+    input?.setAttribute("aria-invalid", "true");
+    scheduleUiCallback(() => input?.focus());
+    return false;
+  }
   stopEditing(); render();
   // Re-establish grid focus after replacing the input so the cell selection,
   // rather than the input's text selection, is what remains visible.
@@ -1853,14 +1876,13 @@ async function pickCoverImpl(row) {
 }
 function appendTracks(incoming) {
   const newTracks = [];
-  const duplicateIssues = [];
+  const rejectedIssues = [];
   for (const track of incoming) {
     if (state.trackPaths.has(trackFileIdentity(track))) {
-      duplicateIssues.push({ path: track.path, reason: "Already open in Vauta.", category: "duplicate" });
+      rejectedIssues.push({ path: track.path, reason: "Already open in Vauta.", category: "duplicate" });
       continue;
     }
     if (state.tracks.length + newTracks.length >= MAX_SESSION_TRACKS) break;
-    state.trackPaths.add(trackFileIdentity(track));
     const next = {
       ...track,
       id: state.nextTrackId++,
@@ -1876,9 +1898,15 @@ function appendTracks(incoming) {
       coverChanged: false,
     };
     next.savedValues = savedValues(next);
+    const budgetError = sessionTextBudget.admit([next]);
+    if (budgetError) {
+      rejectedIssues.push({ path: track.path, reason: budgetError, category: "access" });
+      continue;
+    }
+    state.trackPaths.add(trackFileIdentity(track));
     newTracks.push(next);
   }
-  if (!newTracks.length) return { addedTracks: newTracks, duplicateIssues };
+  if (!newTracks.length) return { addedTracks: newTracks, rejectedIssues };
   filenameContentWidthCache.append(newTracks);
   const sorting = state.sort.column && state.sort.direction !== 0;
   if (!sorting) {
@@ -1907,7 +1935,7 @@ function appendTracks(incoming) {
   }
   refreshFindResults({ preserveViewport: true, reveal: false });
   applyColumnWidths();
-  return { addedTracks: newTracks, duplicateIssues };
+  return { addedTracks: newTracks, rejectedIssues };
 }
 async function addPaths(paths) {
   if (startupRecoveryBlocked || !paths.length) return false;
@@ -1936,8 +1964,8 @@ function flushLoadProgress() {
     const appended = appendTracks(progress.tracks);
     job.loaded += appended.addedTracks.length;
     added += appended.addedTracks.length;
-    for (const issue of appended.duplicateIssues) {
-      job.issueCounts.duplicate += 1;
+    for (const issue of appended.rejectedIssues) {
+      job.issueCounts[issue.category] += 1;
       if (job.localIssues.length < MAX_IMPORT_ISSUE_DETAILS) job.localIssues.push(issue);
     }
     for (const track of appended.addedTracks) {
@@ -1953,7 +1981,7 @@ function flushLoadProgress() {
       const counts = {
         unsupported: nativeCounts.unsupported,
         duplicate: nativeCounts.duplicate + job.issueCounts.duplicate,
-        access: nativeCounts.access,
+        access: nativeCounts.access + job.issueCounts.access,
         tagRead: job.issueCounts.tagRead,
       };
       const issues = [...progress.issues, ...job.localIssues].slice(0, MAX_IMPORT_ISSUE_DETAILS);
@@ -2417,7 +2445,8 @@ let pendingRemovalTracks = null;
 function removeRowsUnchecked(rows) {
   if (savingChanges || revertingSelection) return;
   const action = { type: "remove", removed: state.tracks.flatMap((track, index) => rows.has(index) ? [{ index, track: structuredClone(track) }] : []) };
-  applyAction(action, true); record(action); clearSelection(); cancelSelectionDrag(); render();
+  if (!applyAction(action, true)) return;
+  record(action); clearSelection(); cancelSelectionDrag(); render();
 }
 function removeTracks(tracks, onlyClean = false) {
   const ids = new Set(tracks.filter(track => !onlyClean || !track.dirty).map(track => track.id));
@@ -2809,6 +2838,7 @@ async function installPastedCover(path, snapshot) {
     await preserveOriginalCovers(coverTracks);
     if (!coverTracks.length) return;
     installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
+    if (installed === null) return;
     render();
     status("Pasted cover art.");
   } finally {
@@ -2866,16 +2896,27 @@ $("#clear-selection-action").onclick = clearUserSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
 const deferredOpenPaths = new Set();
+let deferredOpenPathBytes = 0;
+let rejectedOpenPathCount = 0;
 let drainingDeferredOpenPaths = false;
 function enqueueDeferredOpenPaths(paths) {
+  let rejected = 0;
   for (const path of paths) {
     if (deferredOpenPaths.has(path)) continue;
-    if (deferredOpenPaths.size >= MAX_SESSION_TRACKS) {
-      status("The queued file limit was reached. Reopen any remaining files after recovery.");
-      break;
+    if (typeof path !== "string" || path.length > 32_768 || deferredOpenPaths.size >= MAX_SESSION_TRACKS
+        || deferredOpenPathBytes + path.length * 2 > maxDeferredOpenPathBytes) {
+      rejected += 1;
+      continue;
     }
     deferredOpenPaths.add(path);
+    deferredOpenPathBytes += path.length * 2;
   }
+  if (rejected) reportRejectedOpenPaths(rejected);
+}
+function reportRejectedOpenPaths(count) {
+  if (!Number.isSafeInteger(count) || count <= 0) return;
+  rejectedOpenPathCount += count;
+  status(`${rejectedOpenPathCount} file-open requests exceeded Vauta's queued file safety limit. Reopen the remaining files after startup or recovery.`);
 }
 async function drainDeferredOpenPaths() {
   if (drainingDeferredOpenPaths || startupRecoveryBlocked || filenameRenameInProgress) return;
@@ -2887,7 +2928,7 @@ async function drainDeferredOpenPaths() {
       // Both started and queued imports count as acceptance. Rejection leaves
       // this batch intact for the next completion, open event, or recovery retry.
       if (!await addPaths(paths)) break;
-      for (const path of paths) deferredOpenPaths.delete(path);
+      for (const path of paths) { deferredOpenPaths.delete(path); deferredOpenPathBytes -= path.length * 2; }
     }
   } finally {
     drainingDeferredOpenPaths = false;
@@ -2897,9 +2938,12 @@ const openPathsListenerReady = listenWithRetry("open-paths", event => {
   enqueueDeferredOpenPaths(event.payload);
   void activateEditorStartup();
 });
+const openPathRejectionsListenerReady = listenWithRetry("open-paths-rejected", event => {
+  reportRejectedOpenPaths(event.payload);
+});
 async function activateEditorStartup() {
   try {
-    await Promise.all([trackLoadProgressListenerReady, openPathsListenerReady]);
+    await Promise.all([trackLoadProgressListenerReady, openPathsListenerReady, openPathRejectionsListenerReady]);
     if (startupRecoveryBlocked) return;
     if (!editorStartupActivated) {
       editorStartupActivated = true;

@@ -1937,9 +1937,9 @@ dependencies = [
 
 [[package]]
 name = "id3"
-version = "1.17.0"
+version = "1.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70d6d9f23a28c6feab60d7b4a339e004809019ec9d5fd964b3f4c655ff9bc141"
+checksum = "ef8be496a46468ba3d43690775aa3a79102ce4daf7d99e8072589aae1a3cd955"
 dependencies = [
  "bitflags 2.13.1",
  "byteorder",
@@ -4667,9 +4667,10 @@ dependencies = [
 
 [[package]]
 name = "vauta"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dispatch2",
+ "flate2",
  "id3",
  "image",
  "libc",

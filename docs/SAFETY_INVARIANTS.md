@@ -83,6 +83,12 @@ when appropriate, and this document together.
     must be possible within the validated block bytes before reserving entries.
 21. Metadata staging must preserve source file permissions. FLAC stream-copy
     staging must not make a private file broadly readable when installed.
+22. ID3 parsing must use the same bounded byte snapshot that passed decoded-data
+    validation. Compressed frames and nested chapter/contents frames share one
+    budget; declared expanded sizes are untrusted. Limit nesting and frame counts
+    before invoking the dependency. Reject oversized decoded retention on every
+    audio-format read. Native import output and save staging enforce the editable
+    field-length limit independently of the frontend.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
@@ -221,14 +227,21 @@ without Tauri or a DOM.
     non-undoable operation.
 11. A panic in one import request must produce a terminal issue, release queue
     running state, and permit later requests to execute.
+12. Live session text, folded search strings, and deferred open paths have separate
+    aggregate byte budgets. Import rejection must not register a frontend row.
+    Edit/replacement/replay rejection must not apply part of a patch or discard
+    history. Search cache eviction must not truncate search results. Text
+    reservations must cover current values and earlier submitted save baselines.
 
 ## Native lifecycle and security
 
 1. The single-instance plugin remains the first production plugin because rejected
    secondary launches must not run startup cleanup.
 2. Frontend readiness and queued OS-opened paths change under one lock: paths before
-   readiness are drained once, and paths after readiness are emitted without loss or duplication.
-   The frontend installs both path and import-progress listeners before declaring readiness.
+   readiness are drained once, and admitted paths after readiness are emitted without loss or duplication.
+   Count, path-length, and aggregate text limits apply before retaining native
+   pending paths. Report rejected counts after readiness. The frontend installs
+   path, path-rejection, and import-progress listeners before declaring readiness.
 3. Every unapproved exit route passes through the frontend's unsaved-change flow.
 4. Frontend and native close requests during a save or filename rename wait until
    the result is known; claiming an operation and requesting exit are one serialized

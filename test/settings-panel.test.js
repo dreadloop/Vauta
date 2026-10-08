@@ -15,7 +15,10 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.match(html, /id="dark-mode"[^>]*role="radiogroup"[^>]*aria-labelledby="dark-mode-label"/);
   assert.match(html, /<input type="radio" name="theme" value="auto"[^>]*><span>Auto<\/span>[\s\S]+?<input type="radio" name="theme" value="light"[^>]*><span>Light<\/span>[\s\S]+?<input type="radio" name="theme" value="dark"[^>]*><span>Dark<\/span>/);
   assert.doesNotMatch(html, /dark-mode-description|Use a dark appearance/);
-  assert.match(html, /<select id="tag-layout" aria-label="Tag layout">[\s\S]+?<option value="spotify">Spotify<\/option>[\s\S]+?<option value="appleMusic">Apple Music<\/option>[\s\S]+?<option value="custom" disabled>Custom \(coming later\)<\/option>/);
+  const layoutSelect = html.match(/<select id="tag-layout" aria-label="Tag layout">([\s\S]+?)<\/select>/)?.[1];
+  assert(layoutSelect);
+  assert.deepEqual([...layoutSelect.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)]
+    .map(([, value, label]) => [value, label]), [["spotify", "Spotify"], ["appleMusic", "Apple Music"]]);
   const panelStyles = stylesheet.match(/\.settings-panel \{[^}]*\}/)?.[0] || "";
   assert.match(panelStyles, /position:\s*fixed;/);
   assert.match(panelStyles, /z-index:\s*35;/);

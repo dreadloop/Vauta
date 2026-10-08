@@ -1,3 +1,5 @@
+import vm from "node:vm";
+import { sourceSection } from "./helpers/source-section.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -8,8 +10,33 @@ const client = await readFile(new URL("../e2e/webdriver-client.js", import.meta.
 const findJourney = await readFile(new URL("../e2e/find.e2e.js", import.meta.url), "utf8");
 
 test("scheduled UI work races rAF against a watchdog so starved frames still commit", () => {
-  assert.match(source, /const UI_WATCHDOG_MS = 100;\s+function scheduleUiCallback\(callback\) \{\s+let fired = false;\s+const fire = \(\) => \{\s+if \(fired\) return;\s+fired = true;\s+if \(scheduled\.frame !== null\) cancelAnimationFrame\(scheduled\.frame\);\s+clearTimeout\(scheduled\.timeout\);\s+callback\(\);\s+\};\s+const scheduled = \{\s+frame: document\.hidden \? null : requestAnimationFrame\(fire\),\s+timeout: setTimeout\(fire, document\.hidden \? 0 : UI_WATCHDOG_MS\),\s+\};\s+return scheduled;/);
-  assert.match(source, /function cancelUiCallback\(scheduled\) \{\s+if \(!scheduled\) return;\s+if \(scheduled\.frame !== null\) cancelAnimationFrame\(scheduled\.frame\);\s+clearTimeout\(scheduled\.timeout\);\s+\}/);
+  for (const mode of ["frame", "watchdog", "hidden"]) {
+    const frames = new Map(), timers = new Map();
+    let next = 0, calls = 0;
+    const context = { document: { hidden: mode === "hidden" },
+      requestAnimationFrame: callback => { frames.set(++next, callback); return next; },
+      cancelAnimationFrame: id => frames.delete(id),
+      setTimeout: (callback, delay) => { timers.set(++next, { callback, delay }); return next; },
+      clearTimeout: id => timers.delete(id) };
+    vm.createContext(context);
+    vm.runInContext(sourceSection(source, "const UI_WATCHDOG_MS =", "function scheduleVirtualRender()"), context);
+    const scheduled = context.scheduleUiCallback(() => calls++);
+    const frame = frames.get(scheduled.frame);
+    const timer = timers.get(scheduled.timeout);
+    assert.equal(timer.delay, mode === "hidden" ? 0 : 100);
+    assert.equal(frames.size, mode === "hidden" ? 0 : 1);
+    if (mode === "frame") frame(); else timer.callback();
+    // A callback already queued by the losing scheduler must not run twice.
+    frame?.(); timer.callback();
+    assert.equal(calls, 1);
+    assert.equal(frames.size, 0);
+    assert.equal(timers.size, 0);
+    context.cancelUiCallback(context.scheduleUiCallback(() => calls++));
+    context.cancelUiCallback(null);
+    assert.equal(frames.size, 0);
+    assert.equal(timers.size, 0);
+    assert.equal(calls, 1);
+  }
 });
 
 test("virtual renders, selection controls, and drag painting use the hidden-aware scheduler", () => {

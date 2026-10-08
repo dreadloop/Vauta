@@ -84,6 +84,12 @@ One-off audit and cross-agent review reports are local handoff artifacts. They
 are git-ignored and must never be committed or added to the documentation index.
 Lasting rules belong in this guide, the architecture docs, and tests.
 
+## Publication boundaries
+
+Publish only the intended branch, release tags, and verified release assets.
+Never mirror local refs or upload a ZIP of the development directory. Keep history
+recovery bundles and one-off audit evidence in ignored local storage.
+
 ## Commit messages
 
 - Use a concise imperative subject describing the concrete change, short enough
