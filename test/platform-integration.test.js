@@ -1,11 +1,60 @@
 import { sourceSection } from "./helpers/source-section.js";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("macOS packaging compiles the editable icon and retains an ICNS fallback", async () => {
+  const root = path.join(projectRoot, "src-tauri");
+  const config = JSON.parse(await readFile(path.join(root, "tauri.conf.json"), "utf8"));
+  const document = config.bundle.icon.find(icon => icon.endsWith(".icon"));
+  assert(document, "Icon Composer must be a bundle icon input, not only a copied resource");
+  assert((await stat(path.join(root, document))).isDirectory());
+  const annotations = JSON.parse(await readFile(path.join(root, document, "icon.json"), "utf8"));
+  for (const group of annotations.groups) {
+    for (const layer of group.layers) {
+      const png = await readFile(path.join(root, document, "Assets", layer["image-name"]));
+      assert.equal(png.readUInt32BE(16), 1024);
+      assert.equal(png.readUInt32BE(20), 1024);
+    }
+  }
+  const fallback = config.bundle.icon.find(icon => icon.endsWith(".icns"));
+  assert.equal((await readFile(path.join(root, fallback))).toString("ascii", 0, 4), "icns");
+  const plist = await readFile(path.join(root, "Info.plist"), "utf8");
+  assert.doesNotMatch(plist, /<key>CFBundleIconName<\/key>/, "the bundler supplies the compiled asset name");
+});
+
+test("Windows and Linux select their own generated icon families", async () => {
+  const root = path.join(projectRoot, "src-tauri");
+  const windows = JSON.parse(await readFile(path.join(root, "tauri.windows.conf.json"), "utf8"));
+  const ico = await readFile(path.join(root, windows.bundle.icon.find(icon => icon.endsWith(".ico"))));
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  const sizes = new Set();
+  for (let index = 0; index < ico.readUInt16LE(4); index++) {
+    const entry = 6 + index * 16;
+    const width = ico[entry] || 256;
+    assert.equal(ico[entry + 1] || 256, width);
+    sizes.add(width);
+    const length = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    assert(length > 0 && offset + length <= ico.length, "ICO representation must fit its container");
+  }
+  for (const size of [16, 24, 32, 48, 64, 256]) assert(sizes.has(size), `${size}px Windows icon is missing`);
+  const linux = JSON.parse(await readFile(path.join(root, "tauri.linux.conf.json"), "utf8"));
+  const linuxSizes = [];
+  for (const icon of linux.bundle.icon) {
+    assert(icon.startsWith("icons/linux/"), "Linux must select its freestanding tag assets");
+    const png = await readFile(path.join(root, icon));
+    assert.deepEqual(png.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    assert.equal(png.readUInt32BE(16), png.readUInt32BE(20));
+    linuxSizes.push(png.readUInt32BE(16));
+  }
+  assert.deepEqual(linuxSizes, [512, 256, 128, 64, 32], "the largest PNG must supply the window icon");
+});
 
 test("clipboard copying uses the cross-platform Tauri plugin", async () => {
   const rust = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");

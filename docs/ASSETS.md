@@ -1,23 +1,54 @@
 # Project assets
 
-The maintainer generated Vauta's app artwork for this project. The project
+Vauta's music label app artwork was drawn for this project. The project
 distributes that artwork under its [MIT license](../LICENSE).
 
-`src-tauri/icons/icon-source.png` is the source image. The desktop icon files,
-the editable `GlassIcon.icon` package, and the two root images derive from that
-artwork. The macOS bundle includes `GlassIcon.icon` and references it in
-`Info.plist`. The frontend uses `app-icon-large.png`; `app-icon.png` remains a
-test fixture and is not packaged as a frontend asset. Generated mobile and
-Windows Store icon sets are not needed by this project.
+[`src-tauri/icons/signal-label.svg`](../src-tauri/icons/signal-label.svg) is the editable vector
+source. Run `npm run icons:generate` after changing it. The existing Tauri CLI
+generates `icon-source.png`, the desktop PNG/ICNS/ICO files, the Linux PNG family,
+`app-icon-large.png`, and the transparent foreground in the editable `GlassIcon.icon` package. It
+creates temporary mobile and Windows Store outputs but does not retain them.
+The generator removes its temporary directory after success or failure.
 
-The replacement artwork in `e2e/` is a test image. The MP3 fixtures are generated
-in tests, and the checked-in M4A and FLAC fixtures are synthetic tones. No personal
+The level tag has a single graphite music note and a Honey to ember gradient
+(`#ffe178`, `#f4a13c`, `#c75b26`). The stem's center aligns with the icon's
+horizontal center. The note is opaque so Icon Composer does not
+add lighting around internal transparent edges. Legacy macOS and frontend images
+place it on a dark rounded tile with a transparent inset. Icon Composer uses the
+same mark on its own dark tile, centered without a baked-in background.
+The bundle icon list includes `GlassIcon.icon` so the Tauri bundler compiles it
+into `Assets.car` with Xcode 26 or newer. Tauri supplies the compiled asset name
+in the bundle's `Info.plist`; the ICNS remains the fallback for older macOS.
+Windows uses the freestanding gradient tag in `icon.ico`. Linux uses
+a solid amber face and a small darker front profile in `icons/linux/`; its platform
+configuration selects these PNGs. All platform versions share the editable tag
+and note geometry. The frontend uses `app-icon-large.png` on every platform.
+Generated mobile and Windows Store icon sets are not needed by this project.
+
+The action symbols in `index.html` use static SVG geometry from Lucide 1.8.0,
+with project-specific adjustments to proportions, connected outlines, and
+command details.
+They inherit the existing icon sizes, rounded strokes, and `currentColor`; no
+icon library runs in the app. Shared toolbar and context-menu commands use the
+same symbol. Lucide's ISC license and its inherited Feather MIT notice are in
+the bundled [third-party notices](THIRD_PARTY_NOTICES.html). The maintained
+notice template in `scripts/licenses.hbs` retains those terms when Rust notices
+are regenerated.
+
+The original and replacement artwork in `e2e/` are dedicated test images,
+independent of the app logo. Their editable SVGs are in `e2e/artwork-source/`.
+Run `npm run fixtures:artwork` to regenerate the 32-by-32 original and 96-by-96
+replacement PNGs and the FLAC fixture's front/back image payloads. The generator
+preserves all other FLAC metadata and audio bytes.
+
+The MP3 fixtures are generated in tests, and the checked-in M4A and FLAC fixtures
+are synthetic tones. No personal
 music or commercial recordings are included. The fixture READMEs describe their
 contents and generation.
 
 Image files omit generation identifiers, timestamps, and other identifying
 metadata. This does not change their pixels.
 
-Rust dependency attribution and license terms are in
+Rust dependency attribution and license terms are also in
 [third-party notices](THIRD_PARTY_NOTICES.html). Those upstream credits are
 separate from the project's artwork.

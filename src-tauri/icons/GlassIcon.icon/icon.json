@@ -1,6 +1,6 @@
 {
   "fill" : {
-    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
+    "solid" : "extended-srgb:0.09804,0.11373,0.12941,1.00000"
   },
   "groups" : [
     {
@@ -13,18 +13,18 @@
             "scale" : 1,
             "translation-in-points" : [
               0,
-              -26.105483902798312
+              0
             ]
           }
         }
       ],
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.6
+        "opacity" : 0
       },
       "translucency" : {
-        "enabled" : true,
-        "value" : 0.2
+        "enabled" : false,
+        "value" : 0
       }
     }
   ],

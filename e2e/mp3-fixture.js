@@ -48,7 +48,7 @@ export function createFixture({ withArtwork = false, withFilenameConflict = fals
   const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.mp3");
   const originalArtwork = withArtwork
-    ? readFileSync(new URL("../app-icon.png", import.meta.url))
+    ? readFileSync(new URL("./original-artwork.png", import.meta.url))
     : null;
   const replacementArtwork = readFileSync(new URL("./replacement-artwork.png", import.meta.url));
   const replacementArtworkPath = path.join(directory, "Replacement artwork.png");

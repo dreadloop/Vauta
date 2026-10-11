@@ -77,7 +77,7 @@ test("release privacy rejects private paths in binary strings and image metadata
 });
 
 test("project artwork contains no identifying image metadata or private build paths", async () => {
-  const files = [new URL("../app-icon.png", import.meta.url), new URL("../app-icon-large.png", import.meta.url),
+  const files = [new URL("../app-icon-large.png", import.meta.url), new URL("../e2e/original-artwork.png", import.meta.url),
     new URL("../e2e/replacement-artwork.png", import.meta.url)];
   async function collect(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {

@@ -14,7 +14,7 @@ test("the Vauta toolbar Tools menu opens one Automatic Filename Formatter window
   ]);
   assert.match(html, /id="tools-menu-action"[^>]*aria-label="Tools"[^>]*aria-haspopup="menu"/);
   assert.match(html, /id="tools-menu"[^>]*role="menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?Rename files from tags…[\s\S]+?experimental-badge">Experimental/);
-  assert.match(html, /id="tools-menu-action"[\s\S]+?<svg class="button-icon"[\s\S]+?<rect x="3" y="6" width="18" height="14"/);
+  assert.match(html, /id="tools-menu-action"[^>]*aria-label="Tools"[\s\S]+?<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path/);
   assert.match(source, /data-tool="filename-formatter"[\s\S]+?invoke\("open_filename_formatter"\)/);
   assert.doesNotMatch(rust, /SubmenuBuilder::with_id\(app, "tools", "Tools"\)/);
   assert.match(rust, /get_webview_window\("filename-formatter"\)[\s\S]+?window\.set_focus\(\)/);

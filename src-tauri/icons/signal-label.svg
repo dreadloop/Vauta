@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>Vauta music label</title>
+  <defs>
+    <linearGradient id="tag-gradient" gradientUnits="userSpaceOnUse" x1="14" y1="21" x2="83" y2="79">
+      <stop stop-color="#ffe178" />
+      <stop offset=".52" stop-color="#f4a13c" />
+      <stop offset="1" stop-color="#c75b26" />
+    </linearGradient>
+  </defs>
+  <path id="tag-face" fill="url(#tag-gradient)" d="M17 21H62Q66 21 69 24L90 45Q95 50 90 55L69 76Q66 79 62 79H17Q10 79 10 72V28Q10 21 17 21Z" />
+  <path fill="#191d21" transform="translate(-2.5 0)" d="M49 30H56V61C56 67 49 71 42 70C36 69 33 66 34 62C35 57 42 54 49 56ZM56 30C58 35 65 37 67 43C68 47 66 51 62 53C63 47 58 44 56 43Z" />
+</svg>

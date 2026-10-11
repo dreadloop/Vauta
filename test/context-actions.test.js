@@ -35,3 +35,30 @@ test("toolbar labels explain metadata clearing and non-file removal", async () =
   assert.match(html, /id="clear-tag"[^>]*title="Clear selected metadata fields"[\s\S]+?>Clear</);
   assert.match(html, /id="remove-rows"[^>]*title="Remove selected tracks from the list; files are not deleted"[\s\S]+?>Remove</);
 });
+
+test("command icons stay decorative and shared commands use consistent symbols", async () => {
+  const html = await readFile(path.join(projectRoot, "index.html"), "utf8");
+
+  for (const svg of html.matchAll(/<svg\b[^>]*>[\s\S]*?<\/svg>/g)) {
+    assert.match(svg[0], /aria-hidden="true"/, "decorative icons must not change a command's accessible name");
+    assert.doesNotMatch(svg[0], /<(?:script|image|use)\b/, "command icons must remain static and self-contained");
+  }
+
+  function iconContents(attribute, value) {
+    const button = html.match(new RegExp(`<button\\b[^>]*${attribute}="${value}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0];
+    const icon = button?.match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/)?.[1];
+    assert(icon, `${value} must have a command icon`);
+    return icon;
+  }
+
+  for (const [toolbar, context] of [
+    ["remove-rows", "remove"], ["revert-selected", "revert"],
+    ["copy-selected", "copy"], ["paste-selected", "paste"], ["clear-tag", "clear"],
+  ]) {
+    assert.equal(iconContents("id", toolbar), iconContents("data-action", context), `${context} must use the same symbol in the toolbar and context menu`);
+  }
+  assert.equal(iconContents("id", "open-directory"), iconContents("id", "open-music-empty"));
+  assert.equal(iconContents("id", "extract-cover-preview"), iconContents("data-action", "extract-cover"));
+  assert.notEqual(iconContents("id", "revert-selected"), iconContents("id", "undo-action"), "Revert to saved and Undo must remain visually distinct");
+  assert.notEqual(iconContents("id", "clear-tag"), iconContents("id", "remove-rows"), "Clear metadata and Remove track must remain visually distinct");
+});

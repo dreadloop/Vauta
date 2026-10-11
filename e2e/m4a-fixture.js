@@ -130,7 +130,7 @@ export function createM4aFixture({ codec = "aac", withArtwork = false, withFilen
   }
   const conflictPath = path.join(directory, "Existing Track.m4a");
   if (withFilenameConflict) writeFileSync(conflictPath, fixtureBytes);
-  const originalArtwork = readFileSync(new URL("../app-icon.png", import.meta.url));
+  const originalArtwork = readFileSync(new URL("./original-artwork.png", import.meta.url));
   const originalArtworkPath = path.join(directory, "Original artwork.png");
   if (withArtwork) writeFileSync(originalArtworkPath, originalArtwork);
   return {

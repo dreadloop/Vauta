@@ -50,16 +50,18 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
 | `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
-| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux MP3, M4A, and FLAC file associations |
+| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations |
 | `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
 | `scripts/release-macos.mjs` | Apple Silicon production packaging, bundle checks, ZIP, and checksums |
 | `scripts/publication-privacy.mjs` | Release byte checks for private build paths and identifying PNG metadata |
+| `src-tauri/icons/signal-label.svg` / `scripts/generate-icons.mjs` | Editable app mark and regeneration of desktop/frontend icon files through the existing Tauri CLI |
 | `about.toml` / `scripts/licenses.hbs` | macOS dependency license selection and notice generation |
 | `.github/workflows/` | Standard quality checks and gated draft macOS releases |
 | `.github/dependabot.yml` | Monthly dependency and Actions update proposals |
 | `src-tauri/capabilities/default.json` | Narrow frontend permissions |
 | `test/` | Fast JavaScript behavior and structural regression tests |
 | `e2e/` | Isolated real-desktop journeys and audio fixture tooling |
+| `e2e/artwork-source/` / `scripts/generate-test-artwork.mjs` | Dedicated test artwork and regeneration of PNGs and embedded FLAC pictures without changing audio |
 
 ## Frontend state model
 

@@ -5,6 +5,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "fixtures:artwork": "node scripts/generate-test-artwork.mjs",
     "test": "npm run test:all",
     "test:all": "npm run test:frontend && npm run test:rust",
     "test:frontend": "node --test",

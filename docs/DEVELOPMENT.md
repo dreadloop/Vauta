@@ -28,6 +28,8 @@ the workflow files record the runner configuration.
 | --- | --- |
 | `npm run dev` | Start the Tauri development app |
 | `npm run build` | Build platform distributables |
+| `npm run icons:generate` | Regenerate platform and frontend icons from the editable music label vector |
+| `npm run fixtures:artwork` | Regenerate dedicated artwork PNGs and embedded FLAC fixture pictures |
 | `npm run release:macos` | Build and verify an ad hoc signed Apple Silicon app, DMG, ZIP, and checksums |
 | `npm test` | Run JavaScript and Rust tests |
 | `npm run check` | Check Rust formatting and packaged JavaScript syntax, then run JavaScript tests, Rust tests, and strict Rust clippy |
@@ -85,8 +87,8 @@ to reduce line counts or move tightly coupled transaction steps apart.
 ## Configuration and packaging
 
 `src-tauri/tauri.conf.json` defines the packaged frontend, main window, CSP,
-temporary-cover asset scope, icons, and bundle behavior. Windows and Linux file
-associations are in `tauri.windows.conf.json` and `tauri.linux.conf.json`, which
+temporary-cover asset scope, icons, and bundle behavior. Windows and Linux icon
+selection and file associations are in `tauri.windows.conf.json` and `tauri.linux.conf.json`, which
 Tauri merges automatically for the target platform. The macOS release command
 adds `tauri.adhoc.conf.json` explicitly for ad hoc signing. macOS native integration also uses
 `src-tauri/Info.plist` and conditional Rust code.
