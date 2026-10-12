@@ -180,6 +180,9 @@ before another save.
 
 Zoom checks include both windows, both themes, minimum/default sizes, both tag
 layouts, menu fallback, persistence failure, and supported percentage bounds.
+Resize journeys wait for the exact native content dimensions before checking
+layout or drop targets. A resize acknowledgement or rendered frame alone does not
+prove that the asynchronous native resize has finished.
 Artwork-drop checks include row edges, resizing, delayed normalization, Unicode
 names, mixed drops, blocked edits, and non-default zoom. The macOS-only 125% case
 is a test bypass of the product's ten-point zoom presets.

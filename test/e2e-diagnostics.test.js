@@ -129,3 +129,36 @@ test("desktop startup waits for a displayed editor or recovery surface and rejec
     assert.equal(now, 600);
   }
 });
+
+test("native resize waits for exact content dimensions and diagnoses a resize that never settles", async () => {
+  for (const settles of [true, false]) {
+    let now = 0, checks = 0;
+    const context = { Date: {now: () => now}, delay: async ms => { now += ms; },
+      execute: async source => {
+        const height = settles && ++checks >= 3 ? 720 : 684;
+        return new Promise(resolve => vm.runInNewContext(`(function () {${source}})(done)`, {
+          done: resolve, innerWidth: 620, screen: {availHeight: 900},
+          window: {__TAURI__: {window: {getCurrentWindow: () => ({
+            innerSize: async () => ({width: 2480, height: height * 2}),
+            scaleFactor: async () => 2,
+          })}}},
+        }));
+      },
+    };
+    const browser = vm.runInNewContext(`({executeAsync: execute,
+      ${WebDriverClient.prototype.waitForNativeWindowSize.toString()},
+      ${WebDriverClient.prototype.waitUntil.toString()}})`, context);
+    if (settles) {
+      const result = await browser.waitForNativeWindowSize(1240, 720, 500);
+      assert.equal(result.height, 720);
+      assert.equal(result.width, 1240);
+      assert.equal(result.zoom, 2);
+      assert.equal(now, 200);
+      assert.equal(checks, 3);
+    } else {
+      await assert.rejects(browser.waitForNativeWindowSize(1240, 720, 300),
+        /Expected native content size 1240 by 720.*"height":684/);
+      assert.equal(now, 300);
+    }
+  }
+});

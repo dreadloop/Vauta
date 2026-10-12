@@ -114,16 +114,14 @@ export async function runArtworkDropTarget(browser, fixture) {
     // 125% is a defensive macOS browser-target regression outside the product
     // presets. It intentionally bypasses state; macOS never converts native positions.
     if (zoom !== 1.25) await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.zoomPercent;") === String(Math.round(zoom * 100)), 5000, "Expected canonical zoom state");
-    const dimensions = await browser.executeAsync(`
+    const resizeError = await browser.executeAsync(`
       const done = arguments[arguments.length - 1];
       window.__TAURI__.core.invoke("set_e2e_zoom_window_size", {width: arguments[0], height: arguments[1]})
-        .then(() => requestAnimationFrame(() => requestAnimationFrame(async () => {
-          const view=window.__TAURI__.window.getCurrentWindow();
-          const [size, scale]=await Promise.all([view.innerSize(),view.scaleFactor()]);
-          done({width:size.width/scale, height:size.height/scale, zoom:size.width/scale/innerWidth});
-        })), error=>done({error:String(error)}));
+        .then(() => done(null), error => done(String(error)));
     `,[width,height]);
-    assert.equal(dimensions.error,undefined);
+    assert.equal(resizeError, null);
+    // Native resize is asynchronous; rendered frames alone do not acknowledge it.
+    const dimensions = await browser.waitForNativeWindowSize(width, height);
     assert.equal(dimensions.width,width); assert.equal(dimensions.height,height);
     assert(Math.abs(dimensions.zoom-zoom)<0.005, `Expected actual engine zoom ${zoom}, got ${dimensions.zoom}`);
     await drag("enter", 0, 0.1);

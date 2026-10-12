@@ -139,7 +139,8 @@ export async function runZoomLayout(browser, fixture) {
   const main = await browser.currentWindowHandle();
   for (const [width,height] of [[1240,720],[760,480]]) {
     await invoke(browser, "set_zoom", {percent:100}); await waitZoom(browser,100);
-    await invoke(browser,"set_e2e_zoom_window_size",{width,height}); await waitZoom(browser,100);
+    await invoke(browser,"set_e2e_zoom_window_size",{width,height});
+    await browser.waitForNativeWindowSize(width, height); await waitZoom(browser,100);
     const size = await nativeSize(browser);
     for (const percent of [80,100,150]) {
       await invoke(browser, "set_zoom", {percent}); await waitZoom(browser,percent);
@@ -178,7 +179,8 @@ export async function runZoomLayout(browser, fixture) {
   await browser.click("#use-open-files"); await browser.click("#review-names"); await browser.waitForText("#count-ready","80");
   for(const [width,height] of [[940,680],[800,600]]) {
     await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);
-    await invoke(browser,"set_e2e_zoom_window_size",{width,height}); await waitZoom(browser,100); const size=await nativeSize(browser);
+    await invoke(browser,"set_e2e_zoom_window_size",{width,height});
+    await browser.waitForNativeWindowSize(width, height); await waitZoom(browser,100); const size=await nativeSize(browser);
     for(const percent of [80,100,150]) {
       await invoke(browser,"set_zoom",{percent}); await waitZoom(browser,percent);assert.deepEqual(await nativeSize(browser),size);
       for(const theme of ["light","dark"]) {

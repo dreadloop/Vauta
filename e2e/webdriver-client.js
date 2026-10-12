@@ -172,6 +172,28 @@ export class WebDriverClient {
     return this.request("POST", this.sessionPath("/window/rect"), { width, height });
   }
 
+  async waitForNativeWindowSize(width, height, timeout = 5_000) {
+    let snapshot;
+    try {
+      await this.waitUntil(async () => {
+        snapshot = await this.executeAsync(`
+          const done = arguments[arguments.length - 1];
+          const view = window.__TAURI__.window.getCurrentWindow();
+          Promise.all([view.innerSize(), view.scaleFactor()]).then(([size, scale]) =>
+            done({width: size.width / scale, height: size.height / scale,
+              zoom: size.width / scale / innerWidth, availableHeight: screen.availHeight}),
+            error => done({error: String(error)}));
+        `);
+        if (snapshot.error) throw new Error(snapshot.error);
+        return snapshot.width === width && snapshot.height === height;
+      }, timeout, `Expected native content size ${width} by ${height}`);
+      return snapshot;
+    } catch (error) {
+      error.message += `: ${JSON.stringify(snapshot)}`;
+      throw error;
+    }
+  }
+
   async waitForStartup(timeout = 15_000) {
     let snapshot;
     try {
