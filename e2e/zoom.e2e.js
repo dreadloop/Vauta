@@ -197,8 +197,16 @@ export async function runZoomLayout(browser, fixture) {
         assert(footerView.right<=footerView.width && footerView.bottom<=footerView.height && footerView.top>=0,JSON.stringify({percent,width,height,theme,footerView}));
         await capture(`formatter-footer-${width}-${percent}-${theme}`);
         await browser.executeSync('const scroll=document.querySelector("#result-scroll");scroll.scrollTop=scroll.scrollHeight;');
-        await browser.executeAsync("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(done));");
-        const finalRows = await browser.executeSync('const rows=document.querySelector("#result-rows");return {count:rows.children.length,lastBottom:rows.lastElementChild.getBoundingClientRect().bottom,viewBottom:document.querySelector("#result-scroll").getBoundingClientRect().bottom};');
+        // Scroll events schedule row replacement separately from animation frames.
+        let finalRows;
+        try {
+          await browser.waitUntil(async () => {
+            finalRows = await browser.executeSync('const rows=document.querySelector("#result-rows");const scroll=document.querySelector("#result-scroll");return {count:rows.children.length,lastBottom:rows.lastElementChild.getBoundingClientRect().bottom,viewBottom:scroll.getBoundingClientRect().bottom,scrollTop:scroll.scrollTop,scrollHeight:scroll.scrollHeight,clientHeight:scroll.clientHeight,transform:rows.style.transform,rowHeight:rows.lastElementChild.getBoundingClientRect().height,lastFilename:rows.lastElementChild.querySelector(".filename").textContent};');
+            return finalRows.count < 80 && Math.abs(finalRows.lastBottom-finalRows.viewBottom)<1;
+          }, 5000, "Formatter final rows did not settle");
+        } catch (error) {
+          throw new Error(`Formatter final rows did not settle: ${JSON.stringify({width,height,percent,theme,finalRows})}`, {cause: error});
+        }
         assert(finalRows.count < 80 && Math.abs(finalRows.lastBottom-finalRows.viewBottom)<1,`Formatter virtual scroll must mount the final rows: ${JSON.stringify(finalRows)}`);
         await browser.executeSync('document.querySelector("#result-scroll").scrollTop=0;');
         await browser.executeSync('document.querySelector("#formatter-app").scrollTop=0;');
