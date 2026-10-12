@@ -25,6 +25,7 @@ import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runCloseDuringSave, runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
+import { runWebviewFocus } from "./webview-focus.e2e.js";
 import { stopApp } from "./app-process.js";
 
 const binaryName = process.platform === "win32" ? "vauta.exe" : "vauta";
@@ -226,6 +227,7 @@ await runJourney(
   },
 );
 
+await runJourney("The test webview focuses a newly inserted text input.", runWebviewFocus);
 await runFormatMatrix(
   "Vauta imported, edited, saved, reopened, then renamed an isolated audio file without rewriting its bytes.",
   runGoldenPath,
