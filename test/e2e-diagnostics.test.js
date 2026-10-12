@@ -69,8 +69,13 @@ test("window activation retries an acknowledged request without focus and keeps 
 test("failure snapshots distinguish an open invalid editor and bound long text and selections", () => {
   const cell = { dataset: { key: "title", row: "0", value: "Original title" } };
   const input = { tagName: "INPUT", id: "", isConnected: true, value: "x".repeat(1_000_000),
-    closest: () => cell, getAttribute: name => name === "aria-invalid" ? "true" : null };
-  const context = { window: { __vautaE2eInteractionEvents: [] }, document: {
+    type: "text", disabled: false, readOnly: false,
+    getBoundingClientRect: () => ({x: 10, y: 20, width: 150, height: 44}),
+    getClientRects: () => [1],
+    closest: selector => selector === "[inert]" ? null : cell,
+    getAttribute: name => name === "aria-invalid" ? "true" : null };
+  const context = { getComputedStyle: () => ({display: "inline-block", visibility: "visible"}),
+    window: { __vautaE2eInteractionEvents: [] }, document: {
     activeElement: input, hasFocus: () => true, visibilityState: "visible",
     querySelector: selector => ({ "td.cell input": input, "#track-count": {textContent: "1 track"},
       "#status": {textContent: "Rejected. ".repeat(100)} }[selector]),
@@ -80,6 +85,9 @@ test("failure snapshots distinguish an open invalid editor and bound long text a
   assert.equal(result.activeElement.cell, "title");
   assert.equal(result.editor.connected, true);
   assert.equal(result.editor.invalid, "true");
+  assert.equal(result.editor.disabled, false);
+  assert.equal(result.editor.inertAncestor, false);
+  assert.equal(result.editor.rect.width, 150);
   assert.equal(result.editor.valueLength, 1_000_000);
   assert.equal(result.editor.value.length, 160);
   assert.equal(result.status.length, 300);

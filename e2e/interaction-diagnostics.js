@@ -25,6 +25,8 @@ export function collectInteractionDiagnostics() {
     connected: element.isConnected,
   } : null;
   const input = document.querySelector("td.cell input");
+  const inputStyle = input ? getComputedStyle(input) : null;
+  const inputRect = input?.getBoundingClientRect();
   const selected = [...document.querySelectorAll("td.cell.selected")];
   return {
     focused: document.hasFocus(), visibility: document.visibilityState,
@@ -32,6 +34,11 @@ export function collectInteractionDiagnostics() {
     editor: input ? {
       ...describe(input), value: input.value.slice(0, 160), valueLength: input.value.length,
       invalid: input.getAttribute("aria-invalid"),
+      type: input.type, disabled: input.disabled, readOnly: input.readOnly,
+      inertAncestor: Boolean(input.closest("[inert]")),
+      display: inputStyle.display, visibility: inputStyle.visibility,
+      rect: { x: inputRect.x, y: inputRect.y, width: inputRect.width, height: inputRect.height },
+      rectCount: input.getClientRects().length,
     } : null,
     selectedCount: selected.length,
     selectedCells: selected.slice(0, 8).map(cell => ({
