@@ -144,10 +144,10 @@ button[aria-pressed="true"] {
   display: none !important;
 }
 
-/* Keep the startup gate on one ancestor. Older WebKit can retain the hidden
-   state on a grid child after the startup mode is ready. */
+/* Remove pending controls from layout instead of retaining inherited hidden
+   visibility in older WebKit after the startup mode changes. */
 html:not([data-startup-mode="editor"]):not([data-startup-mode="recovery"]) body {
-  visibility: hidden;
+  display: none !important;
 }
 
 .startup-recovery {

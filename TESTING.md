@@ -149,7 +149,8 @@ The harness activates the native window, then waits for the editor or recovery
 surface to become visible before interaction. An early file-open event can populate
 the grid before the startup visibility transition finishes. An isolated text-input journey checks
 that a new cell editor inherits visible state and receives focus without CSS overrides.
-It also checks that pending startup hides the editor and recovery removes it from layout.
+It also checks that pending startup and recovery remove the editor from layout,
+and that returning to editor mode restores input focus.
 The GitHub `Check` workflow can run the full desktop suite through its manual
 `desktop_tests` option before tagging a release.
 
