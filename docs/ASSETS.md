@@ -19,6 +19,8 @@ same mark on its own dark tile, centered without a baked-in background.
 The bundle icon list includes `GlassIcon.icon` so the Tauri bundler compiles it
 into `Assets.car` with Xcode 26 or newer. Tauri supplies the compiled asset name
 in the bundle's `Info.plist`; the ICNS remains the fallback for older macOS.
+The macOS release command requires a nonempty catalog with an icon image matching
+the bundle reference. The hosted packaging step selects Xcode 26.3 explicitly.
 Windows uses the freestanding gradient tag in `icon.ico`. Linux uses
 a solid amber face and a small darker front profile in `icons/linux/`; its platform
 configuration selects these PNGs. All platform versions share the editable tag

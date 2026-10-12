@@ -1,8 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile, readdir } from "node:fs/promises";
-import { assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion } from "../scripts/release-macos.mjs";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion, verifyAppIcon } from "../scripts/release-macos.mjs";
 import { assertReleasePrivacy } from "../scripts/publication-privacy.mjs";
+
+test("release verification rejects a bundle without the modern icon catalog", async () => {
+  const app = await mkdtemp(path.join(tmpdir(), "vauta-release-icon-"));
+  try {
+    await assert.rejects(verifyAppIcon(app), /icon catalog is missing.*Xcode 26/);
+  } finally {
+    await rm(app, {recursive: true, force: true});
+  }
+});
+
+test("release icons require a catalog image matching the bundle reference", () => {
+  const entries = [{AssetType: "Icon Image", Name: "Icon"}];
+  assert.doesNotThrow(() => assertIconCatalog(entries, "Icon\n"));
+  for (const [catalog, name] of [[[], "Icon"], [entries, ""], [entries, undefined],
+    [entries, "OtherIcon"], [[{AssetType: "Image", Name: "Icon"}], "Icon"], [null, "Icon"]]) {
+    assert.throws(() => assertIconCatalog(catalog, name), /modern app icon/);
+  }
+});
+
+test("hosted release packaging selects an installed modern Xcode", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR: \/Applications\/Xcode_26\.3\.app\/Contents\/Developer/);
+});
 
 test("production binary checks cover every e2e-gated native command", async () => {
   const commands = [];

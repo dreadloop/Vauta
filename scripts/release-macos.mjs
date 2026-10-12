@@ -28,6 +28,26 @@ export function assertProductionCommands(binary) {
   }
 }
 
+export function assertIconCatalog(entries, name) {
+  if (typeof name !== "string" || !name.trim() || !Array.isArray(entries)
+    || !entries.some(entry => entry.AssetType === "Icon Image" && entry.Name === name.trim())) {
+    throw new Error("The modern app icon is missing from its catalog or its bundle reference is incorrect.");
+  }
+}
+
+export async function verifyAppIcon(app) {
+  const catalogPath = path.join(app, "Contents", "Resources", "Assets.car");
+  const catalog = await readFile(catalogPath)
+    .catch(() => { throw new Error("The modern app icon catalog is missing. Build with Xcode 26 or newer."); });
+  const name = spawnSync("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIconName",
+    path.join(app, "Contents", "Info.plist")], { encoding: "utf8" });
+  if (!catalog.length || name.status !== 0) {
+    throw new Error("The modern app icon catalog is empty or its bundle reference is incorrect.");
+  }
+  const entries = execFileSync("/usr/bin/assetutil", ["--info", catalogPath], { encoding: "utf8" });
+  assertIconCatalog(JSON.parse(entries), name.stdout);
+}
+
 export function validateReleaseVersion(version, tag) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("A release needs a three-part numeric version.");
   if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match version ${version}.`);
@@ -91,6 +111,7 @@ async function release() {
   for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.html"]) {
     await readFile(path.join(app, "Contents", "Resources", name));
   }
+  await verifyAppIcon(app);
   await verifyAppPrivacy(app, [root, homedir(), tmpdir(), env.CARGO_HOME, env.RUSTUP_HOME]);
   const binary = await readFile(path.join(app, "Contents", "MacOS", "vauta"));
   assertProductionCommands(binary);
