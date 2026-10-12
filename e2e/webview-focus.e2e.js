@@ -26,29 +26,50 @@ export async function runWebviewFocus(browser) {
     const cell = document.querySelector('td.cell[data-key="title"]');
     const previous = document.activeElement;
     const children = [...cell.childNodes];
-    const variants = [
-      ["baseline", {}], ["all", { all: "initial" }],
-      ["appearance", { appearance: "none", "-webkit-appearance": "none" }],
-      ["box-sizing", { "box-sizing": "content-box" }],
-      ["color-scheme", { "color-scheme": "normal" }],
-      ["display", { display: "block" }],
-      ["size-and-margins", { width: "auto", height: "auto", margin: "0", padding: "0" }],
-      ["overflow-and-whitespace", { overflow: "visible", "white-space": "normal" }],
-      ["baseline", {}],
-    ];
     const trials = [];
+    const probe = (name, properties, resetAll = false) => {
+      const input = document.createElement("input");
+      input.value = "Text focus fixture";
+      if (resetAll) input.style.setProperty("all", "initial", "important");
+      for (const property of properties) input.style.setProperty(property, "initial", "important");
+      cell.replaceChildren(input);
+      input.focus();
+      const focused = document.activeElement === input;
+      const style = getComputedStyle(input);
+      const computed = Object.fromEntries([...style].filter(property => !property.startsWith("--"))
+        .map(property => [property, style.getPropertyValue(property)]));
+      trials.push({ name, focused, properties });
+      input.remove();
+      previous?.focus();
+      return { focused, computed };
+    };
     try {
-      for (const [name, properties] of variants) {
-        const input = document.createElement("input");
-        input.value = "Text focus fixture";
-        for (const [property, value] of Object.entries(properties)) input.style.setProperty(property, value, "important");
-        cell.replaceChildren(input);
-        input.focus();
-        trials.push({ property: name, focused: document.activeElement === input });
-        input.remove();
-        previous?.focus();
+      const baseline = probe("baseline", []);
+      const reset = probe("all", [], true);
+      const differences = Object.keys(reset.computed)
+        .filter(property => reset.computed[property] !== baseline.computed[property]);
+      let remaining = differences;
+      if (probe("individual-resets", remaining).focused) {
+        let chunks = 2;
+        while (remaining.length > 1 && trials.length < 60) {
+          const size = Math.ceil(remaining.length / chunks);
+          let reduced = false;
+          for (let offset = 0; offset < remaining.length; offset += size) {
+            const subset = remaining.filter((_, index) => index < offset || index >= offset + size);
+            if (probe("reduce", subset).focused) {
+              remaining = subset;
+              chunks = Math.max(2, chunks - 1);
+              reduced = true;
+              break;
+            }
+          }
+          if (!reduced) {
+            if (chunks >= remaining.length) break;
+            chunks = Math.min(remaining.length, chunks * 2);
+          }
+        }
       }
-      return { immediate: trials[0].focused, trials };
+      return { immediate: baseline.focused, differences, remaining, trials };
     } finally {
       cell.replaceChildren(...children);
       previous?.focus();
