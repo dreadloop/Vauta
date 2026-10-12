@@ -44,6 +44,35 @@ export async function runWebviewFocus(browser) {
       input.tabIndex = 0;
       input.focus();
       const afterExplicitTabIndex = document.activeElement === input;
+      const trials = [];
+      const trial = (name, apply, restore) => {
+        apply();
+        input.focus();
+        trials.push({ name, focused: document.activeElement === input });
+        previous?.focus();
+        restore();
+      };
+      trial("input-style-reset", () => input.style.setProperty("all", "initial", "important"),
+        () => input.removeAttribute("style"));
+      const tabIndex = cell.getAttribute("tabindex");
+      trial("cell-tabindex-removed", () => cell.removeAttribute("tabindex"),
+        () => cell.setAttribute("tabindex", tabIndex));
+      const roles = ancestors.map(element => element.getAttribute("role"));
+      trial("grid-roles-removed", () => ancestors.forEach(element => element.removeAttribute("role")),
+        () => ancestors.forEach((element, index) => {
+          if (roles[index] !== null) element.setAttribute("role", roles[index]);
+        }));
+      trial("ancestor-text-selection", () => ancestors.forEach(element => {
+        element.style.setProperty("user-select", "text", "important");
+        element.style.setProperty("-webkit-user-select", "text", "important");
+      }), () => ancestors.forEach((element, index) => {
+        if (styles[index] === null) element.removeAttribute("style");
+        else element.setAttribute("style", styles[index]);
+      }));
+      const sheets = [...document.styleSheets];
+      const disabled = sheets.map(sheet => sheet.disabled);
+      trial("stylesheets-disabled", () => sheets.forEach(sheet => { sheet.disabled = true; }),
+        () => sheets.forEach((sheet, index) => { sheet.disabled = disabled[index]; }));
       const styleResults = [];
       for (const element of ancestors) {
         element.style.setProperty("all", "initial", "important");
@@ -54,7 +83,7 @@ export async function runWebviewFocus(browser) {
       document.body.append(input);
       input.focus();
       return { immediate, afterLayout, afterExplicitType,
-        afterExplicitTabIndex, styleResults, outsideCell: document.activeElement === input,
+        afterExplicitTabIndex, trials, styleResults, outsideCell: document.activeElement === input,
         width: rect.width, height: rect.height };
     } finally {
       input.remove();
