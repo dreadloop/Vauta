@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 
@@ -17,16 +16,16 @@ guard environment["VAUTA_E2E_FILTER", default: ""].isEmpty else {
     fail("Hosted desktop verification requires the unfiltered suite.")
 }
 
-func usableSize() -> CGSize {
-    NSScreen.main?.visibleFrame.size ?? .zero
+let display = CGMainDisplayID()
+func displaySize() -> CGSize {
+    CGDisplayBounds(display).size
 }
 
 func enoughRoom() -> Bool {
-    let size = usableSize()
-    return size.width >= 1280 && size.height >= 800
+    let size = displaySize()
+    return size.width >= 1440 && size.height >= 900
 }
 
-let display = CGMainDisplayID()
 if !enoughRoom() {
     guard let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode],
           let mode = modes.filter({ $0.width >= 1440 && $0.height >= 900 })
@@ -42,10 +41,11 @@ if !enoughRoom() {
     }
 }
 guard enoughRoom() else {
-    fail("The hosted desktop still lacks room for the requested native window sizes.")
+    let size = displaySize()
+    fail("Hosted display remains \(Int(size.width)) by \(Int(size.height)); desktop journeys need at least 1440 by 900.")
 }
-let size = usableSize()
-print("Hosted desktop usable size: \(Int(size.width)) by \(Int(size.height))")
+let size = displaySize()
+print("Hosted display size: \(Int(size.width)) by \(Int(size.height))")
 
 // Core Graphics restores the display mode when this process exits. Keep this
 // wrapper alive for the entire suite so the temporary mode remains active.
