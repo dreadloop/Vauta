@@ -174,7 +174,8 @@ import, edit, save, and reopen.
 Separate journeys cover mixed-format folders, duplicate/reimport identity,
 corrupt-journal startup, deferred opens, recovery UI, invalid-input correction,
 responsive controls, drag selection, and zoom. Save journeys check both metadata
-and audio identity. Recovery journeys verify original bytes and retained edits
+and audio identity, plus stable Save and Settings geometry across clean, disabled,
+unsaved, and saved states. Recovery journeys verify original bytes and retained edits
 before another save.
 
 Zoom checks include both windows, both themes, minimum/default sizes, both tag

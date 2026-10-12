@@ -32,6 +32,21 @@ export async function runGoldenPath(browser, fixture) {
     });
   `);
   const cleanSaveGeometry = await saveGeometry();
+  const disabledSaveGeometry = await browser.executeSync(`
+    const save = document.getElementById("save-all");
+    const disabled = save.disabled;
+    try {
+      save.disabled = true;
+      return ["save-all", "settings-action"].map(id => {
+        const rect = document.getElementById(id).getBoundingClientRect();
+        return { left: rect.left, width: rect.width };
+      });
+    } finally {
+      save.disabled = disabled;
+    }
+  `);
+  assert.deepEqual(disabledSaveGeometry, cleanSaveGeometry, "disabling Save must not move or resize Save and Settings");
+  assert.deepEqual(await saveGeometry(), cleanSaveGeometry, "restoring Save must preserve Save and Settings geometry");
   await editCell(browser, "title", "Golden title");
   await editCell(browser, "artist", "Golden artist");
   await editCell(browser, "album", "Golden album");
@@ -59,6 +74,7 @@ export async function runGoldenPath(browser, fixture) {
   assert.equal(await browser.executeSync(`
     return document.querySelector("#dirty-count").classList.contains("hidden");
   `), true);
+  assert.deepEqual(await saveGeometry(), cleanSaveGeometry, "saving edits must preserve Save and Settings geometry");
 
   assert.equal(existsSync(originalPath), false);
   assert.equal(existsSync(savedPath), true);

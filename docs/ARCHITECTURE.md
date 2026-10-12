@@ -755,7 +755,9 @@ It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the m
 window uses the standard native title bar with the Vauta title and standard traffic-light
 behavior. Below it, the toolbar is one fixed 48-pixel row: Open aligns left,
 selection actions permanently occupy the flexible center, while history, Find,
-Tools, save, and settings actions align right. Find's chevron menu opens
+Tools, save, and settings actions align right.
+The Save button uses the same font weight when enabled and disabled so its text
+does not resize the toolbar when its state changes. Find's chevron menu opens
 either Find or Find and Replace without displacing the selection controls. Narrow
 widths hide labels but not interaction points. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
