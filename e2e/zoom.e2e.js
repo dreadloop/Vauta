@@ -176,7 +176,9 @@ export async function runZoomLayout(browser, fixture) {
   }
   await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);
   await openFormatter(browser,main); await browser.click("#accept-warning");
-  await browser.click("#use-open-files"); await browser.click("#review-names"); await browser.waitForText("#count-ready","80");
+  await browser.click("#use-open-files");
+  await browser.waitForText("#source-summary", "80 source selections. Folders will be scanned recursively.");
+  await browser.click("#review-names"); await browser.waitForText("#count-ready","80");
   for(const [width,height] of [[940,680],[800,600]]) {
     await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);
     await invoke(browser,"set_e2e_zoom_window_size",{width,height});
