@@ -170,6 +170,10 @@ export async function runFind(browser, fixture) {
   await revealMainWindow(browser);
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");
+  await browser.waitUntil(async () => await browser.executeSync(`
+    return getComputedStyle(document.querySelector(arguments[0])).opacity;
+  `, [`${titleHeader} .sort-indicator`]) === "1", 5_000,
+  "Expected the ascending sort indicator to become fully visible");
   const ascendingPresentation = await browser.executeSync(`
     const header = document.querySelector(arguments[0]);
     const inactive = document.querySelector(arguments[1]);
