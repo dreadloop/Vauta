@@ -48,7 +48,7 @@ jobs:
           printf 'RELEASE_VERSION=%s\nRELEASE_TAG=%s\n' "$VERSION" "$TAG" >> "$GITHUB_ENV"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
       - run: npm run check
-      - run: npm run test:e2e
+      - run: swift scripts/run-hosted-desktop.swift
       - run: npm run release:macos
       - name: Retain the verified downloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

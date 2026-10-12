@@ -81,6 +81,9 @@ Do not disable Gatekeeper globally.
 runs. Its token has read-only repository access.
 Select `desktop_tests` on a manual run to verify the full desktop suite on the
 hosted runner before tagging a release.
+Hosted desktop tests use a temporary display mode with room for the requested
+window sizes. The wrapper keeps that mode active for the full unfiltered suite;
+the runner restores it when the wrapper exits. Local display settings do not change.
 
 `Draft macOS release` runs when a version tag is pushed or when started manually
 against a commit with its matching version tag. It checks the tag, runs the quality

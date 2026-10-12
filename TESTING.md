@@ -153,6 +153,11 @@ It also checks that pending startup and recovery remove the editor from layout,
 and that returning to editor mode restores input focus.
 The GitHub `Check` workflow can run the full desktop suite through its manual
 `desktop_tests` option before tagging a release.
+Both hosted workflows run the unfiltered suite through
+`scripts/run-hosted-desktop.swift`. It temporarily enlarges the disposable
+runner's display so native title bars and window sizes fit the desktop. The
+wrapper refuses to change a local or self-hosted runner's display and propagates
+the suite's exit status. Local tests still use `npm run test:e2e` directly.
 
 | Workflow | MP3 | M4A | FLAC |
 | --- | --- | --- | --- |

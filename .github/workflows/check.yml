@@ -43,4 +43,4 @@ jobs:
       - run: npm run check
       - name: Run the desktop suite
         if: github.event_name == 'workflow_dispatch' && inputs.desktop_tests
-        run: npm run test:e2e
+        run: swift scripts/run-hosted-desktop.swift
