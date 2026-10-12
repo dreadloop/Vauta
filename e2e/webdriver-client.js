@@ -1,3 +1,5 @@
+import { collectInteractionDiagnostics, installInteractionDiagnostics } from "./interaction-diagnostics.js";
+
 const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
 const ENTER = "\uE007";
 const CONTROL = "\uE009";
@@ -182,9 +184,11 @@ export class WebDriverClient {
             .then(() => done(null), error => done(String(error)));
         `);
         if (activateError === null) {
+          // A successful native call does not guarantee focus. Reserve time
+          // for another activation if the window does not acquire it.
           await this.waitUntil(
             async () => await this.executeSync("return document.hasFocus();") === true,
-            deadline - Date.now(),
+            Math.min(500, deadline - Date.now()),
             "Expected Vauta's window to be active",
           );
           return;
@@ -287,6 +291,14 @@ export class WebDriverClient {
 
   async executeSync(script, args = []) {
     return this.request("POST", this.sessionPath("/execute/sync"), { script, args });
+  }
+
+  async installInteractionDiagnostics() {
+    await this.executeSync(`(${installInteractionDiagnostics.toString()})();`);
+  }
+
+  async interactionDiagnostics() {
+    return this.executeSync(`return (${collectInteractionDiagnostics.toString()})();`);
   }
 
   async waitUntil(predicate, timeout, message) {

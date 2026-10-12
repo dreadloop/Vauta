@@ -79,6 +79,8 @@ Do not disable Gatekeeper globally.
 
 `Check` runs `npm run check` on macOS for pushes to `main`, pull requests, and manual
 runs. Its token has read-only repository access.
+Select `desktop_tests` on a manual run to verify the full desktop suite on the
+hosted runner before tagging a release.
 
 `Draft macOS release` runs when a version tag is pushed or when started manually
 against a commit with its matching version tag. It checks the tag, runs the quality

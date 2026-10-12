@@ -137,6 +137,14 @@ characters, and timeouts add relevant DOM or import diagnostics. Track-count
 waits default to 15 seconds. Timings are
 informational, not pass/fail thresholds.
 
+Failed journeys also report window focus, the active element, the editor value,
+selection, and the last 64 interaction events. Text excerpts are bounded; these
+diagnostics observe the isolated fixture without changing focus or retrying edits.
+Window activation retries unfulfilled requests within its five-second deadline;
+journeys still require confirmed focus before starting.
+The GitHub `Check` workflow can run the full desktop suite through its manual
+`desktop_tests` option before tagging a release.
+
 | Workflow | MP3 | M4A | FLAC |
 | --- | --- | --- | --- |
 | Metadata save/reopen and byte-preserving filename rename | Yes | Yes | Yes |

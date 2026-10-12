@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import vm from "node:vm";
 
-import { formatCoverCellDiagnostics, formatTrackCountDiagnostics } from "../e2e/webdriver-client.js";
+import { formatCoverCellDiagnostics, formatTrackCountDiagnostics, WebDriverClient } from "../e2e/webdriver-client.js";
+import { collectInteractionDiagnostics, installInteractionDiagnostics } from "../e2e/interaction-diagnostics.js";
 
 test("track-count timeout diagnostics include startup import state", () => {
   assert.equal(formatTrackCountDiagnostics({
@@ -19,4 +21,69 @@ test("cover-cell timeout diagnostics include the cached cell value and content",
     cellContent: "<span>…</span>",
     status: "Reverted 1 selected value to its last saved value.",
   }), 'cell data-value: "embedded-artwork||loading"; cell content: "<span>…</span>"; status: "Reverted 1 selected value to its last saved value."');
+});
+
+test("interaction diagnostics retain a bounded event history without changing events or focus", () => {
+  const listeners = new Map();
+  const context = { window: {}, document: { hasFocus: () => false, addEventListener: (type, listener, capture) => {
+    assert.equal(capture, true);
+    listeners.set(type, listener);
+  } } };
+  vm.runInNewContext(`(${installInteractionDiagnostics.toString()})();`, context);
+  const target = Object.freeze({ tagName: "INPUT", id: "", value: "x".repeat(1_000_000),
+    closest: () => ({ dataset: { key: "title", row: "0" } }) });
+  for (let index = 0; index < 100; index++) {
+    listeners.get("keydown")(Object.freeze({ type: "keydown", target, key: String(index) }));
+  }
+  assert.equal(context.window.__vautaE2eInteractionEvents.length, 64);
+  assert.equal(context.window.__vautaE2eInteractionEvents[0].key, "36");
+  assert.equal(context.window.__vautaE2eInteractionEvents.at(-1).valueLength, 1_000_000);
+  assert.equal(context.window.__vautaE2eInteractionEvents.at(-1).focused, false);
+  assert.equal(Object.hasOwn(context.window.__vautaE2eInteractionEvents.at(-1), "value"), false);
+});
+
+test("window activation retries an acknowledged request without focus and keeps the original deadline", async () => {
+  for (const eventuallyFocused of [true, false]) {
+    let now = 0, activations = 0;
+    const context = {
+      Date: {now: () => now}, delay: async milliseconds => { now += milliseconds; },
+      activate: async () => { activations++; return null; },
+      focused: async () => eventuallyFocused && activations >= 2,
+    };
+    const browser = vm.runInNewContext(`({
+      executeAsync: activate, executeSync: focused,
+      ${WebDriverClient.prototype.activateWindow.toString()},
+      ${WebDriverClient.prototype.waitUntil.toString()}
+    })`, context);
+    if (eventuallyFocused) {
+      await browser.activateWindow(1_000);
+      assert.equal(activations, 2);
+      assert(now < 1_000);
+    } else {
+      await assert.rejects(browser.activateWindow(1_000), /Expected Vauta's window to be active/);
+      assert.equal(now, 1_000, "retries must not extend the overall activation deadline");
+    }
+  }
+});
+
+test("failure snapshots distinguish an open invalid editor and bound long text and selections", () => {
+  const cell = { dataset: { key: "title", row: "0", value: "Original title" } };
+  const input = { tagName: "INPUT", id: "", isConnected: true, value: "x".repeat(1_000_000),
+    closest: () => cell, getAttribute: name => name === "aria-invalid" ? "true" : null };
+  const context = { window: { __vautaE2eInteractionEvents: [] }, document: {
+    activeElement: input, hasFocus: () => true, visibilityState: "visible",
+    querySelector: selector => ({ "td.cell input": input, "#track-count": {textContent: "1 track"},
+      "#status": {textContent: "Rejected. ".repeat(100)} }[selector]),
+    querySelectorAll: () => Array.from({length: 20}, () => cell),
+  } };
+  const result = vm.runInNewContext(`(${collectInteractionDiagnostics.toString()})();`, context);
+  assert.equal(result.activeElement.cell, "title");
+  assert.equal(result.editor.connected, true);
+  assert.equal(result.editor.invalid, "true");
+  assert.equal(result.editor.valueLength, 1_000_000);
+  assert.equal(result.editor.value.length, 160);
+  assert.equal(result.status.length, 300);
+  assert.equal(result.selectedCount, 20);
+  assert.equal(result.selectedCells.length, 8);
+  assert.equal(result.selectedCells[0].value, "Original title");
 });

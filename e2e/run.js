@@ -100,6 +100,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
         localStorage.setItem("vauta-e2e-owner", arguments[0]);
         return previous;
       `, [fixture.directory]), null, "E2E webview storage must start isolated");
+      await browser.installInteractionDiagnostics();
       return { app, browser };
     };
     prepareAppData?.(appDataDirectory, fixture);
@@ -116,6 +117,13 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
   } catch (error) {
     console.error(`✗ ${name}`);
     if (appOutput.trim()) console.error(appOutput.trim());
+    if (browser) {
+      try {
+        console.error(`E2E interaction diagnostics: ${JSON.stringify(await browser.interactionDiagnostics())}`);
+      } catch {
+        console.error("E2E interaction diagnostics unavailable.");
+      }
+    }
     failure = new Error(name, { cause: error });
   } finally {
     await browser?.deleteSession().catch(() => {});

@@ -802,8 +802,10 @@ deny the launch-time activation of a programmatically spawned binary, leaving
 `:focus-within` styling dormant; journeys call `force_activate_window` before
 asserting focus-dependent presentation. The harness also activates every window
 through that command after opening its WebDriver session and waits until it owns
-focus before starting each sequential journey. `e2e/app-process.js` awaits graceful
-or forced child exit before fixture deletion. E2E editor and formatter webviews use
+focus before starting each sequential journey. An acknowledged activation request
+that does not acquire focus is retried within the existing five-second deadline.
+`e2e/app-process.js` awaits graceful or forced child exit before fixture deletion.
+E2E editor and formatter webviews use
 nonpersistent browser storage so test preferences cannot change real preferences;
 normal builds retain their persistent storage. Neither the activation command nor
 the E2E feature is included in a normal development or production build.
