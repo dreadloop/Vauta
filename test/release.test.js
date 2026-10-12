@@ -26,7 +26,8 @@ test("release icons require a catalog image matching the bundle reference", () =
 
 test("hosted release packaging selects an installed modern Xcode", async () => {
   const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR: \/Applications\/Xcode_26\.3\.app\/Contents\/Developer/);
+  assert.match(workflow, /runs-on: macos-26/);
+  assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer/);
 });
 
 test("production binary checks cover every e2e-gated native command", async () => {

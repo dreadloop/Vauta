@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -37,7 +37,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: macos-15-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: macos-26-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - name: Check the release tag
         id: version
@@ -51,7 +51,7 @@ jobs:
       - run: swift scripts/run-hosted-desktop.swift
       - run: npm run release:macos
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       - name: Retain the verified downloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
