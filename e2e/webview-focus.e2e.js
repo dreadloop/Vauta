@@ -26,71 +26,23 @@ export async function runWebviewFocus(browser) {
     const cell = document.querySelector('td.cell[data-key="title"]');
     const previous = document.activeElement;
     const children = [...cell.childNodes];
-    const ancestors = [cell, cell.parentElement, cell.parentElement.parentElement,
-      document.querySelector("#track-grid"), document.querySelector("#grid-wrap")];
-    const styles = ancestors.map(element => element.getAttribute("style"));
-    const input = document.createElement("input");
-    input.value = "Text focus fixture";
-    cell.replaceChildren(input);
+    const properties = [null, "all", "width", "height", "margin", "padding",
+      "overflow-x", "border", "outline", "outline-offset", "background", "color",
+      "font", "text-overflow", "white-space", "user-select", "-webkit-user-select", null];
+    const trials = [];
     try {
-      input.focus();
-      const immediate = document.activeElement === input;
-      const rect = input.getBoundingClientRect();
-      input.focus();
-      const afterLayout = document.activeElement === input;
-      input.type = "text";
-      input.focus();
-      const afterExplicitType = document.activeElement === input;
-      input.tabIndex = 0;
-      input.focus();
-      const afterExplicitTabIndex = document.activeElement === input;
-      const trials = [];
-      const trial = (name, apply, restore) => {
-        apply();
+      for (const property of properties) {
+        const input = document.createElement("input");
+        input.value = "Text focus fixture";
+        if (property) input.style.setProperty(property, "initial", "important");
+        cell.replaceChildren(input);
         input.focus();
-        trials.push({ name, focused: document.activeElement === input });
+        trials.push({ property: property || "baseline", focused: document.activeElement === input });
+        input.remove();
         previous?.focus();
-        restore();
-      };
-      trial("input-style-reset", () => input.style.setProperty("all", "initial", "important"),
-        () => input.removeAttribute("style"));
-      const tabIndex = cell.getAttribute("tabindex");
-      trial("cell-tabindex-removed", () => cell.removeAttribute("tabindex"),
-        () => cell.setAttribute("tabindex", tabIndex));
-      const roles = ancestors.map(element => element.getAttribute("role"));
-      trial("grid-roles-removed", () => ancestors.forEach(element => element.removeAttribute("role")),
-        () => ancestors.forEach((element, index) => {
-          if (roles[index] !== null) element.setAttribute("role", roles[index]);
-        }));
-      trial("ancestor-text-selection", () => ancestors.forEach(element => {
-        element.style.setProperty("user-select", "text", "important");
-        element.style.setProperty("-webkit-user-select", "text", "important");
-      }), () => ancestors.forEach((element, index) => {
-        if (styles[index] === null) element.removeAttribute("style");
-        else element.setAttribute("style", styles[index]);
-      }));
-      const sheets = [...document.styleSheets];
-      const disabled = sheets.map(sheet => sheet.disabled);
-      trial("stylesheets-disabled", () => sheets.forEach(sheet => { sheet.disabled = true; }),
-        () => sheets.forEach((sheet, index) => { sheet.disabled = disabled[index]; }));
-      const styleResults = [];
-      for (const element of ancestors) {
-        element.style.setProperty("all", "initial", "important");
-        input.focus();
-        styleResults.push({tag: element.tagName, id: element.id,
-          focused: document.activeElement === input});
       }
-      document.body.append(input);
-      input.focus();
-      return { immediate, afterLayout, afterExplicitType,
-        afterExplicitTabIndex, trials, styleResults, outsideCell: document.activeElement === input,
-        width: rect.width, height: rect.height };
+      return { immediate: trials[0].focused, trials };
     } finally {
-      input.remove();
-      ancestors.forEach((element, index) => {
-        if (styles[index] === null) element.removeAttribute("style");
-        else element.setAttribute("style", styles[index]);
-      });
       cell.replaceChildren(...children);
       previous?.focus();
     }
