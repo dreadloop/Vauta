@@ -91,7 +91,7 @@ async function release() {
   const env = releaseEnvironment(process.env);
   const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, env, stdio: "inherit", ...options });
 
-  run("npm", ["run", "build", "--", "--target", "aarch64-apple-darwin", "--bundles", "app,dmg",
+  run("npm", ["run", "build", "--", "--verbose", "--target", "aarch64-apple-darwin", "--bundles", "app,dmg",
     "--config", "src-tauri/tauri.adhoc.conf.json", "--ci", "--", "--locked"]);
 
   const bundle = path.join(root, "src-tauri", "target", "aarch64-apple-darwin", "release", "bundle");
