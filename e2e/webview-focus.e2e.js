@@ -26,18 +26,25 @@ export async function runWebviewFocus(browser) {
     const cell = document.querySelector('td.cell[data-key="title"]');
     const previous = document.activeElement;
     const children = [...cell.childNodes];
-    const properties = [null, "all", "width", "height", "margin", "padding",
-      "overflow-x", "border", "outline", "outline-offset", "background", "color",
-      "font", "text-overflow", "white-space", "user-select", "-webkit-user-select", null];
+    const variants = [
+      ["baseline", {}], ["all", { all: "initial" }],
+      ["appearance", { appearance: "none", "-webkit-appearance": "none" }],
+      ["box-sizing", { "box-sizing": "content-box" }],
+      ["color-scheme", { "color-scheme": "normal" }],
+      ["display", { display: "block" }],
+      ["size-and-margins", { width: "auto", height: "auto", margin: "0", padding: "0" }],
+      ["overflow-and-whitespace", { overflow: "visible", "white-space": "normal" }],
+      ["baseline", {}],
+    ];
     const trials = [];
     try {
-      for (const property of properties) {
+      for (const [name, properties] of variants) {
         const input = document.createElement("input");
         input.value = "Text focus fixture";
-        if (property) input.style.setProperty(property, "initial", "important");
+        for (const [property, value] of Object.entries(properties)) input.style.setProperty(property, value, "important");
         cell.replaceChildren(input);
         input.focus();
-        trials.push({ property: property || "baseline", focused: document.activeElement === input });
+        trials.push({ property: name, focused: document.activeElement === input });
         input.remove();
         previous?.focus();
       }
