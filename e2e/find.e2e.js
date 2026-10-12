@@ -192,12 +192,21 @@ export async function runFind(browser, fixture) {
 
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), "descending");
+  await browser.waitUntil(async () => await browser.executeSync(`
+    return getComputedStyle(document.querySelector(arguments[0])).transform;
+  `, [`${titleHeader} .sort-indicator`]) !== "none", 5_000,
+  "Expected the descending sort indicator to rotate");
   assert.notEqual(await browser.executeSync(`
     return getComputedStyle(document.querySelector(arguments[0])).transform;
   `, [`${titleHeader} .sort-indicator`]), "none");
 
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), null);
+  await browser.waitUntil(async () => await browser.executeSync(`
+    return getComputedStyle(document.querySelector(arguments[0])).backgroundColor
+      === getComputedStyle(document.querySelector(arguments[1])).backgroundColor;
+  `, [titleHeader, '#track-grid th[data-column="artist"]']), 5_000,
+  "Expected the reset sort header to return to its inactive background");
   const resetPresentation = await browser.executeSync(`
     const header = document.querySelector(arguments[0]);
     const inactive = document.querySelector(arguments[1]);
