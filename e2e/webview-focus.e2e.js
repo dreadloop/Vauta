@@ -14,13 +14,18 @@ export async function runWebviewFocus(browser) {
       input.focus();
       return { focused: document.activeElement === input,
         startupMode: document.documentElement.dataset.startupMode,
-        visibility: getComputedStyle(input).visibility };
+        visibility: getComputedStyle(input).visibility,
+        startupGateMatches: document.documentElement.matches(':not([data-startup-mode="editor"]):not([data-startup-mode="recovery"])'),
+        ancestors: [input, cell, cell.parentElement, cell.parentElement.parentElement,
+          document.querySelector("#track-grid"), document.querySelector("#grid-wrap"), document.body,
+          document.documentElement].map(element => ({tag: element.tagName, id: element.id,
+            visibility: getComputedStyle(element).visibility, display: getComputedStyle(element).display})) };
     } finally {
       cell.replaceChildren(...children);
       previous?.focus();
     }
   `);
-  assert.equal(result.visibility, "visible", "The cell editor must inherit visible startup state");
+  assert.equal(result.visibility, "visible", `The cell editor must inherit visible startup state: ${JSON.stringify(result)}`);
   assert.equal(result.focused, true,
     `The test webview must focus a new cell input: ${JSON.stringify(result)}`);
 }
