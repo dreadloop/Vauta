@@ -95,3 +95,37 @@ test("failure snapshots distinguish an open invalid editor and bound long text a
   assert.equal(result.selectedCells.length, 8);
   assert.equal(result.selectedCells[0].value, "Original title");
 });
+
+
+test("desktop startup waits for a displayed editor or recovery surface and rejects hidden state", async () => {
+  for (const mode of ["editor", "recovery"]) {
+    let now = 0, checks = 0;
+    const states = [
+      {mode: null, visibility: "visible", displayed: true},
+      {mode, visibility: "hidden", displayed: true},
+      {mode, visibility: "visible", displayed: false},
+      {mode, visibility: "visible", displayed: true},
+    ];
+    const context = { Date: {now: () => now}, delay: async ms => { now += ms; },
+      execute: async source => {
+        const state = states[Math.min(checks++, states.length - 1)];
+        return vm.runInNewContext(`(function () {${source}})()`, {
+          document: {documentElement: {dataset: {startupMode: state.mode}},
+            querySelector: selector => {
+              assert.equal(selector, state.mode === "editor" ? "#app-toolbar" : "#startup-recovery");
+              return {getClientRects: () => state.displayed ? [1] : []};
+            }}, getComputedStyle: () => ({visibility: state.visibility}),
+        });
+      },
+    };
+    const browser = vm.runInNewContext(`({executeSync: execute,
+      ${WebDriverClient.prototype.waitForStartup.toString()},
+      ${WebDriverClient.prototype.waitUntil.toString()}})`, context);
+    await browser.waitForStartup(500);
+    assert.equal(checks, 4);
+    assert.equal(now, 300);
+    states[3].visibility = "hidden";
+    await assert.rejects(browser.waitForStartup(300), /startup surface to be visible.*"visibility":"hidden"/);
+    assert.equal(now, 600);
+  }
+});

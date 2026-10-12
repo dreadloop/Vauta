@@ -145,9 +145,10 @@ journeys still require confirmed focus before starting.
 Activation also makes the webview the native keyboard responder, since synthetic
 clicks do not establish that native state. The save/reopen journey checks editor
 focus before typing in every audio format.
-An isolated text-input journey checks whether the test webview can focus a newly
-inserted control before the editing journeys run. A failure reports whether a
-layout pass changes the result.
+The harness waits for the editor or recovery surface to become visible before
+activating the window. An early file-open event can populate the grid before the
+startup visibility transition finishes. An isolated text-input journey checks
+that a new cell editor inherits visible state and receives focus without CSS overrides.
 The GitHub `Check` workflow can run the full desktop suite through its manual
 `desktop_tests` option before tagging a release.
 

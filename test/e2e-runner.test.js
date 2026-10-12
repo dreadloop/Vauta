@@ -55,7 +55,10 @@ test("journey restart returns live handles and cleans fixture screenshots", asyn
     stopApp: async app => { app.exitCode = 0; },
     removeFixtureDirectory: fixtureDirectory => { rmSync(fixtureDirectory, {recursive:true}); cleaned = true; },
     WebDriverClient: {connect: async () => {
-      const browser = {activateWindow: async () => {}, executeSync: async () => null, deleteSession: async () => {},
+      let ready = false;
+      const browser = {waitForStartup: async () => { ready = true; },
+        activateWindow: async () => { assert(ready, "startup must be visible before native activation"); },
+        executeSync: async () => null, deleteSession: async () => {},
         installInteractionDiagnostics: async () => {},
         sessionPath: suffix => suffix, request: async () => Buffer.from("test screenshot").toString("base64")};
       browsers.push(browser); return browser;
@@ -90,7 +93,7 @@ test("failed journeys collect interaction state while preserving the original fa
   for (const unavailable of [false, true]) {
     const errors = [];
     let installed = 0, collected = 0, cleaned = 0, stopped = 0, deleted = 0;
-    const browser = {activateWindow: async () => {}, executeSync: async () => null,
+    const browser = {waitForStartup: async () => {}, activateWindow: async () => {}, executeSync: async () => null,
       installInteractionDiagnostics: async () => { installed++; },
       interactionDiagnostics: async () => {
         collected++;

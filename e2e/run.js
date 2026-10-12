@@ -95,6 +95,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
       app.once("error", error => { spawnError = error; });
       await waitForDriver(port, app, () => spawnError);
       browser = await WebDriverClient.connect(port);
+      await browser.waitForStartup();
       await browser.activateWindow();
       assert.equal(await browser.executeSync(`
         const previous = localStorage.getItem("vauta-e2e-owner");

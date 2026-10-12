@@ -172,6 +172,26 @@ export class WebDriverClient {
     return this.request("POST", this.sessionPath("/window/rect"), { width, height });
   }
 
+  async waitForStartup(timeout = 15_000) {
+    let snapshot;
+    try {
+      await this.waitUntil(async () => {
+        snapshot = await this.executeSync(`
+          const mode = document.documentElement.dataset.startupMode;
+          const surface = document.querySelector(mode === "editor" ? "#app-toolbar" : "#startup-recovery");
+          const style = surface && getComputedStyle(surface);
+          return { mode: mode || null, visibility: style?.visibility || null,
+            displayed: Boolean(surface?.getClientRects().length) };
+        `);
+        return ["editor", "recovery"].includes(snapshot.mode)
+          && snapshot.visibility === "visible" && snapshot.displayed;
+      }, timeout, "Expected Vauta's startup surface to be visible");
+    } catch (error) {
+      error.message += `: ${JSON.stringify(snapshot)}`;
+      throw error;
+    }
+  }
+
   async activateWindow(timeout = 5_000) {
     const deadline = Date.now() + timeout;
     let lastError = null;
