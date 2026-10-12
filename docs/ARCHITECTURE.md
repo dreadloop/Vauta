@@ -21,6 +21,10 @@ There is no frontend build step or framework. Tauri packages the files listed in
 `src-tauri/tauri.conf.json` directly. `theme-init.js` runs before the stylesheet to
 apply the saved theme, then reveals the native window in the task after document
 load so the themed compositor frame is ready before startup becomes visible.
+The editor body hides pending startup content through inherited visibility. The
+rule stays on the body so descendants inherit its current state rather than
+retaining a child-level hiding rule on older WebKit. Recovery separately removes
+the editor from layout.
 `src-tauri/src/main.rs` only calls the library's `run()` entry point.
 
 The editor and formatter remain separate documents, but their stylesheets share
