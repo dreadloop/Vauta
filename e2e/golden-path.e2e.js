@@ -11,6 +11,9 @@ async function editCell(browser, key, value) {
   await browser.click(cellSelector);
   await browser.pressEnter();
   const input = await browser.waitForElement(`${cellSelector} input`);
+  await browser.waitUntil(() => browser.executeSync(`
+    return document.activeElement === document.querySelector(arguments[0]);
+  `, [`${cellSelector} input`]), 5_000, "Expected the cell editor to receive keyboard focus");
   await browser.clear(input);
   await browser.sendKeys(input, value);
   await browser.pressEnter();

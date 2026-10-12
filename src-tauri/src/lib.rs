@@ -2683,6 +2683,12 @@ fn force_activate_window(window: tauri::WebviewWindow) -> Result<(), String> {
     // set_focus performs makeKeyAndOrderFront plus activateIgnoringOtherApps,
     // the same activation path tao uses at launch.
     window.set_focus().map_err(|error| error.to_string())?;
+    // Synthetic WebDriver clicks do not make WKWebView the native keyboard
+    // responder. Window activation alone cannot establish text-input focus.
+    window
+        .as_ref()
+        .set_focus()
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 

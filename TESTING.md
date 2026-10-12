@@ -142,6 +142,9 @@ selection, and the last 64 interaction events. Text excerpts are bounded; these
 diagnostics observe the isolated fixture without changing focus or retrying edits.
 Window activation retries unfulfilled requests within its five-second deadline;
 journeys still require confirmed focus before starting.
+Activation also makes the webview the native keyboard responder, since synthetic
+clicks do not establish that native state. The save/reopen journey checks editor
+focus before typing in every audio format.
 The GitHub `Check` workflow can run the full desktop suite through its manual
 `desktop_tests` option before tagging a release.
 
