@@ -55,9 +55,9 @@ test("journey restart returns live handles and cleans fixture screenshots", asyn
     stopApp: async app => { app.exitCode = 0; },
     removeFixtureDirectory: fixtureDirectory => { rmSync(fixtureDirectory, {recursive:true}); cleaned = true; },
     WebDriverClient: {connect: async () => {
-      let ready = false;
-      const browser = {waitForStartup: async () => { ready = true; },
-        activateWindow: async () => { assert(ready, "startup must be visible before native activation"); },
+      let activated = false;
+      const browser = {activateWindow: async () => { activated = true; },
+        waitForStartup: async () => { assert(activated, "native activation must precede startup rendering checks"); },
         executeSync: async () => null, deleteSession: async () => {},
         installInteractionDiagnostics: async () => {},
         sessionPath: suffix => suffix, request: async () => Buffer.from("test screenshot").toString("base64")};

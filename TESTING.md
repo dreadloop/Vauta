@@ -145,9 +145,9 @@ journeys still require confirmed focus before starting.
 Activation also makes the webview the native keyboard responder, since synthetic
 clicks do not establish that native state. The save/reopen journey checks editor
 focus before typing in every audio format.
-The harness waits for the editor or recovery surface to become visible before
-activating the window. An early file-open event can populate the grid before the
-startup visibility transition finishes. An isolated text-input journey checks
+The harness activates the native window, then waits for the editor or recovery
+surface to become visible before interaction. An early file-open event can populate
+the grid before the startup visibility transition finishes. An isolated text-input journey checks
 that a new cell editor inherits visible state and receives focus without CSS overrides.
 It also checks that pending startup hides the editor and recovery removes it from layout.
 The GitHub `Check` workflow can run the full desktop suite through its manual

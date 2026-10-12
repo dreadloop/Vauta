@@ -55,7 +55,7 @@ test("save progress keeps plain rAF scheduling", () => {
 });
 
 test("the e2e harness activates the native window before every sequential journey", () => {
-  assert.match(runner, /browser = await WebDriverClient\.connect\(port\);\s+await browser\.waitForStartup\(\);\s+await browser\.activateWindow\(\);/);
+  assert.match(runner, /browser = await WebDriverClient\.connect\(port\);(?:\s+\/\/[^\n]*)*\s+await browser\.activateWindow\(\);\s+await browser\.waitForStartup\(\);/);
   assert.doesNotMatch(runner, /journeyBatches|runBatch\(|parallelSafe|VAUTA_E2E_WORKERS/);
   assert.match(client, /async activateWindow\(timeout = 5_000\) \{[\s\S]+?core\.invoke\("force_activate_window"\)[\s\S]+?return document\.hasFocus\(\);[\s\S]+?"Expected Vauta's window to be active"/);
   assert.match(findJourney, /async function revealMainWindow\(browser\) \{\s+await browser\.activateWindow\(\);\s+\}/);
