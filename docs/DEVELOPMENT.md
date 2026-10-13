@@ -27,7 +27,7 @@ the workflow files record the runner configuration.
 | Command | Result |
 | --- | --- |
 | `npm run dev` | Start the Tauri development app |
-| `npm run build` | Build platform distributables |
+| `npm run build` | Build platform distributables; on macOS installs the `actool` standard-input adapter for the Glass icon |
 | `npm run icons:generate` | Regenerate platform and frontend icons from the editable music label vector |
 | `npm run fixtures:artwork` | Regenerate dedicated artwork PNGs and embedded FLAC fixture pictures |
 | `npm run release:macos` | Build and verify an ad hoc signed Apple Silicon app, DMG, ZIP, and checksums |

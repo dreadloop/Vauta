@@ -21,7 +21,7 @@
     "check": "npm run format:rust && npm run check:frontend:syntax && npm run test:all && npm run lint:rust",
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build",
+    "build": "node scripts/tauri-build.mjs",
     "release:macos": "node scripts/release-macos.mjs"
   },
   "devDependencies": {

@@ -23,9 +23,12 @@ The macOS release command requires a nonempty catalog with an icon image matchin
 the bundle reference. Hosted releases use macOS 26 and select Xcode 26.4.1 explicitly,
 because the icon compiler in Xcode 26.5 and 26.6 crashes on any Icon Composer file.
 The release workflow repeats the bundler's compiler arguments before its test steps
-to fail early. The Tauri bundler starts `actool` with standard input closed, which
-makes the icon compiler fail to read the icon; the release command puts a wrapper
-first on `PATH` that reattaches standard input and delegates to the selected Xcode.
+to fail early. The Tauri CLI inherits Node's close-on-exec standard input, so the
+bundler starts `actool` with standard input closed and the icon compiler fails to
+read the icon (tauri-apps/tauri#15315, still open upstream). Both `npm run build`
+and the release command put a wrapper first on `PATH` that reattaches standard
+input and delegates to the selected Xcode. A failed compile can leave an `ibtoold`
+daemon that breaks later compiles; run `killall ibtoold` before retrying.
 Windows uses the freestanding gradient tag in `icon.ico`. Linux uses
 a solid amber face and a small darker front profile in `icons/linux/`; its platform
 configuration selects these PNGs. All platform versions share the editable tag

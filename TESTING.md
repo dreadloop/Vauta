@@ -37,7 +37,7 @@ handoff. No test should read or write a personal music library.
 | UI orchestration or configuration | A focused `test/*.test.js` file |
 | Metadata, paths, filesystem operations, or recovery | A Rust test with isolated files |
 | A complete user or native workflow | A desktop journey plus a focused lower-layer test |
-| Release admission, compiler path privacy, or artwork metadata | `test/release.test.js` |
+| Release admission, local-build and release compiler path, compiler path privacy, or artwork metadata | `test/release.test.js` |
 | Test artwork dimensions, format consistency, or embedded FLAC fixture preservation | `test/artwork-fixtures.test.js` |
 | Session text admission, search-cache eviction, or deferred open paths | `test/resource-limits.test.js` and native `resource_` tests |
 

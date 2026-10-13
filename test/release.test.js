@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion, verifyAppIcon, writeIconCompilerWrapper } from "../scripts/release-macos.mjs";
+import { iconCompilerEnvironment } from "../scripts/tauri-build.mjs";
 import { assertReleasePrivacy } from "../scripts/publication-privacy.mjs";
 
 test("release verification rejects a bundle without the modern icon catalog", async () => {
@@ -47,6 +48,31 @@ test("the release icon compiler wrapper reattaches standard input", async () => 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("local builds reuse the release icon compiler wrapper on macOS", async () => {
+  const input = { PATH: "/usr/bin:/bin" };
+  const macos = await iconCompilerEnvironment(input, { platform: "darwin" });
+  const [tools] = macos.environment.PATH.split(path.delimiter);
+  try {
+    assert.notEqual(tools, "/usr/bin");
+    assert.equal(await readFile(path.join(tools, "actool"), "utf8"),
+      '#!/bin/sh\nexec /usr/bin/xcrun actool "$@" </dev/null\n');
+    assert.equal(input.PATH, "/usr/bin:/bin");
+  } finally {
+    await macos.cleanup();
+  }
+  await assert.rejects(stat(tools), "The wrapper directory must not outlive the build");
+  const other = await iconCompilerEnvironment(input, { platform: "linux" });
+  try {
+    assert.equal(other.environment, input);
+  } finally {
+    await other.cleanup();
+  }
+  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(manifest.scripts.build, "node scripts/tauri-build.mjs");
+  const launcher = await readFile(new URL("../scripts/tauri-build.mjs", import.meta.url), "utf8");
+  assert.match(launcher, /"build", \.\.\.process\.argv\.slice\(2\)/);
 });
 
 test("production binary checks cover every e2e-gated native command", async () => {
