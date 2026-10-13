@@ -87,9 +87,8 @@ the runner restores it when the wrapper exits. Local display settings do not cha
 
 `Draft macOS release` runs when a version tag is pushed or when started manually
 against a commit with its matching version tag. It checks the tag and the icon
-compiler, runs the quality gate, builds the production downloads, and runs the full
-desktop suite. Only then does it retain the downloads as workflow artifacts for
-seven days. It then creates a draft release with the DMG,
+compiler, runs the quality gate and full desktop suite, builds the production
+downloads, and retains them as workflow artifacts for seven days. It then creates a draft release with the DMG,
 ZIP, and checksums. A separate job creates the draft from the verified artifact;
 only that job can write release contents. Build and test jobs have read-only access.
 

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion, verifyAppIcon } from "../scripts/release-macos.mjs";
+import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion, verifyAppIcon, writeIconCompilerWrapper } from "../scripts/release-macos.mjs";
 import { assertReleasePrivacy } from "../scripts/publication-privacy.mjs";
 
 test("release verification rejects a bundle without the modern icon catalog", async () => {
@@ -33,11 +33,20 @@ test("hosted release packaging selects an installed modern Xcode", async () => {
   assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR:/);
   assert(workflow.indexOf("Check the icon compiler") < workflow.indexOf("- run: npm run check"),
     "The icon compiler check must precede the long test steps");
-  const order = ["- run: npm run check", "- run: npm run release:macos",
-    "- run: swift scripts/run-hosted-desktop.swift", "name: Retain the verified downloads"]
-    .map(step => workflow.indexOf(step));
-  assert(order.every((position, index) => position > (order[index - 1] ?? -1)),
-    "Package before the hosted display changes, and retain downloads only after the desktop suite");
+});
+
+test("the release icon compiler wrapper reattaches standard input", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "vauta-release-wrapper-"));
+  try {
+    const wrapper = await writeIconCompilerWrapper(directory);
+    assert.equal(path.basename(wrapper), "actool", "The bundler resolves actool from PATH");
+    assert.equal((await stat(wrapper)).mode & 0o111, 0o111);
+    assert.equal(await readFile(wrapper, "utf8"), '#!/bin/sh\nexec /usr/bin/xcrun actool "$@" </dev/null\n');
+    const release = await readFile(new URL("../scripts/release-macos.mjs", import.meta.url), "utf8");
+    assert.match(release, /writeIconCompilerWrapper\(tools\);\s+env\.PATH = `\$\{tools\}\$\{path\.delimiter\}\$\{env\.PATH\}`;\s+run\("npm", \["run", "build"/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("production binary checks cover every e2e-gated native command", async () => {

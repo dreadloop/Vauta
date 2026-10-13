@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,6 +48,15 @@ export async function verifyAppIcon(app) {
   assertIconCatalog(JSON.parse(entries), name.stdout);
 }
 
+// The Tauri bundler starts actool with standard input closed, and the icon
+// compiler then cannot read an Icon Composer file. Put a wrapper first on PATH
+// that reattaches standard input and delegates to the selected Xcode.
+export async function writeIconCompilerWrapper(directory) {
+  const wrapper = path.join(directory, "actool");
+  await writeFile(wrapper, '#!/bin/sh\nexec /usr/bin/xcrun actool "$@" </dev/null\n', { mode: 0o755 });
+  return wrapper;
+}
+
 export function validateReleaseVersion(version, tag) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("A release needs a three-part numeric version.");
   if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match version ${version}.`);
@@ -91,8 +100,15 @@ async function release() {
   const env = releaseEnvironment(process.env);
   const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, env, stdio: "inherit", ...options });
 
-  run("npm", ["run", "build", "--", "--verbose", "--target", "aarch64-apple-darwin", "--bundles", "app,dmg",
-    "--config", "src-tauri/tauri.adhoc.conf.json", "--ci", "--", "--locked"]);
+  const tools = await mkdtemp(path.join(tmpdir(), "vauta-release-tools-"));
+  try {
+    await writeIconCompilerWrapper(tools);
+    env.PATH = `${tools}${path.delimiter}${env.PATH}`;
+    run("npm", ["run", "build", "--", "--verbose", "--target", "aarch64-apple-darwin", "--bundles", "app,dmg",
+      "--config", "src-tauri/tauri.adhoc.conf.json", "--ci", "--", "--locked"]);
+  } finally {
+    await rm(tools, { recursive: true, force: true });
+  }
 
   const bundle = path.join(root, "src-tauri", "target", "aarch64-apple-darwin", "release", "bundle");
   const app = path.join(bundle, "macos", "Vauta.app");

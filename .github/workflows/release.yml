@@ -47,8 +47,8 @@ jobs:
           test "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)"
           printf 'RELEASE_VERSION=%s\nRELEASE_TAG=%s\n' "$VERSION" "$TAG" >> "$GITHUB_ENV"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
-      # Xcode 26.5 and 26.6 crash while compiling any Icon Composer file.
-      # Repeat the bundler's invocation here so an unusable compiler fails
+      # Xcode 26.5 and 26.6 are reported to crash on any Icon Composer file.
+      # Repeat the bundler's arguments here so an unusable compiler fails
       # before the long build and test steps.
       - name: Check the icon compiler
         env:
@@ -64,13 +64,10 @@ jobs:
             --minimum-deployment-target 26.0 --platform macosx
           test -s "$WORK/out/Assets.car"
       - run: npm run check
-      # Package before the desktop suite changes the hosted display mode; the
-      # icon compiler has failed after that change. Nothing is retained or
-      # drafted unless the desktop suite also passes.
+      - run: swift scripts/run-hosted-desktop.swift
       - run: npm run release:macos
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
-      - run: swift scripts/run-hosted-desktop.swift
       - name: Retain the verified downloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
