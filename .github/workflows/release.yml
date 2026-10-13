@@ -48,21 +48,29 @@ jobs:
           printf 'RELEASE_VERSION=%s\nRELEASE_TAG=%s\n' "$VERSION" "$TAG" >> "$GITHUB_ENV"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
       # Xcode 26.5 and 26.6 crash while compiling any Icon Composer file.
-      # Fail before the long test steps if the selected compiler cannot build it.
+      # Repeat the bundler's invocation here so an unusable compiler fails
+      # before the long build and test steps.
       - name: Check the icon compiler
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
         run: |
-          mkdir -p "$RUNNER_TEMP/icon-check"
-          xcrun actool src-tauri/icons/GlassIcon.icon --compile "$RUNNER_TEMP/icon-check" \
-            --platform macosx --target-device mac --minimum-deployment-target 26.0 --app-icon GlassIcon \
-            --output-partial-info-plist "$RUNNER_TEMP/icon-check/Info.plist"
-          test -s "$RUNNER_TEMP/icon-check/Assets.car"
+          WORK="$(mktemp -d)"
+          mkdir "$WORK/out"
+          cp -R src-tauri/icons/GlassIcon.icon "$WORK/Icon.icon"
+          actool "$WORK/Icon.icon" --compile "$WORK/out" --output-format human-readable-text \
+            --notices --warnings --output-partial-info-plist "$WORK/out/assetcatalog_generated_info.plist" \
+            --app-icon Icon --include-all-app-icons --accent-color AccentColor \
+            --enable-on-demand-resources NO --development-region en --target-device mac \
+            --minimum-deployment-target 26.0 --platform macosx
+          test -s "$WORK/out/Assets.car"
       - run: npm run check
-      - run: swift scripts/run-hosted-desktop.swift
+      # Package before the desktop suite changes the hosted display mode; the
+      # icon compiler has failed after that change. Nothing is retained or
+      # drafted unless the desktop suite also passes.
       - run: npm run release:macos
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      - run: swift scripts/run-hosted-desktop.swift
       - name: Retain the verified downloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -22,7 +22,8 @@ in the bundle's `Info.plist`; the ICNS remains the fallback for older macOS.
 The macOS release command requires a nonempty catalog with an icon image matching
 the bundle reference. Hosted releases use macOS 26 and select Xcode 26.4.1 explicitly,
 because the icon compiler in Xcode 26.5 and 26.6 crashes on any Icon Composer file.
-The release workflow compiles the icon once before its test steps to fail early.
+The release workflow repeats the bundler's compiler invocation before its test steps
+to fail early, and packages before the desktop suite changes the hosted display mode.
 Windows uses the freestanding gradient tag in `icon.ico`. Linux uses
 a solid amber face and a small darker front profile in `icons/linux/`; its platform
 configuration selects these PNGs. All platform versions share the editable tag

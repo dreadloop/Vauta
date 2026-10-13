@@ -33,6 +33,11 @@ test("hosted release packaging selects an installed modern Xcode", async () => {
   assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR:/);
   assert(workflow.indexOf("Check the icon compiler") < workflow.indexOf("- run: npm run check"),
     "The icon compiler check must precede the long test steps");
+  const order = ["- run: npm run check", "- run: npm run release:macos",
+    "- run: swift scripts/run-hosted-desktop.swift", "name: Retain the verified downloads"]
+    .map(step => workflow.indexOf(step));
+  assert(order.every((position, index) => position > (order[index - 1] ?? -1)),
+    "Package before the hosted display changes, and retain downloads only after the desktop suite");
 });
 
 test("production binary checks cover every e2e-gated native command", async () => {
