@@ -27,7 +27,12 @@ test("release icons require a catalog image matching the bundle reference", () =
 test("hosted release packaging selects an installed modern Xcode", async () => {
   const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
   assert.match(workflow, /runs-on: macos-26/);
-  assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer/);
+  const developerDirectories = [...workflow.matchAll(/DEVELOPER_DIR: (\S+)/g)].map(match => match[1]);
+  // Xcode 26.5 and 26.6 crash while compiling any Icon Composer file.
+  assert.deepEqual(developerDirectories, Array(2).fill("/Applications/Xcode_26.4.1.app/Contents/Developer"));
+  assert.match(workflow, /- run: npm run release:macos\s+env:\s+DEVELOPER_DIR:/);
+  assert(workflow.indexOf("Check the icon compiler") < workflow.indexOf("- run: npm run check"),
+    "The icon compiler check must precede the long test steps");
 });
 
 test("production binary checks cover every e2e-gated native command", async () => {

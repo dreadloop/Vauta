@@ -47,11 +47,22 @@ jobs:
           test "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)"
           printf 'RELEASE_VERSION=%s\nRELEASE_TAG=%s\n' "$VERSION" "$TAG" >> "$GITHUB_ENV"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+      # Xcode 26.5 and 26.6 crash while compiling any Icon Composer file.
+      # Fail before the long test steps if the selected compiler cannot build it.
+      - name: Check the icon compiler
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+        run: |
+          mkdir -p "$RUNNER_TEMP/icon-check"
+          xcrun actool src-tauri/icons/GlassIcon.icon --compile "$RUNNER_TEMP/icon-check" \
+            --platform macosx --target-device mac --minimum-deployment-target 26.0 --app-icon GlassIcon \
+            --output-partial-info-plist "$RUNNER_TEMP/icon-check/Info.plist"
+          test -s "$RUNNER_TEMP/icon-check/Assets.car"
       - run: npm run check
       - run: swift scripts/run-hosted-desktop.swift
       - run: npm run release:macos
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
       - name: Retain the verified downloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
