@@ -186,7 +186,7 @@ function renderRows() {
     row.setAttribute("role", "row");
     row.title = entry.sourcePath;
     const status = document.createElement("span");
-    status.className = `status-pill status-${entry.status}`;
+    status.className = `result-status status-${entry.status}`;
     status.setAttribute("role", "cell");
     status.textContent = statusLabel(entry.status);
     const current = document.createElement("span");

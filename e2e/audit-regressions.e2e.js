@@ -361,10 +361,14 @@ export async function runAuthoritativeSave(browser, fixture) {
   assert.equal(await browser.executeSync('return document.querySelectorAll("#save-error-list button").length'), 3);
   assert.equal(await browser.attribute("#save-error-modal", "aria-describedby"), "save-error-summary save-overwrite-warning");
   assert.equal(await browser.text("#save-vauta-values-all"), "Save Vauta values for all 3 files");
-  await browser.pressTab();
-  assert.equal(await browser.executeSync('return document.activeElement.id'), "save-vauta-values-all");
+  // Tab wraps from Close into the list, passes each per-file retry, then
+  // reaches the bulk action that precedes Close in the action row.
   await browser.pressTab();
   assert.equal(await browser.executeSync('return Boolean(document.activeElement.closest("#save-error-list"))'), true);
+  for (let retry = 0; retry < 3; retry++) await browser.pressTab();
+  assert.equal(await browser.executeSync('return document.activeElement.id'), "save-vauta-values-all");
+  await browser.pressTab();
+  assert.equal(await browser.executeSync('return document.activeElement.id'), "close-save-errors");
   const healthyBytes = readFileSync(healthy);
   // Every retry accepts only the revision previously reported to the dialog.
   const changedAgain = changeExternalArtist(fixture, a, "F");

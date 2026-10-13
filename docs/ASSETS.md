@@ -29,7 +29,12 @@ first on `PATH` that reattaches standard input and delegates to the selected Xco
 Windows uses the freestanding gradient tag in `icon.ico`. Linux uses
 a solid amber face and a small darker front profile in `icons/linux/`; its platform
 configuration selects these PNGs. All platform versions share the editable tag
-and note geometry. The frontend uses `app-icon-large.png` on every platform.
+and note geometry. The formatter window's header uses `app-icon-large.png` on
+every platform. The editor's empty screen draws the tag and note inline in
+`index.html` without the dark tile, so the mark stays visible on the dark theme.
+The generator does not write that inline copy: update it by hand when the tag or
+note geometry changes. `test/visual-system.test.js` fails if its paths or
+gradient differ from `signal-label.svg`.
 Generated mobile and Windows Store icon sets are not needed by this project.
 
 The action symbols in `index.html` use static SVG geometry from Lucide 1.8.0,
@@ -37,7 +42,11 @@ with project-specific adjustments to proportions, connected outlines, and
 command details.
 They inherit the existing icon sizes, rounded strokes, and `currentColor`; no
 icon library runs in the app. Shared toolbar and context-menu commands use the
-same symbol. Lucide's ISC license and its inherited Feather MIT notice are in
+same symbol. The artwork placeholder, loading, warning, and Replace field
+symbols use unmodified Lucide geometry (`music`, `loader-circle`,
+`triangle-alert`, and `corner-down-right`). `main.js` clones the grid's symbols
+from the `grid-symbols` template in `index.html`; the formatter's warning dialog
+carries its own copy in `formatter.html`. Lucide's ISC license and its inherited Feather MIT notice are in
 the bundled [third-party notices](THIRD_PARTY_NOTICES.html). The maintained
 notice template in `scripts/licenses.hbs` retains those terms when Rust notices
 are regenerated.

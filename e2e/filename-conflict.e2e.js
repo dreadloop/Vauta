@@ -39,9 +39,11 @@ export async function runFilenameConflict(browser, fixture) {
     15_000,
     "Expected the filename conflict dialog to appear",
   );
+  // The dialog lists the file and its reason as separate lines.
+  assert.equal(await browser.text("#save-error-list .save-error-file"), `Existing Track.${fixture.extension}`);
   assert.match(
-    await browser.text("#save-error-list"),
-    new RegExp(`Existing Track\\.${fixture.extension}: A file named 'Existing Track\\.${fixture.extension}' already exists`),
+    await browser.text("#save-error-list .save-error-reason"),
+    new RegExp(`^A file named 'Existing Track\\.${fixture.extension}' already exists`),
   );
 
   const unchangedOriginal = fixture.read(fixture.fixturePath);

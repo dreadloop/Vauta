@@ -74,8 +74,8 @@ order. While an import is running, the status bar reports scan and load progress
 When an import finishes, its loaded count reflects new rows actually added to the
 grid, not files that were merely examined or were already open.
 
-Unreadable ID3, M4A, or FLAC metadata does not hide the file: Vauta adds the row, marks it as
-unreadable, and refuses to save it so existing metadata cannot be replaced with
+Unreadable ID3, M4A, or FLAC metadata does not hide the file: Vauta adds the row, replaces
+its row number with a warning symbol, and refuses to save it so existing metadata cannot be replaced with
 blank values. If any item was not loaded or an audio file loaded with unreadable metadata,
 **Show details…** opens a report for the most recent import. **Not loaded** lists
 unsupported file types, repeated inputs, files already open in Vauta, and
@@ -195,7 +195,8 @@ hidden folder paths are not searched.
 
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
 wraps at either end, and **Escape** closes the find bar. The result counter shows
-the current match and total. Finding highlights and reveals a cell without
+the current match and total. Finding highlights matching cells in yellow, marks
+the current one with a stronger yellow and a ring, and reveals it without
 replacing an existing multi-cell selection. On a long list, the current result is
 centered vertically so it is not obscured by the status bar. Results follow edits,
 sorting, incremental imports, undo/redo, and removal using each track's stable
@@ -219,7 +220,7 @@ Each Replace action is one unsaved, undoable edit. If a prepared replacement is
 too large for Vauta's 32 MiB replacement-Undo budget, Vauta applies nothing and
 asks whether to cancel or continue without Undo. Continuing clears the existing
 Undo and Redo history so later Undo commands cannot skip past the replacement.
-Files are still unchanged until the blue **Save all** button is used.
+Files are still unchanged until **Save all** is used.
 
 ### Batch editing
 
@@ -285,9 +286,10 @@ all ID3 picture frames, M4A `covr` images, or FLAC PICTURE blocks with one front
 
 ## Save and close
 
-The blue **Save all** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label
-stays fixed; the status bar shows how many tracks have unsaved changes. Changed
-cells also carry an amber corner earmark. On macOS, the red window close button also shows the native
+The **Save all** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label
+stays fixed. The button turns blue while any track has unsaved changes, and the
+status bar shows how many tracks those are. Changed cells also carry an amber
+corner earmark. On macOS, the red window close button also shows the native
 unsaved-change dot while any track is dirty. Saving, undoing, or reverting all
 changes clears it; failed or partially saved edits keep it visible.
 A progress dialog tracks the installation phase. Preparation failures are shown per

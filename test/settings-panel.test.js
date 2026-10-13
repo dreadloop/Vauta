@@ -24,7 +24,12 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.match(panelStyles, /z-index:\s*35;/);
   assert.match(panelStyles, /right:\s*14px;/);
   assert.match(panelStyles, /width:\s*300px;/);
-  assert.match(panelStyles, /border-radius:\s*12px;/);
+  assert.match(panelStyles, /border-radius:\s*var\(--radius-panel\);/);
+  for (const id of ["zoom-level", "tag-layout"]) {
+    assert.match(html, new RegExp(`<span class="select-field">\\s*<select id="${id}"[\\s\\S]+?</select>\\s*<svg class="select-chevron"[^>]*aria-hidden="true">`), `${id} must use the shared select field`);
+  }
+  assert.match(stylesheet, /\.select-field select \{[^}]*appearance:\s*none;/);
+  assert.match(html, /id="close-settings"[^>]*aria-label="Close settings"><svg[^>]*aria-hidden="true">/);
 });
 
 test("tag layouts default safely, persist globally, and rebuild the active field policy", () => {
@@ -45,7 +50,8 @@ test("settings interaction manages focus, dismissal, and the existing theme cont
   assert.match(source, /localStorage\.setItem\("vauta-theme", event\.target\.value\)[\s\S]+?localStorage\.removeItem\("vauta-dark-mode"\)/);
   assert.match(source, /matchMedia\("\(prefers-color-scheme: dark\)"\)[\s\S]+?addEventListener\("change", \(\) => \{[\s\S]+?applyTheme\("auto"\)/);
   assert.match(stylesheet, /html\.theme-changing \*[\s\S]+?transition:\s*none !important;/);
-  assert.match(stylesheet, /\.theme-segment input:checked \+ span \{[^}]*background:\s*var\(--accent\);/);
+  // The chosen theme is marked by a raised tile and a heavier label, not by color alone.
+  assert.match(stylesheet, /\.theme-segment input:checked \+ span \{[^}]*background:\s*var\(--surface-strong\);[^}]*font-weight:\s*600;[^}]*box-shadow:/);
   assert.match(stylesheet, /\.theme-segment input:focus-visible \+ span \{[^}]*outline:\s*2px solid var\(--accent\);/);
 });
 

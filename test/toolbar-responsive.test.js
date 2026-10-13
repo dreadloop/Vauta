@@ -28,7 +28,7 @@ test("the primary toolbar is a fixed command row without duplicate window brandi
   assert.match(html, /id="app-toolbar" class="toolbar"[\s\S]+?class="toolbar-leading"[\s\S]+?class="toolbar-center"[\s\S]+?class="toolbar-actions"/);
   assert.match(stylesheet, /\.toolbar \{[^}]*height:\s*48px;[^}]*padding:\s*0 12px;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content;/);
   assert.doesNotMatch(html, /class="brand(?:\s|\")|class="brand-name(?:\s|\")/);
-  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon-large\.png"/);
+  assert.match(html, /class="empty-mark"><svg viewBox="0 0 100 100" aria-hidden="true">/);
   assert.doesNotMatch(html, /data-toolbar-(?:priority|mode)/);
   assert.doesNotMatch(source, /toolbarRequiredWidths|toolbarTargetGroups|scheduleToolbarLayout|toolbarLayoutIndex/);
   assert.doesNotMatch(trackState, /toolbarLayoutIndex/);

@@ -93,7 +93,7 @@ test("retained save errors display the live filename after a pending rename", ()
   const records = state.mergeSaveFailures([], [live], [], [failure()]);
   Object.assign(live, state.trackPatch(live, { filename: "Renamed.mp3" }));
   const node = () => ({ children: [], attributes: {}, dataset: {}, classList: { toggle() {} },
-    append(child) { this.children.push(child); },
+    append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     setAttribute(key, value) { this.attributes[key] = value; } });
   const nodes = new Map();
@@ -105,8 +105,9 @@ test("retained save errors display the live filename after a pending rename", ()
   vm.runInContext(extract("function showSaveErrors()", "async function retryAuthoritativeSave("), context);
   context.showSaveErrors();
   const item = nodes.get("#save-error-list").children[0];
-  assert.equal(item.children[0].textContent, "Renamed.mp3: Changed");
-  assert.equal(item.children[1].attributes["aria-label"], "Save Vauta values for Renamed.mp3");
+  assert.equal(item.children[0].textContent, "Renamed.mp3");
+  assert.equal(item.children[1].textContent, "Changed");
+  assert.equal(item.children[2].attributes["aria-label"], "Save Vauta values for Renamed.mp3");
   assert.equal(records[0].filename, "1.mp3", "Rendering must not mutate the submitted failure details");
 });
 

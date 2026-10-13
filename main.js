@@ -162,6 +162,8 @@ const artworkDropPreview = createArtworkDropPreview({
   resolvePosition: position => resolveArtworkDragCoordinates(position),
 });
 const contextMenu = $("#cell-context-menu");
+const gridSymbols = new Map([...$("#grid-symbols").content.children].map(symbol => [symbol.dataset.symbol, symbol]));
+const gridSymbol = name => gridSymbols.get(name).cloneNode(true);
 const findBar = $("#find-bar");
 const startupRecovery = $("#startup-recovery");
 const startupRecoverySummary = $("#startup-recovery-summary");
@@ -887,6 +889,7 @@ function updateControls() {
   void syncDocumentEdited(changedTracks > 0);
   saveLabel.textContent = "Save all";
   saveButton.setAttribute("aria-label", "Save all");
+  saveButton.classList.toggle("has-unsaved-changes", changedTracks > 0);
   dirtyCount.textContent = `${changedTracks} unsaved track${changedTracks === 1 ? "" : "s"}`;
   dirtyCount.classList.toggle("hidden", changedTracks === 0);
   trackCount.textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
@@ -944,13 +947,16 @@ function updateTrackCell(cell, track, row, key) {
   if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) return;
   cell.dataset.value = value;
   if (key === "coverPath") {
-    const placeholder = track.hasArtwork
-      ? (track.coverPreviewState === "error" && !track.coverPath ? "Artwork unavailable" : "Loading artwork…")
-      : "No artwork";
-    const placeholderGlyph = placeholder === "No artwork" ? "♫" : placeholder === "Artwork unavailable" ? "!" : "…";
+    const placeholder = !track.hasArtwork ? { label: "No artwork", state: "none", symbol: "no-artwork" }
+      : track.coverPreviewState === "error" && !track.coverPath ? { label: "Artwork unavailable", state: "unavailable", symbol: "warning" }
+      : { label: "Loading artwork…", state: "loading", symbol: "loading" };
     const content = displayCoverPath
       ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(displayCoverPath), loading: "lazy", decoding: "async" })
-      : Object.assign(document.createElement("span"), { className: "cover-placeholder", textContent: placeholderGlyph, title: placeholder, ariaLabel: placeholder });
+      : Object.assign(document.createElement("span"), { className: "cover-placeholder", title: placeholder.label, ariaLabel: placeholder.label });
+    if (!displayCoverPath) {
+      content.dataset.state = placeholder.state;
+      content.append(gridSymbol(placeholder.symbol));
+    }
     if (embeddedCover && track.coverPreviewPath && content instanceof HTMLImageElement) {
       content.addEventListener("load", () => { track.coverPreviewAssetFailures = 0; }, { once: true });
       content.addEventListener("error", () => {
@@ -974,7 +980,14 @@ function updateTrackRow(rowElement, track, row, fields = null) {
   else { rowElement.classList.remove("load-error"); rowElement.removeAttribute("title"); }
   const rowNumber = rowElement.cells[0];
   rowNumber.className = "row-number";
-  rowNumber.textContent = track.tagError ? "!" : String(row + 1);
+  if (track.tagError) {
+    // The symbol replaces the number, so the label keeps the row's position readable.
+    if (!rowNumber.firstElementChild) rowNumber.replaceChildren(gridSymbol("warning"));
+    rowNumber.setAttribute("aria-label", `${row + 1}, unreadable metadata`);
+  } else {
+    rowNumber.removeAttribute("aria-label");
+    rowNumber.textContent = String(row + 1);
+  }
   const fieldsToUpdate = fields === null ? editable : fields;
   fieldsToUpdate.forEach(key => {
     const column = editable.indexOf(key);
@@ -2498,9 +2511,13 @@ function showSaveErrors() {
   list.replaceChildren(...saveFailureRecords.map(({ trackId, filename, error }) => {
     filename = state.tracksById.get(trackId)?.filename || filename;
     const item = document.createElement("li");
-    const message = document.createElement("span");
-    message.textContent = `${filename}: ${error}`;
-    item.append(message);
+    const file = document.createElement("span");
+    const reason = document.createElement("span");
+    file.className = "save-error-file";
+    reason.className = "save-error-reason";
+    file.textContent = filename;
+    reason.textContent = error;
+    item.append(file, reason);
     if (eligibleIds.has(trackId)) {
       const button = document.createElement("button");
       button.type = "button";

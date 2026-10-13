@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { tagFieldDefinitions } from "../track-state.js";
 
-const [html, source, stylesheet, formatterHtml, formatterStylesheet] = await Promise.all([
+const [html, source, stylesheet, formatterHtml, formatterSource, formatterStylesheet, labelArtwork] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../main.js", import.meta.url), "utf8"),
   readFile(new URL("../styles.css", import.meta.url), "utf8"),
   readFile(new URL("../formatter.html", import.meta.url), "utf8"),
+  readFile(new URL("../formatter.js", import.meta.url), "utf8"),
   readFile(new URL("../formatter.css", import.meta.url), "utf8"),
+  readFile(new URL("../src-tauri/icons/signal-label.svg", import.meta.url), "utf8"),
 ]);
 
 function rootVariables(css, selector = ":root") {
@@ -16,17 +19,83 @@ function rootVariables(css, selector = ":root") {
   return Object.fromEntries([...rule.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(match => [match[1], match[2].trim()]));
 }
 
+// Dark values override light ones, as the cascade does for `:root.dark`.
+function themeTokens(css, theme) {
+  const tokens = { ...rootVariables(css, ":root"), ...(theme === "dark" ? rootVariables(css, ":root.dark") : {}) };
+  const resolve = name => {
+    const reference = tokens[name]?.match(/^var\((--[\w-]+)\)$/)?.[1];
+    return reference ? resolve(reference) : tokens[name];
+  };
+  return resolve;
+}
+
+function contrast(foreground, background) {
+  const luminance = color => {
+    assert.match(color || "", /^#[0-9a-f]{6}$/, `expected a six-digit hex color, received ${color}`);
+    const [red, green, blue] = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16) / 255)
+      .map(channel => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [lighter, darker] = [luminance(foreground), luminance(background)].sort((left, right) => right - left);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+// Returns the declarations of the rule whose whole selector list is `selector`.
+function rule(css, selector) {
+  const bodies = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(match => match[1].trim().replace(/\s+/g, " ") === selector)
+    .map(match => match[2]);
+  assert.equal(bodies.length, 1, `Expected exactly one rule for ${selector}, found ${bodies.length}`);
+  return bodies[0];
+}
+
 test("editor and formatter share the authored light and dark visual vocabulary", () => {
   for (const selector of [":root", ":root.dark"]) {
     const editor = rootVariables(stylesheet, selector);
     const formatter = rootVariables(formatterStylesheet, selector);
-    for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--line", "--accent", "--selected", "--warn"]) {
+    for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--line", "--accent", "--accent-fill", "--accent-fill-hover", "--on-accent", "--selected", "--hover", "--warn", "--warn-text", "--warn-soft", "--danger", "--success"]) {
       assert.equal(formatter[token], editor[token], `${token} drifted in ${selector}`);
+    }
+  }
+  for (const token of ["--radius-control", "--radius-panel", "--radius-dialog"]) {
+    assert.equal(rootVariables(formatterStylesheet)[token], rootVariables(stylesheet)[token], `${token} drifted`);
+  }
+});
+
+test("text and filled controls keep readable contrast in both themes", () => {
+  for (const theme of ["light", "dark"]) {
+    const token = themeTokens(stylesheet, theme);
+    for (const [foreground, background] of [
+      ["--on-accent", "--accent-fill"],
+      ["--on-accent", "--accent-fill-hover"],
+      ["--warn-text", "--warn-soft"],
+      ["--text", "--find-soft"],
+      ["--text", "--find-strong"],
+      ["--text", "--selected"],
+      ["--accent", "--surface"],
+      ["--danger", "--surface-raised"],
+      ["--muted", "--surface"],
+    ]) {
+      const ratio = contrast(token(foreground), token(background));
+      assert(ratio >= 4.5, `${foreground} on ${background} is ${ratio.toFixed(2)}:1 in the ${theme} theme`);
     }
   }
 });
 
-test("the editor shell uses intrinsic rows and keeps one clearly emphasized save action", () => {
+test("type weights and corner radii stay on the shared scale", () => {
+  for (const [name, css] of [["styles.css", stylesheet], ["formatter.css", formatterStylesheet]]) {
+    for (const [, weight] of css.matchAll(/font-weight:\s*([^;]+);/g)) {
+      assert.match(weight, /^(?:400|600|inherit)$/, `${name} uses font-weight ${weight}`);
+    }
+    for (const [, radius] of css.matchAll(/border-radius:\s*([^;]+);/g)) {
+      // Pills, circles, square cells, and a group that wraps controls are the only exceptions.
+      assert.match(radius, /^(?:(?:var\(--radius-(?:control|panel|dialog)\)|0)(?: (?:var\(--radius-(?:control|panel|dialog)\)|0))*|999px|50%|inherit|calc\(var\(--radius-control\) \+ 2px\))$/, `${name} uses border-radius ${radius}`);
+    }
+  }
+  assert.deepEqual(["--radius-control", "--radius-panel", "--radius-dialog"].map(token => rootVariables(stylesheet)[token]), ["6px", "10px", "14px"]);
+});
+
+test("the editor shell uses intrinsic rows and fills Save only while edits are unsaved", () => {
   assert.match(stylesheet, /body \{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto auto minmax\(0, 1fr\) auto;/);
   assert.match(stylesheet, /\.toolbar \{[^}]*grid-row:\s*1;/);
   assert.match(stylesheet, /\.find-bar \{[^}]*grid-row:\s*2;/);
@@ -36,8 +105,25 @@ test("the editor shell uses intrinsic rows and keeps one clearly emphasized save
   assert.doesNotMatch(stylesheet, /body\.find-(?:open|replace-open) main/);
   assert.match(html, /id="open-directory" class="toolbar-open"/);
   assert.match(html, /id="save-all" class="toolbar-save" disabled/);
-  assert.match(stylesheet, /\.toolbar-save:not\(:disabled\) \{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--on-accent\);/);
-  assert.match(stylesheet, /\.history-actions \{[^}]*border:\s*1px solid var\(--line\);[^}]*background:\s*var\(--surface-muted\);/);
+
+  // Open and Save are the raised commands. A clean Save looks like Open.
+  assert.match(stylesheet, /\.toolbar-open,\s*\.toolbar-save \{[^}]*border-color:\s*var\(--line\);[^}]*background:\s*var\(--surface-strong\);[^}]*box-shadow:/);
+  const unsavedSave = rule(stylesheet, ".toolbar-save.has-unsaved-changes:not(:disabled)");
+  assert.match(unsavedSave, /background:\s*var\(--accent-fill\);[^}]*color:\s*var\(--on-accent\);/);
+  assert.doesNotMatch(stylesheet, /\.toolbar-save:not\(:disabled\) \{/, "Save must not be filled merely because it is enabled");
+  // Save and Settings must not move when the state changes.
+  assert.match(rule(stylesheet, ".toolbar-save"), /font-weight:\s*600;/);
+  assert.doesNotMatch(unsavedSave, /font-weight|padding|border-width|border:\s/);
+  assert.match(source, /saveButton\.classList\.toggle\("has-unsaved-changes", changedTracks > 0\)/);
+});
+
+test("the remaining toolbar commands are quiet until hovered", () => {
+  assert.match(stylesheet, /\.toolbar-remove,\s*\.find-toolbar-main,\s*\.find-toolbar-menu-action,\s*\.tools-toolbar > button,\s*\.history-actions button,\s*\.settings-action \{\s*border-color:\s*transparent;\s*background:\s*transparent;/);
+  assert.match(stylesheet, /\.toolbar-remove:hover:not\(:disabled\),[\s\S]+?\.settings-action\[aria-expanded="true"\] \{[^}]*background:\s*var\(--hover\);/);
+  assert.doesNotMatch(rule(stylesheet, ".history-actions"), /border|background/, "Undo and Redo must not sit in a bordered group");
+  // The selection group stays visible and neutral, so the toolbar never changes shape.
+  assert.match(rule(stylesheet, ".selection-toolbar"), /border:\s*1px solid var\(--line\);[^}]*background:\s*var\(--surface-muted\);/);
+  assert.doesNotMatch(rule(stylesheet, ".selection-toolbar"), /visibility|opacity|display:\s*none/);
 });
 
 test("the editor uses artwork-led rows with vertical spreadsheet lines restored", () => {
@@ -45,7 +131,100 @@ test("the editor uses artwork-led rows with vertical spreadsheet lines restored"
   assert.match(stylesheet, /td \{[^}]*height:\s*44px;/);
   assert.match(stylesheet, /td \{[^}]*border-right:/);
   assert.match(stylesheet, /th \{[^}]*border-right:/);
-  assert.match(stylesheet, /\.cover-placeholder \{[^}]*width:\s*36px;[^}]*border:\s*1px dashed/);
+  const placeholder = rule(stylesheet, ".cover-placeholder");
+  assert.match(placeholder, /width:\s*36px;[^}]*height:\s*36px;/);
+  assert.doesNotMatch(placeholder, /border:/, "the placeholder is a filled tile, not a dashed box");
+});
+
+test("a selected range has one outline with thinner seams between its cells", () => {
+  // Engines without :has() keep a complete outline on every selected cell.
+  const fallback = stylesheet.slice(0, stylesheet.indexOf("@supports selector(:has(*))"));
+  assert.match(rule(fallback, "td.cell.selected"), /background:\s*var\(--selected\);\s*box-shadow:\s*inset 0 0 0 2px var\(--accent\);/);
+  const refined = stylesheet.match(/@supports selector\(:has\(\*\)\) \{([\s\S]+?)\n\}\n/)?.[1];
+  assert(refined, "the range outline must be gated on :has() support");
+  assert.match(refined, /td\.cell\.selected \{[^}]*--edge-top:\s*2px;[^}]*--edge-bottom:\s*2px;[^}]*--edge-left:\s*1px;[^}]*--edge-right:\s*1px;[^}]*border-right-color:\s*var\(--accent\);/);
+  // Horizontal neighbours: the 1px grid line between two selected cells is the seam.
+  assert.match(refined, /td:has\(\+ td\.cell\.selected:not\(\.artwork-drop-target\)\) \{\s*border-right-color:\s*var\(--accent\);/);
+  assert.match(refined, /td\.cell\.selected \+ td\.cell\.selected \{\s*--edge-left:\s*0px;/);
+  assert.match(refined, /td\.cell\.selected:has\(\+ td\.cell\.selected\) \{\s*--edge-right:\s*0px;/);
+  // An artwork drop target swaps the whole outline for its green treatment.
+  assert.match(stylesheet, /td\.cell\[data-key="coverPath"\]\.artwork-drop-target \{\s*border-right-color:\s*color-mix\(in srgb, var\(--line\) 76%, transparent\);/);
+  // Vertical neighbours are matched per column, so every field needs both selectors.
+  const below = refined.match(/((?:\s*tr:has\(td\.selected\[data-key="\w+"\]\) \+ tr td\.selected\[data-key="\w+"\],?)+) \{\s*--edge-top:\s*0px;/)?.[1] || "";
+  const above = refined.match(/((?:\s*tr:has\(\+ tr td\.selected\[data-key="\w+"\]\) td\.selected\[data-key="\w+"\],?)+) \{\s*--edge-bottom:\s*1px;/)?.[1] || "";
+  for (const field of Object.keys(tagFieldDefinitions)) {
+    assert(below.includes(`tr:has(td.selected[data-key="${field}"]) + tr td.selected[data-key="${field}"]`), `${field} lacks the selector that joins it to the selected cell above`);
+    assert(above.includes(`tr:has(+ tr td.selected[data-key="${field}"]) td.selected[data-key="${field}"]`), `${field} lacks the selector that joins it to the selected cell below`);
+  }
+});
+
+test("find matches are yellow so they cannot be mistaken for unsaved edits", () => {
+  for (const selector of [":root", ":root.dark"]) {
+    const tokens = rootVariables(stylesheet, selector);
+    for (const token of ["--find", "--find-soft", "--find-strong"]) {
+      assert(tokens[token], `${token} is missing in ${selector}`);
+      assert.notEqual(tokens[token], tokens["--warn"], `${token} must differ from the unsaved color in ${selector}`);
+    }
+  }
+  assert.match(stylesheet, /tbody tr td\.cell\.find-match \{\s*background:\s*var\(--find-soft\);/);
+  assert.match(stylesheet, /tbody tr td\.cell\.find-current \{\s*background:\s*var\(--find-strong\);/);
+  assert.match(stylesheet, /td\.cell\.find-current::before \{[^}]*border:\s*2px solid var\(--find\);/);
+  assert.match(stylesheet, /td\.cell\.selected\.find-current::before \{\s*inset:\s*2px;/);
+  // The highlight must come after the row hover rule, which has equal specificity.
+  assert(stylesheet.indexOf("tbody tr td.cell.find-match {") > stylesheet.indexOf("tbody tr:hover td:not(.selected) {"));
+});
+
+test("placeholders and warnings use symbols instead of text characters", () => {
+  const symbols = html.match(/<template id="grid-symbols">([\s\S]+?)<\/template>/)?.[1] || "";
+  assert.deepEqual([...symbols.matchAll(/<svg data-symbol="([\w-]+)" viewBox="0 0 24 24" aria-hidden="true">/g)].map(match => match[1]), ["no-artwork", "loading", "warning"]);
+  assert.doesNotMatch(source, /♫|placeholderGlyph/);
+  assert.match(html, /class="startup-recovery-mark"><svg viewBox="0 0 24 24" aria-hidden="true">/);
+  assert.match(formatterHtml, /class="warning-icon"><svg viewBox="0 0 24 24" aria-hidden="true">/);
+  assert.match(stylesheet, /\.cover-placeholder\[data-state="loading"\] svg \{\s*animation:\s*cover-loading-spin 0\.9s linear infinite;/);
+  // Reduced motion keeps the loading mark as a still frame rather than removing it.
+  const reducedMotion = stylesheet.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]+?)\n\}\n/)?.[1] || "";
+  assert.match(reducedMotion, /\.cover-placeholder\[data-state="loading"\] svg \{\s*animation:\s*none;/);
+  assert.doesNotMatch(reducedMotion, /\.cover-placeholder[^{]*\{[^}]*display:\s*none/);
+});
+
+test("the status dot appears only when the latest import has details", () => {
+  assert.match(rule(stylesheet, ".status-indicator"), /display:\s*none;/);
+  assert.match(stylesheet, /\.status-area:has\(\.status-details:not\(\.hidden\)\) \.status-indicator \{\s*display:\s*block;/);
+  assert.match(html, /class="status-indicator" aria-hidden="true"><\/span><span id="status"[\s\S]+?id="import-details" class="status-details hidden"/);
+});
+
+test("dialogs share one action row with the confirming action last", () => {
+  const actions = id => {
+    const dialog = html.match(new RegExp(`<div id="${id}"[\\s\\S]+?</div></div></div>`))?.[0] || "";
+    const row = dialog.match(/<div class="modal-actions">([\s\S]+?)<\/div>/)?.[1];
+    assert(row, `${id} lacks an action row`);
+    return [...row.matchAll(/<button id="([\w-]+)"([^>]*)>/g)].map(([, button, attributes]) => ({ button, attributes }));
+  };
+  const ids = id => actions(id).map(action => action.button);
+  assert.deepEqual(ids("close-modal"), ["close-discard", "close-cancel", "close-save"]);
+  assert.deepEqual(ids("remove-modal"), ["confirm-remove", "cancel-remove", "save-and-remove"]);
+  assert.deepEqual(ids("replace-undo-modal"), ["confirm-replace-without-undo", "cancel-replace-without-undo"]);
+  assert.deepEqual(ids("save-error-modal"), ["save-vauta-values-all", "close-save-errors"]);
+  assert.deepEqual(ids("import-details-modal"), ["close-import-details"]);
+
+  // Actions that discard work sit apart at the leading edge and are never the default.
+  for (const [dialog, discarding, initial] of [
+    ["close-modal", "close-discard", "close-cancel"],
+    ["remove-modal", "confirm-remove", "save-and-remove"],
+    ["replace-undo-modal", null, "cancel-replace-without-undo"],
+    ["save-error-modal", null, "close-save-errors"],
+  ]) {
+    const row = actions(dialog);
+    assert.deepEqual(row.filter(action => /data-initial-focus/.test(action.attributes)).map(action => action.button), [initial], `${dialog} must focus ${initial} first`);
+    if (!discarding) continue;
+    assert.match(row[0].attributes, /class="modal-action-leading destructive"/);
+    assert.equal(row[0].button, discarding);
+    assert.doesNotMatch(row[0].attributes, /data-initial-focus|primary/);
+  }
+  assert.match(stylesheet, /\.modal-actions \{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*justify-content:\s*flex-end;/);
+  assert.match(stylesheet, /\.modal-actions \.modal-action-leading \{\s*margin-right:\s*auto;/);
+  assert.match(stylesheet, /\.modal-actions \.destructive \{\s*color:\s*var\(--danger\);/);
+  assert.match(formatterStylesheet, /\.modal-actions \{[^}]*justify-content:\s*flex-end;/);
 });
 
 test("unsaved work remains visible at both cell and session scope", () => {
@@ -56,6 +235,7 @@ test("unsaved work remains visible at both cell and session scope", () => {
   assert.match(source, /dirtyCount\.textContent = `\$\{changedTracks\} unsaved track/);
   assert.match(stylesheet, /td\.cell\.dirty::after \{[^}]*top:\s*0;[^}]*right:\s*0;[^}]*width:\s*0;[^}]*height:\s*0;[^}]*border-top:\s*9px solid var\(--warn\);[^}]*border-left:\s*9px solid transparent;[^}]*pointer-events:\s*none;/);
   assert.doesNotMatch(stylesheet, /td\.cell\.dirty::after[^}]*border-radius:\s*50%/);
+  assert.match(rule(stylesheet, ".dirty-count"), /background:\s*var\(--warn-soft\);\s*color:\s*var\(--warn-text\);/);
 });
 
 test("every track-mutation choke point invalidates the cached dirty count", () => {
@@ -83,10 +263,27 @@ test("every track-mutation choke point invalidates the cached dirty count", () =
 });
 
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {
-  assert.match(html, /class="empty-mark"[\s\S]+?src="\.\/app-icon-large\.png"/);
+  // The empty screen draws the label from the icon source, without its app-icon tile.
+  const emptyMark = html.match(/class="empty-mark">(<svg[\s\S]+?<\/svg>)/)?.[1] || "";
+  const geometry = markup => ({
+    paths: [...markup.matchAll(/<path\b[^>]*\sd="([^"]+)"/g)].map(match => match[1]),
+    stops: [...markup.matchAll(/<stop\b[^>]*stop-color="([^"]+)"/g)].map(match => match[1]),
+    gradient: markup.match(/<linearGradient\b[^>]*(x1="[^"]+" y1="[^"]+" x2="[^"]+" y2="[^"]+")/)?.[1],
+  });
+  assert.equal(geometry(labelArtwork).paths.length, 2);
+  assert.deepEqual(geometry(emptyMark), geometry(labelArtwork), "the empty-state mark drifted from signal-label.svg");
   assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon-large\.png"[\s\S]+?Automatic Filename Formatter/);
   for (const css of [stylesheet, formatterStylesheet]) {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(css, /@import|https?:\/\//);
   }
+});
+
+test("the formatter reports each file's status as a labelled dot", () => {
+  assert.match(formatterSource, /status\.className = `result-status status-\$\{entry\.status\}`;/);
+  assert.match(formatterSource, /status\.textContent = statusLabel\(entry\.status\);/);
+  assert.match(formatterStylesheet, /\.result-status::before \{[^}]*border-radius:\s*50%;[^}]*background:\s*var\(--faint\);/);
+  assert.match(formatterStylesheet, /\.status-ready::before,\s*\.status-renamed::before \{\s*background:\s*var\(--success\);/);
+  assert.match(formatterStylesheet, /\.status-failed::before \{\s*background:\s*var\(--danger\);/);
+  assert.doesNotMatch(formatterStylesheet, /text-transform:\s*uppercase/);
 });

@@ -23,8 +23,8 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   const modal = html.match(/<div id="open-modal"[\s\S]+?<\/div><\/div>/)?.[0] || "";
 
   assert.match(modal, /aria-label="Open music"/);
-  assert.match(modal, /id="pick-files">File\(s\)<\/button>/);
-  assert.match(modal, /id="pick-folders">Folder\(s\)<\/button>/);
+  assert.match(modal, /id="pick-files">Open files…<\/button>/);
+  assert.match(modal, /id="pick-folders">Open folders…<\/button>/);
   assert.doesNotMatch(modal, /<h2|<p|class="primary"|MP3 file/);
 
   assert.match(html, /id="other-platform-empty-actions" class="empty-actions hidden"[\s\S]+?id="pick-files-empty"[\s\S]+?id="pick-folders-empty"/);
@@ -38,14 +38,16 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {
   const emptyState = html.match(/<section id="drop-zone"[\s\S]+?<\/section>/)?.[0] || "";
 
-  assert.match(emptyState, /class="empty-mark"[\s\S]+?<img src="\.\/app-icon-large\.png" alt=""/);
+  assert.match(emptyState, /class="empty-mark"><svg viewBox="0 0 100 100" aria-hidden="true">/);
   assert.match(emptyState, /<h1>Drop audio files or folders here<\/h1>/);
-  assert.doesNotMatch(emptyState, /<p(?:\s|>)|empty-privacy|local workspace|Nothing is uploaded/);
+  // The supported formats are the only supporting copy on the empty screen.
+  assert.deepEqual([...emptyState.matchAll(/<p\b[^>]*>([^<]*)<\/p>/g)].map(match => match[1]), ["MP3, M4A, and FLAC"]);
+  assert.doesNotMatch(emptyState, /empty-privacy|local workspace|Nothing is uploaded/);
   assert.match(emptyState, /id="open-music-empty" class="primary empty-picker-button"/);
-  assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button"/);
-  assert.match(emptyState, /id="pick-folders-empty" class="empty-picker-button"/);
+  assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button">Open files…</);
+  assert.match(emptyState, /id="pick-folders-empty" class="empty-picker-button">Open folders…</);
   assert.doesNotMatch(emptyState, /id="pick-(?:files|folders)-empty" class="primary/);
-  assert.match(styles, /\.empty-picker-button \{[^}]*min-width:\s*132px;[^}]*padding:\s*10px 22px;[^}]*font-size:\s*14px;[^}]*font-weight:\s*700;/);
+  assert.match(styles, /\.empty-picker-button \{[^}]*min-width:\s*116px;[^}]*padding:\s*7px 16px;[^}]*font-weight:\s*600;/);
   assert.match(styles, /#other-platform-empty-actions \.empty-picker-button \{[^}]*border-color:\s*var\(--accent\);/);
   assert.match(styles, /\.drop-active \.empty-state \{[^}]*border-color:\s*var\(--accent\);/);
   assert.match(source, /document\.body\.classList\.toggle\("drop-active", \(type === "enter" \|\| type === "over"\) && !blocked\)/);
