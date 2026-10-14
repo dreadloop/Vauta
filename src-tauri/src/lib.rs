@@ -32,6 +32,8 @@ mod clipboard_artwork_macos;
 mod file_drop_macos;
 mod filename_formatter;
 mod id3_limits;
+#[cfg(target_os = "macos")]
+mod window_chrome_macos;
 mod zoom;
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
@@ -4584,6 +4586,8 @@ pub fn run() {
             .find(|window| window.label == "main")
         {
             window.drag_drop_enabled = false;
+            window.title_bar_style = tauri::TitleBarStyle::Overlay;
+            window.hidden_title = true;
         }
         context
     };
@@ -4639,7 +4643,24 @@ pub fn run() {
             forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
-                file_drop_macos::install(&window)?;
+                {
+                    file_drop_macos::install(&window)?;
+                    window_chrome_macos::update(&window, zoom::current_percent(app.handle())?)?;
+                    let editor = window.clone();
+                    window.on_window_event(move |event| {
+                        if matches!(
+                            event,
+                            tauri::WindowEvent::Resized(_)
+                                | tauri::WindowEvent::ScaleFactorChanged { .. }
+                        ) {
+                            let result = zoom::current_percent(editor.app_handle())
+                                .and_then(|percent| window_chrome_macos::update(&editor, percent));
+                            if let Err(error) = result {
+                                eprintln!("Could not align native window controls: {error}");
+                            }
+                        }
+                    });
+                }
                 schedule_window_reveal_watchdog(window);
             }
             #[cfg(target_os = "macos")]
@@ -4692,6 +4713,10 @@ pub fn run() {
             force_activate_window,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             get_e2e_document_edited,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            window_chrome_macos::get_e2e_window_controls,
+            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            window_chrome_macos::set_e2e_fullscreen,
             #[cfg(feature = "e2e")]
             set_e2e_save_delay,
             #[cfg(feature = "e2e")]

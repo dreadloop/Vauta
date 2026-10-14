@@ -126,6 +126,9 @@ available, and opening Find does not hide them. Revert restores only the selecte
 values that differ from their latest successful save. It is recorded as one
 action, so the entire revert can itself be undone.
 
+On macOS, the window controls share the toolbar row. Open moves to the left edge
+in fullscreen and moves back beside the window controls when fullscreen ends.
+
 Changes apply to the tracks identified when the action began, even if sorting or
 background imports change the visible row order.
 

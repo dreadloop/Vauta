@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div id="window-drag-region" class="window-drag-region" data-tauri-drag-region="deep" aria-hidden="true"></div>
     <section id="startup-recovery" class="startup-recovery" role="main" aria-labelledby="startup-recovery-title" tabindex="-1">
       <section class="startup-recovery-card">
         <div class="startup-recovery-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg></div>
@@ -27,12 +28,12 @@
         </details>
       </section>
     </section>
-    <header id="app-toolbar" class="toolbar" data-tauri-drag-region>
-      <div class="toolbar-leading" data-tauri-drag-region>
+    <header id="app-toolbar" class="toolbar" data-tauri-drag-region="deep">
+      <div class="toolbar-leading">
         <button id="open-directory" class="toolbar-open"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></svg><span class="button-label">Open</span></button>
         <button id="remove-rows" class="toolbar-remove" disabled title="Remove selected tracks from the list; files are not deleted" aria-label="Remove selected tracks from the list; files are not deleted"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M8 12h8" /></svg><span class="button-label">Remove</span></button>
       </div>
-      <div class="toolbar-center" data-tauri-drag-region>
+      <div class="toolbar-center">
         <div id="selection-toolbar" class="selection-toolbar" role="toolbar" aria-label="Selection actions">
           <strong id="selection-count">0 cells</strong>
           <button id="revert-selected" disabled title="Revert selected cells to their last saved values" aria-label="Revert selected cells to their last saved values"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span class="button-label">Revert</span></button>
@@ -42,7 +43,7 @@
           <button id="clear-selection-action" class="clear-selection-action" type="button" disabled title="Clear selection (Escape)" aria-label="Clear selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
         </div>
       </div>
-      <div class="toolbar-actions" data-tauri-drag-region>
+      <div class="toolbar-actions">
         <div class="history-actions" aria-label="Edit history">
           <button id="undo-action" disabled title="Undo last change" aria-label="Undo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg></button>
           <button id="redo-action" disabled title="Redo last change" aria-label="Redo last change"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" /></svg></button>

@@ -1,4 +1,5 @@
 import { installZoomControls } from "./zoom.js";
+import { createWindowChrome } from "./window-chrome.js";
 import { createArtworkDropPreview } from "./artwork-drop.js";
 import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
@@ -2153,12 +2154,6 @@ darkMode.addEventListener("change", event => {
 systemDarkTheme.addEventListener("change", () => {
   if (darkMode.querySelector('input[value="auto"]:checked')) applyTheme("auto");
 });
-$("#app-toolbar").addEventListener("mousedown", event => {
-  if (event.buttons !== 1 || event.target.closest("button, label, input")) return;
-  event.preventDefault();
-  if (event.detail === 2) void appWindow.toggleMaximize().catch(error => console.error("Could not zoom Vauta window", error));
-  else void appWindow.startDragging().catch(error => console.error("Could not drag Vauta window", error));
-});
 function updateDragSelection(clientX, clientY, clampToGrid = false) {
   if (!clampToGrid) {
     const cell = document.elementFromPoint(clientX, clientY)?.closest("td.cell");
@@ -3332,9 +3327,12 @@ void Promise.all([filenameRenameStartedListenerReady, filenameRenameFinishedList
     status(`Automatic Filename Formatter integration is unavailable: ${error}`);
   });
 
+const windowChrome = createWindowChrome({ appWindow, document, platform: navigator.platform });
+void windowChrome.ready.catch(error => console.error("Could not initialize window controls:", error));
 void installZoomControls({
   tauri, document, platform: navigator.platform, control: $("#zoom-level"),
-  onChange() {
+  onChange(percent) {
+    windowChrome.setZoom(percent);
     artworkDropPreview.invalidatePosition();
     cancelSelectionDrag();
     cancelColumnResize?.();

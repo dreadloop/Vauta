@@ -175,12 +175,26 @@ html:not([data-startup-mode="editor"]):not([data-startup-mode="recovery"]) body 
   background: var(--surface);
 }
 
-html[data-startup-mode="recovery"] body > :not(#startup-recovery):not(#close-modal):not(script) {
+html[data-startup-mode="recovery"] body > :not(#startup-recovery):not(#window-drag-region):not(#close-modal):not(script) {
   display: none !important;
 }
 
 html[data-startup-mode="recovery"] .startup-recovery {
   display: grid;
+}
+
+.window-drag-region { display: none; }
+html[data-platform="macos"][data-startup-mode="recovery"]:not([data-fullscreen="true"]) .window-drag-region {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto;
+  height: 48px;
+  z-index: 4;
+  background: var(--surface);
+}
+html[data-platform="macos"][data-startup-mode="recovery"]:not([data-fullscreen="true"]) .startup-recovery {
+  margin-top: 48px;
+  padding-top: 16px;
 }
 
 .startup-recovery-card {
@@ -277,13 +291,14 @@ html[data-startup-mode="recovery"] .startup-recovery {
 /* Window toolbar */
 
 .toolbar {
+  --toolbar-padding: 12px;
   grid-row: 1;
   position: relative;
   z-index: 4;
   min-width: 0;
   width: 100%;
   height: 48px;
-  padding: 0 12px;
+  padding: 0 var(--toolbar-padding);
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
@@ -292,6 +307,10 @@ html[data-startup-mode="recovery"] .startup-recovery {
   background: var(--surface);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--surface-strong) 66%, transparent);
   user-select: none;
+}
+
+html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
+  padding-left: calc(var(--toolbar-padding) + var(--window-controls-inset, 72px));
 }
 
 .toolbar-leading,
@@ -1822,7 +1841,7 @@ body > footer #track-count {
 
 /* Page zoom can make the CSS viewport narrower than the native minimum. */
 @media (max-width: 650px) {
-  .toolbar { padding: 0 6px; gap: 3px; }
+  .toolbar { --toolbar-padding: 6px; gap: 3px; }
   .toolbar-leading, .toolbar-actions { gap: 2px; }
   .selection-toolbar strong { padding: 0 3px; font-size: 10px; }
   .selection-toolbar button { width: 24px; }
@@ -1835,6 +1854,7 @@ body > footer #track-count {
   .startup-recovery-card { padding: 18px; }
 }
 .modal { overflow: auto; }
+
 .modal-card { max-height: calc(100vh - 48px); overflow: auto; }
 
 @media (max-height: 360px) {

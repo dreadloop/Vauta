@@ -41,8 +41,10 @@ controls do not depend on duplicated height calculations.
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
+| `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
+| `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
 | `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
@@ -752,8 +754,22 @@ are also flushed: macOS and Linux use the standard file API, while Windows opens
 directory handle with `FILE_FLAG_BACKUP_SEMANTICS` and calls `FlushFileBuffers`.
 Failure to open or flush any directory is reported as a transaction error.
 It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main
-window uses the standard native title bar with the Vauta title and standard traffic-light
-behavior. Below it, the toolbar is one fixed 48-pixel row: Open aligns left,
+window uses an overlay title bar with its visible title hidden. Standard native
+traffic lights sit at the left of the fixed 48-CSS-pixel toolbar. The main-window
+configuration override lives in the macOS branch of `run()`; Windows and Linux
+retain their native title bars. AppKit button sizes and spacing stay unchanged.
+Native startup, resize, and zoom application center the controls vertically against
+the zoomed toolbar. No `trafficLightPosition` is configured because Tao would
+reapply its fixed inset during drawing. The frontend reserves 72 native points
+before its normal toolbar padding, converted to CSS pixels through current zoom.
+Resize events trigger one coalesced `isFullscreen()` query at a time, discarding
+obsolete results. Fullscreen removes the reservation so Open returns to the left
+edge; AppKit owns fullscreen control placement. Recovery mode has a separate
+48-CSS-pixel drag region above its scrollable content while the command toolbar is hidden.
+Both drag regions use Tauri's built-in deep drag handling, which excludes
+interactive controls and owns double-click maximization without a second DOM
+handler.
+In the toolbar, Open aligns left,
 selection actions permanently occupy the flexible center, while history, Find,
 Tools, save, and settings actions align right.
 The Save button uses the same font weight when enabled and disabled so its text
@@ -781,7 +797,8 @@ All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. The Content Security Policy permits only packaged content,
 Tauri IPC, local asset images, and data images. Asset-protocol access is scoped to
 temporary Vauta cover files. The frontend capability grants only core defaults,
-toolbar-region dragging and maximize toggling.
+toolbar-region dragging. Tauri's core defaults provide native double-click
+maximization.
 
 The test-only commands `set_e2e_save_delay` (up to 2,000 ms) and
 `set_e2e_commit_failure` inject bounded save delay and commit/revocation failures

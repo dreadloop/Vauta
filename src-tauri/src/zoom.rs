@@ -132,6 +132,26 @@ fn validate_window(label: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn current_percent(app: &tauri::AppHandle) -> Result<u16, String> {
+    Ok(app
+        .state::<ZoomState>()
+        .0
+        .lock()
+        .map_err(|error| error.to_string())?
+        .snapshot
+        .percent)
+}
+
+fn apply_zoom(window: &tauri::WebviewWindow, percent: u16) -> Result<(), String> {
+    window
+        .set_zoom(f64::from(percent) / 100.0)
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    crate::window_chrome_macos::update(window, percent)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn get_zoom(
     window: tauri::WebviewWindow,
@@ -233,10 +253,11 @@ fn change_on_main(app: &tauri::AppHandle, change: Change) -> Result<ZoomSnapshot
             let mut applied = Vec::new();
             for label in ["main", "filename-formatter"] {
                 if let Some(window) = app.get_webview_window(label) {
-                    if let Err(error) = window.set_zoom(f64::from(next) / 100.0) {
+                    if let Err(error) = apply_zoom(&window, next) {
+                        let _ = apply_zoom(&window, previous);
                         for prior in applied {
                             let prior: tauri::WebviewWindow = prior;
-                            let _ = prior.set_zoom(f64::from(previous) / 100.0);
+                            let _ = apply_zoom(&prior, previous);
                         }
                         return Err(format!("Could not change zoom: {error}"));
                     }

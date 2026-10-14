@@ -196,6 +196,13 @@ Screenshots normally live in the temporary fixture and are cleaned up. To retain
 screenshots for visual review, set `VAUTA_E2E_SCREENSHOT_DIR` to an explicit local
 directory. The caller owns that directory and its cleanup. Keep screenshots and
 one-off audit evidence out of Git.
+The `[Window chrome]` journey checks actual AppKit control bounds and visibility,
+toolbar fit at minimum/default widths and 80/100/150% zoom, and repeated native
+fullscreen entry/exit. Toolbar and recovery double clicks check native maximization,
+while the startup recovery journey checks control
+clearance at minimum size and 150% zoom. With a screenshot directory set, adding
+`VAUTA_E2E_NATIVE_SCREENSHOTS=1` also captures that journey's complete native
+window through macOS `screencapture`; this requires screen-recording access.
 
 ## Release verification and remaining boundaries
 

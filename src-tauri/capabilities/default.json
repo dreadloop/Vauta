@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default capability for Vauta",
   "windows": ["main", "filename-formatter"],
-  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-toggle-maximize"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

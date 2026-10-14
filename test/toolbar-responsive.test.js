@@ -21,17 +21,24 @@ test("default and minimum editor window sizes remain stable", () => {
   assert.equal(windowConfig.titleBarStyle, "Visible");
   assert.equal(windowConfig.hiddenTitle, false);
   assert.equal(windowConfig.trafficLightPosition, undefined);
+  assert.match(rustSource, /window\.title_bar_style = tauri::TitleBarStyle::Overlay;\s*window\.hidden_title = true;/);
   assert.doesNotMatch(rustSource, /keep_traffic_lights_visible_when_zooming|performZoom:/);
 });
 
 test("the primary toolbar is a fixed command row without duplicate window branding", () => {
   assert.match(html, /id="app-toolbar" class="toolbar"[\s\S]+?class="toolbar-leading"[\s\S]+?class="toolbar-center"[\s\S]+?class="toolbar-actions"/);
-  assert.match(stylesheet, /\.toolbar \{[^}]*height:\s*48px;[^}]*padding:\s*0 12px;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content;/);
+  assert.match(stylesheet, /\.toolbar \{[^}]*--toolbar-padding:\s*12px;[^}]*height:\s*48px;[^}]*padding:\s*0 var\(--toolbar-padding\);[^}]*display:\s*grid;[^}]*grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content;/);
   assert.doesNotMatch(html, /class="brand(?:\s|\")|class="brand-name(?:\s|\")/);
   assert.match(html, /class="empty-mark"><svg viewBox="0 0 100 100" aria-hidden="true">/);
   assert.doesNotMatch(html, /data-toolbar-(?:priority|mode)/);
   assert.doesNotMatch(source, /toolbarRequiredWidths|toolbarTargetGroups|scheduleToolbarLayout|toolbarLayoutIndex/);
   assert.doesNotMatch(trackState, /toolbarLayoutIndex/);
+});
+
+test("Tauri alone owns toolbar and recovery drag gestures", () => {
+  assert.match(html, /id="app-toolbar" class="toolbar" data-tauri-drag-region="deep"/);
+  assert.match(html, /id="window-drag-region" class="window-drag-region" data-tauri-drag-region="deep"/);
+  assert.doesNotMatch(source, /\.startDragging\(|\.toggleMaximize\(/);
 });
 
 test("Remove follows Open while the remaining selection actions stay centered", () => {
