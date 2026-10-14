@@ -129,6 +129,7 @@ export async function runResponsiveToolbar(browser) {
   assert.equal(snapshots.find(snapshot => snapshot.width === 1040)?.removeCompact, true);
   assert.equal(snapshots.at(-1).compactLabels, true);
 
+  const emptySelectionRect = await browser.executeSync(`return document.querySelector("#selection-toolbar").getBoundingClientRect().toJSON();`);
   await browser.click('tbody td.cell[data-key="title"]');
   const selectionLayout = await browser.executeSync(`
     const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
@@ -150,8 +151,16 @@ export async function runResponsiveToolbar(browser) {
       enabled: Object.fromEntries(actions.map(action => [action.id, !action.disabled])),
       removeEnabled: !remove.disabled,
       removeOutsideSelection: !selection.contains(remove),
+      selectionRect: selectionRect.toJSON(),
+      countRight: document.querySelector("#selection-count").getBoundingClientRect().right,
+      countOutside: !selection.contains(document.querySelector("#selection-count")),
     };
   `);
+  assert.equal(selectionLayout.countOutside, true);
+  assert(selectionLayout.countRight <= selectionLayout.selectionRect.left, `the count overlapped its group: ${JSON.stringify(selectionLayout)}`);
+  for (const edge of ["left", "width"]) {
+    assert(Math.abs(selectionLayout.selectionRect[edge] - emptySelectionRect[edge]) < 0.5, `the selection group moved when its count changed: ${JSON.stringify({ emptySelectionRect, selectionLayout })}`);
+  }
   assert.equal(selectionLayout.findVisible, true);
   assert.equal(selectionLayout.selectionVisible, true);
   assert.equal(selectionLayout.count, "1 cell");
@@ -279,6 +288,9 @@ export async function runResponsiveToolbar(browser) {
       replaceLeft: replace.left,
       replaceWidth: replace.width,
       contentCenter: content.left + (content.width / 2),
+      contentLeft: content.left,
+      countLane: findBar.left + parseFloat(getComputedStyle(document.querySelector("#find-bar")).paddingLeft)
+        + parseFloat(getComputedStyle(document.querySelector("#find-bar")).getPropertyValue("--find-count-room")),
       viewportCenter: innerWidth / 2,
       viewportWidth: innerWidth,
       selectionVisible: !selection.classList.contains("hidden"),
@@ -290,7 +302,11 @@ export async function runResponsiveToolbar(browser) {
   assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(180, findLayout.viewportWidth * 0.276))) < 1);
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
-  assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);
+  // Find stays centered unless that would leave too little room for its result count.
+  const centeredLeft = findLayout.contentLeft - (findLayout.contentCenter - findLayout.viewportCenter);
+  // Below the native minimum width, the count follows the field and Find is centered.
+  const expectedLeft = findLayout.viewportWidth >= 760 ? Math.max(centeredLeft, findLayout.countLane) : centeredLeft;
+  assert(Math.abs(findLayout.contentLeft - expectedLeft) < 1, JSON.stringify(findLayout));
   assert.equal(findLayout.selectionVisible, true, "Find hid the current selection actions");
   assert.equal(findLayout.selectionInToolbar, true, "selection actions left the primary toolbar");
   assert.equal(findLayout.findAboveGrid, true, "Find did not open between the toolbar and grid");

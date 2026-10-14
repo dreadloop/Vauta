@@ -124,7 +124,9 @@ Find, Tools, Save, and Settings remain at the right. Selection actions stay
 visible even when no cells are selected and are enabled only when the corresponding action is
 available, and opening Find does not hide them. Revert restores only the selected
 values that differ from their latest successful save. It is recorded as one
-action, so the entire revert can itself be undone.
+action, so the entire revert can itself be undone. The number of selected cells
+appears just left of the selection actions; very narrow or heavily zoomed
+windows hide it to keep every action visible.
 
 On macOS, the window controls share the toolbar row. Open moves to the left edge
 in fullscreen and moves back beside the window controls when fullscreen ends.
@@ -197,8 +199,8 @@ menu to limit either operation to a visible metadata field or Filename. Cover ar
 hidden folder paths are not searched.
 
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
-wraps at either end, and **Escape** closes the find bar. The result counter shows
-the current match and total. Finding highlights matching cells in yellow, marks
+wraps at either end, and **Escape** closes the find bar. The result counter, just left
+of the search field, shows the current match and total. Finding highlights matching cells in yellow, marks
 the current one with a stronger yellow and a ring, and reveals it without
 replacing an existing multi-cell selection. On a long list, the current result is
 centered vertically so it is not obscured by the status bar. Results follow edits,

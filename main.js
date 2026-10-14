@@ -1133,7 +1133,7 @@ function updateFindControls() {
   replaceCurrent.disabled = savingChanges || revertingSelection || findState.currentIndex < 0;
   replaceAll.disabled = savingChanges || revertingSelection || !hasMatches;
   replaceAll.textContent = hasMatches ? `Replace all (${findState.matches.length})` : "Replace all";
-  if (!findState.query) findResults.textContent = "Type to search";
+  if (!findState.query) findResults.textContent = "";
   else if (!hasMatches) findResults.textContent = "No matching fields";
   else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} matching field${findState.matches.length === 1 ? "" : "s"}`;
   else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;

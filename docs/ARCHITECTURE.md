@@ -771,7 +771,9 @@ interactive controls and owns double-click maximization without a second DOM
 handler.
 In the toolbar, Open aligns left,
 selection actions permanently occupy the flexible center, while history, Find,
-Tools, save, and settings actions align right.
+Tools, save, and settings actions align right. The selected-cell count sits in
+the center's left track, outside the selection group, so count changes never
+move the group.
 The Save button uses the same font weight when enabled and disabled so its text
 does not resize the toolbar when its state changes. Find's chevron menu opens
 either Find or Find and Replace without displacing the selection controls. Narrow

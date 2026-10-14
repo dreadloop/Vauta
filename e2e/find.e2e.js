@@ -113,6 +113,22 @@ export async function runFind(browser, fixture) {
   await browser.pressShortcut("f");
   await browser.waitForElement("#find-query");
   assert.equal(await browser.attribute("#find-action", "aria-expanded"), "true");
+  let openFind;
+  // Wait out the background transition before comparing the two halves.
+  await browser.waitUntil(async () => {
+    openFind = await browser.executeSync(`return {
+      results: document.querySelector("#find-results").textContent,
+      query: document.querySelector("#find-query").value,
+      main: getComputedStyle(document.querySelector("#find-action")).backgroundColor,
+      menu: getComputedStyle(document.querySelector("#find-menu-action")).backgroundColor,
+      moving: document.getAnimations().some(animation => animation.effect?.target?.closest?.(".find-toolbar")),
+      fieldLeft: document.querySelector("#find-query").getBoundingClientRect().left,
+    };`);
+    return !openFind.moving;
+  }, 5000, "Find button transitions did not finish");
+  if (!openFind.query) assert.equal(openFind.results, "", "An empty query must not show result text");
+  assert.equal(openFind.menu, openFind.main, `Find and its options arrow must share the open fill: ${JSON.stringify(openFind)}`);
+  assert.doesNotMatch(openFind.main, /^(?:rgba\(0, 0, 0, 0\)|oklab\(0 0 0 \/ 0\)|transparent)$/);
 
   await setFindQuery(browser, "title");
   await browser.pressShortcut("a");
@@ -121,6 +137,16 @@ export async function runFind(browser, fixture) {
     return [input.selectionStart, input.selectionEnd, input.value.length];
   `), [0, 5, 5]);
   await browser.waitForText("#find-results", "1 of 3");
+  const countLayout = await browser.executeSync(`
+    const field = document.querySelector("#find-query").getBoundingClientRect();
+    const count = document.querySelector("#find-results").getBoundingClientRect();
+    return {fieldLeft: field.left, fieldMiddle: field.top + field.height / 2, countRight: count.right,
+      countLeft: count.left, countMiddle: count.top + count.height / 2};
+  `);
+  // The count hangs left of the field, so results never move the controls.
+  assert(Math.abs(countLayout.fieldLeft - openFind.fieldLeft) < 0.5, `Find moved when results appeared: ${JSON.stringify({ openFind, countLayout })}`);
+  assert(countLayout.countRight <= countLayout.fieldLeft - 8 && countLayout.countLeft >= 0, JSON.stringify(countLayout));
+  assert(Math.abs(countLayout.countMiddle - countLayout.fieldMiddle) < 1, JSON.stringify(countLayout));
   assert.equal(await browser.text("td.cell.find-current"), "Original title");
   assert.match(await browser.attribute(cell(0, "artist"), "class"), /\bselected\b/);
 

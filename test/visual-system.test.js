@@ -124,6 +124,26 @@ test("the remaining toolbar commands are quiet until hovered", () => {
   // The selection group stays visible and neutral, so the toolbar never changes shape.
   assert.match(rule(stylesheet, ".selection-toolbar"), /border:\s*1px solid var\(--line\);[^}]*background:\s*var\(--surface-muted\);/);
   assert.doesNotMatch(rule(stylesheet, ".selection-toolbar"), /visibility|opacity|display:\s*none/);
+  // Find and its options arrow share one fill while Find is open, as they do on hover.
+  assert.match(stylesheet, /\.find-toolbar-main\[aria-expanded="true"\] \+ \.find-toolbar-menu-action,[^{]*\{\s*background:\s*var\(--hover\);/);
+});
+
+test("the find result count hangs left of the field so results never move the controls", () => {
+  assert.match(html, /id="find-query"[^>]*\/><\/span>\s*<span id="find-results"/);
+  assert.match(stylesheet, /\.find-bar \{\s*--find-count-room:\s*112px;[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*minmax\(var\(--find-count-room\), 1fr\) max-content minmax\(0, 1fr\);/);
+  assert.match(stylesheet, /\.find-content \{\s*grid-column:\s*2;/);
+  assert.match(stylesheet, /\.find-results \{\s*position:\s*absolute;[^}]*right:\s*calc\(100% \+ 10px\);[^}]*max-width:\s*calc\(var\(--find-count-room\) - 10px\);[^}]*text-overflow:\s*ellipsis;/);
+  // Below the native minimum width the count returns after the field with a stable slot.
+  assert.match(stylesheet, /@media \(max-width: 759px\) \{[\s\S]*?\.find-bar \{ display: block; \}[\s\S]*?\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*64px;/);
+});
+
+test("the selection count sits outside its group so count changes never move the group", () => {
+  assert.match(html, /class="toolbar-center">\s*<span id="selection-count" class="selection-count">0 cells<\/span>\s*<div id="selection-toolbar"[^>]*aria-describedby="selection-count"/);
+  assert.match(rule(stylesheet, ".toolbar-center"), /display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) max-content minmax\(0, 1fr\);/);
+  // The group keeps the middle track even when the count is hidden at narrow widths.
+  assert.match(rule(stylesheet, ".selection-toolbar"), /grid-column:\s*2;/);
+  assert.match(stylesheet, /\.selection-count \{\s*justify-self:\s*end;[^}]*color:\s*var\(--muted\);[^}]*font-variant-numeric:\s*tabular-nums;/);
+  assert.match(stylesheet, /@media \(max-width: 650px\) \{[^}]*\}[\s\S]*?\.selection-count \{ display: none; \}/);
 });
 
 test("the editor uses artwork-led rows with vertical spreadsheet lines restored", () => {

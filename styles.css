@@ -329,9 +329,10 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 
 .toolbar-center {
   min-width: 0;
-  display: flex;
+  display: grid;
+  /* Equal side tracks keep the selection group centered while the count grows leftward. */
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
 }
 
 .toolbar-actions {
@@ -450,8 +451,9 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   box-shadow: none;
 }
 
-/* Find and its options arrow read as one control while the pointer is over either half. */
+/* Find and its options arrow read as one control while hovered or while Find is open. */
 .find-toolbar-main:hover:not(:disabled) + .find-toolbar-menu-action:not(:disabled),
+.find-toolbar-main[aria-expanded="true"] + .find-toolbar-menu-action,
 .find-toolbar-main:not(:disabled):has(+ .find-toolbar-menu-action:hover:not(:disabled)) {
   background: var(--hover);
 }
@@ -472,6 +474,7 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 }
 
 .selection-toolbar {
+  grid-column: 2;
   min-width: 0;
   max-width: 100%;
   display: flex;
@@ -485,9 +488,12 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   background: var(--surface-muted);
 }
 
-.selection-toolbar strong {
-  flex: none;
-  padding: 0 8px;
+.selection-count {
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+  padding-right: 8px;
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
@@ -635,21 +641,28 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 /* Find and replace */
 
 .find-bar {
+  --find-count-room: 112px;
   grid-row: 2;
   min-height: 44px;
   padding: 7px 16px;
+  display: grid;
+  /* The left track always leaves room for the result count that hangs beside
+     the field. The controls stay centered whenever that room is available. */
+  grid-template-columns: minmax(var(--find-count-room), 1fr) max-content minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
   background: var(--surface-muted);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface-strong) 58%, transparent);
 }
 
 .find-content {
+  grid-column: 2;
   width: max-content;
   max-width: 100%;
   margin: 0 auto;
 }
 
 .find-row {
+  position: relative;
   min-height: 30px;
   display: flex;
   align-items: center;
@@ -722,12 +735,18 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 }
 
 .find-results {
-  min-width: 64px;
-  padding: 0 2px;
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 10px);
+  max-width: calc(var(--find-count-room) - 10px);
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  transform: translateY(-50%);
 }
 
 .find-divider {
@@ -1840,10 +1859,23 @@ body > footer #track-count {
 }
 
 /* Page zoom can make the CSS viewport narrower than the native minimum. */
+@media (max-width: 759px) {
+  /* No room beside the field; the count follows it with a stable slot. */
+  .find-bar { display: block; }
+  .find-results {
+    position: static;
+    min-width: 64px;
+    max-width: none;
+    padding: 0 2px;
+    transform: none;
+  }
+}
+
 @media (max-width: 650px) {
   .toolbar { --toolbar-padding: 6px; gap: 3px; }
   .toolbar-leading, .toolbar-actions { gap: 2px; }
-  .selection-toolbar strong { padding: 0 3px; font-size: 10px; }
+  /* No room beside the group; the toolbar still exposes the count as its description. */
+  .selection-count { display: none; }
   .selection-toolbar button { width: 24px; }
   .selection-toolbar .clear-selection-action { width: 24px; }
   .find-row { flex-wrap: wrap; }
