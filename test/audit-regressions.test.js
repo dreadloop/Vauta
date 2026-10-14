@@ -46,6 +46,7 @@ test("layout switching retains invalid active input and restores the selected la
     finishActiveEdit: () => false, tagLayoutControl: { value: "spotify" },
     stopEditing() { assert.fail("Layout switch discarded invalid input"); },
     rebuildGridColumns() { changed = true; } };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function applyTagLayout(", "tagLayoutControl.addEventListener"), context);
   context.applyTagLayout("spotify", { persist: true });
@@ -126,6 +127,7 @@ test("rejected typed edits retain the input, grid value, and validation status",
     updateTracks() { message = "Safety limit rejected this edit"; return null; },
     scheduleUiCallback: callback => callback(), status: value => { message = value; },
     stopEditing() { assert.fail("Rejected input was discarded"); }, render() { assert.fail("Rejected input was replaced"); } };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function commitEdit(", "function nextCellInRowOrder("), context);
   assert.equal(context.commitEdit(input.value), false);
@@ -159,6 +161,7 @@ function saveHarness() {
     },
   };
   context.state.undo = []; context.state.redo = [];
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("const pendingEditOperations =", "function clearCells(") + "\n" + functionSource("async function saveAll(", "\nsaveButton.onclick") + ";this.startEdit=runPendingEdit;this.save=saveAll", context);
   return { context, live, submitted: () => submitted };
@@ -310,7 +313,7 @@ test("a pending edit cannot substitute a new retry authorization token", async (
   finish(); await pending;
   assert.equal(await saving, false);
   assert.equal(submitted(), undefined);
-  assert.match(statuses.at(-1), /no longer eligible/);
+  assert.match(statuses.at(-1), /cannot be retried with the previous result/);
 });
 
 test("a clean save clears stale retry context and save-and-remove reports its removal", async () => {
@@ -341,7 +344,7 @@ test("save-and-remove confirms removed successes while retaining failed peers", 
   context.removeTracks = tracks => { for (const track of tracks) context.state.tracksById.delete(track.id); };
   context.invoke = async () => ({ successful: [{ index: 0, path: live.path }], failed: [{ index: 1, kind: "other", error: "Missing file" }] });
   assert.equal(await context.save([live, peer], { removeAfterSave: true }), false);
-  assert.equal(statuses.at(-1), "Removed 1 track from the list. 1 could not be saved and remain in the list.");
+  assert.equal(statuses.at(-1), "Removed 1 track from the list. 1 track could not be saved and remains in the list.");
   assert.equal(context.saveRemovalIds.has(peer.id), true);
   assert.equal(context.saveRemovalIds.has(live.id), false);
 });
@@ -388,6 +391,7 @@ test("sorted arrivals remap keyboard focus and selection anchor to stable tracks
   };
   context.rebuildTrackIndexes = () => state.rebuildTrackIndexes(context.state.tracks, context.state.tracksById, context.state.rowsByTrackId);
   context.targetForTrackId = (id, key) => state.trackTarget(context.state.tracks, id, key, context.state.rowsByTrackId);
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function appendTracks(incoming)", "async function addPaths(") + ";this.append=appendTracks", context);
   context.append([{ path: "/music/B.mp3", filename: "B.mp3", title: "Alpha" }]);
@@ -403,6 +407,7 @@ test("formatter review disables Rename and rejects a direct apply while planning
   let calls = 0;
   const context = { $, state: { planning: false, applying: false, preview: { readyCount: 1 } }, schemeInput: {},
     document: { querySelectorAll: () => [] }, updateSourceSummary() {}, setStatus() {}, invoke() { calls++; } };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   const start = formatter.indexOf("function setPlanning(");
   const end = formatter.indexOf("async function reviewNames", start);
@@ -419,10 +424,13 @@ test("OS-open events during recovery drain once even after editor startup", asyn
   const imports = [];
   const context = {
     startupRecoveryBlocked: true, editorStartupActivated: true, filenameRenameInProgress: false,
-    MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: state.maxDeferredOpenPathBytes, status() {}, console, trackLoadProgressListenerReady: Promise.resolve(),
+    MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: state.maxDeferredOpenPathBytes,
+    statusEl: { textContent: "" },
+    status(message) { context.statusEl.textContent = message; }, console, trackLoadProgressListenerReady: Promise.resolve(),
     listenWithRetry(name, callback) { if (name === "open-paths") listener = callback; return Promise.resolve(); },
     addPaths: async paths => { imports.push(paths); return true; },
   };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("const deferredOpenPaths =", "function startupRecoveryDetails(") + ";this.activate=activateEditorStartup", context);
   listener({ payload: ["/isolated/A.mp3"] });
@@ -448,6 +456,7 @@ test("a drag after sorted arrival replaces the old nonrectangular selection", ()
       }
     },
   };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function selectRange(", "function selectCell(") + ';selectRange({ row: 2, key: "title" }, { row: 2, key: "title" })', context);
   assert.deepEqual([...selected], [2]);
@@ -456,8 +465,9 @@ test("a drag after sorted arrival replaces the old nonrectangular selection", ()
 test("empty typed or pasted filename is rejected before creating edits", () => {
   const item = track();
   for (const text of ["", "   ", ".mp3", " .MP3", ".", "...", " ... ", ". ."]) {
-    assert.throws(() => state.filenameForTrack(item, text), /Filename cannot be empty/);
-    assert.throws(() => state.pasteTrackUpdates([item], [{row: 0, key: "filename"}], ["filename"], {firstRow: 0, firstColumn: 0}, [[text]]), /Filename cannot be empty/);
+    const expected = ["", ".mp3"].includes(text) ? "Filename cannot be empty." : "Filename cannot contain only spaces or periods.";
+    assert.throws(() => state.filenameForTrack(item, text), { message: expected });
+    assert.throws(() => state.pasteTrackUpdates([item], [{row: 0, key: "filename"}], ["filename"], {firstRow: 0, firstColumn: 0}, [[text]]), { message: expected });
   }
   assert.equal(item.filename, "A.mp3");
   const replacement = state.findReplaceAction([item], [{trackId: item.id, key: "filename"}], "A", "");
@@ -471,6 +481,7 @@ test("sort preserves stable anchors and requests a non-navigating Find refresh",
   const context = {state: {tracks}, selectionAnchor: {row: 0, key: "title"}, activeCell: {row: 1, key: "artist"},
     compareTracks: (a,b) => a.title.localeCompare(b.title), rebuildTrackIndexes() {}, invalidateSelectionBounds() {},
     targetForTrackId: (id,key) => ({row: tracks.findIndex(t => t.id === id), key}), refreshFindResults: options => {refresh = options;}};
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function applyCurrentSort()", "function sortTracks("), context);
   context.applyCurrentSort();
@@ -486,6 +497,7 @@ test("close prompt focuses Continue editing while other modals keep their first 
   const continuation = { getClientRects: () => [{}], hasAttribute: () => true, focus() { focused = "continue"; } };
   const context = { document: {activeElement: {}, querySelector: () => null},
     settingsPanel: {contains: () => false}, closeSettingsPanel() {}, getComputedStyle: () => ({ visibility: "visible" }), requestAnimationFrame: callback => callback() };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
   const modal = preferred => ({ classList: {remove() {}, contains: () => false},
@@ -503,6 +515,7 @@ test("overlapping save modals retain the original focus target until the last cl
   const first = modal(), second = modal();
   const context = { document: {activeElement: {focus: () => focused++}, querySelector: () => visible.size ? {} : null},
     settingsPanel: {contains: () => false}, closeSettingsPanel() {}, requestAnimationFrame() {} };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
   context.showModal(first);
@@ -519,6 +532,7 @@ test("invalid offscreen edit returns the viewport to its retained input", () => 
     renderedRange: {start:0,end:10}, cancelStaleCoverPreviewLoads() {}, editingTarget: () => ({row:0,key:"trackNumber"}),
     body: {querySelector: () => ({value: "invalid"})}, commitEdit: () => false, revealRow: row => {revealed=row;},
   };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function render()", "function refreshSelection()"), context);
   context.render(); assert.equal(revealed, 0);
@@ -534,6 +548,7 @@ test("temporary cover cleanup sends bounded batches and drains the pending paths
     state: {tracks: [], undo: [], redo: []}, MAX_TEMP_COVER_CLEANUP_PATHS: 512, TEMP_COVER_CLEANUP_DELAY_MS: 100,
     setTimeout() {}, invoke: async (_command, args) => {batches.push([...args.paths]);}, console,
   };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("async function runTempCoverCleanup()", "function registerActiveTempCoverPath("), context);
   await context.runTempCoverCleanup();
@@ -557,6 +572,7 @@ test("picker rejection explains unsupported paths and releases picker state", as
   const context = {startupRecoveryBlocked: false, nativePickerOpen: false, filenameRenameInProgress: false,
     invoke: async () => {throw "1 selected path(s) cannot be represented as Unicode. No files were added";},
     status: text => {message=text;}, addPaths() {throw new Error("Rejected selection must not be imported");}};
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("async function selectImportPaths(", "function selectFiles()"), context);
   await context.selectImportPaths("select_audio_files", "Could not open file picker");
@@ -584,7 +600,8 @@ test("native artwork drops use platform-scaled view coordinates on Windows and G
       addPaths() { imported = true; }, status(message) { assert.fail(message); },
     };
     context.artworkDropPreview = { nativeHover() {}, end() {} };
-    vm.createContext(context);
+    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
     context.artworkImagePath = state.artworkImagePath;
     vm.runInContext(functionSource("function artworkDropBlocked()", "function handleMacosFileDrop("), context);
     handler = vm.runInContext("artworkDragListener", context);
@@ -611,7 +628,8 @@ test("macOS DOM drop snapshots the browser target when hover is absent and never
       preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
       render() {}, releaseActiveTempCoverPath() {}, addPaths: paths => imports.push([...paths]), status: value => {message = value;}};
     context.artworkDropPreview = { nativeHover() {}, end() {} };
-    vm.createContext(context);
+    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
     context.artworkImagePath = state.artworkImagePath;
     vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
     const event = cell => ({preventDefault() {}, target: {closest: () => cell}, dataTransfer: {files: [{name: "cover.png"}]}});
@@ -655,6 +673,7 @@ test("artwork drops retain the release target through asynchronous normalization
     render() {}, releaseActiveTempCoverPath() {}, addPaths() {assert.fail("Image drop should not import audio");}, status: message => assert.fail(message),
   };
   context.artworkDropPreview = { nativeHover() {}, end() {} };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   context.artworkImagePath = state.artworkImagePath;
   vm.runInContext(functionSource("function artworkDropBlocked()", "async function resolveArtworkDragPosition("), context);
@@ -678,7 +697,8 @@ test("native artwork hover converts coordinates and decorates without IPC or pen
         elementFromPoint(x, y) {hitTests++; assert.equal(x, 10); assert.equal(y, 20); return {closest: () => ({dataset: {key: "coverPath"}, classList: {add: name => classes.add(name), remove: name => classes.delete(name)}})};}},
       invoke() {assert.fail("Hover cannot invoke IPC");}, runPendingEdit() {assert.fail("Hover cannot join the edit queue");}, status: message => assert.fail(message),
     };
-    vm.createContext(context);
+    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
     context.artworkImagePath = state.artworkImagePath;
     vm.runInContext(functionSource("function artworkDropBlocked()", "function handleMacosFileDrop("), context);
     context.artworkDropPreview = createArtworkDropPreview({
@@ -711,6 +731,7 @@ test("a macOS drop is admitted before native path lookup so Save and Quit await 
     runPendingEdit: operation => {pendingRegistered = true; return operation();},
   };
   context.artworkDropPreview = { end() {} };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   context.artworkImagePath = state.artworkImagePath;
   vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
@@ -730,6 +751,7 @@ test("a native artwork drop rejects a zoom transition before hit testing", async
     handleArtworkDrag: async () => {}, status: text => {message = text;},
     resolveArtworkDragPosition: async event => {context.document.documentElement.dataset.zoomRevision = "2"; return event;},
   };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("const artworkDragListener =", "function handleMacosFileDrop(") + ";globalThis.handler = artworkDragListener;", context);
   let applied = false;
@@ -750,9 +772,10 @@ test("native artwork drops reject unknown zoom before hit testing or importing p
       handleArtworkDrag:async event=>{if(event.payload.type === "drop") assert.fail("Unknown zoom cannot install artwork or import audio");},
       status:text=>{message=text;},
     };
-    vm.createContext(context);
+    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
     vm.runInContext(functionSource("function resolveArtworkDragCoordinates(", "function handleMacosFileDrop(")+";globalThis.handler=artworkDragListener;",context);
     await context.handler({payload:{type:"drop", paths:["/tmp/art.png", "/tmp/audio.mp3"], position:{x:130,y:260}}});
-    assert.match(message,/Zoom state is not ready/);
+    assert.match(message,/Zoom is not ready/);
   }
 });

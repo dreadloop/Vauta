@@ -292,7 +292,7 @@ test("both workflows retain visible identity and accessible reduced-motion treat
   });
   assert.equal(geometry(labelArtwork).paths.length, 2);
   assert.deepEqual(geometry(emptyMark), geometry(labelArtwork), "the empty-state mark drifted from signal-label.svg");
-  assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon-large\.png"[\s\S]+?Automatic Filename Formatter/);
+  assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon-large\.png"[\s\S]+?Rename files from tags/);
   for (const css of [stylesheet, formatterStylesheet]) {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(css, /@import|https?:\/\//);

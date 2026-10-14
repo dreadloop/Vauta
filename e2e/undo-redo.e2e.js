@@ -67,7 +67,7 @@ export async function runUndoRedoSave(browser, fixture) {
   await editTitle(browser, "Toolbar revert");
   await waitForDocumentEdited(browser, true);
   await browser.click("#revert-selected");
-  await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
+  await browser.waitForText("#status", "Restored 1 cell to its last saved value.");
   await browser.waitForText(titleSelector, "History title");
   await waitForDocumentEdited(browser, false);
 
@@ -75,12 +75,12 @@ export async function runUndoRedoSave(browser, fixture) {
   await browser.waitForText(titleSelector, "Toolbar revert");
   await browser.click(titleSelector);
   await browser.pressShortcut("r");
-  await browser.waitForText("#status", "Reverted 1 selected value to its last saved value.");
+  await browser.waitForText("#status", "Restored 1 cell to its last saved value.");
   await browser.waitForText(titleSelector, "History title");
 
   await editTitle(browser, "Context revert");
   assert.equal(await openContextMenu(browser, titleSelector), true);
-  await browser.waitForText('#cell-context-menu [data-action="revert"] [data-label]', "Revert value to saved");
+  await browser.waitForText('#cell-context-menu [data-action="revert"] [data-label]', "Revert to saved");
   await browser.click('#cell-context-menu [data-action="revert"]');
   await browser.waitForText(titleSelector, "History title");
 

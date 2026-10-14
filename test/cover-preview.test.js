@@ -14,10 +14,10 @@ test("cover art can be previewed from its context menu at an 80% window fit", as
   ]);
 
   assert.match(html, /data-action="preview"[^>]*>[\s\S]*?<span data-label>Preview<\/span>[\s\S]*?<\/button>/);
-  assert.match(html, /data-action="extract-cover"[\s\S]+?Extract cover art[\s\S]+?data-action="remove"/);
+  assert.match(html, /data-action="extract-cover"[\s\S]+?Save cover art…[\s\S]+?data-action="remove"/);
   assert.match(html, /id="cover-preview-modal"[\s\S]+?aria-label="Cover art preview"/);
   assert.match(html, /id="close-cover-preview"[^>]*>[\s\S]*?<svg[^>]*viewBox="0 0 24 24"[^>]*>[\s\S]*?<path d="m7 7 10 10M17 7 7 17"/);
-  assert.match(html, /id="extract-cover-preview"[^>]*title="Extract cover art"[^>]*aria-label="Extract cover art"[^>]*disabled/);
+  assert.match(html, /id="extract-cover-preview"[^>]*title="Save cover art…"[^>]*aria-label="Save cover art…"[^>]*disabled/);
   assert.match(frontend, /target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork/);
   assert.match(frontend, /extractCoverContextAction\.classList\.toggle\("hidden", target\.key !== "coverPath" \|\| !targetTrack\?\.hasArtwork\)/);
   assert.match(frontend, /track\.coverPath \|\| await ensureTrackCover\(track\)/);
@@ -49,7 +49,7 @@ test("cover art extraction shares the current full-quality artwork path", async 
   assert.match(frontend, /invoke\("extract_cover_art", \{ sourcePath: path \}\)/);
   assert.match(frontend, /if \(retained\) releaseActiveTempCoverPath\(path, false\)/);
   assert.match(frontend, /extractCoverArt\(activeCoverPreviewTrack, activeCoverPreviewPath\)/);
-  assert.match(frontend, /if \(destination\) status\("Extracted cover art\."\)/);
+  assert.match(frontend, /if \(destination\) status\("Saved cover art\."\)/);
   assert.match(native, /fn extract_cover_art\(source_path: String\)/);
   assert.match(native, /set_file_name\(format!\("cover\.\{extension\}"\)\)/);
   assert.match(native, /add_filter\(filter_name, &\[extension\]\)/);

@@ -86,9 +86,7 @@ impl AudioMetadata {
         let retained = crate::retained_audio_metadata_bytes(&metadata)
             .ok_or_else(|| "Could not measure decoded metadata safely".to_string())?;
         if retained > MAX_PARSED_TAG_CACHE_BYTES {
-            return Err(
-                "Decoded metadata exceeds the 128 MB retained-data safety limit".to_string(),
-            );
+            return Err("Decoded metadata exceeds the 128 MiB limit.".to_string());
         }
         crate::validate_track_text([
             metadata.title(),
@@ -264,8 +262,9 @@ impl AudioMetadata {
             }
             Self::M4a(tag) => {
                 if let Some(number) = value {
-                    let number = u16::try_from(number)
-                        .map_err(|_| "M4A Track # must be between 1 and 65,535".to_string())?;
+                    let number = u16::try_from(number).map_err(|_| {
+                        "For M4A files, Track # must be blank or between 1 and 65,535.".to_string()
+                    })?;
                     tag.set_track_number(number);
                 } else {
                     tag.remove_track();
@@ -342,7 +341,9 @@ impl AudioMetadata {
             validate_flac_output(&metadata.tag)?;
             write_flac_staged(&metadata.tag, source, staged)
         } else {
-            fs::copy(source, staged).map_err(|error| format!("Could not stage file: {error}"))?;
+            fs::copy(source, staged).map_err(|error| {
+                format!("Could not prepare a temporary copy of the file: {error}")
+            })?;
             self.write_to_path(staged)
         }
     }
@@ -351,7 +352,7 @@ impl AudioMetadata {
         if crate::retained_audio_metadata_bytes(self)
             .is_none_or(|bytes| bytes > MAX_PARSED_TAG_CACHE_BYTES)
         {
-            return Err("Metadata exceeds the 128 MB write safety limit".to_string());
+            return Err("Metadata exceeds the 128 MiB limit for saving.".to_string());
         }
         Ok(())
     }
@@ -527,7 +528,9 @@ fn take_flac_bytes<'a>(
     let end = offset
         .checked_add(length)
         .filter(|end| *end <= data.len())
-        .ok_or_else(|| "Could not read FLAC metadata: truncated metadata block".to_string())?;
+        .ok_or_else(|| {
+            "Could not read FLAC metadata: a metadata block is incomplete.".to_string()
+        })?;
     let bytes = &data[*offset..end];
     *offset = end;
     Ok(bytes)
@@ -549,7 +552,8 @@ struct M4aAtom {
 }
 
 fn read_m4a_atom(file: &mut File, start: u64, parent_end: u64) -> Result<M4aAtom, String> {
-    let invalid = || "Could not read M4A metadata: malformed atom bounds".to_string();
+    let invalid =
+        || "Could not read M4A metadata: a container block has invalid bounds.".to_string();
     if parent_end.saturating_sub(start) < 8 {
         return Err(invalid());
     }
@@ -591,12 +595,12 @@ fn scan_m4a_item(file: &mut File, item: M4aAtom) -> Result<(), String> {
         if item.kind == *b"covr" && child.kind == *b"data" {
             let content_length = child.end - child.content_start;
             if content_length < 8 {
-                return Err("Could not read M4A metadata: malformed artwork data atom".to_string());
+                return Err("Could not read M4A metadata: an artwork block is invalid.".to_string());
             }
             let image_length = content_length - 8;
             if image_length > MAX_ARTWORK_BYTES as u64 {
                 return Err(format!(
-                    "Could not read M4A metadata: embedded artwork exceeds the {} MB limit",
+                    "Could not read M4A metadata: embedded cover art exceeds the {} MiB limit.",
                     MAX_ARTWORK_BYTES / (1024 * 1024)
                 ));
             }
@@ -614,10 +618,12 @@ fn scan_m4a_ilst(
     let content_length = ilst.end - ilst.content_start;
     *retained_metadata_bytes = retained_metadata_bytes
         .checked_add(content_length)
-        .ok_or_else(|| "Could not read M4A metadata: metadata size overflow".to_string())?;
+        .ok_or_else(|| {
+            "Could not read M4A metadata: its declared size is too large.".to_string()
+        })?;
     if *retained_metadata_bytes > MAX_PARSED_TAG_CACHE_BYTES as u64 {
         return Err(format!(
-            "Could not read M4A metadata: retained metadata exceeds the {} MB limit",
+            "Could not read M4A metadata: its stored metadata exceeds the {} MiB limit.",
             MAX_PARSED_TAG_CACHE_BYTES / (1024 * 1024)
         ));
     }
@@ -639,7 +645,9 @@ fn scan_m4a_meta(
         .content_start
         .checked_add(4)
         .filter(|position| *position <= meta.end)
-        .ok_or_else(|| "Could not read M4A metadata: malformed meta atom".to_string())?;
+        .ok_or_else(|| {
+            "Could not read M4A metadata: a metadata container is invalid.".to_string()
+        })?;
     while position < meta.end {
         let child = read_m4a_atom(file, position, meta.end)?;
         if child.kind == *b"ilst" {
@@ -697,7 +705,7 @@ fn validate_m4a_metadata_allocations(path: &Path) -> Result<(), String> {
 }
 
 fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
-    let invalid = || "Could not read FLAC metadata: malformed Vorbis Comment".to_string();
+    let invalid = || "Could not read FLAC metadata: its text-tag block is invalid.".to_string();
     let mut offset = 0;
     let vendor_length = flac_u32_le(data, &mut offset)?;
     let vendor_string = std::str::from_utf8(take_flac_bytes(data, &mut offset, vendor_length)?)
@@ -714,7 +722,7 @@ fn parse_raw_vorbis_comment(data: &[u8]) -> Result<RawVorbisComment, String> {
         .saturating_add(data.len())
         > MAX_PARSED_TAG_CACHE_BYTES
     {
-        return Err("FLAC comments exceed the 128 MB retained metadata limit".to_string());
+        return Err("FLAC text tags exceed the 128 MiB limit.".to_string());
     }
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
@@ -798,7 +806,7 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
     file.read_exact(&mut marker)
         .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
     if &marker != b"fLaC" {
-        return Err("Could not read FLAC metadata: invalid stream marker".to_string());
+        return Err("Could not read FLAC metadata: the file header is invalid.".to_string());
     }
     let mut first = true;
     let mut comments = None;
@@ -809,13 +817,16 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
             .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
         let block_type = header[0] & 0x7f;
         if first && block_type != 0 {
-            return Err("Could not read FLAC metadata: STREAMINFO must be first".to_string());
+            return Err(
+                "Could not read FLAC metadata: the stream information block is not first."
+                    .to_string(),
+            );
         }
         first = false;
         let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize;
         retained_bytes = retained_bytes.saturating_add(length).saturating_add(4);
         if retained_bytes > MAX_PARSED_TAG_CACHE_BYTES {
-            return Err("FLAC metadata exceeds the 128 MB safety limit".to_string());
+            return Err("FLAC metadata exceeds the 128 MiB limit.".to_string());
         }
         let mut data = vec![0_u8; length];
         file.read_exact(&mut data)
@@ -824,7 +835,8 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
         if block_type == 4 {
             if comments.is_some() {
                 return Err(
-                    "Could not read FLAC metadata: multiple Vorbis Comment blocks".to_string(),
+                    "Could not read FLAC metadata: the file has multiple text-tag blocks."
+                        .to_string(),
                 );
             }
             comments = Some(parse_raw_vorbis_comment(&data)?);
@@ -838,9 +850,9 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
 fn flac_audio_offset(file: &mut File) -> Result<u64, String> {
     let mut marker = [0_u8; 4];
     file.read_exact(&mut marker)
-        .map_err(|error| format!("Could not read FLAC stream marker: {error}"))?;
+        .map_err(|error| format!("Could not read the FLAC file header: {error}"))?;
     if &marker != b"fLaC" {
-        return Err("Could not read FLAC metadata: invalid stream marker".to_string());
+        return Err("Could not read FLAC metadata: the file header is invalid.".to_string());
     }
     let mut offset = 4_u64;
     loop {
@@ -851,9 +863,9 @@ fn flac_audio_offset(file: &mut File) -> Result<u64, String> {
         let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as u64;
         file.seek(SeekFrom::Current(length as i64))
             .map_err(|error| format!("Could not scan FLAC metadata: {error}"))?;
-        offset = offset
-            .checked_add(4 + length)
-            .ok_or_else(|| "Could not read FLAC metadata: block size overflow".to_string())?;
+        offset = offset.checked_add(4 + length).ok_or_else(|| {
+            "Could not read FLAC metadata: a declared block size is too large.".to_string()
+        })?;
         if is_last {
             return Ok(offset);
         }
@@ -879,18 +891,19 @@ fn replace_flac_rewrite_with(
     persist_parent: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     fs::rename(temporary, path)
-        .map_err(|error| format!("Could not install staged FLAC metadata: {error}"))?;
+        .map_err(|error| format!("Could not install the prepared FLAC metadata: {error}"))?;
     let parent = path
         .parent()
-        .ok_or("Could not persist staged FLAC metadata: path has no parent directory")?;
+        .ok_or("Could not save the prepared FLAC metadata because the temporary file has no parent folder.")?;
     persist_parent(parent)
 }
 
 #[cfg(not(target_os = "windows"))]
 fn replace_flac_rewrite(temporary: &Path, path: &Path) -> Result<(), String> {
     replace_flac_rewrite_with(temporary, path, |parent| {
-        sync_directory(parent)
-            .map_err(|error| format!("Could not persist staged FLAC metadata: {error}"))
+        sync_directory(parent).map_err(|error| {
+            format!("Could not confirm the prepared FLAC metadata on disk: {error}")
+        })
     })
 }
 
@@ -922,7 +935,7 @@ fn replace_flac_rewrite(temporary: &Path, path: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "Could not install staged FLAC metadata: {}",
+            "Could not install the prepared FLAC metadata: {}",
             std::io::Error::last_os_error()
         ))
     }
@@ -949,11 +962,11 @@ fn validate_flac_output(tag: &FlacTag) -> Result<(), String> {
             FlacBlock::SeekTable(value) => value.seekpoints.len().saturating_mul(18),
         };
         if length > MAX_FLAC_BLOCK_BYTES {
-            return Err("FLAC metadata block exceeds its 24-bit length limit".to_string());
+            return Err("A FLAC metadata block is larger than 16,777,215 bytes.".to_string());
         }
         total = total.saturating_add(length).saturating_add(4);
         if total > MAX_PARSED_TAG_CACHE_BYTES {
-            return Err("FLAC metadata exceeds the 128 MB safety limit".to_string());
+            return Err("FLAC metadata exceeds the 128 MiB limit.".to_string());
         }
     }
     Ok(())
@@ -965,7 +978,7 @@ fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), St
     let audio_offset = flac_audio_offset(&mut source)?;
     source
         .seek(SeekFrom::Start(audio_offset))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("Could not locate FLAC audio frames: {error}"))?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -976,7 +989,7 @@ fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), St
     }
     let mut output = options
         .open(staged)
-        .map_err(|error| format!("Could not create staged FLAC metadata file: {error}"))?;
+        .map_err(|error| format!("Could not create the temporary FLAC file: {error}"))?;
     let mut rewritten = tag.clone();
     rewritten
         .write_to(&mut output)
@@ -985,14 +998,14 @@ fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), St
         .map_err(|error| format!("Could not preserve FLAC audio frames: {error}"))?;
     let permissions = source
         .metadata()
-        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Could not read FLAC file permissions: {error}"))?
         .permissions();
     output
         .set_permissions(permissions)
         .map_err(|error| format!("Could not preserve FLAC file permissions: {error}"))?;
     output
         .sync_all()
-        .map_err(|error| format!("Could not persist staged FLAC file: {error}"))
+        .map_err(|error| format!("Could not write the temporary FLAC file to disk: {error}"))
 }
 
 fn write_flac_to_path(tag: &FlacTag, path: &Path) -> Result<(), String> {
@@ -1175,7 +1188,7 @@ mod tests {
 
         let error = replace_flac_rewrite(&missing_rewrite.0, &staged.0).unwrap_err();
 
-        assert!(error.contains("Could not install staged FLAC metadata"));
+        assert!(error.contains("Could not install the prepared FLAC metadata"));
         assert_eq!(fs::read(&staged.0).unwrap(), b"old staged bytes");
     }
 
@@ -1207,7 +1220,7 @@ mod tests {
     fn m4a_preflight_rejects_oversized_artwork_before_reading_it() {
         let file = sparse_m4a_with_artwork(MAX_ARTWORK_BYTES + 1);
         let error = validate_m4a_metadata_allocations(&file.0).unwrap_err();
-        assert!(error.contains("embedded artwork exceeds"));
+        assert!(error.contains("embedded cover art exceeds"));
     }
 
     #[test]
@@ -1223,7 +1236,7 @@ mod tests {
         write_atom_header(&mut file, ilst_size, b"ilst");
         file.set_len(moov_size).unwrap();
         let error = validate_m4a_metadata_allocations(&test_file.0).unwrap_err();
-        assert!(error.contains("retained metadata exceeds"));
+        assert!(error.contains("stored metadata exceeds"));
     }
 
     #[test]
@@ -1234,7 +1247,7 @@ mod tests {
         file.seek(SeekFrom::Start(8)).unwrap();
         file.set_len(8).unwrap();
         let error = validate_m4a_metadata_allocations(&test_file.0).unwrap_err();
-        assert!(error.contains("malformed atom bounds"));
+        assert!(error.contains("container block has invalid bounds"));
     }
 
     #[test]
@@ -1267,14 +1280,14 @@ mod tests {
         let error =
             super::write_flac_to_path(&tag, std::path::Path::new("/nonexistent/isolated.flac"))
                 .unwrap_err();
-        assert!(error.contains("24-bit"));
+        assert!(error.contains("16,777,215 bytes"));
         let mut tag = super::FlacTag::new();
         let mut picture = metaflac::block::Picture::new();
         picture.data = vec![0; super::MAX_FLAC_BLOCK_BYTES - 31];
         tag.push_block(super::FlacBlock::Picture(picture));
         assert!(super::validate_flac_output(&tag)
             .unwrap_err()
-            .contains("24-bit"));
+            .contains("16,777,215 bytes"));
     }
     #[test]
     fn vorbis_comment_vector_amplification_is_rejected_before_reserving() {
@@ -1288,7 +1301,7 @@ mod tests {
         }
         assert!(super::parse_raw_vorbis_comment(&data)
             .unwrap_err()
-            .contains("retained metadata limit"));
+            .contains("128 MiB limit"));
     }
     #[test]
     fn absent_parsed_comments_preserve_the_raw_comment_block() {

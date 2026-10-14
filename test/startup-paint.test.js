@@ -17,8 +17,8 @@ test("the native window is revealed only after the themed frontend has painted",
   assert.match(rust, /matches!\(window\.label\(\), "main" \| "filename-formatter"\)/);
   const revealCommand = rust.match(/fn reveal_window\([\s\S]+?\n\}/)?.[0];
   assert(revealCommand, "reveal_window command was not found");
-  assert.match(revealCommand, /window\.show\(\)/);
-  assert.match(revealCommand, /#\[cfg\(not\(target_os = "macos"\)\)\][\s\S]+?window\.set_focus\(\)/);
+  assert.match(revealCommand, /window\s*\.show\(\)/);
+  assert.match(revealCommand, /#\[cfg\(not\(target_os = "macos"\)\)\][\s\S]+?window\s*\.set_focus\(\)/);
   assert.match(rust, /reveal_window,/);
   assert.match(themeInitializer, /window\.addEventListener\("load", \(\) => \{/);
   assert.match(themeInitializer, /setTimeout\(async \(\) => \{/);

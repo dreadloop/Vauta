@@ -25,10 +25,10 @@ test("session text admission is atomic across hidden fields and multiple tracks"
   const budget = model.createSessionTextBudget(measuring.retainedBytes + 16);
   assert.equal(budget.admit([first, second]), null);
   const before = budget.retainedBytes;
-  assert.match(budget.admit([{ ...first, title: "Changed" }, { ...second, albumArtist: "x".repeat(100) }]), /session text/);
+  assert.match(budget.admit([{ ...first, title: "Changed" }, { ...second, albumArtist: "x".repeat(100) }]), /Too much tag text/);
   assert.equal(budget.retainedBytes, before);
   assert.equal(first.title, "Title");
-  assert.match(budget.admit([{ ...first, genre: "x".repeat(model.maxTrackFieldLength + 1) }]), /65,536/);
+  assert.match(budget.admit([{ ...first, genre: "x".repeat(model.maxTrackFieldLength + 1) }]), /A tag field is too long/);
   assert.equal(budget.retainedBytes, before);
 });
 
@@ -69,7 +69,7 @@ test("bounded folded cache evicts entries without truncating search results", ()
 test("expanding replacement rejects the complete patch before constructing oversized fields", () => {
   const tracks = [track(1, "a"), track(2, "a".repeat(1000))];
   const plan = model.findReplaceAction(tracks, tracks.map(track => ({ trackId: track.id, key: "title" })), "a", "x".repeat(256));
-  assert.match(plan.error, /safety limit/);
+  assert.match(plan.error, /tag field too long/);
   assert.deepEqual(plan.action.changes, []);
   assert.equal(tracks[0].title, "a");
 });
@@ -83,7 +83,7 @@ const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 test("replacement planning has an aggregate allocation budget before session admission", () => {
   const tracks = [track(1, "aaa"), track(2, "aaa")];
   const plan = model.findReplaceAction(tracks, tracks.map(track => ({ trackId: track.id, key: "title" })), "a", "x".repeat(100), { maxPlanBytes: 1000 });
-  assert.match(plan.error, /replacement plan/);
+  assert.match(plan.error, /replacement is too large/);
   assert.deepEqual(plan.action.changes, []);
   assert.equal(tracks[0].title, "aaa");
 });
@@ -131,7 +131,7 @@ test("rejected editor actions preserve tracks and do not refresh or record histo
   const budget = model.createSessionTextBudget(2200);
   assert.equal(budget.admit([current]), null);
   const context = { ...model, state: { tracks: [current], tracksById: new Map([[1, current]]) },
-    sessionTextBudget: budget, status() {}, refreshFindResults() { throw new Error("Rejected edits must not refresh"); } };
+    sessionTextBudget: budget, status() {}, statusError() {}, refreshFindResults() { throw new Error("Rejected edits must not refresh"); } };
   vm.createContext(context);
   vm.runInContext(section("function applyAction(", "function stopEditing(") + ";this.apply=applyAction", context);
   const action = { type: "patch", changes: [model.createTrackChange(current, { title: "x".repeat(1000) })] };
@@ -188,7 +188,7 @@ test("frontend open-path queue limits retained text across events and releases a
   assert.equal(context.bytes(), 0);
   context.enqueue(["/c.mp3"]);
   assert.equal(context.paths.size, 1);
-  assert(messages.some(message => message.includes("safety limit")));
+  assert(messages.some(message => message.includes("exceeded Vauta\'s limits")));
 });
 
 test("OS-open rejections remain a session report and do not contaminate another import", () => {
@@ -208,4 +208,35 @@ test("OS-open rejections remain a session report and do not contaminate another 
   assert.match(messages[0], /3 file-open requests/);
   context.flushLoadProgress();
   assert.equal(messages.at(-1), "Loaded 0 tracks after scanning 0 files.");
+});
+
+
+test("Revert failures expose diagnostics and release the operation without changing values", async () => {
+  const current = track(1, "Edited");
+  current.savedValues.title = "Saved";
+  const selected = model.createCellSelection(["title"]);
+  selected.addCell(current.id, "title");
+  const classes = new Set(["hidden"]);
+  let closed = 0;
+  const context = {
+    ...model, state: { selected, tracksById: new Map([[1, current]]) },
+    editable: ["title"], savingChanges: false, saveWaiting: false, revertingSelection: false,
+    statusEl: { textContent: "", title: "" }, importIssueReport: null, statusErrorReport: null,
+    importDetailsButton: { classList: { add: key => classes.add(key), remove: key => classes.delete(key) } },
+    updateSelectionControls() {}, updateControls() {}, continueQueuedClose() { closed++; },
+    updateTracks() { throw new Error("Permission denied (os error 13)"); },
+    render() { assert.fail("A rejected revert must not render changes"); },
+    applyColumnWidths() { assert.fail("A rejected revert must not refresh columns"); },
+  };
+  vm.createContext(context);
+  vm.runInContext(section("const status = (text)", "function appendErrorDetail(")
+    + section("async function revertSelection()", "function clearSelection()"), context);
+  await context.revertSelection();
+  assert.equal(context.statusEl.textContent, "Could not revert selected values.");
+  assert.equal(context.statusErrorReport.detail, "Permission denied (os error 13)");
+  assert.equal(classes.has("hidden"), false, "Show details must expose the failure");
+  assert.equal(current.title, "Edited");
+  assert.equal(current.savedValues.title, "Saved");
+  assert.equal(context.revertingSelection, false);
+  assert.equal(closed, 1);
 });

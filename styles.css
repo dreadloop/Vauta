@@ -1728,6 +1728,22 @@ body > footer #track-count {
   color: var(--muted);
 }
 
+.error-diagnostic {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.error-diagnostic summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.error-diagnostic p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Compact toolbar presentation */
 
 @media (max-width: 1100px) {

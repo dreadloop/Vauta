@@ -26,6 +26,61 @@ export const maxTrackFieldLength = 65_536;
 export const maxSearchIndexBytes = 32 * 1024 * 1024;
 export const maxDeferredOpenPathBytes = 4 * 1024 * 1024;
 
+export function errorDetails(error) {
+  const value = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : String(error ?? "");
+  return value.replace(/^Error:\s*/, "").trim().slice(0, 16_384);
+}
+
+export function errorPresentation(error, fallback = "An unexpected error occurred.") {
+  const detail = errorDetails(error);
+  if (!detail || detail === "[object Object]") return { message: fallback, detail: "" };
+  if (/rollback was incomplete|Some files could not be restored/.test(detail)) {
+    return { message: "Some files could not be restored. Retry recovery in the main Vauta window.", detail };
+  }
+  // Native validation and recovery messages are already written for the user.
+  // Fall back only for raw dependency/OS output or JavaScript engine failures.
+  const engineError = typeof error?.name === "string" && error.name !== "Error"
+    || /^(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError):|^Cannot (?:read|set) properties of |^.* is not (?:a function|defined)$/.test(detail);
+  const rawDiagnostic = /^[a-z]/.test(detail)
+    || /^(?:Permission denied|Operation not permitted|No such file or directory|Not a directory|Access is denied|ENOENT|EACCES|EPERM)\b/.test(detail);
+  const firstLine = detail.split("\n", 1)[0];
+  const headline = /^(?:Could not .*?|Zoom changed, but .*?): /.test(firstLine) ? firstLine.split(": ", 1)[0] : firstLine;
+  let message = fallback;
+  if (!engineError && !rawDiagnostic) {
+    if (headline.length > 240) {
+      const boundary = headline.lastIndexOf(" ", 239);
+      const prefix = headline.slice(0, boundary > 0 ? boundary : 239).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+      message = `${prefix}…`;
+    } else message = /[.!?…]$/.test(headline) ? headline : `${headline}.`;
+  }
+  return { message, detail };
+}
+
+export function shortcutLabel(key, platform, { shift = false } = {}) {
+  return /Mac|iPhone|iPad/.test(platform)
+    ? `⌘${shift ? "⇧" : ""}${key === "-" ? "−" : key}`
+    : `Ctrl+${shift ? "Shift+" : ""}${key}`;
+}
+
+export function zoomMenuUnavailableMessage(platform, { settingsAvailable = false } = {}) {
+  return `The zoom menu is unavailable. Use ${shortcutLabel("-", platform)} to zoom out, ${shortcutLabel("=", platform)} to zoom in, or ${shortcutLabel("0", platform)} to reset zoom.${settingsAvailable ? " You can also change Zoom in Settings." : ""}`;
+}
+
+export function filenameStemError(value) {
+  const text = String(value ?? "");
+  if (!text) return "Filename cannot be empty.";
+  return text.replace(/[.\s]/g, "") ? null : "Filename cannot contain only spaces or periods.";
+}
+
+export function recoveryWorkflowLabel(workflow) {
+  return workflow === "filenameRename" ? "Filename rename" : workflow === "save" ? "Save" : "Startup";
+}
+
+export function removalWarning(changed, selected) {
+  const subject = selected === 1 ? "Removing this track" : "Removing the selected tracks";
+  return `${changed} selected track${changed === 1 ? " has" : "s have"} unsaved changes. ${subject} will discard those changes.`;
+}
+
 // Reserve both current and saved strings at each field's largest admitted
 // length. Save acknowledgments and older submitted baselines then need no new
 // reservation. Removal releases it; replay must pass admission again.
@@ -45,13 +100,13 @@ export function createSessionTextBudget(limit = maxSessionTextBytes) {
         for (const key of supportedEditableTrackFields.filter(key => key !== "coverPath")) {
           const current = String(track[key] ?? "").length;
           const saved = String(track.savedValues?.[key] ?? "").length;
-          if (Math.max(current, saved) > maxTrackFieldLength) return "A tag field exceeds Vauta's 65,536 UTF-16 code unit safety limit. No changes were applied.";
+          if (Math.max(current, saved) > maxTrackFieldLength) return `A tag field is too long. This change was not applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.`;
           lengths[key] = Math.max(previous?.lengths[key] || 0, current, saved, key === "filename" ? 255 : 0);
         }
         let bytes = Object.values(lengths).reduce((total, length) => total + length * 4, 0);
         for (const key of ["path", "canonicalPath"]) {
           const path = String(track[key] ?? "");
-          if (path.length > 32_768) return "An audio path exceeds Vauta's safety limit.";
+          if (path.length > 32_768) return "The audio file path is too long. Use a shorter folder path.";
           // Native saves and formatter operations only rename within a parent,
           // with filenames capped at 255 bytes/code units.
           bytes += 2 * (path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).length + 255);
@@ -61,7 +116,7 @@ export function createSessionTextBudget(limit = maxSessionTextBytes) {
         nextBytes += entry.bytes - (previous?.bytes || 0);
         pending.set(track.id, entry);
       }
-      if (nextBytes > limit) return "The session text safety limit was reached. Remove tracks before adding more files or applying this change. No changes were applied.";
+      if (nextBytes > limit) return "Too much tag text is open in Vauta. Remove tracks, then try again.";
       for (const id of removed) entries.delete(id);
       for (const [id, entry] of pending) entries.set(id, entry);
       retainedBytes = nextBytes;
@@ -162,13 +217,13 @@ export function searchableFieldsForTagLayout(layout) {
 export function normalizeTrackNumber(value) {
   const text = String(value ?? "").trim();
   if (!text) return { valid: true, value: "" };
-  if (!/^[0-9]+$/.test(text)) return { valid: false, error: "Track # must be blank or a positive whole number." };
+  if (!/^[0-9]+$/.test(text)) return { valid: false, error: "Track # must be blank or a positive whole number. Entering 0 clears it." };
   const significant = text.replace(/^0+/, "");
-  if (significant.length > 10) return { valid: false, error: "Track # must be blank or a positive whole number." };
+  if (significant.length > 10) return { valid: false, error: "Track # must be 4,294,967,295 or less." };
   const number = BigInt(significant || "0");
   if (number < 1n) return { valid: true, value: "" };
   if (number > 4_294_967_295n) {
-    return { valid: false, error: "Track # must be blank or a positive whole number." };
+    return { valid: false, error: "Track # must be 4,294,967,295 or less." };
   }
   return { valid: true, value: number.toString() };
 }
@@ -454,7 +509,7 @@ export function replaceLiteralText(value, query, replacement, { caseSensitive = 
     }
     index = normalized.indexOf(normalizedQuery, index + normalizedQuery.length);
   }
-  if (projectedLength > maxTrackFieldLength) return { value: source, replacements: 0, error: "The replacement exceeds Vauta's tag-field safety limit. No changes were applied." };
+  if (projectedLength > maxTrackFieldLength) return { value: source, replacements: 0, error: `The replacement would make a tag field too long. Use shorter text. No changes were applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.` };
   if (!spans.length) return { value: source, replacements: 0 };
   let result = "";
   let cursor = 0;
@@ -480,8 +535,9 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
     const result = replaceLiteralText(source, query, replacement, { caseSensitive });
     if (result.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: result.error };
-    if (match.key === "filename" && !result.value.replace(/[.\s]/g, "")) {
-      return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "Filename cannot be empty." };
+    const filenameError = match.key === "filename" ? filenameStemError(result.value) : null;
+    if (filenameError) {
+      return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: filenameError };
     }
     let nextValue = match.key === "filename" ? `${result.value}.${filenameExtension(track.filename)}` : result.value;
     if (match.key === "trackNumber") {
@@ -491,7 +547,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     }
     if (nextValue === track[match.key]) continue;
     plannedBytes += nextValue.length * 2;
-    if (plannedBytes > maxPlanBytes) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "The replacement plan exceeds Vauta's text safety limit. No changes were applied." };
+    if (plannedBytes > maxPlanBytes) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "The replacement is too large. Narrow the search and try again. No changes were applied." };
     const pending = pendingByTrackId.get(track.id) || { track, values: {} };
     pending.values[match.key] = nextValue;
     pendingByTrackId.set(track.id, pending);
@@ -558,14 +614,14 @@ function utf8ByteLength(value, limit = maxClipboardTextBytes) {
 export function parseClipboardText(text) {
   if (typeof text !== "string") throw new Error("The clipboard does not contain text.");
   if (text.length > maxClipboardTextBytes || utf8ByteLength(text) > maxClipboardTextBytes) {
-    throw new Error("Clipboard text is larger than 4 MB.");
+    throw new Error("Clipboard text exceeds 4 MiB. Copy less text and try again.");
   }
   // Reject delimiter-heavy input before allocating a row/cell array for it.
   let cells = 1;
   for (let index = 0; index < text.length; index++) {
     const character = text[index];
     if (character === "\t" || character === "\n" || character === "\r") {
-      if (++cells > maxClipboardCells) throw new Error("Clipboard text contains more than 250,000 cells.");
+      if (++cells > maxClipboardCells) throw new Error("Clipboard text exceeds 250,000 cells. Copy fewer cells and try again.");
       if (character === "\r" && text[index + 1] === "\n") index++;
     }
   }
@@ -587,16 +643,16 @@ export function serializeSelectedText(tracks, selection, fields, bounds) {
   };
 
   for (let row = bounds.firstRow; row <= bounds.lastRow; row++) {
-    if (row > bounds.firstRow && !append("\n")) return { ok: false, error: "Selected text is larger than 4 MB." };
+    if (row > bounds.firstRow && !append("\n")) return { ok: false, error: "Selected text exceeds 4 MiB. Copy fewer cells." };
     for (let column = bounds.firstColumn; column <= bounds.lastColumn; column++) {
-      if (column > bounds.firstColumn && !append("\t")) return { ok: false, error: "Selected text is larger than 4 MB." };
+      if (column > bounds.firstColumn && !append("\t")) return { ok: false, error: "Selected text exceeds 4 MiB. Copy fewer cells." };
       const track = tracks[row];
       const key = fields[column];
       const selected = track && key && selection.hasCell(track.id, key);
       const value = selected && key !== "coverPath"
         ? (key === "filename" ? filenameStem(track.filename || "") : track[key] || "")
         : "";
-      if (!append(value)) return { ok: false, error: "Selected text is larger than 4 MB." };
+      if (!append(value)) return { ok: false, error: "Selected text exceeds 4 MiB. Copy fewer cells." };
     }
   }
   return { ok: true, text: fragments.join("") };
@@ -620,7 +676,8 @@ export function filenameForTrack(track, stem) {
   const base = stem.toLocaleLowerCase().endsWith(suffix.toLocaleLowerCase())
     ? stem.slice(0, -suffix.length)
     : stem;
-  if (!base.replace(/[.\s]/g, "")) throw new Error("Filename cannot be empty.");
+  const error = filenameStemError(base);
+  if (error) throw new Error(error);
   return `${base}${suffix}`;
 }
 
@@ -655,7 +712,7 @@ export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
   let updateCount = 0;
   for (const _entry of pasteUpdateEntries(tracks, targets, fields, bounds, matrix)) {
     updateCount += 1;
-    if (updateCount > maxClipboardCells) throw new Error("Paste would update more than 250,000 cells.");
+    if (updateCount > maxClipboardCells) throw new Error("Paste would update more than 250,000 cells. Paste into fewer cells.");
   }
   const updates = [];
   for (const { track, key, value } of pasteUpdateEntries(tracks, targets, fields, bounds, matrix)) {

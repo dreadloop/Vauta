@@ -17,7 +17,7 @@ fn invalid() -> String {
 }
 
 fn exceeded() -> String {
-    "Decoded ID3 metadata exceeds the 128 MB safety limit".to_string()
+    "Decoded ID3 metadata exceeds the 128 MiB limit.".to_string()
 }
 
 fn synchsafe(bytes: &[u8]) -> Result<usize, String> {
@@ -70,7 +70,7 @@ fn validate_frames(
     budget: &mut Budget,
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
-        return Err("ID3 chapter nesting exceeds the safety limit".to_string());
+        return Err("ID3 chapter nesting exceeds the 16-level limit.".to_string());
     }
     let header_length = if version == 2 { 6 } else { 10 };
     while !bytes.is_empty() && bytes[0] != 0 {
@@ -88,7 +88,7 @@ fn validate_frames(
         bytes = &bytes[end..];
         budget.frames += 1;
         if budget.frames > MAX_FRAMES {
-            return Err("ID3 frame count exceeds the safety limit".to_string());
+            return Err("ID3 metadata contains more than 65,536 frames.".to_string());
         }
         budget.charge(FRAME_OVERHEAD)?;
         let flags = if version == 2 { 0 } else { header[9] };
@@ -187,7 +187,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
     }
     let size = synchsafe(&header[6..])?;
     if size > crate::MAX_PARSED_TAG_CACHE_BYTES {
-        return Err("Encoded ID3 metadata exceeds the 128 MB safety limit".to_string());
+        return Err("Stored ID3 metadata exceeds the 128 MiB limit.".to_string());
     }
     let length = size + header.len();
     if file
@@ -445,7 +445,7 @@ mod tests {
             std::fs::remove_file(&path).unwrap();
             assert!(result.is_err(), "Case {index} must fail closed");
             if index == 0 {
-                assert!(result.unwrap_err().contains("Encoded ID3"));
+                assert!(result.unwrap_err().contains("Stored ID3"));
             }
             assert_eq!(&after, bytes);
         }

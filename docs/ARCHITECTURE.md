@@ -39,7 +39,7 @@ controls do not depend on duplicated height calculations.
 | --- | --- |
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
-| `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
+| `formatter.html` / `formatter.css` | Accessible Rename files from tags window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
@@ -47,14 +47,14 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
-| `formatter.js` | Formatter source selection, scheme insertion, virtualized review/results, and native planning/apply orchestration |
+| `formatter.js` | Formatter source selection, filename pattern insertion, virtualized review/results, and native planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
-| `src-tauri/src/filename_formatter.rs` | Scheme parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
+| `src-tauri/src/filename_formatter.rs` | Filename pattern parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
 | `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations |
 | `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
@@ -83,14 +83,14 @@ across sorting and incremental imports. Removal history uses linear ID filtering
 ordered restoration rather than nested membership scans or repeated array splices.
 Imports and history restoration compare canonical file identities. Undo skips a
 removed snapshot when that source is already open, preserves the live row and its
-edits, and reports the skipped count; Redo removes only actually restored rows.
+edits, and reports the skipped count; redo removes only actually restored rows.
 Committed filename mappings also update snapshots retained in removal history.
-Undo and Redo together are capped at 50 actions and a conservative 64 MiB
+Undo and redo together are capped at 50 actions and a conservative 64 MiB
 estimate of owned strings, objects, and Set/Map entries. Replace admission uses
 the same estimator. Measurements are cached per action; removal snapshot renames
 and restoration-ID changes invalidate that action. Recording, replaying, and
-renaming history enforce both limits. Recording discards Redo; eviction removes
-oldest Undo steps first, then farthest Redo steps without leaving gaps. An
+renaming history enforce both limits. Recording discards redo; eviction removes
+oldest undo steps first, then farthest redo steps without leaving gaps. An
 individually oversized action is not retained. Artwork from every evicted action goes through the normal reachability
 cleanup. Sorting and sorted imports remap keyboard focus and the selection anchor by track ID
 and invalidate cached row rectangles.
@@ -187,10 +187,10 @@ result. Query changes and explicit navigation center the current row within the
 available grid height when the list is tall enough; normal editing continues to
 use the minimum scroll needed to reveal a cell.
 
-Find and Replace plans complete stable-ID patches in `track-state.js` before
+Find and replace plans complete stable-ID patches in `track-state.js` before
 mutating the session. It uses the same Unicode normalization as Find, replaces
 every non-overlapping occurrence within each matched field, inserts replacement
-text exactly as typed, and preserves filename extensions. Replace & next is one
+text exactly as typed, and preserves filename extensions. Replace and next is one
 patch followed by explicit navigation; Replace all is one patch and does not move
 the viewport. Neither operation changes the user's cell selection, resorts the
 grid, or saves files.
@@ -198,10 +198,10 @@ grid, or saves files.
 Hiding Replace or closing the Find surface clears the replacement input so stale
 replacement text is never carried into a later operation.
 
-Prepared replacement patches up to 32 MiB are retained as one Undo action. A larger
+Prepared replacement patches up to 32 MiB are retained as one undo action. A larger
 patch is not applied until the user explicitly accepts a non-undoable operation;
 that path clears both history stacks before applying the patch. This history
-barrier prevents a later Undo from acting on an older edit while leaving the
+barrier prevents a later undo from acting on an older edit while leaving the
 replacement in place.
 
 ## Native command and event contract
@@ -231,9 +231,9 @@ JavaScript invokes these Rust commands:
 | `get_zoom` / `set_zoom` / `step_zoom` | Read/select/step application-wide zoom; only main and formatter callers, 80–150% in ten-point steps |
 | `set_document_edited` | Set the editor's native unsaved-change indicator on macOS; a no-op on other platforms |
 | `save_tracks` | Run the blocking transactional save worker |
-| `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
+| `open_filename_formatter` | Focus or create the single Rename files from tags window |
 | `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |
-| `plan_filename_renames` | Scan selected sources, read metadata, validate a scheme, and retain an opaque bounded rename plan |
+| `plan_filename_renames` | Scan selected sources, read metadata, validate a filename pattern, and retain an opaque bounded rename plan |
 | `apply_filename_rename_plan` | Revalidate and apply the retained plan through a recoverable rename transaction |
 | `request_editor_paths` / `provide_editor_paths` | Hand the formatter a current snapshot of paths open in the editing grid |
 | `quit_application` | Authorize one native exit after frontend confirmation |
@@ -266,6 +266,14 @@ Rust emits:
 
 Payload structs use Serde `camelCase`. Job IDs prevent late events from one
 operation affecting another.
+Shared `errorDetails` and `errorPresentation` helpers in `track-state.js` bound
+diagnostics to 16,384 characters and separate concise guidance from retained detail.
+Long user-facing headlines end with an ellipsis at a word boundary. Numeric limit
+details follow the first line of a diagnostic and remain available in Details.
+The editor exposes status diagnostics through Show details and per-file diagnostics
+through Details expanders. Formatter explanations and error statuses expose their
+diagnostics through a keyboard-accessible details dialog; copied problem reports
+keep the native reasons.
 Import progress is coalesced into a microtask rather than an animation frame, so a
 hidden or backgrounded native window still commits completed startup imports to
 frontend state.
@@ -297,7 +305,7 @@ issue. Directory traversal continues after access errors. The final frontend
 summary counts only rows actually appended, so an audio file already open in Vauta is a
 reported duplicate rather than another loaded track. Exact issue totals are kept
 for unsupported, duplicate, access, and tag-read categories, while the combined
-report retains at most 100 distinct path-and-reason details. Detailed native scan
+report retains at most 100 path-and-reason details. Detailed native scan
 issues are sent only with the finished event so normal progress events stay light.
 Unsupported paths are counted per encounter and are not retained for deduplication.
 Supported candidate identities are capped at 50,000, including unreadable candidates.
@@ -634,18 +642,20 @@ manifest retained after an in-session operation blocks native mutations before
 the operation releases its lock and emits `recovery-required`. The live session
 is retained behind the recovery screen and becomes usable again after clean recovery.
 
-## Automatic filename formatting
+## Rename files from tags
 
-The formatter is presented as experimental in the Tools dropdown, its window,
-and its initial warning. It is a separate, single-instance webview window. Its
+The formatter is presented as experimental in the Tools dropdown and its window.
+Its initial warning explains that Vauta cannot undo its filename changes. It is a separate, single-instance webview window. Its
 review list is virtualized and does not enter `main.js`'s track session. A
-`{Artist} - {Title}` scheme is used by default; the native parser also supports
-`{Album}` and doubled literal braces. Schemes and retained inputs are bounded,
+`{Artist} - {Title}` filename pattern is used by default; the native parser also supports
+`{Album}` and doubled literal braces. Each tag used in the pattern must have a saved value
+on disk, including for files open in the editor; unsaved grid values are not used.
+Filename patterns and retained inputs are bounded,
 and 1–8 native workers read metadata off the UI thread. The native preview is
 authoritative: it strips the
 same forbidden filename characters, validates empty and reserved names, and
 resolves case/Unicode-normalized conflicts before storing an opaque in-process
-plan. Review, Apply, and Retry are mutually exclusive in the frontend; delayed
+plan. Review, Apply, and problem-file selection are mutually exclusive in the frontend; delayed
 source-picker responses cannot mutate a running review or apply.
 
 Preview and apply conflict checks inspect each destination at most once using
@@ -738,7 +748,9 @@ pending path queue share one mutex-protected transition: paths accepted before t
 transition are returned once by `take_pending_open_paths`, while paths accepted
 after it are emitted through `open-paths`. The frontend does not make that transition
 until the `open-paths`, `open-paths-rejected`, and `track-load-progress` listeners are installed, so a
-fast startup import cannot finish before its result listener exists. Listener
+fast startup import cannot finish before its result listener exists. The footer
+shows "Ready." after recovery clears and pending file opening is initialized,
+unless an import or another action has already supplied a status. Listener
 registration is retried once, and persistent integration failures are reported in
 the status bar. The native window starts hidden. Before revealing it, the pre-paint initializer obtains the native recovery
 status and selects the editor or recovery presentation, avoiding an unstyled,
@@ -777,7 +789,7 @@ the center's left track, outside the selection group, so count changes never
 move the group.
 The Save button uses the same font weight when enabled and disabled so its text
 does not resize the toolbar when its state changes. Find's chevron menu opens
-either Find or Find and Replace without displacing the selection controls. Narrow
+either Find or Find and replace without displacing the selection controls. Narrow
 widths hide labels but not interaction points. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
 theme selector uses the pre-paint `vauta-theme` storage contract, falls back to
@@ -788,7 +800,7 @@ resolution (`resolveTheme` / `isDarkTheme`) lives in `track-state.js`;
 `theme-init.js` keeps a minimal synchronous copy to guarantee the theme class is
 applied before `styles.css` paints.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
-focuses one 940×680 Automatic Filename Formatter window. The secondary window
+focuses one 940×680 Rename files from tags window. The secondary window
 uses the same CSP and narrowly extended window-label capability.
 
 The macOS combined Open panel deliberately leaves native file-type filtering
@@ -881,9 +893,9 @@ the E2E feature is included in a normal development or production build.
 | Live session text reservations | 128 MiB for current/saved tag values and source paths |
 | Folded find search index | 32 MiB estimated strings and entry overhead; uncached fields still searched |
 | Planned replacement result text | 128 MiB before atomic session admission |
-| Combined Undo/Redo history | 50 actions and 64 MiB estimated data |
+| Combined undo/redo history | 50 actions and 64 MiB estimated data |
 | Undoable replacement patch | 32 MiB estimated retained patch data |
-| Filename scheme | 256 UTF-16 code units |
+| Filename pattern | 256 UTF-16 code units |
 | Filename formatter entries, including failures | 50,000 |
 | Filename formatter tag-read workers | 1–8 |
 
@@ -915,7 +927,7 @@ admitted length, including hidden fields. It also reserves source parent paths
 with room for a native 255-character sibling rename. Reservations stay until a
 track is removed, so a save acknowledgment of an earlier submitted value cannot
 increase the reserved amount. Imports reject over-budget rows with an access
-issue. Patches, paste, replacement, and Undo/Redo pass atomic admission before
+issue. Patches, paste, replacement, and undo/redo pass atomic admission before
 mutating tracks or history. Rejected history replay keeps its action available.
 Artwork references follow their separate bounded ownership/cache protocols.
 

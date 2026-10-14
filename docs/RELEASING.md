@@ -23,7 +23,7 @@ cargo install --locked --version 0.9.2 --features cli cargo-about
 cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target aarch64-apple-darwin --fail --output-file docs/THIRD_PARTY_NOTICES.html scripts/licenses.hbs
 ```
 
-Regenerate the checked-in notices whenever the Rust lockfile changes. Normalize
+Regenerate the checked-in notices whenever the Rust lockfile or notice template changes. Normalize
 line endings to LF and remove trailing whitespace without changing license text. The selected
 licenses cover normal macOS dependencies; build tools, test tools, and other
 platform dependencies are excluded. Review generator warnings and retain upstream

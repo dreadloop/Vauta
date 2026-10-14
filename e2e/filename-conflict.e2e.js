@@ -32,7 +32,7 @@ export async function runFilenameConflict(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await editFilename(browser, "Existing Track");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 failed.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
   await waitForDocumentEdited(browser, true);
   await browser.waitUntil(
     async () => !(await browser.attribute("#save-error-modal", "class")).split(/\s+/).includes("hidden"),

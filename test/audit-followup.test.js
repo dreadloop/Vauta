@@ -65,7 +65,10 @@ function openHarness() {
   let failures = 1;
   const context = { state: { loadingJobs: new Map() }, startupRecoveryBlocked: false, filenameRenameInProgress: false, editorStartupActivated: false,
     MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: model.maxDeferredOpenPathBytes, crypto: { randomUUID: () => String(calls.length) }, emptyImportIssueCounts: () => ({}),
-    trackLoadProgressListenerReady: Promise.resolve(), listenWithRetry: () => Promise.resolve(), status() {}, console,
+    trackLoadProgressListenerReady: Promise.resolve(), listenWithRetry: () => Promise.resolve(),
+    statusEl: { textContent: "" },
+    status(message) { context.statusEl.textContent = message; },
+    statusError(message) { context.statusEl.textContent = message; }, console,
     async invoke(command, args) {
       if (command === "take_pending_open_paths") return ["/isolated/a.mp3"];
       calls.push([...args.paths]);

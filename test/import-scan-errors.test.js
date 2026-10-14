@@ -15,7 +15,7 @@ test("folder scans classify unsupported, duplicate, and inaccessible items", () 
   assert.match(backend, /issue_counts\.access \+= 1/);
   assert.match(backend, /if supported && !seen_candidates\.insert\(candidate\.clone\(\)\)[\s\S]+?issue_counts\.duplicate \+= 1[\s\S]+?else if !supported[\s\S]+?issue_counts\.unsupported \+= 1/);
   assert.match(backend, /"Already included in this import\."/);
-  assert.match(backend, /Vauta currently supports MP3, M4A, and FLAC files only/);
+  assert.match(backend, /Open an MP3, M4A, or FLAC file/);
   assert.match(backend, /issues: Vec<ImportIssue>/);
   assert.match(backend, /filter_entry\(\|entry\|[\s\S]+?entry\.depth\(\) == 0[\s\S]+?!is_ignored_discovered_entry/);
 });
@@ -32,9 +32,10 @@ test("final import status uses rows actually appended and reports already-open f
 test("import issues show one concise warning with two bounded detail sections", () => {
   assert.match(frontend, /statusWithImportIssues\(finalStatus, counts, issues\)/);
   assert.match(frontend, /issues\.slice\(0, MAX_IMPORT_ISSUE_DETAILS\)/);
-  assert.match(frontend, /Showing the first \$\{shown\.toLocaleString\(\)\} distinct path-and-reason details/);
+  assert.match(frontend, /Showing \$\{shown\.toLocaleString\(\)\} detail\$\{shown === 1 \? "" : "s"\}; remaining details were omitted/);
   assert.match(frontend, /path\.textContent = issue\.path/);
-  assert.match(frontend, /reason\.textContent = issue\.reason/);
+  assert.match(frontend, /reason\.textContent = issue\.diagnostic \? errorDetails\(issue\.reason\) : presentation\.message/);
+  assert.match(frontend, /appendErrorDetail\(item, presentation\)/);
   assert.match(frontend, /hideModal\(importDetailsModal\)/);
   assert.match(frontend, /showModal\(importDetailsModal, importDetailsButton\)/);
   assert.match(frontend, /event\.key !== "Escape" \|\| importDetailsModal\.classList\.contains\("hidden"\)/);

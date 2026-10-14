@@ -16,18 +16,18 @@ pub(crate) fn update(window: &tauri::WebviewWindow, percent: u16) -> Result<(), 
         }
         let close = window
             .standardWindowButton(NSWindowButton::CloseButton)
-            .ok_or("Missing native close button")?;
+            .ok_or("The window close button is unavailable.")?;
         let minimize = window
             .standardWindowButton(NSWindowButton::MiniaturizeButton)
-            .ok_or("Missing native minimize button")?;
+            .ok_or("The window minimize button is unavailable.")?;
         let zoom = window
             .standardWindowButton(NSWindowButton::ZoomButton)
-            .ok_or("Missing native zoom button")?;
+            .ok_or("The window zoom button is unavailable.")?;
         // SAFETY: the live native button and its ancestors are retained for this
         // main-thread operation; no hierarchy mutation removes these views.
-        let parent = unsafe { close.superview() }.ok_or("Missing native title bar")?;
-        let container =
-            unsafe { parent.superview() }.ok_or("Missing native title bar container")?;
+        let parent = unsafe { close.superview() }.ok_or("The window title bar is unavailable.")?;
+        let container = unsafe { parent.superview() }
+            .ok_or("The window title-bar container is unavailable.")?;
         // AppKit may have a title bar layout pending, for example after the
         // document-edited state changes. Run it now so it cannot undo this
         // alignment on the next pass.

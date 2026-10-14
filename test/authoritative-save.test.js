@@ -90,7 +90,7 @@ test("failure records discard submission indices and reject uppercase or malform
 
 test("retained save errors display the live filename after a pending rename", () => {
   const live = track();
-  const records = state.mergeSaveFailures([], [live], [], [failure()]);
+  const records = state.mergeSaveFailures([], [live], [], [{ ...failure(), error: "Could not save this file: external metadata changed" }]);
   Object.assign(live, state.trackPatch(live, { filename: "Renamed.mp3" }));
   const node = () => ({ children: [], attributes: {}, dataset: {}, classList: { toggle() {} },
     append(...children) { this.children.push(...children); },
@@ -102,12 +102,13 @@ test("retained save errors display the live filename after a pending rename", ()
     $: selector => { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); },
     updateControls() {}, showModal() {} };
   vm.createContext(context);
-  vm.runInContext(extract("function showSaveErrors()", "async function retryAuthoritativeSave("), context);
+  vm.runInContext(extract("function appendErrorDetail(", "async function listenWithRetry(") + extract("function showSaveErrors()", "async function retryAuthoritativeSave("), context);
   context.showSaveErrors();
   const item = nodes.get("#save-error-list").children[0];
   assert.equal(item.children[0].textContent, "Renamed.mp3");
-  assert.equal(item.children[1].textContent, "Changed");
-  assert.equal(item.children[2].attributes["aria-label"], "Save Vauta values for Renamed.mp3");
+  assert.equal(item.children[1].textContent, "Could not save this file.");
+  assert.equal(item.children[2].children[1].textContent, "Could not save this file: external metadata changed");
+  assert.equal(item.children[3].attributes["aria-label"], "Save Vauta values for Renamed.mp3");
   assert.equal(records[0].filename, "1.mp3", "Rendering must not mutate the submitted failure details");
 });
 

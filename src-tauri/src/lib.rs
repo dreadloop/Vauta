@@ -410,7 +410,7 @@ impl SessionFileRegistry {
         let canonical = validate_audio_source(path)?;
         self.paths
             .lock()
-            .map_err(|_| "Session file registry is unavailable".to_string())?
+            .map_err(|_| "Vauta cannot access its list of open files.".to_string())?
             .insert(canonical.clone());
         Ok(canonical)
     }
@@ -422,12 +422,12 @@ impl SessionFileRegistry {
         let registered = self
             .paths
             .lock()
-            .map_err(|_| "Session file registry is unavailable".to_string())?
+            .map_err(|_| "Vauta cannot access its list of open files.".to_string())?
             .contains(&canonical);
         if registered {
             Ok(canonical)
         } else {
-            Err("The save target does not belong to the current Vauta session".to_string())
+            Err("This file is not open in the current Vauta session.".to_string())
         }
     }
 
@@ -437,7 +437,7 @@ impl SessionFileRegistry {
             .map_err(|error| format!("Could not inspect imported file: {error}"))?;
         self.paths
             .lock()
-            .map_err(|_| "Session file registry is unavailable".to_string())?
+            .map_err(|_| "Vauta cannot access its list of open files.".to_string())?
             .remove(&canonical);
         Ok(())
     }
@@ -464,7 +464,7 @@ pub(crate) fn replace_registered_files_after_commit(
     let mut paths = registry
         .paths
         .lock()
-        .map_err(|_| "Session file registry is unavailable".to_string())?;
+        .map_err(|_| "Vauta cannot access its list of open files.".to_string())?;
     // Decide eligibility from the pre-update set, before any mapping can grant
     // or remove a path used by another member of a swap/cycle.
     let authorized = canonical
@@ -509,7 +509,7 @@ struct ImportRequest {
 impl ImportCoordinator {
     fn enqueue(&self, request: ImportRequest) -> Result<bool, String> {
         if request.paths.len() > MAX_IMPORTED_TRACKS {
-            return Err("Too many paths in one import request".to_string());
+            return Err("Add at most 50,000 files or folders at once.".to_string());
         }
         validate_request_strings(
             request
@@ -521,12 +521,9 @@ impl ImportCoordinator {
         let mut state = self
             .inner
             .lock()
-            .map_err(|_| "Import coordinator is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot start the import.".to_string())?;
         if state.pending.len() >= MAX_PENDING_IMPORT_REQUESTS {
-            return Err(
-                "Too many import requests are already queued. Please wait and try again."
-                    .to_string(),
-            );
+            return Err("Too many imports are queued. Wait, then try again.".to_string());
         }
         state.pending.push_back(request);
         if state.running {
@@ -541,7 +538,7 @@ impl ImportCoordinator {
         let mut state = self
             .inner
             .lock()
-            .map_err(|_| "Import coordinator is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot start the import.".to_string())?;
         let request = state.pending.pop_front();
         if request.is_none() {
             state.running = false;
@@ -553,7 +550,7 @@ impl ImportCoordinator {
         let mut state = self
             .inner
             .lock()
-            .map_err(|_| "Import coordinator is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot start the import.".to_string())?;
         if state.counted_paths.contains(&path_key) {
             return Ok(true);
         }
@@ -575,11 +572,13 @@ impl ImportCoordinator {
 
 fn validate_audio_source(path: &Path) -> Result<PathBuf, String> {
     if path.to_str().is_none() {
-        return Err("Audio paths must be valid Unicode".to_string());
+        return Err("Vauta cannot open files whose paths contain unsupported text.".to_string());
     }
-    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("Could not locate the audio file: {error}"))?;
     if canonical.to_str().is_none() {
-        return Err("Audio paths must be valid Unicode".to_string());
+        return Err("Vauta cannot open files whose paths contain unsupported text.".to_string());
     }
     if !fs::metadata(&canonical)
         .map_err(|error| error.to_string())?
@@ -669,7 +668,7 @@ impl FileMutationCoordinator {
         let mut lifecycle = self
             .lifecycle
             .lock()
-            .map_err(|_| "File mutation lifecycle is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot check the current file operation.".to_string())?;
         if lifecycle.active.is_some() {
             return Err("Another file operation is already in progress".to_string());
         }
@@ -681,14 +680,14 @@ impl FileMutationCoordinator {
         self.lifecycle
             .lock()
             .map(|lifecycle| lifecycle.active == Some(kind))
-            .map_err(|_| "File mutation lifecycle is unavailable".to_string())
+            .map_err(|_| "Vauta cannot check the current file operation.".to_string())
     }
 
     fn request_exit(&self) -> Result<bool, String> {
         let mut lifecycle = self
             .lifecycle
             .lock()
-            .map_err(|_| "File mutation lifecycle is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot check the current file operation.".to_string())?;
         if lifecycle.active.is_some() {
             lifecycle.exit_requested = true;
             Ok(true)
@@ -775,7 +774,7 @@ impl StartupRecoveryState {
         *self
             .inner
             .lock()
-            .map_err(|_| "Startup recovery state is unavailable".to_string())? =
+            .map_err(|_| "Vauta cannot read its recovery state.".to_string())? =
             Some((directory, status));
         Ok(())
     }
@@ -783,29 +782,29 @@ impl StartupRecoveryState {
     fn status(&self) -> Result<StartupRecoveryStatus, String> {
         self.inner
             .lock()
-            .map_err(|_| "Startup recovery state is unavailable".to_string())?
+            .map_err(|_| "Vauta cannot read its recovery state.".to_string())?
             .as_ref()
             .map(|(_, status)| status.clone())
-            .ok_or_else(|| "Startup recovery has not been initialized".to_string())
+            .ok_or_else(|| "Vauta has not finished setting up recovery.".to_string())
     }
 
     fn directory(&self) -> Result<PathBuf, String> {
         self.inner
             .lock()
-            .map_err(|_| "Startup recovery state is unavailable".to_string())?
+            .map_err(|_| "Vauta cannot read its recovery state.".to_string())?
             .as_ref()
             .map(|(directory, _)| directory.clone())
-            .ok_or_else(|| "Startup recovery has not been initialized".to_string())
+            .ok_or_else(|| "Vauta has not finished setting up recovery.".to_string())
     }
 
     fn replace_status(&self, status: StartupRecoveryStatus) -> Result<(), String> {
         let mut inner = self
             .inner
             .lock()
-            .map_err(|_| "Startup recovery state is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot read its recovery state.".to_string())?;
         let (_, current) = inner
             .as_mut()
-            .ok_or_else(|| "Startup recovery has not been initialized".to_string())?;
+            .ok_or_else(|| "Vauta has not finished setting up recovery.".to_string())?;
         *current = status;
         Ok(())
     }
@@ -978,7 +977,8 @@ fn covers_dir() -> Result<PathBuf, String> {
                 .join(format!("{}-{stamp}", std::process::id()))
         })
         .clone();
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&path)
+        .map_err(|e| format!("Could not create the temporary cover-art folder: {e}"))?;
     Ok(path)
 }
 
@@ -1024,7 +1024,8 @@ fn remove_temp_cover_images(paths: Vec<String>) -> Result<(), String> {
             Err(_) => continue,
         };
         if canonical.starts_with(&run_dir) && canonical.is_file() {
-            fs::remove_file(canonical).map_err(|e| e.to_string())?;
+            fs::remove_file(canonical)
+                .map_err(|e| format!("Could not remove temporary cover art: {e}"))?;
         }
     }
     Ok(())
@@ -1066,7 +1067,12 @@ fn sync_directory(path: &Path) -> Result<(), String> {
     {
         fs::File::open(path)
             .and_then(|directory| directory.sync_all())
-            .map_err(|error| format!("Could not sync directory '{}': {error}", path.display()))
+            .map_err(|error| {
+                format!(
+                    "Could not confirm file changes in folder '{}': {error}",
+                    path.display()
+                )
+            })
     }
     #[cfg(target_os = "windows")]
     {
@@ -1098,7 +1104,7 @@ fn sync_directory(path: &Path) -> Result<(), String> {
         };
         if handle == INVALID_HANDLE_VALUE {
             return Err(format!(
-                "Could not open directory '{}' for syncing: {}",
+                "Could not open folder '{}' to confirm file changes: {}",
                 path.display(),
                 std::io::Error::last_os_error()
             ));
@@ -1106,7 +1112,7 @@ fn sync_directory(path: &Path) -> Result<(), String> {
         let directory = unsafe { fs::File::from_raw_handle(handle) };
         if unsafe { FlushFileBuffers(directory.as_raw_handle()) } == 0 {
             return Err(format!(
-                "Could not sync directory '{}': {}",
+                "Could not confirm file changes in folder '{}': {}",
                 path.display(),
                 std::io::Error::last_os_error()
             ));
@@ -1129,8 +1135,12 @@ fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
 
     let source = CString::new(source.as_os_str().as_bytes())
         .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
-    let target = CString::new(target.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Target path contains NUL"))?;
+    let target = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "The destination path contains an invalid null character.",
+        )
+    })?;
     if unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) } == 0 {
         Ok(())
     } else {
@@ -1144,8 +1154,12 @@ fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
 
     let source = CString::new(source.as_os_str().as_bytes())
         .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
-    let target = CString::new(target.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Target path contains NUL"))?;
+    let target = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "The destination path contains an invalid null character.",
+        )
+    })?;
     if unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -1215,7 +1229,7 @@ const PARSED_TAG_CACHE_ENTRY_OVERHEAD: usize = 512;
 
 fn validate_artwork_byte_length(byte_length: usize) -> Result<(), String> {
     if byte_length > MAX_ARTWORK_BYTES {
-        Err("Artwork is larger than 32 MB".to_string())
+        Err("Cover art is larger than 32 MiB.".to_string())
     } else {
         Ok(())
     }
@@ -1255,7 +1269,7 @@ fn session_cover_source(path: impl AsRef<Path>) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|error| format!("Could not find cover art: {error}"))?;
     if !source.starts_with(run_dir) || !source.is_file() {
-        return Err("Cover art must belong to the current Vauta session".to_string());
+        return Err("This cover art is not available in the current Vauta session.".to_string());
     }
     Ok(source)
 }
@@ -1292,7 +1306,7 @@ fn validate_artwork_dimensions(width: u32, height: u32) -> Result<(), String> {
         .checked_mul(u64::from(height))
         .ok_or("Artwork dimensions are too large")?;
     if pixels > MAX_ARTWORK_PIXELS {
-        Err("Artwork exceeds the 40-megapixel decoding limit".to_string())
+        Err("Cover art exceeds the 40-megapixel limit.".to_string())
     } else {
         Ok(())
     }
@@ -1300,8 +1314,8 @@ fn validate_artwork_dimensions(width: u32, height: u32) -> Result<(), String> {
 
 fn inspect_artwork(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
     validate_artwork_byte_length(bytes.len())?;
-    let format =
-        image::guess_format(bytes).map_err(|error| format!("Could not identify image: {error}"))?;
+    let format = image::guess_format(bytes)
+        .map_err(|error| format!("Could not identify the image format: {error}"))?;
     if !matches!(
         format,
         ImageFormat::Bmp
@@ -1317,7 +1331,10 @@ fn inspect_artwork(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
     // but its logical-screen dimensions are fixed in the ten-byte header.
     let (width, height) = if format == ImageFormat::Gif {
         if bytes.len() < 10 {
-            return Err("Could not read image dimensions: truncated GIF header".to_string());
+            return Err(
+                "Could not read the image dimensions because the GIF header is incomplete."
+                    .to_string(),
+            );
         }
         (
             u32::from(u16::from_le_bytes([bytes[6], bytes[7]])),
@@ -1355,7 +1372,7 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
     // Preserve compliant JPEGs byte-for-byte. Oversized JPEGs and every other
     // supported format must be decoded so they can be bounded and normalized.
     if format == ImageFormat::Jpeg && !needs_resize {
-        fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        fs::write(&path, bytes).map_err(|e| format!("Could not write temporary cover art: {e}"))?;
         return Ok(path.to_string_lossy().to_string());
     }
 
@@ -1366,12 +1383,15 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
         } else {
             image
         };
-        let file = fs::File::create(&path).map_err(|e| e.to_string())?;
+        let file = fs::File::create(&path)
+            .map_err(|e| format!("Could not create the temporary cover-art file: {e}"))?;
         let mut output = BufWriter::new(file);
         JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY)
             .encode_image(&image)
-            .map_err(|e| format!("Could not encode artwork: {e}"))?;
-        output.flush().map_err(|e| e.to_string())
+            .map_err(|e| format!("Could not prepare cover art: {e}"))?;
+        output
+            .flush()
+            .map_err(|e| format!("Could not finish writing temporary cover art: {e}"))
     })();
     if let Err(error) = converted {
         let _ = fs::remove_file(&path);
@@ -1382,7 +1402,7 @@ fn convert_to_jpeg(bytes: &[u8]) -> Result<String, String> {
 
 fn validate_clipboard_text(text: &str) -> Result<(), String> {
     if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
-        Err("Clipboard text is larger than 4 MB".to_string())
+        Err("Clipboard text is larger than 4 MiB.".to_string())
     } else {
         Ok(())
     }
@@ -1390,25 +1410,25 @@ fn validate_clipboard_text(text: &str) -> Result<(), String> {
 
 fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
     if width == 0 || height == 0 {
-        return Err("Clipboard artwork has empty dimensions".to_string());
+        return Err("The copied image has no width or height.".to_string());
     }
     validate_artwork_dimensions(width, height)?;
     let expected_bytes = u64::from(width)
         .checked_mul(u64::from(height))
         .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or("Clipboard artwork dimensions are too large")?;
+        .ok_or("The copied image is too large to process.")?;
     if expected_bytes > MAX_ARTWORK_DECODE_BYTES
         || usize::try_from(expected_bytes).ok() != Some(rgba.len())
     {
-        return Err("Clipboard artwork contains an invalid RGBA buffer".to_string());
+        return Err("The copied image data is invalid.".to_string());
     }
     let rgb_bytes = usize::try_from(
         u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(3))
-            .ok_or("Clipboard artwork dimensions are too large")?,
+            .ok_or("The copied image is too large to process.")?,
     )
-    .map_err(|_| "Clipboard artwork dimensions are too large")?;
+    .map_err(|_| "The copied image is too large to process.")?;
     let mut rgb = Vec::new();
     rgb.try_reserve_exact(rgb_bytes)
         .map_err(|_| "There is not enough memory to process clipboard artwork")?;
@@ -1417,12 +1437,13 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
     }
     let path = temp_jpeg_path()?;
     let converted = (|| {
-        let file = fs::File::create(&path).map_err(|error| error.to_string())?;
+        let file = fs::File::create(&path)
+            .map_err(|error| format!("Could not create the temporary cover-art file: {error}"))?;
         let mut output = BufWriter::new(file);
         let mut encoder = JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY);
         if width > MAX_ARTWORK_DIMENSION || height > MAX_ARTWORK_DIMENSION {
             let image = image::RgbImage::from_raw(width, height, rgb)
-                .ok_or("Clipboard artwork contains an invalid RGB buffer")?;
+                .ok_or("The copied image data is invalid.")?;
             encoder.encode_image(
                 &DynamicImage::ImageRgb8(image)
                     .thumbnail(MAX_ARTWORK_DIMENSION, MAX_ARTWORK_DIMENSION),
@@ -1430,9 +1451,11 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
         } else {
             encoder.encode(&rgb, width, height, image::ColorType::Rgb8.into())
         }
-        .map_err(|error| format!("Could not encode clipboard artwork: {error}"))?;
+        .map_err(|error| format!("Could not prepare the copied cover art: {error}"))?;
         drop(encoder);
-        output.flush().map_err(|error| error.to_string())
+        output
+            .flush()
+            .map_err(|error| format!("Could not finish writing temporary cover art: {error}"))
     })();
     if let Err(error) = converted {
         let _ = fs::remove_file(&path);
@@ -1489,7 +1512,11 @@ fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
     if let Err(error) = JpegEncoder::new_with_quality(&mut output, THUMBNAIL_JPEG_QUALITY)
         .encode_image(&image)
         .map_err(|error| format!("Could not encode artwork thumbnail: {error}"))
-        .and_then(|()| output.flush().map_err(|error| error.to_string()))
+        .and_then(|()| {
+            output
+                .flush()
+                .map_err(|error| format!("Could not finish writing the cover-art preview: {error}"))
+        })
     {
         let _ = fs::remove_file(&path);
         return Err(error);
@@ -1611,7 +1638,10 @@ fn track_info_contained(path: PathBuf, read: impl FnOnce(PathBuf) -> TrackInfo) 
             track_number: String::new(),
             cover_path: None,
             has_artwork: false,
-            tag_error: Some("Metadata reader panicked; this file was not read".to_string()),
+            tag_error: Some(
+                "Vauta could not read this file's metadata because of an unexpected error."
+                    .to_string(),
+            ),
         },
     )
 }
@@ -1915,7 +1945,7 @@ async fn load_track_cover(
         let path = registry
             .authorize(Path::new(&path))?
             .to_str()
-            .ok_or("Audio paths must be valid Unicode")?
+            .ok_or("Vauta cannot open files whose paths contain unsupported text.")?
             .to_string();
         let (tag, _) = parsed_tag_from_cache(&path)?;
         original_image_from_tag(&tag)
@@ -1934,7 +1964,7 @@ async fn load_track_cover_preview(
         let path = registry
             .authorize(Path::new(&path))?
             .to_str()
-            .ok_or("Audio paths must be valid Unicode")?
+            .ok_or("Vauta cannot open files whose paths contain unsupported text.")?
             .to_string();
         let (tag, artwork_key) = parsed_tag_from_cache(&path)?;
         cached_artwork_preview(&tag, artwork_key.as_deref())
@@ -2004,11 +2034,10 @@ fn scan_folder_entries(
 
 fn unsupported_file_reason(path: &Path) -> String {
     match path.extension().and_then(|extension| extension.to_str()) {
-        Some(extension) if !extension.is_empty() => format!(
-            "Unsupported file type (.{extension}); Vauta currently supports MP3, M4A, and FLAC files only."
-        ),
-        _ => "Unsupported file type; Vauta currently supports MP3, M4A, and FLAC files only."
-            .to_string(),
+        Some(extension) if !extension.is_empty() => {
+            format!("Unsupported file type (.{extension}). Open an MP3, M4A, or FLAC file.")
+        }
+        _ => "Unsupported file type. Open an MP3, M4A, or FLAC file.".to_string(),
     }
 }
 
@@ -2066,7 +2095,7 @@ fn process_import_request(
                         issue_counts.access += 1;
                         record_import_issue(
                             path,
-                            error.to_string(),
+                            format!("Could not inspect the selected file or folder: {error}"),
                             "access",
                             &mut issue_details,
                             &mut issues,
@@ -2076,9 +2105,7 @@ fn process_import_request(
                 };
                 let entries: Box<dyn Iterator<Item = Result<(PathBuf, bool), walkdir::Error>>> =
                     if metadata.is_dir() {
-                        Box::new(
-                            scan_folder_entries(&path),
-                        )
+                        Box::new(scan_folder_entries(&path))
                     } else {
                         Box::new(std::iter::once(Ok((path.clone(), false))))
                     };
@@ -2095,7 +2122,7 @@ fn process_import_request(
                             issue_counts.access += 1;
                             record_import_issue(
                                 failure_path,
-                                reason,
+                                format!("Could not scan the folder: {reason}"),
                                 "access",
                                 &mut issue_details,
                                 &mut issues,
@@ -2106,7 +2133,14 @@ fn process_import_request(
                     scanned += 1;
                     if is_symlink {
                         issue_counts.unsupported += 1;
-                        record_import_issue(candidate, "Symbolic link skipped during folder scan; open the file directly to import its target.".to_string(), "unsupported", &mut issue_details, &mut issues);
+                        record_import_issue(
+                            candidate,
+                            "Symbolic link skipped. Open the file directly to import its target."
+                                .to_string(),
+                            "unsupported",
+                            &mut issue_details,
+                            &mut issues,
+                        );
                         continue;
                     }
                     let supported = is_supported_audio(&candidate);
@@ -2341,8 +2375,7 @@ fn run_import_queue(
                     },
                     issues: vec![ImportIssue {
                         path: String::new(),
-                        reason: "The import worker stopped unexpectedly. Try importing again."
-                            .to_string(),
+                        reason: "Import stopped unexpectedly. Try importing again.".to_string(),
                         category: "access".to_string(),
                     }],
                     ..Default::default()
@@ -2401,11 +2434,16 @@ fn selected_paths_for_ipc(paths: Option<Vec<PathBuf>>) -> Result<Option<Vec<Stri
         return Ok(None);
     };
     if paths.len() > MAX_IMPORTED_TRACKS {
-        return Err("Too many selected paths".to_string());
+        return Err("Select at most 50,000 files or folders at once.".to_string());
     }
     let unsupported = paths.iter().filter(|path| path.to_str().is_none()).count();
     if unsupported != 0 {
-        return Err(format!("{unsupported} selected path(s) cannot be represented as Unicode. No files were added; rename those paths and select again."));
+        let noun = if unsupported == 1 {
+            "path contains"
+        } else {
+            "paths contain"
+        };
+        return Err(format!("{unsupported} selected {noun} unsupported text. Nothing from this selection was added. Rename the affected files or folders, then select them again."));
     }
     let paths: Vec<_> = paths
         .into_iter()
@@ -2492,7 +2530,7 @@ async fn select_cover_art() -> Result<Option<String>, String> {
         convert_to_jpeg(&bytes).map(Some)
     })
     .await
-    .map_err(|error| format!("Cover-art selection worker failed: {error}"))?
+    .map_err(|error| format!("Could not select cover art: {error}"))?
 }
 
 #[tauri::command]
@@ -2513,7 +2551,7 @@ async fn extract_cover_art(source_path: String) -> Result<Option<String>, String
         Ok::<_, String>((source, filter_name, extension))
     })
     .await
-    .map_err(|error| format!("Cover-art extraction inspection failed: {error}"))??;
+    .map_err(|error| format!("Could not inspect cover art for export: {error}"))??;
 
     // Awaiting the async Save dialog keeps the task suspended while the user
     // chooses a destination instead of holding a runtime thread.
@@ -2533,19 +2571,20 @@ async fn extract_cover_art(source_path: String) -> Result<Option<String>, String
         Ok(Some(destination.to_string_lossy().to_string()))
     })
     .await
-    .map_err(|error| format!("Cover-art export worker failed: {error}"))?
+    .map_err(|error| format!("Could not export cover art: {error}"))?
 }
 
 fn validated_dropped_image_path(path: String) -> Result<PathBuf, String> {
     let path = PathBuf::from(path)
         .canonicalize()
-        .map_err(|_| "The artwork file could not be found".to_string())?;
-    let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+        .map_err(|error| format!("Could not access the cover-art file: {error}"))?;
+    let metadata =
+        fs::metadata(&path).map_err(|e| format!("Could not inspect the cover-art file: {e}"))?;
     if !metadata.is_file() {
         return Err("Cover art must be a file".to_string());
     }
     if metadata.len() > 32 * 1024 * 1024 {
-        return Err("Cover art is larger than 32 MB".to_string());
+        return Err("Cover art is larger than 32 MiB.".to_string());
     }
     Ok(path)
 }
@@ -2557,14 +2596,14 @@ async fn save_temp_image_from_path(path: String) -> Result<String, String> {
         convert_to_jpeg(&read_artwork_file(path)?)
     })
     .await
-    .map_err(|error| format!("Dropped cover-art worker failed: {error}"))?
+    .map_err(|error| format!("Could not prepare dropped cover art: {error}"))?
 }
 
 #[tauri::command]
 async fn copy_cover_art_to_clipboard(path: String, app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || copy_cover_to_system_clipboard(&app, &path))
         .await
-        .map_err(|error| format!("Cover-art clipboard worker failed: {error}"))?
+        .map_err(|error| format!("The cover-art clipboard operation failed: {error}"))?
 }
 
 #[tauri::command]
@@ -2576,7 +2615,7 @@ async fn write_text_to_clipboard(text: String, app: tauri::AppHandle) -> Result<
             .map_err(|error| format!("Could not write text to the clipboard: {error}"))
     })
     .await
-    .map_err(|error| format!("Clipboard text worker failed: {error}"))?
+    .map_err(|error| format!("The text clipboard operation failed: {error}"))?
 }
 
 #[tauri::command]
@@ -2590,14 +2629,14 @@ async fn read_text_from_clipboard(app: tauri::AppHandle) -> Result<String, Strin
         Ok(text)
     })
     .await
-    .map_err(|error| format!("Clipboard text worker failed: {error}"))?
+    .map_err(|error| format!("The text clipboard operation failed: {error}"))?
 }
 
 #[tauri::command]
 async fn paste_cover_art_from_clipboard(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || paste_cover_from_system_clipboard(&app))
         .await
-        .map_err(|error| format!("Cover-art clipboard worker failed: {error}"))?
+        .map_err(|error| format!("The cover-art clipboard operation failed: {error}"))?
 }
 
 #[tauri::command]
@@ -2618,12 +2657,16 @@ fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
     if !matches!(window.label(), "main" | "filename-formatter") {
         return Err("This window cannot be revealed by the frontend.".to_string());
     }
-    window.show().map_err(|error| error.to_string())?;
+    window
+        .show()
+        .map_err(|error| format!("Could not show the window: {error}"))?;
     // Tao's macOS show path already uses makeKeyAndOrderFront. Calling
     // set_focus immediately afterward repeats that native transition and can
     // visibly adjust the window after it appears.
     #[cfg(not(target_os = "macos"))]
-    window.set_focus().map_err(|error| error.to_string())?;
+    window
+        .set_focus()
+        .map_err(|error| format!("Could not focus the window: {error}"))?;
     Ok(())
 }
 
@@ -2687,13 +2730,19 @@ fn schedule_window_reveal_watchdog(window: tauri::WebviewWindow) {
 #[cfg(feature = "e2e")]
 #[tauri::command]
 fn force_activate_window(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.show().map_err(|error| error.to_string())?;
-    window.unminimize().map_err(|error| error.to_string())?;
+    window
+        .show()
+        .map_err(|error| format!("Could not show the window: {error}"))?;
+    window
+        .unminimize()
+        .map_err(|error| format!("Could not restore the window: {error}"))?;
     // macOS may deny the launch-time activation of a programmatically spawned
     // binary, which leaves :focus-within styling dormant in the test suite.
     // set_focus performs makeKeyAndOrderFront plus activateIgnoringOtherApps,
     // the same activation path tao uses at launch.
-    window.set_focus().map_err(|error| error.to_string())?;
+    window
+        .set_focus()
+        .map_err(|error| format!("Could not focus the window: {error}"))?;
     // Synthetic WebDriver clicks do not make WKWebView the native keyboard
     // responder. Window activation alone cannot establish text-input focus.
     window
@@ -2769,34 +2818,41 @@ fn describe_filename_problem(filename: &str) -> Option<String> {
         "LPT7", "LPT8", "LPT9",
     ];
     if filename.trim().is_empty() {
-        return Some("is empty or only whitespace".to_string());
+        return Some("The filename is empty.".to_string());
     }
     if filename != trimmed {
-        return Some("has a trailing space or dot".to_string());
+        return Some("The filename ends with a space or dot.".to_string());
     }
     if filename != filename.trim() {
-        return Some("has leading or trailing whitespace".to_string());
+        return Some("The filename starts or ends with whitespace.".to_string());
     }
     if filename.len() > 255 || filename.encode_utf16().count() > 255 {
-        return Some("is longer than 255 characters".to_string());
+        return Some(
+            "The filename is too long. Use a shorter name.\nLimit: 255 bytes.".to_string(),
+        );
     }
     if filename.chars().any(|character| character.is_control()) {
-        return Some("contains a control character".to_string());
+        return Some("The filename contains a control character.".to_string());
     }
     if let Some(invalid) = filename
         .chars()
         .find(|character| ['/', '\\', '<', '>', ':', '"', '|', '?', '*'].contains(character))
     {
-        return Some(format!("contains a forbidden character: '{invalid}'"));
+        return Some(format!(
+            "The filename contains a forbidden character: '{invalid}'."
+        ));
     }
     if !supported_extension {
-        return Some("must end in .mp3, .m4a, or .flac".to_string());
+        return Some("The filename must end in .mp3, .m4a, or .flac.".to_string());
     }
     if !stem.is_some_and(|stem| !stem.is_empty() && stem == stem.trim_end_matches('.').trim()) {
-        return Some("has no name before the extension or a trailing dot in the name".to_string());
+        return Some(
+            "The filename needs a name before the extension and cannot end that name with a dot."
+                .to_string(),
+        );
     }
     if reserved.contains(&portable_stem.as_str()) {
-        return Some("uses a reserved Windows name such as CON or COM1".to_string());
+        return Some("The filename uses a reserved Windows name such as CON or COM1.".to_string());
     }
     None
 }
@@ -2819,11 +2875,12 @@ fn portable_path_key(path: &Path) -> String {
     portable_text_key(&path.to_string_lossy())
 }
 
-pub(crate) fn destination_occupied(path: &Path) -> bool {
+pub(crate) fn inspect_destination(path: &Path) -> Result<bool, String> {
     // Follow neither dangling links nor inaccessible entries to a false "free" result.
     match fs::symlink_metadata(path) {
-        Ok(_) => true,
-        Err(error) => error.kind() != ErrorKind::NotFound,
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -2831,7 +2888,7 @@ pub(crate) fn destination_occupied(path: &Path) -> bool {
 // renames that depend on that source vacating its path; cycles remain legal.
 pub(crate) fn filename_conflict_reasons(
     renames: &[(usize, &Path, &Path, &str)],
-    mut exists: impl FnMut(&Path) -> bool,
+    mut inspect: impl FnMut(&Path) -> Result<bool, String>,
 ) -> HashMap<usize, String> {
     let keys: Vec<_> = renames
         .iter()
@@ -2843,21 +2900,37 @@ pub(crate) fn filename_conflict_reasons(
         *sources.entry(source).or_default() += 1;
         dependents.entry(target).or_default().push(index);
     }
-    let occupied: Vec<_> = renames
+    let inspections: Vec<_> = renames
         .iter()
         .zip(&keys)
-        .map(|(r, (source, target))| source != target && exists(r.2))
+        .map(|(r, (source, target))| {
+            if source == target {
+                Ok(false)
+            } else {
+                inspect(r.2).map_err(bounded_recovery_message)
+            }
+        })
         .collect();
+    let occupied = |index: usize| !matches!(inspections[index], Ok(false));
+    let occupied_reason = |index: usize| {
+        bounded_recovery_message(match &inspections[index] {
+            Err(error) => format!(
+                "Could not inspect the destination for '{}': {error}",
+                renames[index].3
+            ),
+            Ok(_) => format!(
+                "A file named '{}' already exists in this folder",
+                renames[index].3
+            ),
+        })
+    };
     let mut reasons = HashMap::new();
     let mut queue = std::collections::VecDeque::new();
     for (index, (_, target)) in keys.iter().enumerate() {
         let reason = if dependents[target.as_str()].len() > 1 {
             Some("Another selected file generates the same filename".to_string())
-        } else if occupied[index] && !sources.contains_key(target.as_str()) {
-            Some(format!(
-                "A file named '{}' already exists in this folder",
-                renames[index].3
-            ))
+        } else if occupied(index) && !sources.contains_key(target.as_str()) {
+            Some(occupied_reason(index))
         } else {
             None
         };
@@ -2874,14 +2947,8 @@ pub(crate) fn filename_conflict_reasons(
             continue;
         }
         for &dependent in dependents.get(source).into_iter().flatten() {
-            if occupied[dependent] && !reasons.contains_key(&renames[dependent].0) {
-                reasons.insert(
-                    renames[dependent].0,
-                    format!(
-                        "A file named '{}' already exists in this folder",
-                        renames[dependent].3
-                    ),
-                );
+            if occupied(dependent) && !reasons.contains_key(&renames[dependent].0) {
+                reasons.insert(renames[dependent].0, occupied_reason(dependent));
                 queue.push_back(dependent);
             }
         }
@@ -2903,13 +2970,16 @@ impl SaveSourceFingerprint {
     }
 
     fn read(path: &Path) -> Result<Self, String> {
-        let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+        let metadata = fs::metadata(path)
+            .map_err(|error| format!("Could not inspect the source file: {error}"))?;
         if !metadata.is_file() {
-            return Err("Source is not a regular file".to_string());
+            return Err("The source is not a regular file.".to_string());
         }
         Ok(Self {
             length: metadata.len(),
-            modified: metadata.modified().map_err(|error| error.to_string())?,
+            modified: metadata.modified().map_err(|error| {
+                format!("Could not read the source file modification time: {error}")
+            })?,
             #[cfg(unix)]
             identity: {
                 use std::os::unix::fs::MetadataExt;
@@ -2964,7 +3034,9 @@ where
                 }
             }
             if sequence.next_element::<serde::de::IgnoredAny>()?.is_some() {
-                return Err(serde::de::Error::custom("Too many recovery entries"));
+                return Err(serde::de::Error::custom(
+                    "The recovery record contains more than 50,000 files.",
+                ));
             }
             Ok(entries)
         }
@@ -2974,7 +3046,7 @@ where
 
 fn push_recovery_record_path(paths: &mut Vec<PathBuf>, path: PathBuf) -> Result<(), String> {
     if paths.len() >= MAX_IMPORTED_TRACKS {
-        return Err("Too many recovery records".to_string());
+        return Err("More than 50,000 recovery records need to be checked.".to_string());
     }
     paths.push(path);
     Ok(())
@@ -2992,7 +3064,7 @@ fn validate_track_text<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<
             .count()
             > MAX_TRACK_FIELD_CODE_UNITS
         {
-            return Err("A tag field exceeds the 65,536 UTF-16 code unit safety limit".to_string());
+            return Err("A tag field is too long.\nLimit: 65,536 UTF-16 code units.".to_string());
         }
     }
     Ok(())
@@ -3003,7 +3075,10 @@ fn validate_request_strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Re
     for value in values {
         bytes = bytes.saturating_add(value.len());
         if bytes > MAX_NATIVE_REQUEST_BYTES {
-            return Err("Request exceeds the 64 MB text safety limit".to_string());
+            return Err(
+                "The selected paths and text exceed the 64 MiB limit for one operation."
+                    .to_string(),
+            );
         }
     }
     Ok(())
@@ -3016,7 +3091,7 @@ fn read_recovery_record(path: &Path) -> std::io::Result<Vec<u8>> {
     if bytes.len() > MAX_RECOVERY_RECORD_BYTES {
         return Err(std::io::Error::new(
             ErrorKind::InvalidData,
-            "Recovery record exceeds the 64 MB safety limit",
+            "The recovery record is larger than 64 MiB.",
         ));
     }
     Ok(bytes)
@@ -3056,11 +3131,11 @@ fn create_save_preparation_manifest(
 ) -> Result<PathBuf, String> {
     let directory = app_data_dir.join(SAVE_PREPARATION_DIR);
     fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create save preparation directory: {error}"))?;
+        .map_err(|error| format!("Could not create the save recovery folder: {error}"))?;
     sync_directory(app_data_dir)?;
     let path = transaction_path(&directory, ".preparation")?;
     let contents = serialize_recovery_record(&SavePreparationManifest { staged })
-        .map_err(|error| format!("Could not serialize save preparation: {error}"))?;
+        .map_err(|error| format!("Could not encode the save preparation record: {error}"))?;
     create_durable_file(&path, &contents)?;
     Ok(path)
 }
@@ -3074,16 +3149,22 @@ fn finish_save_preparation_manifest(path: &Path) -> Result<(), String> {
 }
 
 fn cleanup_save_preparation(path: &Path, transferred: &[PreparedSave]) -> Result<(), String> {
-    let contents = read_recovery_record(path).map_err(|error| error.to_string())?;
-    let manifest: SavePreparationManifest =
-        serde_json::from_slice(&contents).map_err(|error| error.to_string())?;
+    let contents = read_recovery_record(path)
+        .map_err(|error| format!("Could not read the save preparation record: {error}"))?;
+    let manifest: SavePreparationManifest = serde_json::from_slice(&contents).map_err(|error| {
+        format!("Could not read the contents of the save preparation record: {error}")
+    })?;
     let transferred: HashSet<_> = transferred.iter().map(|save| &save.staged).collect();
     for staged in manifest.staged {
         if transferred.contains(&staged) {
             continue;
         }
         remove_file_if_exists(&staged)?;
-        sync_directory(staged.parent().ok_or("Staging path has no parent")?)?;
+        sync_directory(
+            staged
+                .parent()
+                .ok_or("A temporary save file has no parent folder.")?,
+        )?;
     }
     finish_save_preparation_manifest(path)
 }
@@ -3118,7 +3199,11 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Could not inspect save preparations: {error}")),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect save preparation records: {error}"
+            ))
+        }
     };
     let mut paths = Vec::new();
     let mut errors = Vec::new();
@@ -3135,7 +3220,7 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
             Ok(_) => {}
             Err(error) => record_recovery_error(
                 &mut errors,
-                format!("Could not inspect a save preparation: {error}"),
+                format!("Could not inspect a save preparation record: {error}"),
             ),
         }
     }
@@ -3144,14 +3229,14 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
         let result = read_recovery_record(&path)
             .map_err(|error| {
                 format!(
-                    "Could not read save preparation '{}': {error}",
+                    "Could not read save preparation record '{}': {error}",
                     path.display()
                 )
             })
             .and_then(|contents| {
                 serde_json::from_slice::<SavePreparationManifest>(&contents).map_err(|error| {
                     format!(
-                        "Could not parse save preparation '{}': {error}",
+                        "Could not read the contents of save preparation record '{}': {error}",
                         path.display()
                     )
                 })
@@ -3169,7 +3254,7 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
                         });
                     if !staged.is_absolute() || !valid_name {
                         return Err(format!(
-                            "Save preparation '{}' contains an invalid staging path",
+                            "Save preparation record '{}' contains an invalid temporary file path.",
                             path.display()
                         ));
                     }
@@ -3242,7 +3327,7 @@ fn serialize_recovery_record(value: &impl Serialize) -> Result<Vec<u8>, String> 
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             if bytes.len() > MAX_RECOVERY_RECORD_BYTES.saturating_sub(self.0.len()) {
                 return Err(std::io::Error::other(
-                    "Recovery record exceeds the 64 MB safety limit",
+                    "The recovery record is larger than 64 MiB.",
                 ));
             }
             self.0.extend_from_slice(bytes);
@@ -3260,8 +3345,10 @@ fn serialize_recovery_record(value: &impl Serialize) -> Result<Vec<u8>, String> 
 // Keep unwinding inside the serialization lock so cleanup/recovery runs before
 // another mutation can be admitted, and the unit mutex is never poisoned.
 fn contain_mutation_panic<T>(operation: impl FnOnce() -> T) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .map_err(|_| "File operation panicked; recovery was checked before unlocking".to_string())
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)).map_err(|_| {
+        "A file operation stopped unexpectedly. Vauta checked whether recovery is needed."
+            .to_string()
+    })
 }
 
 fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
@@ -3280,18 +3367,18 @@ fn create_durable_file_with(
     sync_parent: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     if contents.len() > MAX_RECOVERY_RECORD_BYTES {
-        return Err("Recovery record exceeds the 64 MB safety limit".to_string());
+        return Err("The recovery record is larger than 64 MiB.".to_string());
     }
     let parent = path
         .parent()
-        .ok_or("Transaction file has no parent directory")?;
+        .ok_or("The recovery file has no parent folder.")?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(|error| {
             format!(
-                "Could not create transaction file '{}': {error}",
+                "Could not create recovery file '{}': {error}",
                 path.display()
             )
         })?;
@@ -3299,11 +3386,11 @@ fn create_durable_file_with(
         drop(file);
         let cleanup = remove_file_if_exists(path).and_then(|()| sync_parent(parent));
         return Err(format!(
-            "Could not persist transaction file '{}': {error}",
+            "Could not write recovery file '{}': {error}",
             path.display()
         ) + &cleanup
             .err()
-            .map(|error| format!("; cleanup failed: {error}"))
+            .map(|error| format!("; temporary recovery-file cleanup also failed: {error}"))
             .unwrap_or_default());
     }
     sync_parent(parent)
@@ -3312,11 +3399,11 @@ fn create_durable_file_with(
 fn create_save_journal(app_data_dir: &Path, journal: &SaveJournal) -> Result<PathBuf, String> {
     let directory = app_data_dir.join(SAVE_TRANSACTION_DIR);
     fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create save transaction directory: {error}"))?;
+        .map_err(|error| format!("Could not create the save recovery folder: {error}"))?;
     sync_directory(app_data_dir)?;
     let path = transaction_path(&directory, ".journal")?;
     let contents = serialize_recovery_record(journal)
-        .map_err(|error| format!("Could not serialize save transaction: {error}"))?;
+        .map_err(|error| format!("Could not encode the save recovery record: {error}"))?;
     create_durable_file(&path, &contents)?;
     Ok(path)
 }
@@ -3361,7 +3448,11 @@ fn revoke_transaction_commit(journal_path: &Path) -> Result<(), String> {
     // A failed directory flush may leave a visible commit marker. Make its
     // absence durable before rollback changes any installed file.
     remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
-    sync_directory(journal_path.parent().ok_or("Journal has no parent")?)
+    sync_directory(
+        journal_path
+            .parent()
+            .ok_or("The recovery record has no parent folder.")?,
+    )
 }
 
 fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Result<(), String> {
@@ -3459,7 +3550,7 @@ fn cleanup_committed_transaction(journal_path: &Path, journal: &SaveJournal) -> 
         .collect::<Vec<_>>();
     if !missing_targets.is_empty() {
         return Err(format!(
-            "Committed replacement files are missing: {}",
+            "Saved replacement files are missing: {}",
             missing_targets.join(", ")
         ));
     }
@@ -3496,7 +3587,7 @@ fn recover_save_transactions_with_decisions(
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Could not inspect save transactions: {error}")),
+        Err(error) => return Err(format!("Could not inspect save recovery records: {error}")),
     };
     let mut journal_paths = Vec::new();
     let mut errors = Vec::new();
@@ -3513,7 +3604,7 @@ fn recover_save_transactions_with_decisions(
             }
             Err(error) => record_recovery_error(
                 &mut errors,
-                format!("Could not inspect a save transaction: {error}"),
+                format!("Could not inspect a save recovery record: {error}"),
             ),
         }
     }
@@ -3523,14 +3614,14 @@ fn recover_save_transactions_with_decisions(
         let recovered = read_recovery_record(&journal_path)
             .map_err(|error| {
                 format!(
-                    "Could not read save transaction '{}': {error}",
+                    "Could not read save recovery record '{}': {error}",
                     journal_path.display()
                 )
             })
             .and_then(|contents| {
                 serde_json::from_slice::<SaveJournal>(&contents).map_err(|error| {
                     format!(
-                        "Could not decode save transaction '{}': {error}",
+                        "Could not read the contents of save recovery record '{}': {error}",
                         journal_path.display()
                     )
                 })
@@ -3582,7 +3673,7 @@ fn recover_startup_transactions_with_decisions(
 ) -> StartupRecoveryStatus {
     let mut issues = Vec::new();
     if pending.iter().any(|path| !path.exists()) {
-        issues.push(StartupRecoveryIssue { workflow: "save", message: "A live transaction's recovery journal is missing. Its outcome cannot be established safely.".to_string() });
+        issues.push(StartupRecoveryIssue { workflow: "save", message: "The recovery record for an unfinished file operation is missing. Vauta cannot determine the result.".to_string() });
     }
     let save_recovery = recover_save_transactions_with_decisions(app_data_dir, pending);
     if let Err(error) = &save_recovery {
@@ -3622,7 +3713,7 @@ fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
     app.path()
         .app_data_dir()
-        .map_err(|error| format!("Could not locate application data: {error}"))
+        .map_err(|error| format!("Could not locate Vauta's data folder: {error}"))
 }
 
 #[tauri::command]
@@ -3644,16 +3735,15 @@ async fn retry_startup_recovery(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = recovery.directory()?;
-        let mut pending = recovery
-            .pending_rollbacks
-            .lock()
-            .map_err(|_| "Runtime recovery decisions are unavailable".to_string())?;
+        let mut pending = recovery.pending_rollbacks.lock().map_err(|_| {
+            "Vauta cannot read the recovery decisions for this session.".to_string()
+        })?;
         let status = recover_startup_transactions_with_decisions(&directory, &mut pending);
         recovery.replace_status(status.clone())?;
         Ok(status)
     })
     .await
-    .map_err(|error| format!("Startup recovery worker failed: {error}"))?
+    .map_err(|error| format!("Recovery stopped unexpectedly: {error}"))?
 }
 
 fn open_directory_in_file_manager(path: &Path) -> Result<(), String> {
@@ -3684,7 +3774,7 @@ fn abort_save_transaction(journal_path: &Path, journal: &SaveJournal, error: Str
     match rollback_save_transaction(journal_path, journal) {
         Ok(()) => error,
         Err(rollback_error) => format!(
-            "{error}; rollback was incomplete: {rollback_error}. Vauta will retry recovery the next time it starts"
+            "{error}. Some files could not be restored: {rollback_error}. Retry recovery in Vauta. Recovery will also be checked at the next launch."
         ),
     }
 }
@@ -3700,8 +3790,7 @@ fn transaction_failure_result(
     let root_error = bounded_recovery_message(root_error);
     failed.extend(prepared.iter().map(|save| {
         let error = if root_index.is_some_and(|index| index != save.index) {
-            "Not saved because the transaction was rolled back; see the detailed failure."
-                .to_string()
+            "Not saved because the batch failed. See the detailed failure.".to_string()
         } else {
             root_error.clone()
         };
@@ -3746,11 +3835,13 @@ fn requested_track_number(value: &str) -> Result<Option<u32>, String> {
         return Ok(None);
     }
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("Track # must be blank or a positive whole number".to_string());
+        return Err(
+            "Track # must be blank or a positive whole number. Entering 0 clears it.".to_string(),
+        );
     }
     let number = value
         .parse::<u32>()
-        .map_err(|_| "Track # must be blank or a positive whole number".to_string())?;
+        .map_err(|_| "Track # must be 4,294,967,295 or less.".to_string())?;
     if number == 0 {
         return Ok(None);
     }
@@ -3789,11 +3880,13 @@ where
 {
     if is_regular_file(original) && hard_link(original, staged).is_ok() {
         return sync_staged_file(staged)
-            .map_err(|error| format!("Could not persist staged file: {error}"));
+            .map_err(|error| format!("Could not write the temporary file to disk: {error}"));
     }
 
-    fs::copy(original, staged).map_err(|error| format!("Could not stage file: {error}"))?;
-    sync_staged_file(staged).map_err(|error| format!("Could not persist staged file: {error}"))
+    fs::copy(original, staged)
+        .map_err(|error| format!("Could not prepare a temporary copy of the file: {error}"))?;
+    sync_staged_file(staged)
+        .map_err(|error| format!("Could not write the temporary file to disk: {error}"))
 }
 
 fn valid_source_revision(revision: &str) -> bool {
@@ -3811,7 +3904,7 @@ enum SavePreparationError {
 impl std::fmt::Display for SavePreparationError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SourceChanged(_) => formatter.write_str("The source file changed outside Vauta; remove and reopen it to use disk values, or choose Save Vauta values"),
+            Self::SourceChanged(_) => formatter.write_str("The file changed outside Vauta. Remove and reopen it to use its disk values, or choose Save Vauta values."),
             Self::Other(error) => formatter.write_str(error),
         }
     }
@@ -3858,7 +3951,10 @@ fn prepare_save_at(
         track.track_number.as_str(),
     ])?;
     let original = PathBuf::from(&track.path);
-    let parent = original.parent().ok_or("Invalid track path")?.to_path_buf();
+    let parent = original
+        .parent()
+        .ok_or("The file path has no parent folder.")?
+        .to_path_buf();
     if let Some(reason) = describe_filename_problem(&track.filename) {
         return Err(reason.into());
     }
@@ -3875,13 +3971,13 @@ fn prepare_save_at(
         .source_revision
         .as_deref()
         .filter(|revision| valid_source_revision(revision))
-        .ok_or("The source has no verified read baseline; remove and reopen it before saving")?;
+        .ok_or("Vauta could not verify the file when it was opened. Remove and reopen it before saving.")?;
     let expected = track
         .overwrite_source_revision
         .as_deref()
         .unwrap_or(baseline);
     if !valid_source_revision(expected) {
-        return Err("Invalid overwrite source revision".into());
+        return Err("The file version for Save Vauta values is invalid.".into());
     }
     let observed = fingerprint.revision();
     if expected != observed {
@@ -3959,7 +4055,7 @@ fn prepare_save_at(
     }
     if let Err(error) = sync_staged_file(&staged) {
         let _ = fs::remove_file(&staged);
-        return Err(format!("Could not persist staged metadata: {error}").into());
+        return Err(format!("Could not write the prepared metadata to disk: {error}").into());
     }
     fingerprint.verify(&original)?;
     Ok(PreparedSave {
@@ -3977,7 +4073,9 @@ fn prepare_save_at(
 #[cfg(test)]
 fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<PreparedSave, String> {
     let original = Path::new(&track.path);
-    let parent = original.parent().ok_or("Invalid track path")?;
+    let parent = original
+        .parent()
+        .ok_or("The file path has no parent folder.")?;
     prepare_save_at(
         index,
         track,
@@ -4014,7 +4112,7 @@ fn save_tracks_blocking(
                         observed_source_revision: None,
                         index,
                         filename: track.filename.clone(),
-                        error: format!("Could not begin recoverable staging: {error}"),
+                        error: format!("Could not prepare the save recovery record: {error}"),
                     })
                     .collect(),
             }
@@ -4025,7 +4123,7 @@ fn save_tracks_blocking(
         .map(|track| {
             let parent = Path::new(&track.path)
                 .parent()
-                .ok_or("Invalid track path")?;
+                .ok_or("The file path has no parent folder.")?;
             Ok::<_, String>((
                 transaction_path(parent, ".staged")?,
                 transaction_path(parent, ".backup")?,
@@ -4045,7 +4143,7 @@ fn save_tracks_blocking(
                         observed_source_revision: None,
                         index,
                         filename: track.filename.clone(),
-                        error: format!("Could not reserve recoverable staging: {error}"),
+                        error: format!("Could not reserve temporary files for saving: {error}"),
                     })
                     .collect(),
             }
@@ -4070,7 +4168,7 @@ fn save_tracks_blocking(
                         observed_source_revision: None,
                         index,
                         filename: track.filename.clone(),
-                        error: format!("Could not begin recoverable staging: {error}"),
+                        error: format!("Could not prepare the save recovery record: {error}"),
                     })
                     .collect(),
             }
@@ -4130,7 +4228,7 @@ fn save_tracks_blocking(
             )
         })
         .collect();
-    let conflicts = filename_conflict_reasons(&changes, destination_occupied);
+    let conflicts = filename_conflict_reasons(&changes, inspect_destination);
     prepared.retain(|save| {
         if let Some(error) = conflicts.get(&save.index) {
             failed.push(SaveFailure {
@@ -4175,7 +4273,7 @@ fn save_tracks_blocking(
                 &prepared,
                 failed,
                 None,
-                format!("Could not begin a recoverable save: {error}"),
+                format!("Could not start the save recovery record: {error}"),
             );
         }
     };
@@ -4187,7 +4285,7 @@ fn save_tracks_blocking(
         let error = abort_save_transaction(
             &journal_path,
             &journal,
-            format!("Could not finish recoverable staging: {error}"),
+            format!("Could not finish preparing the save: {error}"),
         );
         return transaction_failure_result(&tracks, &prepared, failed, None, error);
     }
@@ -4216,7 +4314,7 @@ fn save_tracks_blocking(
             let root_error = abort_save_transaction(
                 &journal_path,
                 &journal,
-                format!("Could not prepare original for replacement: {error}"),
+                format!("Could not move the original file to its backup: {error}"),
             );
             return transaction_failure_result(
                 &tracks,
@@ -4231,7 +4329,7 @@ fn save_tracks_blocking(
         let root_error = abort_save_transaction(
             &journal_path,
             &journal,
-            format!("Could not persist original backups: {error}"),
+            format!("Could not confirm the backup files on disk: {error}"),
         );
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
@@ -4239,7 +4337,7 @@ fn save_tracks_blocking(
         let root_error = abort_save_transaction(
             &journal_path,
             &journal,
-            format!("Could not persist the save installation phase: {error}"),
+            format!("Could not record that file replacement is starting: {error}"),
         );
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
@@ -4255,7 +4353,7 @@ fn save_tracks_blocking(
                     tracks[save.index].filename
                 )
             } else {
-                format!("Could not replace original after staging: {error}")
+                format!("Could not install the prepared replacement file: {error}")
             };
             let root_error = abort_save_transaction(&journal_path, &journal, message);
             return transaction_failure_result(
@@ -4286,7 +4384,7 @@ fn save_tracks_blocking(
         let root_error = abort_save_transaction(
             &journal_path,
             &journal,
-            format!("Could not persist replacement files: {error}"),
+            format!("Could not confirm the replacement files on disk: {error}"),
         );
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
@@ -4294,7 +4392,7 @@ fn save_tracks_blocking(
         let root_error = abort_save_transaction(
             &journal_path,
             &journal,
-            format!("Could not commit the save transaction: {error}"),
+            format!("Could not record that the save completed: {error}"),
         );
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
@@ -4398,7 +4496,7 @@ fn admit_save_tracks(tracks: Vec<TrackSaveInfo>, registry: &SessionFileRegistry)
                 observed_source_revision: None,
                 index,
                 filename: track.filename,
-                error: "The same source file was submitted more than once".to_string(),
+                error: "The same file was included more than once in this save.".to_string(),
             });
         } else {
             admission.indexes.push(index);
@@ -4419,7 +4517,7 @@ async fn save_tracks(
 ) -> Result<SaveResult, String> {
     recovery.ensure_ready()?;
     if tracks.len() > MAX_IMPORTED_TRACKS {
-        return Err("Too many tracks in one save".to_string());
+        return Err("Save at most 50,000 tracks at once.".to_string());
     }
     validate_request_strings(
         tracks
@@ -4497,7 +4595,7 @@ async fn save_tracks(
         operation
     })
     .await
-    .map_err(|error| format!("Save worker failed: {error}"))?
+    .map_err(|error| format!("Saving stopped unexpectedly: {error}"))?
 }
 
 #[tauri::command]
@@ -4507,9 +4605,15 @@ async fn open_filename_formatter(
 ) -> Result<(), String> {
     recovery.ensure_ready()?;
     if let Some(window) = app.get_webview_window("filename-formatter") {
-        window.show().map_err(|error| error.to_string())?;
-        window.unminimize().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
+        window
+            .show()
+            .map_err(|error| format!("Could not show the window: {error}"))?;
+        window
+            .unminimize()
+            .map_err(|error| format!("Could not restore the window: {error}"))?;
+        window
+            .set_focus()
+            .map_err(|error| format!("Could not focus the window: {error}"))?;
         return Ok(());
     }
 
@@ -4518,7 +4622,7 @@ async fn open_filename_formatter(
         "filename-formatter",
         tauri::WebviewUrl::App("formatter.html".into()),
     )
-    .title("Automatic Filename Formatter")
+    .title("Rename files from tags")
     .inner_size(940.0, 680.0)
     .min_inner_size(800.0, 600.0)
     .center()
@@ -4528,7 +4632,7 @@ async fn open_filename_formatter(
     let window = window.incognito(true);
     let window = window
         .build()
-        .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
+        .map_err(|error| format!("Could not open Rename files from tags: {error}"))?;
     if let Err(error) = zoom::apply_to_window(&window).await {
         let _ = window.destroy();
         return Err(error);
@@ -4543,14 +4647,12 @@ fn close_filename_formatter(
     mutations: tauri::State<'_, FileMutationCoordinator>,
 ) -> Result<(), String> {
     if mutations.is_active(FileMutationKind::FilenameRename)? {
-        return Err(
-            "Wait for filename formatting to finish before closing this window.".to_string(),
-        );
+        return Err("Wait for renaming to finish before closing this window.".to_string());
     }
     if let Some(window) = app.get_webview_window("filename-formatter") {
         window
             .destroy()
-            .map_err(|error| format!("Could not close Automatic Filename Formatter: {error}"))?;
+            .map_err(|error| format!("Could not close Rename files from tags: {error}"))?;
     }
     Ok(())
 }
@@ -4929,7 +5031,10 @@ mod tests {
     fn resource_track_text_checks_utf16_and_rejects_save_before_staging() {
         let maximum = "😀".repeat(super::MAX_TRACK_FIELD_CODE_UNITS / 2);
         assert!(super::validate_track_text([maximum.as_str()]).is_ok());
-        assert!(super::validate_track_text([format!("{maximum}x").as_str()]).is_err());
+        assert_eq!(
+            super::validate_track_text([format!("{maximum}x").as_str()]).unwrap_err(),
+            "A tag field is too long.\nLimit: 65,536 UTF-16 code units."
+        );
         let root = TestDirectory::new();
         let path = root.0.join("track.mp3");
         write_tagged_mp3(&path, Vec::new());
@@ -5319,7 +5424,7 @@ mod tests {
                     job_id: "overflow".to_string(),
                 })
                 .unwrap_err(),
-            "Too many import requests are already queued. Please wait and try again."
+            "Too many imports are queued. Wait, then try again."
         );
     }
 
@@ -5399,11 +5504,11 @@ mod tests {
         assert!(!is_supported_audio(Path::new("/music/README")));
         assert_eq!(
             unsupported_file_reason(Path::new("/music/track.wav")),
-            "Unsupported file type (.wav); Vauta currently supports MP3, M4A, and FLAC files only."
+            "Unsupported file type (.wav). Open an MP3, M4A, or FLAC file."
         );
         assert_eq!(
             unsupported_file_reason(Path::new("/music/README")),
-            "Unsupported file type; Vauta currently supports MP3, M4A, and FLAC files only."
+            "Unsupported file type. Open an MP3, M4A, or FLAC file."
         );
     }
 
@@ -5507,22 +5612,22 @@ mod tests {
             reason("song?.mp3")
         );
         assert!(
-            reason("song.mp3.").contains("trailing space or dot"),
+            reason("song.mp3.").contains("ends with a space or dot"),
             "{}",
             reason("song.mp3.")
         );
         assert!(
-            reason("song.mp3 ").contains("trailing space or dot"),
+            reason("song.mp3 ").contains("ends with a space or dot"),
             "{}",
             reason("song.mp3 ")
         );
         assert!(
-            reason("a.mp3.mp3 ").contains("trailing space or dot"),
+            reason("a.mp3.mp3 ").contains("ends with a space or dot"),
             "{}",
             reason("a.mp3.mp3 ")
         );
         assert!(
-            reason("..mp3").contains("no name before the extension"),
+            reason("..mp3").contains("needs a name before the extension"),
             "{}",
             reason("..mp3")
         );
@@ -5533,7 +5638,7 @@ mod tests {
         );
         assert!(
             reason("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp3")
-                .contains("longer than 255"),
+                .contains("too long"),
             "over-long filename should be rejected"
         );
         assert_eq!(
@@ -5541,6 +5646,115 @@ mod tests {
             None,
             "a valid filename has no reason"
         );
+    }
+
+    #[test]
+    fn filename_reasons_are_complete_sentences_in_save_failures() {
+        let root = TestDirectory::new();
+        let mut track = track_to_save(&root.0, "original.mp3");
+        let cases = [
+            ("", "The filename is empty."),
+            ("song.mp3.", "The filename ends with a space or dot."),
+            (" song.mp3", "The filename starts or ends with whitespace."),
+            ("song\nname.mp3", "The filename contains a control character."),
+            ("song?.mp3", "The filename contains a forbidden character: '?'."),
+            ("song.wav", "The filename must end in .mp3, .m4a, or .flac."),
+            ("..mp3", "The filename needs a name before the extension and cannot end that name with a dot."),
+            ("CON.mp3", "The filename uses a reserved Windows name such as CON or COM1."),
+        ];
+        for (filename, expected) in cases {
+            assert_eq!(
+                describe_filename_problem(filename).as_deref(),
+                Some(expected)
+            );
+            track.filename = filename.to_string();
+            assert_eq!(prepare_save(0, &track).err().unwrap(), expected);
+        }
+        track.filename = format!("{}.mp3", "x".repeat(256));
+        assert_eq!(
+            prepare_save(0, &track).err().unwrap(),
+            "The filename is too long. Use a shorter name.\nLimit: 255 bytes."
+        );
+    }
+
+    #[test]
+    fn destination_conflicts_distinguish_existing_files_from_inspection_failures() {
+        let root = TestDirectory::new();
+        let source = root.0.join("source.mp3");
+        let target = root.0.join("target.mp3");
+        fs::write(&source, b"source bytes").unwrap();
+        let changes = [(0, source.as_path(), target.as_path(), "target.mp3")];
+        assert!(super::filename_conflict_reasons(&changes, super::inspect_destination).is_empty());
+        fs::write(&target, b"existing bytes").unwrap();
+        let reasons = super::filename_conflict_reasons(&changes, super::inspect_destination);
+        assert_eq!(
+            reasons[&0],
+            "A file named 'target.mp3' already exists in this folder"
+        );
+        for detail in ["permission denied", "inspection failed"] {
+            let reasons = super::filename_conflict_reasons(&changes, |_| Err(detail.to_string()));
+            assert_eq!(
+                reasons[&0],
+                format!("Could not inspect the destination for 'target.mp3': {detail}")
+            );
+        }
+        assert_eq!(fs::read(&source).unwrap(), b"source bytes");
+        assert_eq!(fs::read(&target).unwrap(), b"existing bytes");
+        assert!(super::inspect_destination(&target.join("child.mp3")).is_err());
+    }
+
+    #[test]
+    fn destination_inspection_failures_propagate_without_claiming_a_collision() {
+        let first = Path::new("/isolated/first.mp3");
+        let second = Path::new("/isolated/second.mp3");
+        let third = Path::new("/isolated/third.mp3");
+        let changes = [
+            (0, first, second, "second.mp3"),
+            (1, second, third, "third.mp3"),
+        ];
+        let mut probes = 0;
+        let reasons = super::filename_conflict_reasons(&changes, |_| {
+            probes += 1;
+            Err("permission denied".to_string())
+        });
+        assert_eq!(probes, 2);
+        assert_eq!(reasons.len(), 2);
+        assert_eq!(
+            reasons[&0],
+            "Could not inspect the destination for 'second.mp3': permission denied"
+        );
+        assert_eq!(
+            reasons[&1],
+            "Could not inspect the destination for 'third.mp3': permission denied"
+        );
+    }
+
+    #[test]
+    fn destination_conflict_diagnostics_bound_the_complete_unicode_message() {
+        let source = Path::new("/isolated/source.mp3");
+        let target = Path::new("/isolated/target.mp3");
+        let filename = format!("{}.mp3", "🎵".repeat(60));
+        let changes = [(0, source, target, filename.as_str())];
+        for detail in [
+            "é".repeat(MAX_STARTUP_RECOVERY_MESSAGE_BYTES / 2),
+            "🎵".repeat(MAX_STARTUP_RECOVERY_MESSAGE_BYTES),
+        ] {
+            let reasons = super::filename_conflict_reasons(&changes, |_| Err(detail.clone()));
+            let reason = &reasons[&0];
+            assert!(reason.starts_with(&format!(
+                "Could not inspect the destination for '{filename}': "
+            )));
+            assert!(reason.len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
+            assert!(reason.ends_with('…'));
+            assert!(std::str::from_utf8(reason.as_bytes()).is_ok());
+        }
+
+        let long_filename = "🎵".repeat(MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
+        let changes = [(0, source, target, long_filename.as_str())];
+        let reasons = super::filename_conflict_reasons(&changes, |_| Ok(true));
+        assert!(reasons[&0].starts_with("A file named '"));
+        assert!(reasons[&0].len() <= MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
+        assert!(reasons[&0].ends_with('…'));
     }
 
     #[test]
@@ -6135,14 +6349,37 @@ mod tests {
         let path = root.0.join("track.mp3");
         write_tagged_mp3(&path, Vec::new());
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.track_number = "3/12".to_string();
-
-        let error = prepare_save(0, &track)
-            .err()
-            .expect("invalid track number must not be staged");
-
-        assert!(error.contains("positive whole number"), "{error}");
-        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+        let before = fs::read(&path).unwrap();
+        for (value, expected) in [
+            (
+                "3/12",
+                "Track # must be blank or a positive whole number. Entering 0 clears it.",
+            ),
+            (
+                "-1",
+                "Track # must be blank or a positive whole number. Entering 0 clears it.",
+            ),
+            (
+                "1.5",
+                "Track # must be blank or a positive whole number. Entering 0 clears it.",
+            ),
+            ("4294967296", "Track # must be 4,294,967,295 or less."),
+        ] {
+            track.track_number = value.to_string();
+            let error = prepare_save(0, &track)
+                .err()
+                .expect("invalid track number must not be staged");
+            assert_eq!(error, expected);
+            assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+        assert_eq!(super::requested_track_number(""), Ok(None));
+        assert_eq!(super::requested_track_number("0"), Ok(None));
+        assert_eq!(super::requested_track_number("1"), Ok(Some(1)));
+        assert_eq!(
+            super::requested_track_number("4294967295"),
+            Ok(Some(u32::MAX))
+        );
     }
 
     #[test]
@@ -6803,7 +7040,7 @@ mod tests {
         let root = TestDirectory::new();
         let missing = root.0.join("missing");
         let error = super::sync_directory(&missing).unwrap_err();
-        assert!(error.contains("Could not open directory"), "{error}");
+        assert!(error.contains("Could not open folder"), "{error}");
     }
 
     #[test]
@@ -7123,7 +7360,7 @@ mod tests {
         assert!(validate_clipboard_text("Title\tArtist").is_ok());
         assert_eq!(
             validate_clipboard_text(&"x".repeat(MAX_CLIPBOARD_TEXT_BYTES + 1)).unwrap_err(),
-            "Clipboard text is larger than 4 MB"
+            "Clipboard text is larger than 4 MiB."
         );
     }
 
@@ -7137,7 +7374,7 @@ mod tests {
         assert_eq!((width, height), (2, 3));
         assert_eq!(
             convert_clipboard_rgba_to_jpeg(&[0; 3], 1, 1).unwrap_err(),
-            "Clipboard artwork contains an invalid RGBA buffer"
+            "The copied image data is invalid."
         );
         fs::remove_file(path).unwrap();
     }
@@ -7163,7 +7400,7 @@ mod tests {
     fn clipboard_rgba_rejects_images_above_the_pixel_limit_before_buffer_validation() {
         assert_eq!(
             convert_clipboard_rgba_to_jpeg(&[], 10_000, 4_001).unwrap_err(),
-            "Artwork exceeds the 40-megapixel decoding limit"
+            "Cover art exceeds the 40-megapixel limit."
         );
     }
 
@@ -7172,7 +7409,7 @@ mod tests {
         assert!(validate_artwork_byte_length(MAX_ARTWORK_BYTES).is_ok());
         assert_eq!(
             validate_artwork_byte_length(MAX_ARTWORK_BYTES + 1).unwrap_err(),
-            "Artwork is larger than 32 MB"
+            "Cover art is larger than 32 MiB."
         );
     }
 
@@ -7185,7 +7422,7 @@ mod tests {
 
         assert_eq!(
             read_artwork_file(path).unwrap_err(),
-            "Artwork is larger than 32 MB"
+            "Cover art is larger than 32 MiB."
         );
     }
 
@@ -7213,7 +7450,7 @@ mod tests {
 
         assert_eq!(
             export_cover_art_to_path(&outside_source, &destination).unwrap_err(),
-            "Cover art must belong to the current Vauta session"
+            "This cover art is not available in the current Vauta session."
         );
 
         let session_source = temp_image_path("jpg").unwrap();
@@ -7265,11 +7502,11 @@ mod tests {
 
         assert_eq!(
             inspect_artwork(data).unwrap_err(),
-            "Artwork exceeds the 40-megapixel decoding limit"
+            "Cover art exceeds the 40-megapixel limit."
         );
         assert_eq!(
             create_thumbnail(data, &key).unwrap_err(),
-            "Artwork exceeds the 40-megapixel decoding limit"
+            "Cover art exceeds the 40-megapixel limit."
         );
     }
 
@@ -7339,7 +7576,7 @@ mod tests {
             filename: tracks[0].filename.clone(),
             error: "Could not stage file".to_string(),
         }];
-        let root_error = "Could not replace original after staging: disk disconnected".to_string();
+        let root_error = "Could not install the prepared replacement file: disk disconnected. Some files could not be restored: disk disconnected.".to_string();
 
         let result =
             transaction_failure_result(&tracks, &prepared, failed, Some(2), root_error.clone());
@@ -7360,8 +7597,10 @@ mod tests {
             .iter()
             .find(|failure| failure.index == 1)
             .unwrap();
-        assert!(rolled_back.error.contains("transaction was rolled back"));
-        assert!(rolled_back.error.contains("see the detailed failure"));
+        assert_eq!(
+            rolled_back.error,
+            "Not saved because the batch failed. See the detailed failure."
+        );
         assert!(rolled_back.error.len() < 128);
         assert_eq!(
             result
@@ -7517,7 +7756,7 @@ mod tests {
         let error = recover_save_transactions(&app_data).unwrap_err();
 
         assert!(
-            error.contains("Could not decode save transaction"),
+            error.contains("Could not read the contents of save recovery record"),
             "unexpected error: {error}"
         );
         // The corrupt file must be retained for manual inspection / next-startup retry.
@@ -7566,7 +7805,7 @@ mod tests {
         let error = recover_save_transactions(&app_data).unwrap_err();
 
         assert!(
-            error.contains("Could not decode save transaction"),
+            error.contains("Could not read the contents of save recovery record"),
             "unexpected error: {error}"
         );
         // The corrupt journal stays on disk.
@@ -7595,11 +7834,11 @@ mod tests {
         assert_eq!(status.issues[0].workflow, "save");
         assert!(status.issues[0]
             .message
-            .contains("Could not decode save transaction"));
+            .contains("Could not read the contents of save recovery record"));
         assert_eq!(status.issues[1].workflow, "filenameRename");
         assert!(status.issues[1]
             .message
-            .contains("Could not decode filename transaction"));
+            .contains("Could not read the contents of filename recovery record"));
         assert!(save_directory.join("broken.journal").exists());
         assert!(rename_directory.join("broken.journal").exists());
     }
@@ -8023,7 +8262,9 @@ mod tests {
         let mut pending = std::collections::HashSet::from([root.0.join("missing.json")]);
         let status = super::recover_startup_transactions_with_decisions(&root.0, &mut pending);
         assert!(status.blocked);
-        assert!(status.issues[0].message.contains("journal is missing"));
+        assert!(status.issues[0]
+            .message
+            .contains("recovery record for an unfinished file operation is missing"));
     }
 
     #[test]
@@ -8085,7 +8326,10 @@ mod tests {
             .err()
             .unwrap()
             .to_string();
-        assert!(error.contains("Too many recovery entries"), "{error}");
+        assert!(
+            error.contains("The recovery record contains more than 50,000 files."),
+            "{error}"
+        );
         let mut paths = vec![PathBuf::new(); MAX_IMPORTED_TRACKS];
         assert!(super::push_recovery_record_path(&mut paths, PathBuf::new()).is_err());
         assert_eq!(paths.len(), MAX_IMPORTED_TRACKS);
@@ -8437,7 +8681,7 @@ mod tests {
         let mut probes = 0;
         let reasons = super::filename_conflict_reasons(&changes, |_| {
             probes += 1;
-            true
+            Ok(true)
         });
         assert_eq!(probes, MAX_IMPORTED_TRACKS);
         assert_eq!(reasons.len(), MAX_IMPORTED_TRACKS);
@@ -8450,7 +8694,7 @@ mod tests {
                 (0, paths[0].as_path(), blocked.as_path(), "dangling.mp3"),
                 (1, paths[1].as_path(), paths[2].as_path(), "2.mp3"),
             ];
-            let reasons = super::filename_conflict_reasons(&changes, super::destination_occupied);
+            let reasons = super::filename_conflict_reasons(&changes, super::inspect_destination);
             assert_eq!(reasons.len(), 1);
             assert!(reasons[&0].contains("already exists"));
             assert!(fs::symlink_metadata(blocked)
@@ -8466,7 +8710,7 @@ mod tests {
             panic!("injected reader panic")
         });
         assert_eq!(result.filename, "panic.mp3");
-        assert!(result.tag_error.unwrap().contains("panicked"));
+        assert!(result.tag_error.unwrap().contains("unexpected error"));
         assert!(!result.has_artwork);
     }
     #[test]
@@ -8483,7 +8727,10 @@ mod tests {
         let original = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "source.flac");
         track.title = "x".repeat(super::MAX_TRACK_FIELD_CODE_UNITS);
-        assert!(prepare_save(0, &track).err().unwrap().contains("24-bit"));
+        assert!(prepare_save(0, &track)
+            .err()
+            .unwrap()
+            .contains("16,777,215 bytes"));
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(flac_audio_payload(&path), audio);
     }
@@ -8532,7 +8779,7 @@ mod tests {
         let path = create_save_journal(&root.0.join("data"), &journal).unwrap();
         let message =
             super::abort_save_transaction(&path, &journal, "handoff flush failed".to_string());
-        assert!(message.contains("rollback was incomplete"));
+        assert!(message.contains("Some files could not be restored"));
         assert!(path.exists());
         assert_eq!(fs::read(&save.original).unwrap(), b"original");
         fs::remove_dir(&save.staged).unwrap();
@@ -8569,7 +8816,7 @@ mod tests {
         let text = "\u{1}".repeat(super::MAX_RECOVERY_RECORD_BYTES / 6 + 1);
         assert!(super::serialize_recovery_record(&text)
             .unwrap_err()
-            .contains("64 MB"));
+            .contains("64 MiB"));
         assert_eq!(
             super::serialize_recovery_record(&vec!["ordinary"]).unwrap(),
             br#"["ordinary"]"#
@@ -8615,7 +8862,10 @@ mod tests {
             .join(std::ffi::OsString::from_vec(b"bad\xff.mp3".to_vec()));
         let sibling = root.0.join("bad\u{fffd}.mp3");
         fs::write(&sibling, b"sibling").unwrap();
-        assert!(registry.register(&invalid).unwrap_err().contains("Unicode"));
+        assert!(registry
+            .register(&invalid)
+            .unwrap_err()
+            .contains("unsupported text"));
         assert!(registry.authorize(&sibling).is_err());
         assert_eq!(fs::read(sibling).unwrap(), b"sibling");
     }
@@ -8762,7 +9012,7 @@ mod tests {
             vec!["/music/valid.mp3"]
         );
         let error = super::selected_paths_for_ipc(Some(vec![valid, invalid])).unwrap_err();
-        assert!(error.contains("1 selected path(s)"));
-        assert!(error.contains("No files were added"));
+        assert!(error.contains("1 selected path contains unsupported text"));
+        assert!(error.contains("Nothing from this selection was added"));
     }
 }

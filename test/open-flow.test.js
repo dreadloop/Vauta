@@ -41,7 +41,7 @@ test("empty state uses Vauta's identity, a clear instruction, and direct local p
   assert.match(emptyState, /class="empty-mark"><svg viewBox="0 0 100 100" aria-hidden="true">/);
   assert.match(emptyState, /<h1>Drop audio files or folders here<\/h1>/);
   // The supported formats are the only supporting copy on the empty screen.
-  assert.deepEqual([...emptyState.matchAll(/<p\b[^>]*>([^<]*)<\/p>/g)].map(match => match[1]), ["MP3, M4A, and FLAC"]);
+  assert.deepEqual([...emptyState.matchAll(/<p\b[^>]*>([^<]*)<\/p>/g)].map(match => match[1]), ["Vauta supports MP3, M4A, and FLAC files."]);
   assert.doesNotMatch(emptyState, /empty-privacy|local workspace|Nothing is uploaded/);
   assert.match(emptyState, /id="open-music-empty" class="primary empty-picker-button"/);
   assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button">Open files…</);

@@ -249,12 +249,19 @@ export async function runFinderArtworkPaste(browser, fixture) {
   const pastedValue = await browser.attribute(coverSelector, "data-value");
   for (const [paths, message] of [
     [[artwork, artwork], "exactly one"],
-    [[path.join(fixture.directory, "Missing.png")], "could not be found"],
+    [[path.join(fixture.directory, "Missing.png")], "Could not access the cover-art file"],
     [[fixture.fixturePath], "Could not"],
   ]) {
     await seed(paths);
     await browser.click("#paste-selected");
     await browser.waitUntil(async () => (await browser.text("#status")).includes(message), 5000, message);
+    if (paths[0].endsWith("Missing.png")) {
+      await browser.click("#import-details");
+      const diagnostic = await browser.text("#not-loaded-list .import-issue-reason");
+      assert.match(diagnostic, /Could not access the cover-art file/);
+      assert.match(diagnostic, /No such file|could not be found|os error 2/i);
+      await browser.pressEscape();
+    }
     assert.equal(await browser.attribute(coverSelector, "data-value"), pastedValue, "rejected file copies must retain existing artwork");
   }
   await browser.click("#save-all");
@@ -358,7 +365,7 @@ export async function runArtworkReplacement(browser, fixture) {
 
   await browser.click(coverSelector);
   await browser.click("#revert-selected");
-  await waitForStatus(browser, "Reverted 1 selected value to its last saved value.");
+  await waitForStatus(browser, "Restored 1 cell to its last saved value.");
   await browser.waitForCoverCellValue(
     coverSelector,
     value => value !== replacementCellValue,
@@ -416,7 +423,7 @@ export async function runMacosFileDropRouting(browser, fixture) {
   assert.equal(await browser.text("#track-count"), "6 tracks");
   assert.equal(await browser.executeSync(`return [...document.querySelectorAll('td.cell[data-key="coverPath"]')].every(cell => cell.dataset.value === "||none");`), true);
   await drop([artwork], coverSelector, ["Wrong.PNG"]);
-  await waitForStatus(browser, "Could not apply dropped files: The dragged files changed before the drop could be read. Drop them again.");
+  await waitForStatus(browser, "The dragged files changed before the drop could be read. Drop them again.");
   assert.equal(await browser.text("#track-count"), "6 tracks");
   await drop([artwork], coverSelector);
   await browser.waitForCoverCellValue(coverSelector, value => value !== "||none" && !value?.startsWith("embedded-artwork|"), "Unicode image filenames must normalize and apply to artwork");

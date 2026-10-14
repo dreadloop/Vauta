@@ -94,7 +94,7 @@ export async function runBatchEditing(browser, fixture) {
   ]);
   assert.equal(await openContextMenu(browser, cell(1, "title")), true);
   await browser.click('#cell-context-menu [data-action="paste"]');
-  await browser.waitForText("#status", "Pasted cell value.");
+  await browser.waitForText("#status", "Pasted cell values.");
   for (const row of [1, 2]) {
     await browser.waitForText(cell(row, "title"), "Original title");
     await browser.waitForText(cell(row, "artist"), "Batch artist");
@@ -104,7 +104,7 @@ export async function runBatchEditing(browser, fixture) {
   assert.equal(await openContextMenu(browser, cell(1, "title")), true);
   await browser.waitForText('#cell-context-menu [data-action="remove"] [data-label]', "Remove 2 tracks from list");
   await browser.click('#cell-context-menu [data-action="remove"]');
-  await browser.waitForText("#remove-warning", "2 tracks have unsaved changes. Removing them will discard those changes.");
+  await browser.waitForText("#remove-warning", "2 selected tracks have unsaved changes. Removing the selected tracks will discard those changes.");
   await browser.click("#cancel-remove");
 
   await selectCells(browser, [cell(1, "album"), cell(2, "album")]);

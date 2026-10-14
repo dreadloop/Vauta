@@ -96,14 +96,14 @@ test("an unreadable track replaces its row number with a labelled warning symbol
   context.updateTrackRow(row, track({ tagError: "Could not read ID3 tags" }), 4, []);
   assert.deepEqual(rowNumber.children.map(child => child.symbol), ["warning"]);
   assert.equal(rowNumber.text, "");
-  assert.equal(rowNumber.attributes["aria-label"], "5, unreadable metadata");
+  assert.equal(rowNumber.attributes["aria-label"], "Row 5, unreadable metadata");
   assert.equal(row.title, "Unreadable metadata: Could not read ID3 tags");
 
   // Re-rendering the same row keeps one symbol rather than stacking another.
   const [symbol] = rowNumber.children;
   context.updateTrackRow(row, track({ tagError: "Could not read ID3 tags" }), 6, []);
   assert.deepEqual(rowNumber.children, [symbol]);
-  assert.equal(rowNumber.attributes["aria-label"], "7, unreadable metadata");
+  assert.equal(rowNumber.attributes["aria-label"], "Row 7, unreadable metadata");
 
   // A reused row element returns to a plain number for a readable track.
   context.updateTrackRow(row, track(), 6, []);

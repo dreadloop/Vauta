@@ -1,8 +1,8 @@
 import { installZoomControls } from "./zoom.js";
-import { filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField } from "./track-state.js";
+import { errorDetails, errorPresentation, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField } from "./track-state.js";
 
 const tauri = window.__TAURI__;
-if (!tauri) throw new Error("Automatic Filename Formatter must run inside Vauta.");
+if (!tauri) throw new Error("Rename files from tags must run inside Vauta.");
 const { invoke } = tauri.core;
 const appWindow = tauri.window.getCurrentWindow();
 const $ = selector => document.querySelector(selector);
@@ -20,11 +20,61 @@ const state = {
   completed: false,
 };
 
-function setStatus(message) {
-  $("#operation-status").textContent = message;
+let statusDetail = "";
+let detailsOrigin = null;
+let detailsSource = null;
+
+function rowDetailsFor(sourcePath) {
+  return [...document.querySelectorAll(".row-details")].find(button => button.dataset.detailPath === sourcePath);
 }
 
-function invalidatePreview(message = "Selections changed. Review the names again.") {
+function closeDetails() {
+  $("#error-details-modal").classList.add("hidden");
+  $("#error-details-text").textContent = "";
+  $("#error-details-file").textContent = "";
+  $("#formatter-app").inert = !$("#warning-modal").classList.contains("hidden");
+  const origin = detailsOrigin?.dataset.detailPath
+    ? rowDetailsFor(detailsOrigin.dataset.detailPath) || detailsOrigin
+    : detailsOrigin;
+  detailsOrigin = null;
+  detailsSource = null;
+  if (!$("#formatter-app").inert) {
+    if (origin?.isConnected && !origin.disabled && !origin.classList.contains("hidden")) origin.focus();
+    else if ($("#result-scroll").offsetParent !== null) $("#result-scroll").focus();
+    else $("#formatter-app").focus();
+  }
+}
+
+function showDetails(detail, origin, source, filename = "") {
+  $("#error-details-title").textContent = filename ? "File details" : "Error details";
+  $("#error-details-text").textContent = errorDetails(detail);
+  $("#error-details-file").textContent = errorDetails(filename);
+  $("#error-details-file").classList.toggle("hidden", !filename);
+  detailsOrigin = origin;
+  detailsSource = source;
+  $("#formatter-app").inert = true;
+  $("#error-details-modal").classList.remove("hidden");
+  $("#close-error-details").focus();
+}
+
+function setStatus(message, detail = "") {
+  $("#operation-status").textContent = message;
+  statusDetail = errorDetails(detail);
+  $("#operation-status").title = statusDetail;
+  const hasDetail = statusDetail && statusDetail.replace(/[.!]$/, "") !== message.replace(/[.!]$/, "");
+  $("#show-error-details").classList.toggle("hidden", !hasDetail);
+  if (detailsSource === "status") closeDetails();
+}
+
+$("#show-error-details").onclick = () => showDetails(statusDetail, $("#show-error-details"), "status");
+$("#close-error-details").onclick = closeDetails;
+
+function statusError(fallback, error) {
+  const presentation = errorPresentation(error, fallback);
+  setStatus(presentation.message, presentation.detail);
+}
+
+function invalidatePreview(message = "Files or folders changed. Review filenames again.") {
   if (!state.preview || state.applying) return;
   state.preview = null;
   state.completed = false;
@@ -46,7 +96,7 @@ function uniqueSources(paths) {
 function updateSourceSummary() {
   const count = state.sources.length;
   $("#source-summary").textContent = count
-    ? `${count.toLocaleString()} source selection${count === 1 ? "" : "s"}. Folders will be scanned recursively.`
+    ? `${count.toLocaleString()} selected item${count === 1 ? "" : "s"}. Subfolders are included.`
     : "No files or folders selected.";
   $("#clear-sources").disabled = count === 0 || state.planning || state.applying;
 }
@@ -56,7 +106,7 @@ function addSources(paths, message) {
   uniqueSources(paths);
   updateSourceSummary();
   if (state.sources.length !== before) invalidatePreview();
-  setStatus(state.sources.length === before ? "Those sources are already selected." : message);
+  setStatus(state.sources.length === before ? "Those files or folders are already selected." : message);
 }
 
 async function pickSources(command, description) {
@@ -65,7 +115,7 @@ async function pickSources(command, description) {
     const paths = await invoke(command);
     if (!state.planning && !state.applying && paths?.length) addSources(paths, `Added ${description}.`);
   } catch (error) {
-    setStatus(`Could not add ${description}: ${error}`);
+    statusError(`Could not add ${description}.`, error);
   }
 }
 
@@ -75,7 +125,7 @@ $("#clear-sources").onclick = () => {
   if (state.planning || state.applying) return;
   state.sources = [];
   updateSourceSummary();
-  invalidatePreview("Sources cleared.");
+  invalidatePreview("File and folder selection cleared.");
 };
 
 const pendingEditorRequests = new Map();
@@ -91,7 +141,7 @@ function requestOpenEditorFiles() {
     const requestId = crypto.randomUUID();
     const timeout = setTimeout(() => {
       pendingEditorRequests.delete(requestId);
-      reject(new Error("Vauta did not return its open files."));
+      reject(new Error("Vauta did not respond with its open files. Try again."));
     }, 5000);
     pendingEditorRequests.set(requestId, paths => {
       clearTimeout(timeout);
@@ -113,7 +163,7 @@ $("#use-open-files").onclick = async () => {
     if (!paths.length) return setStatus("No files are currently open in Vauta.");
     addSources(paths, `Added ${paths.length} file${paths.length === 1 ? "" : "s"} currently open in Vauta.`);
   } catch (error) {
-    setStatus(`Could not get files open in Vauta: ${error}`);
+    statusError("Could not get files open in Vauta.", error);
   }
 };
 
@@ -123,7 +173,7 @@ function updateSchemeExample() {
 }
 schemeInput.addEventListener("input", () => {
   updateSchemeExample();
-  invalidatePreview("Scheme changed. Review the names again.");
+  invalidatePreview("Filename pattern changed. Review filenames again.");
 });
 document.querySelectorAll("[data-field]").forEach(button => {
   button.addEventListener("click", () => {
@@ -139,7 +189,7 @@ document.querySelectorAll("[data-field]").forEach(button => {
     schemeInput.focus();
     schemeInput.setSelectionRange(inserted.selectionStart, inserted.selectionStart);
     updateSchemeExample();
-    invalidatePreview("Scheme changed. Review the names again.");
+    invalidatePreview("Filename pattern changed. Review filenames again.");
   });
 });
 
@@ -171,12 +221,23 @@ function refreshCounts() {
   }
 }
 
+let renderedEntries = null;
+let renderedStart = -1;
+let renderedEnd = -1;
+
 function renderRows() {
+  const focusedPath = document.activeElement?.dataset?.detailPath;
   const scroll = $("#result-scroll");
   const total = state.filteredEntries.length;
   const start = Math.max(0, Math.floor(scroll.scrollTop / ROW_HEIGHT) - OVERSCAN);
   const visible = Math.ceil(scroll.clientHeight / ROW_HEIGHT) + OVERSCAN * 2;
   const end = Math.min(total, start + visible);
+  // Layout notifications can arrive between pointer down and up. Keep the
+  // controls mounted unless the reviewed data or visible row range changed.
+  if (renderedEntries === state.filteredEntries && renderedStart === start && renderedEnd === end) return;
+  renderedEntries = state.filteredEntries;
+  renderedStart = start;
+  renderedEnd = end;
   $("#result-spacer").style.height = `${total * ROW_HEIGHT}px`;
   const container = $("#result-rows");
   container.style.transform = `translateY(${start * ROW_HEIGHT}px)`;
@@ -198,16 +259,40 @@ function renderRows() {
     proposal.setAttribute("role", "cell");
     const main = document.createElement("span");
     main.className = entry.proposedFilename ? "filename" : "";
-    main.textContent = entry.proposedFilename || entry.reason || "—";
+    const guidance = errorDetails(entry.reason).split(": ", 1)[0];
+    // Native row reasons include tag and conflict guidance, not just errors.
+    const explanation = entry.reason
+      ? errorPresentation(entry.reason, guidance.length <= 240 ? guidance : "Could not review this file.")
+      : null;
+    main.textContent = entry.proposedFilename || explanation?.message || "—";
+    proposal.title = explanation?.detail || "";
     proposal.append(main);
     if (entry.reason && entry.proposedFilename) {
       const reason = document.createElement("small");
-      reason.textContent = entry.reason;
+      reason.textContent = explanation.message;
       proposal.append(reason);
+    }
+    if (explanation?.detail && (entry.status === "failed" || explanation.detail.length > 80 ||
+      explanation.detail.replace(/[.!]$/, "") !== explanation.message.replace(/[.!]$/, ""))) {
+      proposal.classList.add("has-details");
+      const details = document.createElement("button");
+      details.type = "button";
+      details.className = "link-button row-details";
+      details.textContent = "Details";
+      details.dataset.detailPath = entry.sourcePath;
+      details.setAttribute("aria-label", `Details for ${entry.currentFilename || entry.sourcePath}`);
+      details.onclick = () => showDetails(explanation.detail, details, "row", entry.sourcePath);
+      proposal.append(details);
     }
     row.append(status, current, proposal);
     return row;
   }));
+  // Scrolling and resizing rebuild virtual rows. Preserve the focused control
+  // by source identity when that file is still mounted.
+  if (focusedPath && !$("#formatter-app").inert) {
+    const target = rowDetailsFor(focusedPath) || scroll;
+    target.focus({ preventScroll: true });
+  }
 }
 
 function applyFilter(filter = state.filter) {
@@ -237,7 +322,7 @@ document.querySelectorAll("[data-filter]").forEach(button => {
 
 tauri.event.listen("filename-rename-plan-progress", event => {
   if (event.payload?.jobId !== state.activePlanJob || !event.payload.total) return;
-  setStatus(`Reading tags ${event.payload.completed.toLocaleString()} of ${event.payload.total.toLocaleString()}…`);
+  setStatus(`Reading tags for ${event.payload.completed.toLocaleString()} of ${event.payload.total.toLocaleString()} file${event.payload.total === 1 ? "" : "s"}…`);
 });
 
 function setPlanning(planning) {
@@ -257,7 +342,7 @@ async function reviewNames() {
   if (state.planning || state.applying) return;
   state.activePlanJob = `${Date.now()}-${crypto.randomUUID()}`;
   setPlanning(true);
-  setStatus("Scanning folders and reading audio metadata…");
+  setStatus("Scanning folders and reading tags…");
   try {
     const preview = await invoke("plan_filename_renames", {
       paths: state.sources,
@@ -276,12 +361,12 @@ async function reviewNames() {
     refreshCounts();
     applyFilter(preview.failedCount && !preview.readyCount ? "failed" : "all");
     setStatus(preview.limitReached
-      ? "Review stopped at Vauta’s 50,000-file safety limit."
+      ? "Review stopped at the 50,000-file limit."
       : "Review complete. No files have been changed.");
   } catch (error) {
     state.preview = null;
     $("#rename-files").disabled = true;
-    setStatus(`${error}`);
+    statusError("Could not review filenames.", error);
   } finally {
     state.activePlanJob = null;
     setPlanning(false);
@@ -300,14 +385,14 @@ function setApplying(applying) {
 $("#rename-files").onclick = async () => {
   if (!state.preview?.readyCount || state.planning || state.applying) return;
   setApplying(true);
-  setStatus("Applying the reviewed filenames. Keep Vauta open…");
+  setStatus("Renaming files. Keep Vauta open…");
   try {
     const result = await invoke("apply_filename_rename_plan", { planId: state.preview.planId });
     const renamedByPath = new Map(result.renamed.map(mapping => [mapping.oldPath, mapping]));
     const failedByIndex = new Map(result.failed.map(failure => [failure.previewIndex, failure]));
     state.preview.entries = state.preview.entries.map((entry, index) => {
       const renamed = renamedByPath.get(entry.sourcePath);
-      if (renamed) return { ...entry, status: "renamed", reason: "Renamed successfully" };
+      if (renamed) return { ...entry, status: "renamed", reason: "" };
       const failed = failedByIndex.get(index);
       if (failed) return { ...entry, status: "failed", reason: failed.error };
       return entry;
@@ -320,11 +405,11 @@ $("#rename-files").onclick = async () => {
     $("#retry-problems").classList.toggle("hidden", current.failed === 0);
     refreshCounts();
     applyFilter(current.failed ? "failed" : "all");
-    setStatus(current.failed ? "Finished with problems. Review or retry the files shown." : "Filename formatting finished successfully.");
+    setStatus(current.failed ? "Some files were not renamed. Review the problems shown." : "Files renamed successfully.");
   } catch (error) {
     state.preview = null;
     $("#rename-files").disabled = true;
-    setStatus(`Could not rename files: ${error}`);
+    statusError("Could not rename files.", error);
   } finally {
     setApplying(false);
   }
@@ -343,7 +428,7 @@ $("#retry-problems").onclick = () => {
   state.completed = false;
   $("#retry-problems").classList.add("hidden");
   $("#rename-files").disabled = true;
-  setStatus("Problem files are ready to review again.");
+  setStatus("Problem files selected. Choose Review filenames.");
 };
 
 $("#copy-report").onclick = async () => {
@@ -352,9 +437,9 @@ $("#copy-report").onclick = async () => {
   const report = problems.map(entry => `${entry.sourcePath}\t${entry.reason || "Could not rename"}`).join("\n");
   try {
     await invoke("write_text_to_clipboard", { text: report });
-    setStatus(`Copied ${problems.length} problem${problems.length === 1 ? "" : "s"} to the clipboard.`);
+    setStatus(`Copied a report for ${problems.length} problem${problems.length === 1 ? "" : "s"}.`);
   } catch (error) {
-    setStatus(`Could not copy the problem report: ${error}`);
+    statusError("Could not copy the problem report.", error);
   }
 };
 
@@ -369,13 +454,13 @@ document.addEventListener("drop", event => event.preventDefault());
 
 async function requestFormatterClose() {
   if (state.applying) {
-    setStatus("Wait for filename formatting to finish before closing this window.");
+    setStatus("Wait for renaming to finish before closing this window.");
     return;
   }
   try {
     await invoke("close_filename_formatter");
   } catch (error) {
-    setStatus(`Could not close the filename formatter: ${error}`);
+    statusError("Could not close the filename formatter.", error);
   }
 }
 
@@ -391,6 +476,24 @@ $("#accept-warning").onclick = () => {
   $("#add-files").focus();
 };
 document.addEventListener("keydown", event => {
+  if (!$("#error-details-modal").classList.contains("hidden")) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDetails();
+    } else if (event.key === "Tab") {
+      const controls = [$("#error-details-text"), $("#close-error-details")];
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    return;
+  }
   if (event.key === "Escape" && !$("#warning-modal").classList.contains("hidden")) {
     event.preventDefault();
     void requestFormatterClose();
@@ -403,5 +506,5 @@ updateSchemeExample();
 void installZoomControls({
   tauri, document, platform: navigator.platform,
   onChange: scheduleScrollRender,
-  onError: message => setStatus(String(message)),
-}).catch(error => setStatus(`Could not initialize zoom controls: ${error}`));
+  onError: (message, detail) => setStatus(String(message), detail),
+}).catch(error => statusError("Zoom controls are unavailable.", error));

@@ -1,11 +1,11 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
     block_on_unresolved_transactions, create_durable_file, create_transaction_marker,
-    describe_filename_problem, destination_occupied, is_ignored_discovered_entry,
-    portable_path_key, remove_file_if_exists, rename_without_replace,
-    replace_registered_files_after_commit, sync_directory, transaction_data_dir,
-    transaction_marker_path, transaction_path, FileMutationCoordinator, FileMutationGuard,
-    FileMutationKind, SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    describe_filename_problem, inspect_destination, is_ignored_discovered_entry, portable_path_key,
+    remove_file_if_exists, rename_without_replace, replace_registered_files_after_commit,
+    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path,
+    FileMutationCoordinator, FileMutationGuard, FileMutationKind, SessionFileRegistry,
+    StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -208,12 +208,12 @@ struct PreparedRename {
 
 fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
     if scheme.trim().is_empty() {
-        return Err("Enter a filename scheme".to_string());
+        return Err("Enter a filename pattern".to_string());
     }
     if scheme.encode_utf16().count() > MAX_SCHEME_UTF16 {
-        return Err(format!(
-            "The filename scheme must be {MAX_SCHEME_UTF16} characters or fewer"
-        ));
+        return Err(
+            "The filename pattern is too long. Shorten it and review filenames again.\nLimit: 256 UTF-16 code units.".to_string(),
+        );
     }
 
     let bytes = scheme.as_bytes();
@@ -237,14 +237,16 @@ fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
                 }
                 let remainder = &scheme[index + 1..];
                 let Some(relative_end) = remainder.find('}') else {
-                    return Err("The filename scheme contains an unmatched '{'".to_string());
+                    return Err("The filename pattern contains an unmatched '{'".to_string());
                 };
                 let token = &remainder[..relative_end];
                 let field = match token {
                     "Artist" => TagField::Artist,
                     "Title" => TagField::Title,
                     "Album" => TagField::Album,
-                    "" => return Err("Empty field braces are not supported".to_string()),
+                    "" => {
+                        return Err("Enter Artist, Title, or Album inside the braces.".to_string())
+                    }
                     _ => {
                         return Err(format!(
                             "Unknown field '{{{token}}}'. Use Artist, Title, or Album"
@@ -256,7 +258,7 @@ fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
                 index += relative_end + 2;
             }
             b'}' => {
-                return Err("The filename scheme contains an unmatched '}'".to_string());
+                return Err("The filename pattern contains an unmatched '}'".to_string());
             }
             _ => {
                 let character = scheme[index..]
@@ -272,7 +274,7 @@ fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
         parts.push(PatternPart::Literal(literal));
     }
     if field_count == 0 {
-        return Err("The filename scheme must include at least one tag field".to_string());
+        return Err("The filename pattern must include at least one tag field".to_string());
     }
     Ok(parts)
 }
@@ -359,17 +361,19 @@ fn plan_one(path: PathBuf, parts: &[PatternPart], preview_index: usize) -> Renam
         Ok(stem) if !stem.is_empty() => stem,
         Ok(_) => {
             return fail(
-                "The generated filename is empty after removing unsupported characters".to_string(),
+                "The generated filename is empty. Edit the tags or filename pattern.".to_string(),
             )
         }
         Err(error) => return fail(error),
     };
     let proposed_filename = format!("{stem}.{extension}");
     if proposed_filename.len() > 255 || proposed_filename.encode_utf16().count() > 255 {
-        return fail("The generated filename is too long".to_string());
+        return fail(
+            "The generated filename is too long. Shorten the tags or filename pattern.\nLimit: 255 bytes.".to_string(),
+        );
     }
     if let Some(reason) = describe_filename_problem(&proposed_filename) {
-        return fail(format!("The generated filename {reason}"));
+        return fail(reason.replacen("The filename", "The generated filename", 1));
     }
     let parent = match path.parent() {
         Some(parent) => parent,
@@ -471,7 +475,12 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
                         }
                     }
                     Ok(entry) if entry.file_type().is_symlink() => {
-                        failures.push(RenamePreviewEntry::failed(entry.path(), filename_for_path(entry.path()), "Symbolic link skipped during folder scan; select the file directly to use its target.".to_string()));
+                        failures.push(RenamePreviewEntry::failed(
+                            entry.path(),
+                            filename_for_path(entry.path()),
+                            "Symbolic link skipped. Select the file directly to use its target."
+                                .to_string(),
+                        ));
                     }
                     Ok(_) => {}
                     Err(error) => {
@@ -499,7 +508,7 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
 
 fn conflict_reasons(
     renames: &[&PlannedRename],
-    exists: impl FnMut(&Path) -> bool,
+    inspect: impl FnMut(&Path) -> Result<bool, String>,
 ) -> HashMap<usize, String> {
     let changes: Vec<_> = renames
         .iter()
@@ -512,7 +521,7 @@ fn conflict_reasons(
             )
         })
         .collect();
-    super::filename_conflict_reasons(&changes, exists)
+    super::filename_conflict_reasons(&changes, inspect)
 }
 
 fn mark_conflicts(candidates: &mut [RenameCandidate]) {
@@ -520,7 +529,7 @@ fn mark_conflicts(candidates: &mut [RenameCandidate]) {
         .iter()
         .filter_map(|candidate| candidate.planned.as_ref())
         .collect();
-    let reasons = conflict_reasons(&renames, destination_occupied);
+    let reasons = conflict_reasons(&renames, inspect_destination);
     for candidate in candidates {
         if let Some(reason) = candidate
             .planned
@@ -599,7 +608,7 @@ fn plan_filename_renames_blocking(
 
     let mut candidates = results
         .into_inner()
-        .map_err(|_| "Filename planning results are unavailable".to_string())?
+        .map_err(|_| "Vauta could not read the filename review results.".to_string())?
         .into_iter()
         .map(|candidate| candidate.expect("every queued path receives a result"))
         .collect::<Vec<_>>();
@@ -626,7 +635,7 @@ fn plan_filename_renames_blocking(
     *store
         .plan
         .lock()
-        .map_err(|_| "Rename plan store is unavailable")? = Some(StoredRenamePlan {
+        .map_err(|_| "Vauta cannot access the filename preview.")? = Some(StoredRenamePlan {
         id: plan_id.clone(),
         renames,
     });
@@ -651,11 +660,11 @@ pub(crate) async fn plan_filename_renames(
 ) -> Result<FilenameRenamePreview, String> {
     recovery.ensure_ready()?;
     if paths.is_empty() {
-        return Err("Add files or folders before reviewing names".to_string());
+        return Err("Add files or folders before reviewing filenames".to_string());
     }
     if paths.len() > MAX_IMPORTED_TRACKS {
         return Err(format!(
-            "At most {MAX_IMPORTED_TRACKS} source selections can be reviewed at once"
+            "Review at most {MAX_IMPORTED_TRACKS} selected files or folders at once."
         ));
     }
     crate::validate_request_strings(
@@ -669,7 +678,7 @@ pub(crate) async fn plan_filename_renames(
         plan_filename_renames_blocking(paths, scheme, job_id, app, &store)
     })
     .await
-    .map_err(|error| format!("Filename planning worker failed: {error}"))?
+    .map_err(|error| format!("Filename review stopped unexpectedly: {error}"))?
 }
 
 fn rename_directories(journal: &RenameJournal) -> Vec<PathBuf> {
@@ -700,11 +709,11 @@ fn sync_rename_directories(journal: &RenameJournal) -> Result<(), String> {
 fn create_rename_journal(app_data_dir: &Path, journal: &RenameJournal) -> Result<PathBuf, String> {
     let directory = app_data_dir.join(RENAME_TRANSACTION_DIR);
     fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create filename transaction directory: {error}"))?;
+        .map_err(|error| format!("Could not create the filename recovery folder: {error}"))?;
     sync_directory(app_data_dir)?;
     let path = transaction_path(&directory, ".journal")?;
     let contents = crate::serialize_recovery_record(journal)
-        .map_err(|error| format!("Could not serialize filename transaction: {error}"))?;
+        .map_err(|error| format!("Could not encode the filename recovery record: {error}"))?;
     create_durable_file(&path, &contents)?;
     create_transaction_marker(&path, "rollback-v2")?;
     Ok(path)
@@ -837,10 +846,7 @@ fn cleanup_committed_rename(journal_path: &Path, journal: &RenameJournal) -> Res
         .map(|entry| entry.target.display().to_string())
         .collect::<Vec<_>>();
     if !missing.is_empty() {
-        return Err(format!(
-            "Committed renamed files are missing: {}",
-            missing.join(", ")
-        ));
+        return Err(format!("Renamed files are missing: {}", missing.join(", ")));
     }
     finish_rename_journal(journal_path)
 }
@@ -858,7 +864,11 @@ pub(crate) fn recover_filename_rename_transactions_with_decisions(
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Could not inspect filename transactions: {error}")),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect filename recovery records: {error}"
+            ))
+        }
     };
     let mut journal_paths = Vec::new();
     let mut errors = Vec::new();
@@ -875,7 +885,7 @@ pub(crate) fn recover_filename_rename_transactions_with_decisions(
             Ok(_) => {}
             Err(error) => crate::record_recovery_error(
                 &mut errors,
-                format!("Could not inspect a filename transaction: {error}"),
+                format!("Could not inspect a filename recovery record: {error}"),
             ),
         }
     }
@@ -884,14 +894,14 @@ pub(crate) fn recover_filename_rename_transactions_with_decisions(
         let recovered = crate::read_recovery_record(&journal_path)
             .map_err(|error| {
                 format!(
-                    "Could not read filename transaction '{}': {error}",
+                    "Could not read filename recovery record '{}': {error}",
                     journal_path.display()
                 )
             })
             .and_then(|contents| {
                 serde_json::from_slice::<RenameJournal>(&contents).map_err(|error| {
                     format!(
-                        "Could not decode filename transaction '{}': {error}",
+                        "Could not read the contents of filename recovery record '{}': {error}",
                         journal_path.display()
                     )
                 })
@@ -937,7 +947,7 @@ fn mark_apply_conflicts(
     failed: &mut Vec<FilenameRenameFailure>,
 ) {
     let renames: Vec<_> = prepared.iter().map(|rename| &rename.planned).collect();
-    let reasons = conflict_reasons(&renames, destination_occupied);
+    let reasons = conflict_reasons(&renames, inspect_destination);
     prepared.retain(|rename| {
         if let Some(reason) = reasons.get(&rename.planned.preview_index) {
             failed.push(failure_for(&rename.planned, reason.clone()));
@@ -958,10 +968,8 @@ fn transaction_failure(
         root_index.or_else(|| prepared.first().map(|rename| rename.planned.preview_index));
     let root_error = crate::bounded_recovery_message(root_error);
     failed.extend(prepared.iter().map(|rename| {
-        let error = if root_index
-            .is_some_and(|index| index != rename.planned.preview_index)
-        {
-            "Not renamed because the filename transaction was rolled back; see the detailed failure.".to_string()
+        let error = if root_index.is_some_and(|index| index != rename.planned.preview_index) {
+            "Not renamed because the batch failed. See the detailed failure.".to_string()
         } else {
             root_error.clone()
         };
@@ -977,7 +985,7 @@ fn abort_rename_transaction(journal_path: &Path, journal: &RenameJournal, error:
     match rollback_rename_transaction(journal_path, journal) {
         Ok(()) => error,
         Err(rollback_error) => format!(
-            "{error}; rollback was incomplete: {rollback_error}. Vauta will retry recovery the next time it starts"
+            "{error}. Some files could not be restored: {rollback_error}. Retry recovery in Vauta. Recovery will also be checked at the next launch."
         ),
     }
 }
@@ -989,7 +997,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         if !rename.fingerprint.still_matches(&rename.source) {
             failed.push(failure_for(
                 &rename,
-                "The file changed or moved since the preview".to_string(),
+                "The file changed or moved since the preview. Review filenames again.".to_string(),
             ));
             continue;
         }
@@ -1035,7 +1043,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
                 &prepared,
                 failed,
                 None,
-                format!("Could not begin a recoverable filename transaction: {error}"),
+                format!("Could not start the filename recovery record: {error}"),
             )
         }
     };
@@ -1061,7 +1069,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         let root_error = abort_rename_transaction(
             &journal_path,
             &journal,
-            format!("Could not persist temporary filename changes: {error}"),
+            format!("Could not confirm the temporary filenames on disk: {error}"),
         );
         return transaction_failure(&prepared, failed, None, root_error);
     }
@@ -1069,7 +1077,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         let root_error = abort_rename_transaction(
             &journal_path,
             &journal,
-            format!("Could not persist the filename installation phase: {error}"),
+            format!("Could not record that final renaming is starting: {error}"),
         );
         return transaction_failure(&prepared, failed, None, root_error);
     }
@@ -1081,7 +1089,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
                     rename.planned.proposed_filename
                 )
             } else {
-                format!("Could not install the renamed file: {error}")
+                format!("Could not move the file to its new name: {error}")
             };
             let root_error = abort_rename_transaction(&journal_path, &journal, message);
             return transaction_failure(
@@ -1096,7 +1104,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         let root_error = abort_rename_transaction(
             &journal_path,
             &journal,
-            format!("Could not persist renamed files: {error}"),
+            format!("Could not confirm the renamed files on disk: {error}"),
         );
         return transaction_failure(&prepared, failed, None, root_error);
     }
@@ -1104,7 +1112,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         let root_error = abort_rename_transaction(
             &journal_path,
             &journal,
-            format!("Could not commit the filename transaction: {error}"),
+            format!("Could not record that renaming completed: {error}"),
         );
         return transaction_failure(&prepared, failed, None, root_error);
     }
@@ -1140,19 +1148,19 @@ pub(crate) async fn apply_filename_rename_plan(
         let mut stored = store
             .plan
             .lock()
-            .map_err(|_| "Rename plan store is unavailable".to_string())?;
+            .map_err(|_| "Vauta cannot access the filename preview.".to_string())?;
         match stored.take() {
             Some(plan) if plan.id == plan_id => plan,
             Some(plan) => {
                 *stored = Some(plan);
                 return Err(
-                    "The filename preview is no longer current. Review the names again."
+                    "The filename preview is no longer current. Review filenames again."
                         .to_string(),
                 );
             }
             None => {
                 return Err(
-                    "The filename preview is no longer available. Review the names again."
+                    "The filename preview is no longer available. Review filenames again."
                         .to_string(),
                 )
             }
@@ -1209,7 +1217,7 @@ pub(crate) async fn apply_filename_rename_plan(
         Ok::<_, String>(result)
     })
     .await
-    .map_err(|error| format!("Filename rename worker failed: {error}"))?
+    .map_err(|error| format!("Filename renaming stopped unexpectedly: {error}"))?
 }
 
 #[tauri::command]
@@ -1218,7 +1226,7 @@ pub(crate) fn request_editor_paths(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     if request_id.len() > 128 {
-        return Err("The editor-path request ID is too long".to_string());
+        return Err("The request for open files is invalid.".to_string());
     }
     app.emit_to(
         "main",
@@ -1307,17 +1315,32 @@ mod tests {
                 }
             })
             .collect();
-        for root_index in [None, Some(2)] {
-            let result = transaction_failure(&prepared, vec![], root_index, "é".repeat(40_000));
-            let detailed = root_index.unwrap_or(0);
-            assert_eq!(result.failed.len(), 3);
-            for failure in result.failed {
-                if failure.preview_index == detailed {
-                    assert!(failure.error.len() <= crate::MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
-                    assert!(failure.error.ends_with('…'));
-                } else {
-                    assert!(failure.error.len() < 128);
-                    assert!(failure.error.contains("see the detailed failure"));
+        for detail in [
+            "é".repeat(40_000),
+            "Renaming failed. Some files could not be restored: permission denied.".to_string(),
+        ] {
+            for root_index in [None, Some(2)] {
+                let result = transaction_failure(&prepared, vec![], root_index, detail.clone());
+                let detailed = root_index.unwrap_or(0);
+                assert!(result.renamed.is_empty());
+                assert_eq!(result.failed.len(), 3);
+                for failure in result.failed {
+                    if failure.preview_index == detailed {
+                        assert_eq!(
+                            failure.error,
+                            crate::bounded_recovery_message(detail.clone())
+                        );
+                        assert!(failure.error.len() <= crate::MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
+                        if detail.len() > crate::MAX_STARTUP_RECOVERY_MESSAGE_BYTES {
+                            assert!(failure.error.ends_with('…'));
+                        }
+                    } else {
+                        assert!(failure.error.len() < 128);
+                        assert_eq!(
+                            failure.error,
+                            "Not renamed because the batch failed. See the detailed failure."
+                        );
+                    }
                 }
             }
         }
@@ -1383,6 +1406,76 @@ mod tests {
     }
 
     #[test]
+    fn invalid_patterns_retain_field_and_brace_diagnostics() {
+        for (pattern, expected) in [
+            ("", "Enter a filename pattern"),
+            ("{Artist", "The filename pattern contains an unmatched '{'"),
+            ("Title}", "The filename pattern contains an unmatched '}'"),
+            ("{}", "Enter Artist, Title, or Album inside the braces."),
+            (
+                "{Unknown}",
+                "Unknown field '{Unknown}'. Use Artist, Title, or Album",
+            ),
+            (
+                "literal",
+                "The filename pattern must include at least one tag field",
+            ),
+        ] {
+            assert_eq!(parse_scheme(pattern).err().as_deref(), Some(expected));
+        }
+        assert_eq!(
+            parse_scheme(&"x".repeat(MAX_SCHEME_UTF16 + 1))
+                .err()
+                .as_deref(),
+            Some("The filename pattern is too long. Shorten it and review filenames again.\nLimit: 256 UTF-16 code units.")
+        );
+    }
+
+    #[test]
+    fn filename_pattern_length_counts_utf16_code_units() {
+        let maximum = format!("{}{{Title}}", "🎵".repeat((MAX_SCHEME_UTF16 - 7) / 2));
+        assert_eq!(maximum.encode_utf16().count(), MAX_SCHEME_UTF16 - 1);
+        assert!(parse_scheme(&format!("{maximum}x")).is_ok());
+        assert_eq!(
+            parse_scheme(&format!("{maximum}xy")).err().unwrap(),
+            "The filename pattern is too long. Shorten it and review filenames again.\nLimit: 256 UTF-16 code units."
+        );
+    }
+
+    #[test]
+    fn generated_filename_length_diagnostic_reports_the_byte_limit() {
+        let root = TempDir::new();
+        let source = root.0.join("original.mp3");
+        let parts = parse_scheme("{Title}").unwrap();
+        tagged_mp3(&source, "Artist", &"é".repeat(125), "Album");
+        assert_eq!(plan_one(source.clone(), &parts, 0).preview.status, "ready");
+        tagged_mp3(&source, "Artist", &"é".repeat(126), "Album");
+        let before = fs::read(&source).unwrap();
+        let candidate = plan_one(source.clone(), &parts, 0);
+        assert!(candidate.planned.is_none());
+        assert_eq!(
+            candidate.preview.reason.as_deref(),
+            Some("The generated filename is too long. Shorten the tags or filename pattern.\nLimit: 255 bytes.")
+        );
+        assert_eq!(fs::read(&source).unwrap(), before);
+    }
+
+    #[test]
+    fn generated_filename_errors_are_complete_without_repeated_subjects() {
+        let root = TempDir::new();
+        let source = root.0.join("original.mp3");
+        tagged_mp3(&source, "Artist", "CON", "Album");
+        let before = fs::read(&source).unwrap();
+        let candidate = plan_one(source.clone(), &parse_scheme("{Title}").unwrap(), 0);
+        assert!(candidate.planned.is_none());
+        assert_eq!(
+            candidate.preview.reason.as_deref(),
+            Some("The generated filename uses a reserved Windows name such as CON or COM1.")
+        );
+        assert_eq!(fs::read(&source).unwrap(), before);
+    }
+
+    #[test]
     fn generated_names_remove_unsafe_characters_and_preserve_apostrophes() {
         assert_eq!(
             sanitize_generated_stem("  AC/DC: Singer's \"Title?\".  "),
@@ -1409,7 +1502,7 @@ mod tests {
             .reason
             .as_deref()
             .unwrap()
-            .contains("empty after removing"));
+            .contains("empty. Edit the tags or filename pattern."));
     }
 
     #[test]
@@ -1764,12 +1857,12 @@ mod tests {
         let mut probes = 0;
         let reasons = conflict_reasons(&renames.iter().collect::<Vec<_>>(), |_| {
             probes += 1;
-            true
+            Ok(true)
         });
         assert_eq!(probes, 50_000);
         assert_eq!(reasons.len(), 50_000);
         renames.last_mut().unwrap().target = PathBuf::from("/music/0.mp3");
-        assert!(conflict_reasons(&renames.iter().collect::<Vec<_>>(), |_| true).is_empty());
+        assert!(conflict_reasons(&renames.iter().collect::<Vec<_>>(), |_| Ok(true)).is_empty());
         assert_eq!(sanitize_generated_stem("a\u{7f}b\u{85}c"), "abc");
     }
     #[cfg(unix)]

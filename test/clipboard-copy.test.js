@@ -14,7 +14,7 @@ test("copying a selection spanning multiple rows is blocked", async () => {
   const multiRowBranch = copyCommand.match(/if \(bounds && bounds\.firstRow !== bounds\.lastRow\) \{[\s\S]+?\n  \}/)?.[0];
 
   assert(multiRowBranch, "multi-row copy guard was not found");
-  assert.match(multiRowBranch, /status\("Copying selections across multiple rows is not supported\."\)/);
+  assert.match(multiRowBranch, /status\("Select cells in one row to copy\."\)/);
   assert.match(multiRowBranch, /return/);
   assert(
     copyCommand.indexOf(multiRowBranch) < copyCommand.indexOf('clipboardData.setData("text/plain", text)'),

@@ -282,7 +282,7 @@ export class WebDriverClient {
             trackCount,
             status,
             importAppearsActive: typeof status === "string" && (
-              status === "Scanning folders and reading audio metadata…"
+              status === "Scanning folders and reading tags…"
               || status === "Added files to the import queue."
               || /^Loaded .*; scanned .*…$/.test(status)
             ),

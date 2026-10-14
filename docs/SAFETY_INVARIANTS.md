@@ -93,12 +93,13 @@ when appropriate, and this document together.
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
 
-## Automatic filename formatting
+## Rename files from tags
 
-1. Reviewing a scheme never changes a file and retains at most 50,000 entries.
-2. Required fields are checked per file; one failure does not hide or invalidate
+1. Reviewing a filename pattern never changes a file and retains at most 50,000 entries.
+2. Tags used in the filename pattern need values saved on disk, including for
+   open editor tracks. They are checked per file; one failure does not hide or invalidate
    unrelated eligible files.
-3. Native scheme parsing, sanitization, length/reserved-name validation, and
+3. Native filename pattern parsing, sanitization, length/reserved-name validation, and
    portable conflict comparison are authoritative.
 4. A reviewed plan is opaque, bounded, single-use, and revalidates each source and
    destination after acquiring the shared file-mutation lock.
@@ -139,12 +140,12 @@ and recovery helpers, and their Rust tests as one unit.
 9. Find results use stable track IDs and fields, search the in-memory session
    rather than mounted rows, never replace the user's editing selection, and never
    jump to a different result merely because an edit removed the current match.
-10. Find and Replace must prepare a complete stable-ID patch before mutation,
+10. Find and replace must prepare a complete stable-ID patch before mutation,
     preserve selection, move the viewport only for explicit navigation, insert
     replacement case exactly as typed, and never partially apply Replace all.
-11. An undoable replacement is one patch. A replacement beyond the explicit Undo
+11. An undoable replacement is one patch. A replacement beyond the explicit undo
     budget requires confirmation and must clear both history stacks before it is
-    applied without Undo.
+    applied without undo.
 
 Pure state transitions belong in `track-state.js`, where they can be executed
 without Tauri or a DOM.
@@ -222,7 +223,7 @@ without Tauri or a DOM.
    virtualization by mounting the complete session. At 50,000 admitted tracks,
    one match per searchable field yields at most 200,000 Spotify matches or
    350,000 Apple Music matches; results are not silently truncated.
-10. Replacement input and retained Undo data stay explicitly bounded. An
+10. Replacement input and retained undo data stay explicitly bounded. An
     over-budget plan must not mutate state before the user confirms the
     non-undoable operation.
 11. A panic in one import request must produce a terminal issue, release queue
@@ -318,5 +319,5 @@ without Tauri or a DOM.
 - Deferred open paths are removed only after native import admission succeeds.
   A rejected handoff retains paths for a later single-flight drain.
 - Replace admission and history retention use the same byte accounting. The
-  combined Undo/Redo budget is rechecked after replay and snapshot renames; cached
+  combined undo/redo budget is rechecked after replay and snapshot renames; cached
   measurements must be invalidated when an action changes.

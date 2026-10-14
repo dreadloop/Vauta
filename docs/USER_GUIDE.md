@@ -4,7 +4,7 @@
 
 Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # metadata,
 the file's name, and front cover artwork. It leaves the audio payload alone. Fields
-and filenames are changed on disk only when you save.
+and filenames in the editing grid change on disk only when you save.
 
 Save and closing the app include text you are still typing into a cell and wait for pending
 clipboard or artwork edits to finish. Invalid Track # text stays in the input so
@@ -45,7 +45,8 @@ automatic filename rename, Vauta checks its recovery records the next time it
 starts. Recovery normally completes before the window appears.
 
 If recovery cannot finish safely, Vauta still opens and shows a dedicated recovery
-screen instead of the editor. No music is imported or changed in this state. Use
+screen instead of the editor. Editing and imports pause until recovery succeeds.
+Retrying recovery can restore or finish interrupted file changes. Use
 **Retry recovery** after fixing a temporary filesystem problem, **Show recovery
 files** to inspect Vauta's retained records, or **Copy details** when asking for
 help. Files opened through the operating system remain queued and load
@@ -80,8 +81,12 @@ blank values. If any item was not loaded or an audio file loaded with unreadable
 **Show details…** opens a report for the most recent import. **Not loaded** lists
 unsupported file types, repeated inputs, files already open in Vauta, and
 inaccessible items with their reasons. **Loaded with warnings** lists unreadable
-audio rows. Totals remain exact, while at most the first 100 distinct path-and-reason
-details are retained.
+audio rows. Totals remain exact, while at most 100 file details are retained.
+
+Error summaries show concise guidance. Expand **Details** beneath a reported file
+to read the full diagnostic. For an error shown in the editor's status bar,
+**Show details…** opens its diagnostic report when one is available. Length-limit
+errors include the precise limit there.
 
 Folder scans skip symbolic links and list them in import details with a reason.
 Open a symlinked file directly to import its regular-file target. If a file/folder
@@ -114,7 +119,7 @@ Use:
 
 Escape first cancels an active cell edit or dismisses an open menu, panel, Find
 bar, or dialog, preserving the selection. Press it again to clear selection.
-Clearing selection leaves values, unsaved changes, and Undo history intact.
+Clearing selection leaves values, unsaved changes, and undo history intact.
 Escape never exits the main editor's fullscreen mode, even with no selection;
 use the normal window fullscreen controls instead.
 
@@ -145,7 +150,7 @@ The filename cell displays only the stem. Vauta keeps the original audio format 
 does not allow changing between `.mp3`, `.m4a`, and `.flac`; a case-only extension
 change is allowed.
 
-Track # is blank or a positive whole number. If imported track metadata also
+Track # is blank or a positive whole number up to 4,294,967,295 (65,535 for M4A). If imported track metadata also
 contains a total—for example `3/12`—the grid displays `3`; changing it preserves
 the existing total, while clearing it removes both the track number and total. A track number of
 `0` read from a source file is the format's "unset" sentinel and is imported as a
@@ -155,26 +160,28 @@ are limited to 65,535 by the container format.
 FLAC reads `TRACKNUMBER` values written as either a number or `number/total`; it
 also preserves totals stored in `TRACKTOTAL` or `TOTALTRACKS` when the number changes.
 
-## Automatic Filename Formatter
+## Rename files from tags
 
 Choose **Tools → Rename files from tags…** from Vauta's toolbar to open the
-separate **Automatic Filename Formatter** window. The initial warning explains
-that the feature is experimental and Vauta cannot undo the resulting disk rename.
+separate **Rename files from tags** window. The window labels the tool experimental.
+Its initial warning explains that Vauta cannot undo the resulting disk rename.
 The formatter never changes metadata or audio data.
 
-Add MP3, M4A, or FLAC files, recursively scanned folders, dropped paths, or choose **Use files
-open in Vauta**. Open tracks remain usable in the editing grid: after a successful
-rename, Vauta updates their disk paths and latest saved filename baselines. An
+Add MP3, M4A, or FLAC files or folders, drop audio files or folders, or choose
+**Use files open in Vauta**. Folder scans include supported audio files in subfolders
+and skip the same hidden entries and OS metadata as editor imports.
+Open tracks remain usable in the editing grid. After a successful rename, Vauta updates their disk paths and latest saved filename baselines. An
 unsaved filename edit in the grid is preserved and remains dirty against the new
 on-disk filename. The formatter reads metadata currently saved in each file, so save
 pending Artist, Title, or Album edits first if you want them used in the filename.
 
-The default scheme is `{Artist} - {Title}`. The Artist, Title, and Album buttons
-insert fields at the current cursor or replace selected scheme text. Literal text
-can appear between fields; use `{{` or `}}` for a literal brace. Every field used
-by the scheme must be non-empty for a file to be eligible.
+The default filename pattern is `{Artist} - {Title}`. The Artist, Title, and Album
+buttons insert fields at the current cursor or replace selected pattern text.
+Literal text can appear between fields; use `{{` or `}}` for a literal brace.
+Each tag used in the pattern needs a non-empty value saved on disk for a file
+to be eligible. Unused tags can be blank.
 
-**Review names** reads metadata off the UI thread and shows Ready, Unchanged, and
+**Review filenames** reads metadata off the UI thread and shows Ready, Unchanged, and
 Problem files before changing anything. Generated filenames remove control
 characters and `/ \ < > : " | ? *`, then trim surrounding whitespace and dots.
 Files remain unchanged when a required tag is empty, the generated name is empty,
@@ -183,8 +190,11 @@ unreadable, or the source changes after review.
 
 **Rename _n_ files** revalidates the reviewed files and commits the remaining
 eligible set as one recoverable transaction. The results list distinguishes
-renamed, already formatted, and failed files; problems can be filtered, copied as
-a report, and retried.
+Renamed, Unchanged, and Problem files. Filter problems or use **Copy problem
+report** for their details. **Review problem files again** selects those files
+for another review; it does not rename them until you review and choose Rename.
+Choose Details beside a formatter problem or error status to read its full diagnostic.
+The copied problem report also retains the native reasons.
 
 ### Find tracks
 
@@ -212,8 +222,8 @@ keeps that cell and the viewport in place. The counter shows the number of
 remaining matches without marking another one current. The next **Enter** or
 **Shift+Enter** resumes after or before the edited cell.
 
-Find and Replace works in matching fields rather than individual highlighted text
-occurrences. **Replace & next** replaces every non-overlapping occurrence in the
+Find and replace works in matching fields rather than individual highlighted text
+occurrences. **Replace and next** replaces every non-overlapping occurrence in the
 current field and moves to the next matching field. **Replace all** replaces every
 occurrence in all matching fields within the chosen field scope without moving the
 viewport. Replacement text is inserted exactly as typed, including its
@@ -222,9 +232,9 @@ stem and preserves the existing audio extension. The replacement field is
 cleared when Replace is hidden or the Find surface is closed.
 
 Each Replace action is one unsaved, undoable edit. If a prepared replacement is
-too large for Vauta's 32 MiB replacement-Undo budget, Vauta applies nothing and
-asks whether to cancel or continue without Undo. Continuing clears the existing
-Undo and Redo history so later Undo commands cannot skip past the replacement.
+too large for Vauta's 32 MiB replacement-undo budget, Vauta applies nothing and
+asks whether to cancel or continue without undo. Continuing clears the existing
+undo and redo history so later undo commands cannot skip past the replacement.
 Files are still unchanged until **Save all** is used.
 
 ### Batch editing
@@ -251,8 +261,8 @@ Each editable text field is limited to 65,536 characters (UTF-16 code units).
 The session also has a 128 MiB text budget. An oversized paste or replacement
 applies no changes. Over-budget imports appear in the import details.
 Removing tracks frees their text reservations; shrinking an edited field keeps
-its reservation while the track remains open, so Undo and save completion remain
-safe. A rejected Undo or Redo keeps its action available for retry after removing
+its reservation while the track remains open, so undo and save completion remain
+safe. A rejected undo or redo keeps its action available for retry after removing
 other tracks.
 
 ### Revert to saved
@@ -277,8 +287,9 @@ release receives the first supported image in the drop. The highlight marks the
 destination; Vauta still validates the image before replacing artwork.
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 
-Right-click a cover cell to preview or extract it. The preview's download button
-also saves the full-quality current artwork through a native Save dialog. Select
+Right-click a cover cell and choose **Preview** or **Save cover art…**.
+The preview's download button also opens a native Save dialog for the current
+full-quality artwork. Select
 exactly one cover cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
 system clipboard. Select one or more cover cells and use Paste or **Ctrl/Cmd+V**
 to paste clipboard artwork. On macOS, you can also copy one BMP, PNG, JPEG, or
@@ -304,9 +315,9 @@ prepared batch back.
 Save and Revert are temporarily disabled while Save waits for pending clipboard
 or artwork edits to finish.
 
-An empty, whitespace-only, or dot-only filename shows **Filename cannot be empty.**
-while editing. The input stays available for correction; paste and Find/Replace
-also reject changes that would empty a filename.
+An empty filename shows **Filename cannot be empty.** A whitespace-only or dot-only
+filename shows **Filename cannot contain only spaces or periods.** The input stays
+available for correction; paste and Find/Replace also reject these names.
 
 Filename rules are deliberately portable. A filename must:
 
@@ -330,7 +341,7 @@ transaction waits for it to finish and surfaces any errors before asking again.
 - **Remove** removes selected tracks from the current list, never from
   disk. The context menu states the number of affected tracks when several rows
   are represented by the selection.
-- **Tools → Clean list** removes all tracks that have no unsaved changes.
+- **Tools → Remove unchanged tracks** removes all tracks that have no unsaved changes.
 - Artwork stays at the fixed preview width. Drag the borders after Row number or
   any visible metadata column other than Filename to resize it; use Left/Right while a border
   is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
@@ -350,7 +361,7 @@ transaction waits for it to finish and surfaces any errors before asking again.
 ## Zoom
 
 Settings includes a **Zoom** dropdown from **80% to 150%** in 10% steps,
-with **100%** as the default. The editor and Automatic Filename Formatter share
+with **100%** as the default. The editor and the Rename files from tags window share
 one zoom level, including when the formatter is reopened. Zoom is remembered
 across app restarts in `zoom-preference.json` in Vauta's application-data directory.
 A preference-write failure leaves the current zoom applied and reports that it

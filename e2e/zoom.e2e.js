@@ -105,8 +105,8 @@ export async function runZoom(browser, fixture, context) {
   const preference = path.join(appDataDirectory, "zoom-preference.json");
   rmSync(preference); mkdirSync(preference);
   const failedPersistence = await invoke(browser, "set_zoom", {percent: 130});
-  assert.match(failedPersistence.warning, /could not be remembered/); await waitZoom(browser, 130);
-  await browser.waitUntil(async () => (await browser.text("#status")).includes("could not be remembered"), 5000, "Expected preference failure message");
+  assert.match(failedPersistence.warning, /Vauta could not save the setting/); await waitZoom(browser, 130);
+  await browser.waitUntil(async () => (await browser.text("#status")).includes("Vauta could not save the setting"), 5000, "Expected preference failure message");
   rmSync(preference, {recursive: true});
   assert.equal((await invoke(browser, "set_zoom", {percent: 130})).warning, null);
   const previousApp = context.app;
@@ -177,7 +177,7 @@ export async function runZoomLayout(browser, fixture) {
   await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);
   await openFormatter(browser,main); await browser.click("#accept-warning");
   await browser.click("#use-open-files");
-  await browser.waitForText("#source-summary", "80 source selections. Folders will be scanned recursively.");
+  await browser.waitForText("#source-summary", "80 selected items. Subfolders are included.");
   await browser.click("#review-names"); await browser.waitForText("#count-ready","80");
   for(const [width,height] of [[940,680],[800,600]]) {
     await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);

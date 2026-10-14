@@ -27,7 +27,7 @@ test("large imports use bounded background work and lazy artwork", async () => {
   assert.match(frontend, /queueCoverLoad\("load_track_cover", track\.path, \{ priority: true \}\)/);
   assert.match(frontend, /cancelStaleCoverPreviewLoads\(targetVisibleRange\(\)\.range\)/);
   assert.match(frontend, /cancelQueuedCoverPreviewForTrack\(track\.id\)/);
-  assert.match(frontend, /Import stopped at Vauta's \$\{MAX_SESSION_TRACKS\.toLocaleString\(\)\}-track safety limit/);
+  assert.match(frontend, /Import stopped at Vauta's \$\{MAX_SESSION_TRACKS\.toLocaleString\(\)\}-file import limit/);
 });
 
 test("cover previews are deduplicated, bounded thumbnails while original artwork stays separate", async () => {

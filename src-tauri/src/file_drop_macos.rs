@@ -30,32 +30,32 @@ fn visit_paths(board: &NSPasteboard, mut visit: impl FnMut(String)) -> Result<()
             .stringForType(unsafe { NSPasteboardTypeFileURL })
             .ok_or("Only local files and folders can be dropped")?;
         if value.length() > 32_768 {
-            return Err("A dropped file URL is too long".to_string());
+            return Err("A dropped file reference is too long.".to_string());
         }
-        let url = NSURL::URLWithString(&value).ok_or("Invalid dropped file URL")?;
+        let url = NSURL::URLWithString(&value).ok_or("A dropped file reference is invalid.")?;
         if !url.isFileURL()
             || url.host().is_some_and(|host| {
                 let host = host.to_string();
                 !host.is_empty() && host != "localhost"
             })
         {
-            return Err("Dropped files must reference local paths".to_string());
+            return Err("Drop local files or folders.".to_string());
         }
         let path = url
             .path()
-            .ok_or("The dropped URL has no file path")?
+            .ok_or("The dropped file reference has no path.")?
             .to_string();
         if !Path::new(&path).is_absolute() || path.contains('\0') {
-            return Err("Invalid dropped file path".to_string());
+            return Err("A dropped file path is invalid.".to_string());
         }
         bytes = bytes.saturating_add(path.len());
         if bytes > crate::MAX_NATIVE_REQUEST_BYTES {
-            return Err("Dropped paths exceed the 64 MB text safety limit".to_string());
+            return Err("The dropped file paths exceed the 64 MiB text limit.".to_string());
         }
         visit(path);
     }
     if board.changeCount() != count {
-        return Err("The dragged files changed while they were being captured".into());
+        return Err("The dragged files changed while Vauta read them. Drop them again.".into());
     }
     Ok(())
 }
@@ -94,7 +94,7 @@ fn match_file_names(paths: &[String], file_names: &[String]) -> Result<(), Strin
             Path::new(path)
                 .file_name()
                 .and_then(|name| name.to_str())
-                .ok_or("Invalid dropped filename")
+                .ok_or("A dropped filename is invalid.")
         })
         .collect::<Result<Vec<_>, _>>()?;
     // AppKit file URLs can expose decomposed filenames while WebKit reports
@@ -176,7 +176,7 @@ impl DropInbox {
         let snapshot = self
             .snapshots
             .pop_front()
-            .ok_or("The native drop is unavailable. Drop the files again.")?;
+            .ok_or("The dropped files are unavailable. Drop them again.")?;
         self.bytes -= snapshot
             .paths
             .as_ref()
@@ -423,7 +423,7 @@ pub(crate) fn read_macos_drop_paths(
     // stale path snapshot for the next browser drop.
     let paths = DROP_INBOX
         .lock()
-        .map_err(|_| "Drop state unavailable")?
+        .map_err(|_| "Vauta cannot read the dropped files. Drop them again.")?
         .take(&file_names);
     recovery.ensure_ready()?;
     paths
@@ -441,7 +441,7 @@ pub(crate) fn set_e2e_drop_paths(paths: Vec<String>) -> Result<(), String> {
         put_paths(&board, &paths)?;
         DROP_INBOX
             .lock()
-            .map_err(|_| "Drop state unavailable")?
+            .map_err(|_| "Vauta cannot read the dropped files. Drop them again.")?
             .push(captured_paths(&board));
         Ok(())
     })

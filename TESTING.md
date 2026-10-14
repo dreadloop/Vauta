@@ -72,6 +72,13 @@ A source assertion proves a structural contract. It does not prove the complete
 webview behavior. Prefer an executable state or desktop regression when practical.
 Node coverage reports only code imported by those tests, principally
 `track-state.js`; it is not whole-application coverage.
+`formatter-copy.test.js` executes the formatter with an isolated DOM and native-call
+stub to check error diagnostics, result statuses, and problem-file review admission.
+`user-facing-errors.test.js` checks headline truncation, retained numeric diagnostics,
+validation guidance, and platform shortcuts. `recovery-copy.test.js` checks retained
+recovery action diagnostics, copied details, and busy-state cleanup.
+`static-copy.test.js` checks static status and warning accessibility contracts;
+`license-template.test.js` checks retained dependency and embedded icon license text.
 
 The performance benchmark is informational. Machine-dependent timing and heap
 measurements must not become correctness thresholds.
@@ -111,7 +118,7 @@ source bytes unchanged. Session-limit tests check atomic rejection, save-baselin
 reservations, history preservation, complete search results after cache eviction,
 and deferred-path release only after successful import admission. Desktop journeys
 reject oversized paste and typed input in every supported audio format, retain an earlier edit,
-and verify Undo/Redo and a subsequent save without changing audio bytes.
+and verify undo/redo and a subsequent save without changing audio bytes.
 
 ## Desktop journeys
 

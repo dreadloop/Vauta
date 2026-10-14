@@ -782,11 +782,11 @@ test("clipboard text parsing preserves TSV structure and bounds bytes and cells"
   ]);
   assert.throws(
     () => parseClipboardText("é".repeat(Math.floor(maxClipboardTextBytes / 2) + 1)),
-    /larger than 4 MB/,
+    /exceeds 4 MiB/,
   );
   assert.throws(
     () => parseClipboardText(`${"\t".repeat(maxClipboardCells)}`),
-    /more than 250,000 cells/,
+    /exceeds 250,000 cells/,
   );
 });
 
@@ -799,7 +799,7 @@ test("clipboard cell limits are enforced before allocating a split matrix", () =
       splitCalls += 1;
       return originalSplit.apply(this, args);
     };
-    assert.throws(() => parseClipboardText(text), /more than 250,000 cells/);
+    assert.throws(() => parseClipboardText(text), /exceeds 250,000 cells/);
   } finally {
     String.prototype.split = originalSplit;
   }
@@ -829,7 +829,7 @@ test("selected text serialization stops before allocating an oversized clipboard
     serializeSelectedText(
       [{ id: 1, title: `${"é".repeat(maxClipboardTextBytes / 2)}x` }], selection, ["title"], bounds,
     ),
-    { ok: false, error: "Selected text is larger than 4 MB." },
+    { ok: false, error: "Selected text exceeds 4 MiB. Copy fewer cells." },
   );
 });
 
@@ -843,7 +843,7 @@ test("paste planning bounds resulting updates before constructing them", () => {
 
   assert.throws(
     () => pasteTrackUpdates(tracks, targets, fields, bounds, [["1", "2", "3", "4", "5", "6"]]),
-    /more than 250,000 cells/,
+    /Paste would update more than 250,000 cells/,
   );
 });
 

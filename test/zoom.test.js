@@ -31,15 +31,15 @@ test("native drop scale includes zoom once with platform-specific pixel units", 
 });
 
 function harness() {
-  const events = new Map(), handlers = new Map(), controlHandlers = new Map(), calls = [], errors = [], changes = [];
+  const events = new Map(), handlers = new Map(), controlHandlers = new Map(), calls = [], errors = [], diagnostics = [], changes = [];
   const document = { documentElement: {dataset: {}}, addEventListener(type, callback) { handlers.set(type, callback); } };
   const control = {value: "100", disabled: true, addEventListener(type, callback) { controlHandlers.set(type, callback); }};
   const tauri = { event: { async listen(type, callback) {events.set(type, callback); return () => events.delete(type); }}, core: {async invoke(command, args) {
     calls.push([command, args]);
     return {percent: command === "get_zoom" ? 100 : args?.percent || 110, revision: calls.length};
   }}};
-  return { events, handlers, controlHandlers, calls, errors, changes, document, control, tauri,
-    options: {tauri, document, platform: "Win32", control, onChange: percent => changes.push(percent), onError: error => errors.push(error)} };
+  return { events, handlers, controlHandlers, calls, errors, diagnostics, changes, document, control, tauri,
+    options: {tauri, document, platform: "Win32", control, onChange: percent => changes.push(percent), onError: (error, detail) => { errors.push(error); diagnostics.push(detail); }} };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -54,7 +54,7 @@ test("listen-before-read keeps Settings synchronized despite event/response race
   assert.equal(h.control.value, "130"); assert.equal(h.control.disabled, false);
   assert.deepEqual(h.changes, [130]);
   h.events.get("zoom-changed")({payload: {percent: 140, revision: 3, warning: "Not remembered"}});
-  assert.equal(h.control.value, "140"); assert.deepEqual(h.errors, ["Not remembered"]);
+  assert.equal(h.control.value, "140"); assert.deepEqual(h.errors, ["Not remembered."]); assert.deepEqual(h.diagnostics, ["Not remembered"]);
 });
 test("rapid shortcuts serialize requests, including reset and dropdown selection", async () => {
   const h = harness();
@@ -79,7 +79,7 @@ test("failed changes recover the displayed value and continue processing", async
   const h = harness(); await installZoomControls(h.options);
   h.tauri.core.invoke = async () => {throw new Error("native failure");};
   h.control.value = "150"; h.controlHandlers.get("change")(); await settle();
-  assert.equal(h.control.value, "100"); assert.match(h.errors[0], /native failure/);
+  assert.equal(h.control.value, "100"); assert.equal(h.errors[0], "Could not change zoom."); assert.equal(h.diagnostics[0], "native failure");
 });
 test("pending zoom input is bounded", async () => {
   const h = harness(); await installZoomControls(h.options);
@@ -103,8 +103,9 @@ test("unsupported Settings values are restored without invoking native zoom", as
 
 test("native zoom errors reach the existing error surface without changing Settings", async () => {
   const h = harness(); await installZoomControls(h.options);
-  h.events.get("zoom-error")({payload: "Native menu failed"});
-  assert.deepEqual(h.errors, ["Native menu failed"]);
+  h.events.get("zoom-error")({payload: "native menu failed"});
+  assert.deepEqual(h.errors, ["Could not change zoom."]);
+  assert.deepEqual(h.diagnostics, ["native menu failed"]);
   assert.equal(h.control.value, "100");
   assert.deepEqual(h.changes, [100]);
 });
@@ -149,5 +150,19 @@ test("partial listener installation failures clean up the registered listener", 
     await assert.rejects(installZoomControls(h.options), /listener unavailable/);
     assert.equal(h.events.size,0); assert.equal(h.calls.length,0);
     assert.equal(h.control.disabled,true); assert.equal(h.handlers.size,0);
+  }
+});
+
+
+test("unavailable-menu guidance mentions Settings only when the window has its Zoom control", async () => {
+  for (const hasSettings of [true, false]) {
+    const h = harness();
+    h.options.platform = "MacIntel";
+    if (!hasSettings) h.options.control = null;
+    h.tauri.core.invoke = async () => ({ percent: 100, revision: 0, nativeShortcuts: false });
+    await installZoomControls(h.options);
+    assert.equal(h.errors.length, 1);
+    assert.equal(h.errors[0].includes("Settings"), hasSettings);
+    assert.match(h.errors[0], /⌘−.*⌘=.*⌘0/);
   }
 });

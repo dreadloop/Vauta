@@ -19,7 +19,7 @@ test("find and replace exposes an accessible keyboard-operated search surface", 
   assert.match(html, /id="find-field"[^>]*aria-label="Find in"[\s\S]+?<option value="filename">Filename<\/option>/);
   assert.match(html, /id="find-match-case"[^>]*aria-label="Match case"[^>]*aria-pressed="false"/);
   assert.match(html, /id="replace-query"[^>]*maxlength="256"[^>]*aria-keyshortcuts="Control\+Shift\+F Meta\+Shift\+F"/);
-  assert.match(html, /id="replace-current"[^>]*disabled[^>]*>Replace &amp; next<\/button>/);
+  assert.match(html, /id="replace-current"[^>]*disabled[^>]*>Replace and next<\/button>/);
   assert.match(html, /id="replace-all"[^>]*disabled[^>]*>Replace all<\/button>/);
   assert.match(html, /id="find-results"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"><\/span>/);
   // An empty query shows no result text; the placeholder already says what to type.
@@ -27,7 +27,7 @@ test("find and replace exposes an accessible keyboard-operated search surface", 
   assert.doesNotMatch(html + source, /Type to search/);
   assert.match(source, /if \(key === "f"\) \{\s+event\.preventDefault\(\);\s+openFind\(\{ replace: event\.shiftKey \}\)/);
   assert.match(source, /event\.target\.closest\?\.\("input, textarea"\) && \["a", "c", "v", "x", "z"\]\.includes\(key\)/);
-  assert.match(source, /data-find-mode="replace"] kbd'\)\.textContent = `\$\{shortcutModifier\}⇧F`/);
+  assert.match(source, /data-find-mode="replace"] kbd'\)\.textContent = shortcutLabel\("F", navigator\.platform, \{ shift: true \}\)/);
   assert.match(source, /moveFindMatch\(event\.shiftKey \? -1 : 1\)/);
   assert.match(source, /replaceQuery\.addEventListener\("keydown"[\s\S]+?replaceCurrent\.click\(\)/);
   assert.match(source, /event\.key === "Escape"/);
@@ -78,8 +78,8 @@ test("replacement reuses atomic patch history and warns only beyond its undo bud
   assert.match(source, /if \(!undoable\) clearHistory\(\)/);
   assert.match(html, /id="replace-undo-modal"[^>]*aria-labelledby="replace-undo-title"[^>]*aria-describedby="replace-undo-warning"/);
   assert.match(html, /id="cancel-replace-without-undo"[^>]*class="primary"/);
-  assert.match(html, /id="confirm-replace-without-undo"[^>]*>Replace without Undo<\/button>/);
-  assert.match(html, /Continuing will also clear the current Undo and Redo history/);
+  assert.match(html, /id="confirm-replace-without-undo"[^>]*>Replace without undo<\/button>/);
+  assert.match(html, /continue without undo and clear the undo and redo history/);
   assert.match(source, /event\.target === replaceUndoModal[\s\S]+?cancel-replace-without-undo/);
   assert.match(source, /event\.key !== "Escape" \|\| replaceUndoModal\.classList\.contains\("hidden"\)/);
 });

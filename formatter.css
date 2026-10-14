@@ -523,6 +523,28 @@ code {
   white-space: nowrap;
 }
 
+.proposal > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proposal.has-details {
+  position: relative;
+  padding-right: 66px;
+}
+
+.row-details {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+}
+
+.row-details:active:not(:disabled) {
+  transform: translateY(calc(-50% + 1px));
+}
+
 /* Status is a colored dot beside its word, so color is never the only cue. */
 .result-status {
   width: max-content;
@@ -585,6 +607,15 @@ code {
   margin-top: 2px;
   color: var(--muted);
   font-size: 11px;
+}
+
+.action-bar > div:first-child {
+  min-width: 0;
+}
+
+#show-error-details {
+  font-size: 11px;
+  margin-top: 2px;
 }
 
 .footer-actions {
@@ -658,6 +689,42 @@ code {
 
 .modal-actions button {
   min-width: 76px;
+}
+
+.error-details-card {
+  width: min(620px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+
+.error-details-card h2 {
+  margin-top: 0;
+}
+
+#error-details-file {
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+
+#error-details-text {
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 12px 0 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#error-details-text:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .drop-active #formatter-app {

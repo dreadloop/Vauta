@@ -143,7 +143,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
 }
 
 async function runStartupRecovery(browser, fixture, { appDataDirectory }) {
-  await browser.waitForText("#startup-recovery-summary", "One recovery problem still needs attention.");
+  await browser.waitForText("#startup-recovery-summary", "1 unresolved recovery problem.");
   assert.equal(await browser.executeSync("return document.documentElement.dataset.startupMode;"), "recovery");
   assert.equal(await browser.executeSync("return document.querySelector('#track-count').textContent;"), "0 tracks");
   await browser.waitUntil(
@@ -154,11 +154,20 @@ async function runStartupRecovery(browser, fixture, { appDataDirectory }) {
   await runRecoveryChrome(browser);
 
   await browser.click("#retry-startup-recovery");
+  let retryState;
   await browser.waitUntil(
-    async () => await browser.attribute("#startup-recovery", "data-retry-count") === "1",
+    async () => {
+      retryState = await browser.executeSync(`
+        const surface = document.querySelector("#startup-recovery");
+        const button = document.querySelector("#retry-startup-recovery");
+        return {count: surface.dataset.retryCount, busy: button.getAttribute("aria-busy"),
+          disabled: button.disabled, summary: document.querySelector("#startup-recovery-summary").textContent};
+      `);
+      return retryState.count === "1";
+    },
     5_000,
     "Expected failed recovery retry to finish",
-  );
+  ).catch(error => { throw new Error(`Recovery retry state: ${JSON.stringify(retryState)}`, {cause: error}); });
   assert.equal(await browser.executeSync("return document.documentElement.dataset.startupMode;"), "recovery");
 
   await browser.click("#copy-startup-recovery-details");
@@ -231,6 +240,14 @@ await runJourney(
   },
 );
 
+await runJourney("Startup without files reports Ready.", async browser => {
+  await browser.waitForText("#status", "Ready.");
+  assert.equal(await browser.executeSync("return document.documentElement.dataset.startupMode;"), "editor");
+}, undefined, options => {
+  const fixture = createFixture(options);
+  fixture.fixturePaths = [];
+  return fixture;
+});
 await runJourney("The test webview focuses a newly inserted text input.", runWebviewFocus);
 await runFormatMatrix(
   "Vauta imported, edited, saved, reopened, then renamed an isolated audio file without rewriting its bytes.",
@@ -340,7 +357,7 @@ for (const restoring of [false, true]) {
       if (restoring) {
         await browser.waitForText("#track-count", "1 track");
       } else {
-        await browser.waitForText("#startup-recovery-summary", "One recovery problem still needs attention.");
+        await browser.waitForText("#startup-recovery-summary", "1 unresolved recovery problem.");
         assert.equal(existsSync(path.join(appDataDirectory, "save-transactions", "restored.journal")), true);
       }
       assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);

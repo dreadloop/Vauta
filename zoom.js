@@ -1,4 +1,4 @@
-import { isSupportedZoomPercent, newerZoomSnapshot, zoomShortcutAction } from "./track-state.js";
+import { errorPresentation, isSupportedZoomPercent, newerZoomSnapshot, zoomMenuUnavailableMessage, zoomShortcutAction } from "./track-state.js";
 
 // Native state is authoritative; revisions make event/IPC races harmless.
 // One IPC request per window is active, with a bounded FIFO for rapid input.
@@ -6,6 +6,10 @@ export async function installZoomControls({ tauri, document, platform, control =
   let current = null;
   let running = false;
   const pending = [];
+  const reportError = (error, fallback) => {
+    const presentation = errorPresentation(error, fallback);
+    onError(presentation.message, presentation.detail);
+  };
   const reconcile = snapshot => {
     const next = newerZoomSnapshot(current, snapshot);
     if (next === current) return;
@@ -14,9 +18,9 @@ export async function installZoomControls({ tauri, document, platform, control =
     document.documentElement.dataset.zoomRevision = String(next.revision);
     if (control) { control.value = String(next.percent); control.disabled = false; }
     onChange(next.percent);
-    if (next.warning) onError(next.warning);
+    if (next.warning) reportError(next.warning, "Zoom changed, but Vauta could not save the setting.");
     if (platform.startsWith("Mac") && next.nativeShortcuts === false && next.revision === 0) {
-      onError("Native zoom menu is unavailable. Use Settings or Cmd−/=/0 to change zoom.");
+      onError(zoomMenuUnavailableMessage(platform, { settingsAvailable: Boolean(control) }));
     }
   };
   const drain = async () => {
@@ -32,13 +36,13 @@ export async function installZoomControls({ tauri, document, platform, control =
           reconcile(snapshot);
         } catch (error) {
           if (control && current) control.value = String(current.percent);
-          onError(`Could not change zoom: ${error}`);
+          reportError(error, "Could not change zoom.");
         }
       }
     } finally { running = false; }
   };
   const request = action => {
-    if (pending.length >= 32) { onError("Zoom changes are still pending. Please try again shortly."); return; }
+    if (pending.length >= 32) { onError("Wait for pending zoom changes to finish, then try again."); return; }
     pending.push(action);
     void drain();
   };
@@ -47,7 +51,7 @@ export async function installZoomControls({ tauri, document, platform, control =
   let unlistenError;
   try {
     unlistenChanged = await tauri.event.listen("zoom-changed", event => reconcile(event.payload));
-    unlistenError = await tauri.event.listen("zoom-error", event => onError(event.payload));
+    unlistenError = await tauri.event.listen("zoom-error", event => reportError(event.payload, "Could not change zoom."));
     reconcile(await tauri.core.invoke("get_zoom"));
   } catch (error) {
     unlistenChanged?.(); unlistenError?.();
@@ -66,7 +70,7 @@ export async function installZoomControls({ tauri, document, platform, control =
     const percent = Number(control.value);
     if (!isSupportedZoomPercent(percent)) {
       if (current) control.value = String(current.percent);
-      onError("Zoom must be 80–150% in steps of 10%.");
+      onError("Choose a zoom level from 80% to 150% in steps of 10%.");
       return;
     }
     request(percent);

@@ -52,7 +52,7 @@ fn validate(percent: u16) -> Result<u16, String> {
     if (MIN..=MAX).contains(&percent) && percent.is_multiple_of(10) {
         Ok(percent)
     } else {
-        Err("Zoom must be 80–150% in steps of 10%.".into())
+        Err("Choose a zoom level from 80% to 150% in steps of 10%.".into())
     }
 }
 
@@ -81,7 +81,9 @@ fn read_preference(path: &Path) -> u16 {
 }
 
 fn write_preference(path: &Path, percent: u16) -> Result<(), String> {
-    let directory = path.parent().ok_or("Missing zoom preference directory")?;
+    let directory = path
+        .parent()
+        .ok_or("The zoom settings file has no parent folder.")?;
     let temporary = directory.join(format!(
         ".zoom-preference-{}-{}.tmp",
         std::process::id(),
@@ -128,7 +130,7 @@ fn validate_window(label: &str) -> Result<(), String> {
     if matches!(label, "main" | "filename-formatter") {
         Ok(())
     } else {
-        Err("This window cannot change application zoom.".into())
+        Err("This window cannot change Vauta's zoom.".into())
     }
 }
 
@@ -202,7 +204,7 @@ fn validate_direction(direction: i8) -> Result<(), String> {
     if matches!(direction, -1 | 1) {
         Ok(())
     } else {
-        Err("Zoom direction must be -1 or 1.".into())
+        Err("The zoom-change request is invalid.".into())
     }
 }
 
@@ -240,7 +242,7 @@ fn change_state(
     snapshot.revision += 1;
     snapshot.warning = persist(path.as_deref(), next)
         .err()
-        .map(|error| format!("Zoom changed, but could not be remembered: {error}"));
+        .map(|error| format!("Zoom changed, but Vauta could not save the setting: {error}"));
     zoom.0.lock().map_err(|error| error.to_string())?.snapshot = snapshot.clone();
     Ok(snapshot)
 }
@@ -266,7 +268,7 @@ fn change_on_main(app: &tauri::AppHandle, change: Change) -> Result<ZoomSnapshot
             }
             Ok(())
         },
-        |path, next| write_preference(path.ok_or("Application data is unavailable")?, next),
+        |path, next| write_preference(path.ok_or("Vauta's data folder is unavailable.")?, next),
     )?;
     if snapshot.native_shortcuts {
         if let Err(error) = update_menu(app, snapshot.percent) {
