@@ -2651,7 +2651,16 @@ fn set_document_edited(window: tauri::WebviewWindow, edited: bool) -> Result<(),
         return Err("Only the editor window can show unsaved changes.".to_string());
     }
     #[cfg(target_os = "macos")]
-    native_document_edited(&window, Some(edited))?;
+    {
+        native_document_edited(&window, Some(edited))?;
+        // Changing the edited marker makes AppKit reset the traffic lights. The
+        // marker itself was applied, so an alignment failure is only logged.
+        let aligned = zoom::current_percent(window.app_handle())
+            .and_then(|percent| window_chrome_macos::update(&window, percent));
+        if let Err(error) = aligned {
+            eprintln!("Could not align native window controls: {error}");
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = edited;
     Ok(())

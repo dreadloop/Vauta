@@ -119,6 +119,11 @@ export async function runWindowChrome(browser) {
     for (const percent of [80, 100, 150]) {
       await invoke(browser, "set_zoom", {percent});
       await waitWindowedLayout(browser, percent);
+      // AppKit resets the controls whenever the unsaved-changes marker changes.
+      for (const edited of [true, false]) {
+        await invoke(browser, "set_document_edited", {edited});
+        await waitWindowedLayout(browser, percent);
+      }
       for (const dark of [false, true]) {
         await browser.executeSync("document.documentElement.classList.toggle('dark', arguments[0]);", [dark]);
         await browser.executeAsync("const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(done));");

@@ -758,9 +758,10 @@ window uses an overlay title bar with its visible title hidden. Standard native
 traffic lights sit at the left of the fixed 48-CSS-pixel toolbar. The main-window
 configuration override lives in the macOS branch of `run()`; Windows and Linux
 retain their native title bars. AppKit button sizes and spacing stay unchanged.
-Native startup, resize, and zoom application center the controls vertically against
-the zoomed toolbar. No `trafficLightPosition` is configured because Tao would
-reapply its fixed inset during drawing. The frontend reserves 72 native points
+Native startup, resize, zoom application, and unsaved-marker changes center the
+controls vertically against the zoomed toolbar. AppKit resets the controls when
+`setDocumentEdited` changes, so alignment first runs any pending title bar
+layout. No `trafficLightPosition` is configured because Tao would reapply its fixed inset during drawing. The frontend reserves 72 native points
 before its normal toolbar padding, converted to CSS pixels through current zoom.
 Resize events trigger one coalesced `isFullscreen()` query at a time, discarding
 obsolete results. Fullscreen removes the reservation so Open returns to the left

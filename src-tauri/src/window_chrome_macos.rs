@@ -28,6 +28,12 @@ pub(crate) fn update(window: &tauri::WebviewWindow, percent: u16) -> Result<(), 
         let parent = unsafe { close.superview() }.ok_or("Missing native title bar")?;
         let container =
             unsafe { parent.superview() }.ok_or("Missing native title bar container")?;
+        // AppKit may have a title bar layout pending, for example after the
+        // document-edited state changes. Run it now so it cannot undo this
+        // alignment on the next pass.
+        if let Some(frame_view) = unsafe { container.superview() } {
+            frame_view.layoutSubtreeIfNeeded();
+        }
         let spacing = NSView::frame(&minimize).origin.x - NSView::frame(&close).origin.x;
         let height = 48.0 * f64::from(percent) / 100.0;
         let mut frame = container.frame();
