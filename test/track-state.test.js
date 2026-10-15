@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -1172,27 +1173,29 @@ test("dark-mode resolution respects explicit dark/light and auto with system pre
   assert.equal(isDarkTheme("", true), false);
 });
 
-test("scheme example renders tokens and preserves escaped braces with extension note", () => {
-  assert.equal(formatSchemeExample(""), "Example filename (extension preserved)");
-  assert.equal(formatSchemeExample(null), "Example filename (extension preserved)");
-  assert.equal(formatSchemeExample(undefined), "Example filename (extension preserved)");
-  assert.equal(formatSchemeExample("{Artist} - {Title}"), "Example Artist - Example Title (extension preserved)");
-  assert.equal(formatSchemeExample("{Album}"), "Example Album (extension preserved)");
-  assert.equal(formatSchemeExample("My {Title}"), "My Example Title (extension preserved)");
-  assert.equal(formatSchemeExample("Prefix {{Artist}}"), "Prefix {Artist} (extension preserved)");
-  assert.equal(formatSchemeExample("Suffix {{"), "Suffix { (extension preserved)");
-  assert.equal(formatSchemeExample("Suffix }}"), "Suffix } (extension preserved)");
-  assert.equal(formatSchemeExample("{{}}"), "{} (extension preserved)");
-  assert.equal(formatSchemeExample("{{ {Title} }}"), "{ Example Title } (extension preserved)");
-  assert.equal(formatSchemeExample("{Unknown}"), "{Unknown} (extension preserved)");
-  assert.equal(formatSchemeExample("{Artist}{Title}{Album}"), "Example ArtistExample TitleExample Album (extension preserved)");
+test("scheme example renders tokens and escaped braces as a complete example filename", () => {
+  assert.equal(formatSchemeExample(""), "Example filename.mp3");
+  assert.equal(formatSchemeExample(null), "Example filename.mp3");
+  assert.equal(formatSchemeExample(undefined), "Example filename.mp3");
+  assert.equal(formatSchemeExample("{Artist} - {Title}"), "Example Artist - Example Title.mp3");
+  assert.equal(formatSchemeExample("{Album}"), "Example Album.mp3");
+  assert.equal(formatSchemeExample("My {Title}"), "My Example Title.mp3");
+  assert.equal(formatSchemeExample("Prefix {{Artist}}"), "Prefix {Artist}.mp3");
+  assert.equal(formatSchemeExample("Suffix {{"), "Suffix {.mp3");
+  assert.equal(formatSchemeExample("Suffix }}"), "Suffix }.mp3");
+  assert.equal(formatSchemeExample("{{}}"), "{}.mp3");
+  assert.equal(formatSchemeExample("{{ {Title} }}"), "{ Example Title }.mp3");
+  assert.equal(formatSchemeExample("{Unknown}"), "{Unknown}.mp3");
+  assert.equal(formatSchemeExample("{Artist}{Title}{Album}"), "Example ArtistExample TitleExample Album.mp3");
 });
 
 test("formatter status labels map known statuses and pass through unknown", () => {
+  assert.equal(formatterStatusLabel("pending"), "Updating");
   assert.equal(formatterStatusLabel("ready"), "Ready");
   assert.equal(formatterStatusLabel("renamed"), "Renamed");
   assert.equal(formatterStatusLabel("unchanged"), "Unchanged");
   assert.equal(formatterStatusLabel("failed"), "Problem");
+  assert.equal(formatterStatusLabel("waiting"), "Waiting");
   assert.equal(formatterStatusLabel("custom"), "custom");
   assert.equal(formatterStatusLabel(""), "");
   assert.equal(formatterStatusLabel(null), null);
@@ -1233,4 +1236,23 @@ test("artwork drop filenames classify supported suffixes including dotfiles", ()
     assert(artworkImagePath(`/tmp/.${extension}`));
   }
   for (const path of [null, undefined, 42, "", "/tmp/a.mp3", "/tmp/a.gif", "/tmp/a.png.txt", "/tmp/art.png/"]) assert.equal(artworkImagePath(path), false);
+});
+
+test("filename pattern validation matches native verdicts from the shared fixture", () => {
+  const cases = JSON.parse(readFileSync(new URL("../src-tauri/test-fixtures/filename-schemes.json", import.meta.url), "utf8"));
+  assert.ok(cases.some(item => item.valid) && cases.some(item => !item.valid));
+  for (const { scheme, valid } of cases) assert.equal(filenameSchemeError(scheme) === "", valid, JSON.stringify(scheme));
+});
+
+test("filename pattern errors say how to fix each pattern", () => {
+  for (const [scheme, message] of [
+    ["", "Enter a filename pattern."],
+    ["{Artist", "Close the field with }, or type {{ for a literal brace."],
+    ["Artist}", "Remove the extra }, or type }} for a literal brace."],
+    ["{}", "Enter Artist, Title, or Album inside the braces."],
+    ["{Artist} - {Year}", "Unknown field {Year}. Use Artist, Title, or Album."],
+    ["{{literal}}", "Include at least one field: Artist, Title, or Album."],
+    [`{Title}${"x".repeat(250)}`, "Shorten the pattern to 256 characters or fewer."],
+  ]) assert.equal(filenameSchemeError(scheme), message);
+  assert.equal(filenameSchemeError(null), "Enter a filename pattern.");
 });

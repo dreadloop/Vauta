@@ -30,7 +30,62 @@ static PLAN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Default)]
 pub(crate) struct FilenameRenamePlanStore {
-    plan: Arc<Mutex<Option<StoredRenamePlan>>>,
+    state: Arc<Mutex<FilenameRenamePlanState>>,
+}
+
+#[derive(Default)]
+struct FilenameRenamePlanState {
+    generation: u64,
+    plan: Option<StoredRenamePlan>,
+}
+
+impl FilenameRenamePlanStore {
+    fn begin_preview(&self) -> Result<u64, String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Vauta cannot access the filename preview.".to_string())?;
+        state.generation = state
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| "Vauta cannot start another filename preview.".to_string())?;
+        state.plan = None;
+        Ok(state.generation)
+    }
+
+    pub(crate) fn invalidate(&self) -> Result<(), String> {
+        self.begin_preview().map(|_| ())
+    }
+
+    fn publish(&self, generation: u64, plan: StoredRenamePlan) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Vauta cannot access the filename preview.".to_string())?;
+        // A closed window's worker can finish after a reopened window starts a
+        // new preview. Admission, invalidation, and publication share this lock.
+        if state.generation != generation {
+            return Err("The filename preview is no longer current.".to_string());
+        }
+        state.plan = Some(plan);
+        Ok(())
+    }
+
+    fn take(&self, plan_id: &str) -> Result<StoredRenamePlan, String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Vauta cannot access the filename preview.".to_string())?;
+        match state.plan.as_ref() {
+            Some(plan) if plan.id == plan_id => Ok(state.plan.take().unwrap()),
+            Some(_) => {
+                Err("The filename preview is no longer current. Retry problem files.".to_string())
+            }
+            None => {
+                Err("The filename preview is no longer available. Retry problem files.".to_string())
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -142,6 +197,13 @@ pub(crate) struct FilenameRenamePreview {
     limit_reached: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilenameSources {
+    entries: Vec<RenamePreviewEntry>,
+    limit_reached: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FilenameRenameProgress {
@@ -212,7 +274,8 @@ fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
     }
     if scheme.encode_utf16().count() > MAX_SCHEME_UTF16 {
         return Err(
-            "The filename pattern is too long. Shorten it and review filenames again.\nLimit: 256 UTF-16 code units.".to_string(),
+            "The filename pattern is too long. Shorten it.\nLimit: 256 UTF-16 code units."
+                .to_string(),
         );
     }
 
@@ -506,6 +569,42 @@ fn collect_audio_paths(inputs: Vec<String>) -> (Vec<PathBuf>, Vec<RenamePreviewE
     (paths, failures, limit_reached)
 }
 
+fn collect_filename_sources_blocking(inputs: Vec<String>) -> FilenameSources {
+    let (paths, failures, limit_reached) = collect_audio_paths(inputs);
+    let mut entries = paths
+        .into_iter()
+        .map(|path| RenamePreviewEntry {
+            current_filename: filename_for_path(&path),
+            source_path: path.to_string_lossy().to_string(),
+            proposed_filename: None,
+            status: "pending".to_string(),
+            reason: None,
+        })
+        .collect::<Vec<_>>();
+    entries.extend(failures);
+    FilenameSources {
+        entries,
+        limit_reached,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn collect_filename_sources(
+    paths: Vec<String>,
+    recovery: tauri::State<'_, StartupRecoveryState>,
+) -> Result<FilenameSources, String> {
+    recovery.ensure_ready()?;
+    if paths.len() > MAX_IMPORTED_TRACKS {
+        return Err(format!(
+            "Add at most {MAX_IMPORTED_TRACKS} selected files or folders at once."
+        ));
+    }
+    crate::validate_request_strings(paths.iter().map(String::as_str))?;
+    tauri::async_runtime::spawn_blocking(move || collect_filename_sources_blocking(paths))
+        .await
+        .map_err(|error| format!("Finding filename sources stopped unexpectedly: {error}"))
+}
+
 fn conflict_reasons(
     renames: &[&PlannedRename],
     inspect: impl FnMut(&Path) -> Result<bool, String>,
@@ -558,6 +657,7 @@ fn plan_filename_renames_blocking(
     job_id: String,
     app: tauri::AppHandle,
     store: &FilenameRenamePlanStore,
+    generation: u64,
 ) -> Result<FilenameRenamePreview, String> {
     let parts = Arc::new(parse_scheme(&scheme)?);
     let (paths, scan_failures, limit_reached) = collect_audio_paths(inputs);
@@ -608,7 +708,7 @@ fn plan_filename_renames_blocking(
 
     let mut candidates = results
         .into_inner()
-        .map_err(|_| "Vauta could not read the filename review results.".to_string())?
+        .map_err(|_| "Vauta could not read the filename preview results.".to_string())?
         .into_iter()
         .map(|candidate| candidate.expect("every queued path receives a result"))
         .collect::<Vec<_>>();
@@ -632,13 +732,13 @@ fn plan_filename_renames_blocking(
         .iter()
         .filter(|entry| entry.status == "failed")
         .count();
-    *store
-        .plan
-        .lock()
-        .map_err(|_| "Vauta cannot access the filename preview.")? = Some(StoredRenamePlan {
-        id: plan_id.clone(),
-        renames,
-    });
+    store.publish(
+        generation,
+        StoredRenamePlan {
+            id: plan_id.clone(),
+            renames,
+        },
+    )?;
     Ok(FilenameRenamePreview {
         plan_id,
         entries,
@@ -660,11 +760,11 @@ pub(crate) async fn plan_filename_renames(
 ) -> Result<FilenameRenamePreview, String> {
     recovery.ensure_ready()?;
     if paths.is_empty() {
-        return Err("Add files or folders before reviewing filenames".to_string());
+        return Err("Add files or folders before previewing filenames".to_string());
     }
     if paths.len() > MAX_IMPORTED_TRACKS {
         return Err(format!(
-            "Review at most {MAX_IMPORTED_TRACKS} selected files or folders at once."
+            "Preview at most {MAX_IMPORTED_TRACKS} selected files or folders at once."
         ));
     }
     crate::validate_request_strings(
@@ -674,11 +774,12 @@ pub(crate) async fn plan_filename_renames(
             .chain([scheme.as_str(), job_id.as_str()]),
     )?;
     let store = store.inner().clone();
+    let generation = store.begin_preview()?;
     tauri::async_runtime::spawn_blocking(move || {
-        plan_filename_renames_blocking(paths, scheme, job_id, app, &store)
+        plan_filename_renames_blocking(paths, scheme, job_id, app, &store, generation)
     })
     .await
-    .map_err(|error| format!("Filename review stopped unexpectedly: {error}"))?
+    .map_err(|error| format!("Filename preview stopped unexpectedly: {error}"))?
 }
 
 fn rename_directories(journal: &RenameJournal) -> Vec<PathBuf> {
@@ -997,7 +1098,7 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         if !rename.fingerprint.still_matches(&rename.source) {
             failed.push(failure_for(
                 &rename,
-                "The file changed or moved since the preview. Review filenames again.".to_string(),
+                "The file changed or moved since the preview. Retry problem files.".to_string(),
             ));
             continue;
         }
@@ -1144,28 +1245,7 @@ pub(crate) async fn apply_filename_rename_plan(
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<FilenameRenameResult, String> {
     recovery.ensure_ready()?;
-    let plan = {
-        let mut stored = store
-            .plan
-            .lock()
-            .map_err(|_| "Vauta cannot access the filename preview.".to_string())?;
-        match stored.take() {
-            Some(plan) if plan.id == plan_id => plan,
-            Some(plan) => {
-                *stored = Some(plan);
-                return Err(
-                    "The filename preview is no longer current. Review filenames again."
-                        .to_string(),
-                );
-            }
-            None => {
-                return Err(
-                    "The filename preview is no longer available. Review filenames again."
-                        .to_string(),
-                )
-            }
-        }
-    };
+    let plan = store.take(&plan_id)?;
     let mutation_coordinator = mutations.inner().clone();
     mutation_coordinator.begin(FileMutationKind::FilenameRename)?;
     let mutation_lock = mutation_coordinator.inner.clone();
@@ -1301,6 +1381,76 @@ mod tests {
         fs::read(path).unwrap()
     }
 
+    fn empty_plan(id: &str) -> StoredRenamePlan {
+        StoredRenamePlan {
+            id: id.to_string(),
+            renames: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn newest_preview_survives_out_of_order_native_completion() {
+        let store = FilenameRenamePlanStore::default();
+        let old_worker = store.clone();
+        let old_generation = old_worker.begin_preview().unwrap();
+        let latest_generation = store.begin_preview().unwrap();
+
+        assert!(old_worker
+            .publish(old_generation, empty_plan("old-before-latest"))
+            .is_err());
+        store
+            .publish(latest_generation, empty_plan("latest"))
+            .unwrap();
+        assert!(old_worker
+            .publish(old_generation, empty_plan("old-after-latest"))
+            .is_err());
+        assert_eq!(store.take("latest").unwrap().id, "latest");
+    }
+
+    #[test]
+    fn formatter_close_invalidates_stored_and_in_flight_previews_across_reopen() {
+        let store = FilenameRenamePlanStore::default();
+        let installed_generation = store.begin_preview().unwrap();
+        store
+            .publish(installed_generation, empty_plan("installed"))
+            .unwrap();
+        store.invalidate().unwrap();
+        assert!(store.take("installed").is_err());
+
+        let old_worker = store.clone();
+        let pending_generation = old_worker.begin_preview().unwrap();
+        store.invalidate().unwrap();
+        assert!(old_worker
+            .publish(pending_generation, empty_plan("closed"))
+            .is_err());
+
+        let reopened_generation = store.begin_preview().unwrap();
+        store
+            .publish(reopened_generation, empty_plan("reopened"))
+            .unwrap();
+        assert!(old_worker
+            .publish(pending_generation, empty_plan("closed-after-reopen"))
+            .is_err());
+        assert_eq!(store.take("reopened").unwrap().id, "reopened");
+    }
+
+    #[test]
+    fn preview_admission_revokes_previous_plan_and_consumption_remains_single_use() {
+        let store = FilenameRenamePlanStore::default();
+        let first_generation = store.begin_preview().unwrap();
+        store
+            .publish(first_generation, empty_plan("first"))
+            .unwrap();
+        let second_generation = store.begin_preview().unwrap();
+        assert!(store.take("first").is_err());
+        store
+            .publish(second_generation, empty_plan("second"))
+            .unwrap();
+        assert!(store.take("wrong-id").is_err());
+        assert_eq!(store.take("second").unwrap().id, "second");
+        assert!(store.take("second").is_err());
+    }
+
     #[test]
     fn transaction_errors_retain_one_bounded_detail_and_short_peer_references() {
         let root = TempDir::new();
@@ -1427,7 +1577,7 @@ mod tests {
             parse_scheme(&"x".repeat(MAX_SCHEME_UTF16 + 1))
                 .err()
                 .as_deref(),
-            Some("The filename pattern is too long. Shorten it and review filenames again.\nLimit: 256 UTF-16 code units.")
+            Some("The filename pattern is too long. Shorten it.\nLimit: 256 UTF-16 code units.")
         );
     }
 
@@ -1438,8 +1588,29 @@ mod tests {
         assert!(parse_scheme(&format!("{maximum}x")).is_ok());
         assert_eq!(
             parse_scheme(&format!("{maximum}xy")).err().unwrap(),
-            "The filename pattern is too long. Shorten it and review filenames again.\nLimit: 256 UTF-16 code units."
+            "The filename pattern is too long. Shorten it.\nLimit: 256 UTF-16 code units."
         );
+    }
+
+    #[test]
+    fn filename_pattern_verdicts_match_the_shared_frontend_fixture() {
+        // `filenameSchemeError` in track-state.js checks the same cases.
+        #[derive(Deserialize)]
+        struct Case {
+            scheme: String,
+            valid: bool,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../test-fixtures/filename-schemes.json")).unwrap();
+        assert!(cases.iter().any(|case| case.valid) && cases.iter().any(|case| !case.valid));
+        for case in cases {
+            assert_eq!(
+                parse_scheme(&case.scheme).is_ok(),
+                case.valid,
+                "{:?}",
+                case.scheme
+            );
+        }
     }
 
     #[test]
@@ -1618,6 +1789,104 @@ mod tests {
         );
         assert!(failures.is_empty());
         assert!(!limit_reached);
+    }
+
+    #[test]
+    fn source_discovery_returns_canonical_pending_files_without_reading_tags() {
+        let root = TempDir::new();
+        let source = root.0.join("unreadable-tags.mp3");
+        let bytes = b"ID3\x04\0\0\x7f\x7f\x7f\x7f";
+        fs::write(&source, bytes).unwrap();
+        assert!(AudioMetadata::read_from_path(&source).is_err());
+
+        let discovered = collect_filename_sources_blocking(vec![
+            root.0.to_string_lossy().to_string(),
+            source.to_string_lossy().to_string(),
+            root.0
+                .join(".")
+                .join("unreadable-tags.mp3")
+                .to_string_lossy()
+                .to_string(),
+        ]);
+        assert_eq!(discovered.entries.len(), 1);
+        assert!(!discovered.limit_reached);
+        let entry = &discovered.entries[0];
+        assert_eq!(
+            entry.source_path,
+            source.canonicalize().unwrap().to_string_lossy()
+        );
+        assert_eq!(entry.current_filename, "unreadable-tags.mp3");
+        assert_eq!(entry.status, "pending");
+        assert!(entry.proposed_filename.is_none());
+        assert!(entry.reason.is_none());
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+
+        let serialized = serde_json::to_value(discovered).unwrap();
+        assert_eq!(serialized["limitReached"], false);
+        assert_eq!(
+            serialized["entries"][0]["currentFilename"],
+            "unreadable-tags.mp3"
+        );
+        assert!(serialized["entries"][0]["proposedFilename"].is_null());
+        assert!(serialized.get("planId").is_none());
+    }
+
+    #[test]
+    fn source_discovery_retains_scan_failures_and_honors_the_shared_entry_limit() {
+        let root = TempDir::new();
+        let source = root.0.join("valid.flac");
+        fs::write(&source, b"not parsed during discovery").unwrap();
+        let missing = root.0.join("missing.mp3");
+        let mut inputs = vec![
+            source.to_string_lossy().to_string(),
+            missing.to_string_lossy().to_string(),
+        ];
+        inputs.extend(std::iter::repeat_n(
+            "unsupported.txt".to_string(),
+            MAX_IMPORTED_TRACKS,
+        ));
+        let discovered = collect_filename_sources_blocking(inputs);
+        assert_eq!(discovered.entries.len(), MAX_IMPORTED_TRACKS);
+        assert!(discovered.limit_reached);
+        assert_eq!(discovered.entries[0].status, "pending");
+        assert!(discovered.entries[1..].iter().all(|entry| {
+            entry.status == "failed" && entry.reason.is_some() && entry.proposed_filename.is_none()
+        }));
+        assert_eq!(discovered.entries[1].source_path, missing.to_string_lossy());
+        assert!(discovered.entries[1]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("Could not access the file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_discovery_skips_recursive_symlinks_and_deduplicates_explicit_targets() {
+        use std::os::unix::fs::symlink;
+        let root = TempDir::new();
+        let source = root.0.join("source.mp3");
+        fs::write(&source, b"discovery does not need tags").unwrap();
+        let link = root.0.join("linked.mp3");
+        symlink(&source, &link).unwrap();
+        let discovered = collect_filename_sources_blocking(vec![
+            root.0.to_string_lossy().to_string(),
+            link.to_string_lossy().to_string(),
+        ]);
+        assert_eq!(discovered.entries.len(), 2);
+        assert!(!discovered.limit_reached);
+        assert_eq!(
+            discovered.entries[0].source_path,
+            source.canonicalize().unwrap().to_string_lossy()
+        );
+        assert_eq!(discovered.entries[0].status, "pending");
+        assert_eq!(discovered.entries[1].source_path, link.to_string_lossy());
+        assert_eq!(discovered.entries[1].status, "failed");
+        assert!(discovered.entries[1]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("Symbolic link skipped"));
     }
 
     #[test]

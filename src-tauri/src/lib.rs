@@ -39,8 +39,8 @@ mod zoom;
 use audio_metadata::{is_supported_audio, AudioMetadata};
 
 use filename_formatter::{
-    apply_filename_rename_plan, plan_filename_renames, provide_editor_paths, request_editor_paths,
-    FilenameRenamePlanStore,
+    apply_filename_rename_plan, collect_filename_sources, plan_filename_renames,
+    provide_editor_paths, request_editor_paths, FilenameRenamePlanStore,
 };
 
 fn is_ignored_discovered_entry(path: &Path, is_directory: bool) -> bool {
@@ -4622,7 +4622,7 @@ async fn open_filename_formatter(
         "filename-formatter",
         tauri::WebviewUrl::App("formatter.html".into()),
     )
-    .title("Rename files from tags")
+    .title("Automatic Filename Formatter")
     .inner_size(940.0, 680.0)
     .min_inner_size(800.0, 600.0)
     .center()
@@ -4632,7 +4632,7 @@ async fn open_filename_formatter(
     let window = window.incognito(true);
     let window = window
         .build()
-        .map_err(|error| format!("Could not open Rename files from tags: {error}"))?;
+        .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
     if let Err(error) = zoom::apply_to_window(&window).await {
         let _ = window.destroy();
         return Err(error);
@@ -4645,6 +4645,7 @@ async fn open_filename_formatter(
 fn close_filename_formatter(
     app: tauri::AppHandle,
     mutations: tauri::State<'_, FileMutationCoordinator>,
+    store: tauri::State<'_, FilenameRenamePlanStore>,
 ) -> Result<(), String> {
     if mutations.is_active(FileMutationKind::FilenameRename)? {
         return Err("Wait for renaming to finish before closing this window.".to_string());
@@ -4652,8 +4653,9 @@ fn close_filename_formatter(
     if let Some(window) = app.get_webview_window("filename-formatter") {
         window
             .destroy()
-            .map_err(|error| format!("Could not close Rename files from tags: {error}"))?;
+            .map_err(|error| format!("Could not close Automatic Filename Formatter: {error}"))?;
     }
+    store.invalidate()?;
     Ok(())
 }
 
@@ -4815,6 +4817,7 @@ pub fn run() {
             save_tracks,
             open_filename_formatter,
             close_filename_formatter,
+            collect_filename_sources,
             plan_filename_renames,
             apply_filename_rename_plan,
             request_editor_paths,

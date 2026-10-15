@@ -1,3 +1,4 @@
+import { createFormatterHarness } from "./helpers/formatter.js";
 import { createArtworkDropPreview } from "../artwork-drop.js";
 import { artworkDropScale } from "../track-state.js";
 import assert from "node:assert/strict";
@@ -400,23 +401,32 @@ test("sorted arrivals remap keyboard focus and selection anchor to stable tracks
   assert.equal(context.selectionRect, null);
 });
 
-test("formatter review disables Rename and rejects a direct apply while planning", async () => {
-  const formatter = readFileSync(new URL("../formatter.js", import.meta.url), "utf8");
-  const nodes = new Map();
-  const $ = selector => { if (!nodes.has(selector)) nodes.set(selector, {}); return nodes.get(selector); };
-  let calls = 0;
-  const context = { $, state: { planning: false, applying: false, preview: { readyCount: 1 } }, schemeInput: {},
-    document: { querySelectorAll: () => [] }, updateSourceSummary() {}, setStatus() {}, invoke() { calls++; } };
-  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-  const start = formatter.indexOf("function setPlanning(");
-  const end = formatter.indexOf("async function reviewNames", start);
-  const applyStart = formatter.indexOf("function setApplying(");
-  const applyEnd = formatter.indexOf('$("#retry-problems").onclick', applyStart);
-  vm.runInContext(formatter.slice(start, end) + formatter.slice(applyStart, applyEnd) + ";setPlanning(true)", context);
-  assert.equal($("#rename-files").disabled, true);
-  await $("#rename-files").onclick();
-  assert.equal(calls, 0);
+test("formatter invalidates Rename during debounce and native planning", async () => {
+  const entry = { sourcePath: "/fixture/source.mp3", currentFilename: "source.mp3", proposedFilename: "Title.mp3", status: "ready", reason: "" };
+  let finishPlan;
+  const ui = createFormatterHarness(command => {
+    if (command === "collect_filename_sources") return { entries: [{ ...entry, status: "pending" }], limitReached: false };
+    return new Promise(resolve => { finishPlan = resolve; });
+  });
+  ui.add([entry.sourcePath]);
+  await ui.advance(0);
+  finishPlan({ planId: "old", readyCount: 1, entries: [entry] });
+  await ui.flush();
+  assert.equal(ui.$("#rename-files").disabled, false);
+  ui.pattern("{Title}");
+  assert.equal(ui.state.preview, null);
+  assert.equal(ui.$("#rename-files").disabled, true);
+  ui.$("#rename-files").onclick();
+  await ui.$("#accept-warning").onclick();
+  assert.equal(ui.state.confirming, false);
+  await ui.advance(250);
+  assert.equal(ui.state.planning, true);
+  ui.$("#rename-files").onclick();
+  await ui.$("#accept-warning").onclick();
+  assert.equal(ui.calls.filter(call => call.command === "apply_filename_rename_plan").length, 0);
+  finishPlan({ planId: "new", readyCount: 1, entries: [entry] });
+  await ui.drain();
+  assert.equal(ui.$("#rename-files").disabled, false);
 });
 
 test("OS-open events during recovery drain once even after editor startup", async () => {

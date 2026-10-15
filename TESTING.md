@@ -73,7 +73,17 @@ webview behavior. Prefer an executable state or desktop regression when practica
 Node coverage reports only code imported by those tests, principally
 `track-state.js`; it is not whole-application coverage.
 `formatter-copy.test.js` executes the formatter with an isolated DOM and native-call
-stub to check error diagnostics, result statuses, and problem-file review admission.
+stub to check error diagnostics, result statuses, inline pattern errors, Refresh
+preview, and problem-file retry admission. `track-state.test.js` and a native test
+check the frontend and Rust pattern parsers against the shared
+`src-tauri/test-fixtures/filename-schemes.json` cases.
+Formatter regressions must protect explicit file membership across pattern edits,
+serialized discovery/planning, stale result rejection, and disabled apply while
+preview changes are pending. Check removal through both row and context-menu
+actions, saved-tag reads, confirmation with Cancel focus and Escape, successful
+source-path updates, refresh that keeps every file, and retry that refreshes
+without applying. Desktop journeys
+should exercise automatic preview and the explicit confirmation before disk changes.
 `user-facing-errors.test.js` checks headline truncation, retained numeric diagnostics,
 validation guidance, and platform shortcuts. `recovery-copy.test.js` checks retained
 recovery action diagnostics, copied details, and busy-state cleanup.
@@ -100,7 +110,9 @@ admission, failed commit persistence and revocation, repeated rollback, missing 
 ambiguous recovery records, startup cleanup, and canonical authorization mappings.
 Filename-only saves must preserve all file bytes and the original tag version,
 including hard-link and copy fallbacks. Formatter tests also cover single-use plans,
-portable names, bounded error retention, and linear conflict propagation.
+portable names, bounded error retention, and linear conflict propagation. Source
+discovery must return canonical pending file entries and failed scan rows within
+the existing traversal limits, without modifying files.
 
 Native clipboard and drag-pasteboard tests require the macOS pasteboard service.
 A sandbox or headless session without that service cannot verify them. Report the

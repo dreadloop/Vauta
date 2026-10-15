@@ -160,41 +160,62 @@ are limited to 65,535 by the container format.
 FLAC reads `TRACKNUMBER` values written as either a number or `number/total`; it
 also preserves totals stored in `TRACKTOTAL` or `TOTALTRACKS` when the number changes.
 
-## Rename files from tags
+## Automatic Filename Formatter
 
-Choose **Tools → Rename files from tags…** from Vauta's toolbar to open the
-separate **Rename files from tags** window. The window labels the tool experimental.
-Its initial warning explains that Vauta cannot undo the resulting disk rename.
-The formatter never changes metadata or audio data.
+Choose **Tools → Automatic Filename Formatter…** from Vauta's toolbar to open
+its independent window, or focus it if it is already open. The formatter never
+changes metadata or audio data.
 
-Add MP3, M4A, or FLAC files or folders, drop audio files or folders, or choose
-**Use files open in Vauta**. Folder scans include supported audio files in subfolders
-and skip the same hidden entries and OS metadata as editor imports.
-Open tracks remain usable in the editing grid. After a successful rename, Vauta updates their disk paths and latest saved filename baselines. An
-unsaved filename edit in the grid is preserved and remains dirty against the new
-on-disk filename. The formatter reads metadata currently saved in each file, so save
-pending Artist, Title, or Album edits first if you want them used in the filename.
+Use the file toolbar to add MP3, M4A, or FLAC files or folders, drop audio files or
+folders, or choose **Use files open in Vauta**. Folder scans include supported
+audio files in subfolders and skip the same hidden entries and OS metadata as
+editor imports. **Preview filenames** updates automatically after files are added
+or dropped. Changing the filename pattern updates the preview after a short pause.
 
-The default filename pattern is `{Artist} - {Title}`. The Artist, Title, and Album
-buttons insert fields at the current cursor or replace selected pattern text.
-Literal text can appear between fields; use `{{` or `}}` for a literal brace.
-Each tag used in the pattern needs a non-empty value saved on disk for a file
-to be eligible. Unused tags can be blank.
+Open tracks remain usable in the editing grid. After a successful rename, Vauta
+updates their disk paths and latest saved filename baselines. An unsaved filename
+edit in the grid is preserved and remains dirty against the new on-disk filename.
+The formatter reads metadata currently saved in each file, so save pending Artist,
+Title, or Album edits first if you want them used in the filename.
 
-**Review filenames** reads metadata off the UI thread and shows Ready, Unchanged, and
-Problem files before changing anything. Generated filenames remove control
-characters and `/ \ < > : " | ? *`, then trim surrounding whitespace and dots.
-Files remain unchanged when a required tag is empty, the generated name is empty,
-reserved, or too long, a portable filename conflict exists, the tags are
-unreadable, or the source changes after review.
+The full-width **Filename pattern** field defaults to `{Artist} - {Title}`. The
+Artist, Title, and Album buttons insert fields at the current cursor or replace
+selected pattern text. A complete sample filename, such as
+`Example Artist - Example Title.mp3`, appears below the field. Literal text can
+appear between fields; use `{{` or `}}` for a literal brace. Each tag used in the
+pattern needs a non-empty value saved on disk for a file to be eligible. Unused
+tags can be blank. If the pattern is invalid, such as `{Year}` or an unclosed
+brace, the reason replaces the example after you pause typing. Files show
+Waiting until the pattern is fixed.
 
-**Rename _n_ files** revalidates the reviewed files and commits the remaining
-eligible set as one recoverable transaction. The results list distinguishes
-Renamed, Unchanged, and Problem files. Filter problems or use **Copy problem
-report** for their details. **Review problem files again** selects those files
-for another review; it does not rename them until you review and choose Rename.
-Choose Details beside a formatter problem or error status to read its full diagnostic.
-The copied problem report also retains the native reasons.
+The preview lists **Status**, **Current filename**, and **New filename**, with
+Ready, Unchanged, and Problem statuses. Problem reasons appear separately below
+the filename; **Details** opens the full diagnostic. Generated filenames remove
+control characters and `/ \ < > : " | ? *`, then trim surrounding whitespace and
+dots. Files remain unchanged when a required tag is empty, the generated name is
+empty, reserved, or too long, a portable filename conflict exists, the tags are
+unreadable, or the source changes after preview.
+
+Each row has **Remove from preview**, also available in its context menu. This
+removes the file from this window without deleting it from disk. Removed files
+stay removed when the pattern changes. You can add files or edit the pattern
+while the preview updates. **Rename _n_ files** remains disabled while the preview
+is out of date, and its label reads **Updating preview…** during the update.
+**Refresh preview** reads the saved tags of every listed file again. Use it after
+saving tag changes in Vauta or changing files on disk.
+
+Choose **Rename _n_ files** to open the confirmation **Rename _n_ files?** with
+the warning **This changes filenames on disk. Vauta cannot undo these changes.**
+Cancel has initial focus. **Cancel** or Escape returns to the preview without
+renaming anything. Only confirming starts the rename. Vauta revalidates the
+previewed files and commits the remaining eligible set as one recoverable
+transaction.
+
+The results remain visible and distinguish Renamed, Unchanged, and Problem files.
+The formatter updates its own source paths after successful renames. When some
+files were not renamed, **Retry problem files** narrows the list to those files
+and refreshes their preview; it never starts a rename automatically. Review the
+new preview and confirm again to rename them.
 
 ### Find tracks
 
@@ -361,7 +382,7 @@ transaction waits for it to finish and surfaces any errors before asking again.
 ## Zoom
 
 Settings includes a **Zoom** dropdown from **80% to 150%** in 10% steps,
-with **100%** as the default. The editor and the Rename files from tags window share
+with **100%** as the default. The editor and the Automatic Filename Formatter window share
 one zoom level, including when the formatter is reopened. Zoom is remembered
 across app restarts in `zoom-preference.json` in Vauta's application-data directory.
 A preference-write failure leaves the current zoom applied and reports that it

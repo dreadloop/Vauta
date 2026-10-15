@@ -15,7 +15,7 @@ operating system, and apply edits across multiple selected cells. Sorting,
 copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light and dark
 themes with an automatic system option, and cover previews are built in.
 
-The separate, experimental **Rename files from tags** tool can rename an existing
+The separate **Automatic Filename Formatter** tool can rename an existing
 library from Title, Artist, and Album tags saved on disk without loading those files into the
 editing grid or rewriting their tags.
 
@@ -112,7 +112,7 @@ Files that fail before the transaction begins—for example because of malformed
 ID3, M4A, or FLAC metadata, an invalid filename, or unreadable artwork—are reported individually and
 excluded. Other successfully prepared files can still be committed together.
 
-The Rename files from tags tool uses its own recoverable rename transaction. It
+The Automatic Filename Formatter tool uses its own recoverable rename transaction. It
 moves eligible originals through unique sibling temporary names, which permits
 filename swaps and case-only changes without copying or rewriting audio contents.
 

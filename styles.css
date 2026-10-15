@@ -614,14 +614,6 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   color: var(--muted);
 }
 
-.experimental-badge {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn-text);
-  font-size: 11px;
-  font-weight: 600;
-}
 
 .settings-action {
   width: 30px;

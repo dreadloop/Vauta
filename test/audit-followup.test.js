@@ -1,3 +1,4 @@
+import { createFormatterHarness } from "./helpers/formatter.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -130,28 +131,33 @@ test("renewed native recovery rejection retains the in-flight open batch", async
   assert.deepEqual(calls, [["/isolated/retry.mp3"]]);
 });
 
-test("formatter review/apply stay exclusive across actual asynchronous responses", async () => {
-  const text = readFileSync(new URL("../formatter.js", import.meta.url), "utf8");
-  const nodes = new Map();
-  const $ = key => { if (!nodes.has(key)) nodes.set(key, { classList: { add() {}, remove() {}, toggle() {} } }); return nodes.get(key); };
+test("formatter preview and confirmed apply stay exclusive across asynchronous responses", async () => {
+  const entry = { sourcePath: "/fixture/source.mp3", currentFilename: "source.mp3", proposedFilename: "Title.mp3", status: "ready", reason: "" };
   let finishPlan, finishApply;
-  const calls = [];
-  const context = { $, state: { sources: ["a"], preview: { planId: "old", readyCount: 1 }, planning: false, applying: false },
-    schemeInput: { value: "{Title}" }, crypto: { randomUUID: () => "job" }, document: { querySelectorAll: () => [] },
-    updateSourceSummary() {}, setStatus() {}, refreshCounts() {}, applyFilter() {}, counts: () => ({ failed: 0 }),
-    invoke(command) { calls.push(command); return new Promise(resolve => { if (command === "plan_filename_renames") finishPlan = resolve; else finishApply = resolve; }); },
-  };
-  vm.createContext(context);
-  vm.runInContext(section("function setPlanning(", '$("#retry-problems").onclick', text) + ';this.review=reviewNames', context);
-  const reviewing = context.review();
-  await $("#rename-files").onclick();
-  assert.deepEqual(calls, ["plan_filename_renames"]);
-  assert.equal($("#rename-files").disabled, true);
-  finishPlan({ planId: "new", readyCount: 1, entries: [{ sourcePath: "a" }] }); await reviewing;
-  const applying = $("#rename-files").onclick();
-  await context.review();
-  assert.deepEqual(calls, ["plan_filename_renames", "apply_filename_rename_plan"]);
-  finishApply({ renamed: [{ oldPath: "a" }], failed: [] }); await applying;
-  assert.equal(context.state.preview.planId, "new");
-  assert.equal(context.state.preview.entries[0].status, "renamed");
+  const ui = createFormatterHarness(command => {
+    if (command === "collect_filename_sources") return { entries: [{ ...entry, status: "pending" }], limitReached: false };
+    return new Promise(resolve => { if (command === "plan_filename_renames") finishPlan = resolve; else finishApply = resolve; });
+  });
+  ui.add([entry.sourcePath]);
+  await ui.advance(0);
+  ui.$("#rename-files").onclick();
+  assert.deepEqual(ui.calls.map(call => call.command), ["collect_filename_sources", "plan_filename_renames"]);
+  assert.equal(ui.$("#rename-files").disabled, true);
+  finishPlan({ planId: "new", readyCount: 1, entries: [entry] });
+  await ui.flush();
+  ui.$("#rename-files").onclick();
+  assert.equal(ui.state.confirming, true);
+  const applying = ui.$("#accept-warning").onclick();
+  await ui.flush();
+  ui.add(["/fixture/later.mp3"]);
+  ui.$("#rename-files").onclick();
+  assert.deepEqual(ui.calls.map(call => call.command), ["collect_filename_sources", "plan_filename_renames", "apply_filename_rename_plan"]);
+  assert.equal(ui.calls.at(-1).args.planId, "new");
+  assert.equal(ui.state.entries.length, 1);
+  assert.equal(ui.state.pendingInputs.length, 0);
+  finishApply({ renamed: [{ oldPath: entry.sourcePath, newPath: "/fixture/Title.mp3" }], failed: [] });
+  await applying;
+  assert.equal(ui.state.preview, null, "A confirmed plan remains single-use");
+  assert.equal(ui.state.entries[0].status, "renamed");
+  assert.equal(ui.state.entries[0].sourcePath, "/fixture/Title.mp3");
 });

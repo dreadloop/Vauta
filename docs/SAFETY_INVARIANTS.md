@@ -93,9 +93,9 @@ when appropriate, and this document together.
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
 
-## Rename files from tags
+## Automatic Filename Formatter
 
-1. Reviewing a filename pattern never changes a file and retains at most 50,000 entries.
+1. Previewing a filename pattern never changes a file and retains at most 50,000 entries.
 2. Tags used in the filename pattern need values saved on disk, including for
    open editor tracks. They are checked per file; one failure does not hide or invalidate
    unrelated eligible files.
@@ -117,6 +117,17 @@ and recovery helpers, and their Rust tests as one unit.
    window itself cannot close during apply.
 10. Batch transaction failures retain one UTF-8-safe detail of at most 16 KiB;
     peer failures reference it instead of duplicating it across the batch.
+11. Frontend file membership is explicit and independent of an opaque native plan.
+    Pattern changes must not rescan folders or reintroduce removed files. Removing
+    a preview row never deletes the source file.
+12. Discovery and planning are serialized. Membership or pattern changes invalidate
+    the plan immediately, stale asynchronous results cannot replace newer state,
+    and apply remains exclusive. A queued edit must not leave an old plan eligible.
+13. Rename requires explicit confirmation of the current preview. Cancel has initial
+    focus, and Cancel or Escape changes no files. Refreshing the preview or
+    retrying problem files must never apply automatically.
+14. Successful renames update the formatter's source paths as well as open editor
+    paths, so later pattern edits use the committed files.
 
 ## Track identity and editing
 

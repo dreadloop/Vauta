@@ -1406,7 +1406,7 @@ toolsMenu.querySelector('[data-tool="filename-formatter"]').onclick = async () =
   try {
     await invoke("open_filename_formatter");
   } catch (error) {
-    statusError("Could not open the filename formatter.", error);
+    statusError("Could not open Automatic Filename Formatter.", error);
   }
 };
 document.addEventListener("pointerdown", event => {
@@ -3364,8 +3364,8 @@ void listenWithRetry("formatter-paths-request", event => {
   void invoke("provide_editor_paths", {
     requestId,
     paths: state.tracks.map(track => track.path),
-  }).catch(error => console.error("Could not provide open files to the filename formatter", error));
-}).catch(error => statusError("Could not connect the filename formatter to the editor.", error));
+  }).catch(error => console.error("Could not provide open files to Automatic Filename Formatter", error));
+}).catch(error => statusError("Could not connect Automatic Filename Formatter to the editor.", error));
 const filenameRenameStartedListenerReady = listenWithRetry("filename-rename-started", () => {
   filenameRenameInProgress = true;
   status("Renaming files from tags…");
@@ -3399,7 +3399,7 @@ const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-fin
 void Promise.all([filenameRenameStartedListenerReady, filenameRenameFinishedListenerReady])
   .catch(error => {
     toolsMenu.querySelector('[data-tool="filename-formatter"]').disabled = true;
-    statusError("Could not connect the filename formatter to the editor.", error);
+    statusError("Could not connect Automatic Filename Formatter to the editor.", error);
   });
 
 const windowChrome = createWindowChrome({ appWindow, document, platform: navigator.platform });

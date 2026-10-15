@@ -3,102 +3,100 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Rename files from tags</title>
+    <title>Automatic Filename Formatter</title>
     <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/formatter.css" />
   </head>
   <body>
-    <main id="formatter-app" tabindex="-1" inert>
-      <header class="page-header">
-        <div class="page-brand">
-          <img src="./app-icon-large.png" alt="" />
-          <div>
-            <h1>Rename files from tags</h1>
-          </div>
+    <main id="formatter-app" tabindex="-1" aria-label="Automatic Filename Formatter">
+      <div class="source-toolbar" role="toolbar" aria-label="Files to format">
+        <div class="source-actions">
+          <button id="add-files" type="button">Add files…</button>
+          <button id="add-folders" type="button">Add folders…</button>
+          <button id="use-open-files" type="button">Use files open in Vauta</button>
         </div>
-        <div class="header-notes"><span id="experimental-badge" class="experimental-badge">Experimental</span><span class="irreversible-note">Cannot be undone in Vauta</span></div>
-      </header>
+        <button id="clear-sources" class="link-button" type="button" disabled>Clear</button>
+      </div>
 
-      <section class="setup-grid" aria-label="Filename formatting setup">
-        <article class="card source-card">
-          <div class="card-heading">
-            <div><span class="step">1</span><h2>Choose music</h2></div>
-            <button id="clear-sources" class="link-button" type="button" disabled>Clear</button>
-          </div>
-          <div class="source-actions">
-            <button id="add-files" type="button">Add audio files…</button>
-            <button id="add-folders" type="button">Add folders…</button>
-            <button id="use-open-files" type="button">Use files open in Vauta</button>
-          </div>
-          <p id="source-summary" class="supporting" aria-live="polite">No files or folders selected.</p>
-          <p class="supporting">Uses tags saved on disk, including for files open in Vauta.</p>
-          <div id="drop-target" class="drop-target">Drop audio files or folders</div>
-        </article>
-
-        <article class="card scheme-card">
-          <div class="card-heading"><div><span class="step">2</span><h2>Choose a filename pattern</h2></div></div>
+      <section class="pattern-section" aria-label="Filename pattern">
+        <div class="pattern-heading">
           <label for="filename-scheme">Filename pattern</label>
-          <input id="filename-scheme" value="{Artist} - {Title}" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="scheme-help" />
-          <p id="scheme-example" class="scheme-example">Example Artist - Example Title (extension preserved)</p>
           <div class="field-buttons" aria-label="Insert a tag field">
-            <span>Insert:</span>
+            <span>Insert</span>
             <button type="button" data-field="Artist">Artist</button>
             <button type="button" data-field="Title">Title</button>
             <button type="button" data-field="Album">Album</button>
           </div>
-          <p id="scheme-help" class="supporting">Each tag used in the pattern needs a saved value. Use <code>{{</code> or <code>}}</code> for literal braces.</p>
-        </article>
+        </div>
+        <input id="filename-scheme" value="{Artist} - {Title}" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="scheme-error scheme-example scheme-help" />
+        <div class="pattern-notes">
+          <p id="scheme-example-row" class="scheme-example"><span>Example</span> <samp id="scheme-example">Example Artist - Example Title.mp3</samp></p>
+          <p id="scheme-error" class="scheme-error" aria-live="polite"></p>
+          <p id="scheme-help" class="supporting">Uses tags saved on disk.</p>
+        </div>
       </section>
 
       <section class="review-section" aria-labelledby="review-heading">
         <div class="review-heading">
-          <div><span class="step">3</span><h2 id="review-heading">Review filenames</h2></div>
-          <button id="review-names" class="primary" type="button">Review filenames</button>
+          <h1 id="review-heading">Preview filenames</h1>
+          <span id="source-summary" class="supporting" aria-live="polite">No files added</span>
         </div>
-        <div id="review-empty" class="review-empty">Choose music and review filenames.</div>
+        <div id="review-empty" class="review-empty">
+          <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M12 17v-6m-3 3 3-3 3 3" /></svg>
+          <strong>Drop audio files or folders here</strong>
+          <span>Or add files using the buttons above.</span>
+          <small>MP3, M4A, and FLAC</small>
+        </div>
         <div id="review-content" class="review-content hidden">
           <div class="review-tools">
-            <div class="filters" aria-label="Filter reviewed files">
+            <div class="filters" aria-label="Filter preview files">
               <button type="button" data-filter="all" aria-pressed="true">All <span id="count-all">0</span></button>
               <button type="button" data-filter="ready" aria-pressed="false"><span id="ready-label">Ready</span> <span id="count-ready">0</span></button>
               <button type="button" data-filter="unchanged" aria-pressed="false">Unchanged <span id="count-unchanged">0</span></button>
               <button type="button" data-filter="failed" aria-pressed="false">Problems <span id="count-failed">0</span></button>
             </div>
-            <button id="copy-report" class="link-button" type="button">Copy problem report</button>
+            <button id="refresh-preview" class="link-button" type="button" title="Read tags saved on disk again">Refresh preview</button>
           </div>
-          <div class="result-table" role="table" aria-label="Filename review">
+          <div class="result-table" role="table" aria-label="Filename preview">
             <div class="result-header" role="row">
-              <span role="columnheader">Status</span><span role="columnheader">Current filename</span><span role="columnheader">New filename or explanation</span>
+              <span role="columnheader">Status</span><span role="columnheader">Current filename</span><span role="columnheader">New filename</span><span role="columnheader" class="sr-only">Remove</span>
             </div>
-            <div id="result-scroll" class="result-scroll" tabindex="0">
+            <div id="result-scroll" class="result-scroll" tabindex="0" aria-label="Preview files">
               <div id="result-spacer" class="result-spacer"></div>
               <div id="result-rows" class="result-rows"></div>
+              <p id="filter-empty" class="filter-empty hidden">No files in this view.</p>
             </div>
           </div>
         </div>
+        <div class="drop-hint" aria-hidden="true">Drop to add files</div>
       </section>
 
       <footer class="action-bar">
         <div>
-          <strong id="action-summary">Not reviewed</strong>
+          <strong id="action-summary">No files to rename</strong>
           <span id="operation-status" role="status" aria-live="polite"></span>
           <button id="show-error-details" class="link-button hidden" type="button">Show details…</button>
         </div>
         <div class="footer-actions">
-          <button id="retry-problems" class="hidden" type="button">Review problem files again</button>
+          <button id="retry-problems" class="hidden" type="button">Retry problem files</button>
           <button id="rename-files" class="primary" type="button" disabled>Rename files</button>
         </div>
       </footer>
     </main>
 
-    <div id="warning-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="warning-title" aria-describedby="warning-description">
+    <menu id="row-context-menu" class="context-menu hidden" role="menu" aria-label="Preview file">
+      <button id="remove-context-track" type="button" role="menuitem">Remove from preview</button>
+    </menu>
+
+    <div id="warning-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="warning-title" aria-describedby="warning-description warning-skipped">
       <div class="modal-card">
-        <div class="warning-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg></div>
-        <h2 id="warning-title">Vauta cannot undo filename changes</h2>
-        <p id="warning-description">Renaming changes filenames on disk. Vauta cannot undo it.</p>
+        <div class="warning-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></svg></div>
+        <h2 id="warning-title">Rename files?</h2>
+        <p id="warning-description">This changes filenames on disk. Vauta cannot undo these changes.</p>
+        <p id="warning-skipped" class="hidden"></p>
         <div class="modal-actions">
           <button id="cancel-warning" type="button">Cancel</button>
-          <button id="accept-warning" class="primary" type="button" autofocus>Continue</button>
+          <button id="accept-warning" class="primary" type="button">Rename files</button>
         </div>
       </div>
     </div>
@@ -108,12 +106,9 @@
         <h2 id="error-details-title">Error details</h2>
         <p id="error-details-file" class="hidden"></p>
         <pre id="error-details-text" tabindex="0"></pre>
-        <div class="modal-actions">
-          <button id="close-error-details" type="button">Close</button>
-        </div>
+        <div class="modal-actions"><button id="close-error-details" type="button">Close</button></div>
       </div>
     </div>
-
     <script type="module" src="/formatter.js"></script>
   </body>
 </html>

@@ -36,7 +36,8 @@ async function openFormatter(browser, mainHandle) {
   await browser.waitUntil(async () => {handle = (await browser.windowHandles()).find(item => item !== mainHandle); return !!handle;}, 5000, "Expected formatter window");
   await browser.switchToWindow(handle);
   await browser.activateWindow();
-  await browser.waitForElement("#accept-warning");
+  await browser.waitForElement("#filename-scheme");
+  assert.equal(await browser.executeSync('return document.querySelector("#warning-modal").classList.contains("hidden");'), true);
   return handle;
 }
 async function nativeSize(browser) {
@@ -97,11 +98,11 @@ export async function runZoom(browser, fixture, context) {
   await invoke(browser, "set_zoom", {percent: 120});
   const formatter = (await browser.windowHandles()).find(handle => handle !== main);
   await browser.switchToWindow(formatter); await waitZoom(browser, 120);
-  await browser.click("#cancel-warning");
+  await browser.closeWindow();
   await browser.switchToWindow(main);
   await browser.executeAsync(`const done = arguments[arguments.length - 1]; Promise.all([window.__TAURI__.core.invoke("open_filename_formatter"), window.__TAURI__.core.invoke("step_zoom", {direction:-1})]).then(done);`);
   await openFormatter(browser, main); await waitZoom(browser, 110);
-  await browser.click("#cancel-warning"); await browser.switchToWindow(main); await waitZoom(browser,110);
+  await browser.closeWindow(); await browser.switchToWindow(main); await waitZoom(browser,110);
   const preference = path.join(appDataDirectory, "zoom-preference.json");
   rmSync(preference); mkdirSync(preference);
   const failedPersistence = await invoke(browser, "set_zoom", {percent: 130});
@@ -175,10 +176,9 @@ export async function runZoomLayout(browser, fixture) {
     }
   }
   await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);
-  await openFormatter(browser,main); await browser.click("#accept-warning");
+  await openFormatter(browser,main);
   await browser.click("#use-open-files");
-  await browser.waitForText("#source-summary", "80 selected items. Subfolders are included.");
-  await browser.click("#review-names"); await browser.waitForText("#count-ready","80");
+  await browser.waitForText("#count-ready","80");
   for(const [width,height] of [[940,680],[800,600]]) {
     await invoke(browser,"set_zoom",{percent:100}); await waitZoom(browser,100);
     await invoke(browser,"set_e2e_zoom_window_size",{width,height});
@@ -191,7 +191,6 @@ export async function runZoomLayout(browser, fixture) {
         await capture(`formatter-${width}-${percent}-${theme}`);
         const view=await browser.executeSync('const app=document.querySelector("#formatter-app"); const scheme=document.querySelector("#filename-scheme").getBoundingClientRect(); return {width:document.documentElement.getBoundingClientRect().right,appWidth:app.getBoundingClientRect().width,schemeRight:scheme.right,results:document.querySelector("#result-scroll").clientHeight};');
         assert(view.appWidth<=view.width && view.schemeRight<=view.width && view.results>0,JSON.stringify({percent,width,height,view}));
-        await browser.executeSync('document.querySelector("#rename-files").scrollIntoView({block:"center"});');
         const footerView = await browser.executeSync('const r=document.querySelector("#rename-files").getBoundingClientRect();const viewport=document.documentElement.getBoundingClientRect();const app=document.querySelector("#formatter-app");return {right:r.right,bottom:r.bottom,top:r.top,width:viewport.right,height:viewport.bottom,scrollTop:app.scrollTop,scrollHeight:app.scrollHeight};');
         await capture("formatter-footer-check");
         assert(footerView.right<=footerView.width && footerView.bottom<=footerView.height && footerView.top>=0,JSON.stringify({percent,width,height,theme,footerView}));

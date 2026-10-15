@@ -292,7 +292,7 @@ test("both workflows retain visible identity and accessible reduced-motion treat
   });
   assert.equal(geometry(labelArtwork).paths.length, 2);
   assert.deepEqual(geometry(emptyMark), geometry(labelArtwork), "the empty-state mark drifted from signal-label.svg");
-  assert.match(formatterHtml, /class="page-brand"[\s\S]+?src="\.\/app-icon-large\.png"[\s\S]+?Rename files from tags/);
+  assert.match(formatterHtml, /<title>Automatic Filename Formatter<\/title>/);
   for (const css of [stylesheet, formatterStylesheet]) {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(css, /@import|https?:\/\//);
@@ -301,7 +301,7 @@ test("both workflows retain visible identity and accessible reduced-motion treat
 
 test("the formatter reports each file's status as a labelled dot", () => {
   assert.match(formatterSource, /status\.className = `result-status status-\$\{entry\.status\}`;/);
-  assert.match(formatterSource, /status\.textContent = statusLabel\(entry\.status\);/);
+  assert.match(formatterSource, /status\.textContent = formatterStatusLabel\(entry\.status\);/);
   assert.match(formatterStylesheet, /\.result-status::before \{[^}]*border-radius:\s*50%;[^}]*background:\s*var\(--faint\);/);
   assert.match(formatterStylesheet, /\.status-ready::before,\s*\.status-renamed::before \{\s*background:\s*var\(--success\);/);
   assert.match(formatterStylesheet, /\.status-failed::before \{\s*background:\s*var\(--danger\);/);

@@ -183,11 +183,38 @@ export function formatSchemeExample(scheme) {
     .replaceAll("{Album}", "Example Album")
     .replaceAll("\u0000", "{")
     .replaceAll("\u0001", "}");
-  return `${example || "Example filename"} (extension preserved)`;
+  return `${example || "Example filename"}.mp3`;
+}
+
+// Mirrors `parse_scheme` in `src-tauri/src/filename_formatter.rs` so the window
+// can explain a bad pattern at the field instead of on every file. Native
+// validation stays authoritative; `filename-schemes.json` holds both to the same
+// verdicts.
+export const MAX_FILENAME_SCHEME_LENGTH = 256;
+export function filenameSchemeError(scheme) {
+  const value = String(scheme ?? "");
+  if (!value.trim()) return "Enter a filename pattern.";
+  // String length counts UTF-16 code units, matching the native limit.
+  if (value.length > MAX_FILENAME_SCHEME_LENGTH) return `Shorten the pattern to ${MAX_FILENAME_SCHEME_LENGTH} characters or fewer.`;
+  let fields = 0;
+  for (let index = 0; index < value.length;) {
+    const pair = value.slice(index, index + 2);
+    if (pair === "{{" || pair === "}}") { index += 2; continue; }
+    if (value[index] === "}") return "Remove the extra }, or type }} for a literal brace.";
+    if (value[index] !== "{") { index++; continue; }
+    const end = value.indexOf("}", index + 1);
+    if (end === -1) return "Close the field with }, or type {{ for a literal brace.";
+    const token = value.slice(index + 1, end);
+    if (!token) return "Enter Artist, Title, or Album inside the braces.";
+    if (!filenameSchemeFields.includes(token)) return `Unknown field {${token}}. Use Artist, Title, or Album.`;
+    fields++;
+    index = end + 1;
+  }
+  return fields ? "" : "Include at least one field: Artist, Title, or Album.";
 }
 
 export function formatterStatusLabel(status) {
-  return ({ ready: "Ready", renamed: "Renamed", unchanged: "Unchanged", failed: "Problem" })[status] || status;
+  return ({ ready: "Ready", renamed: "Renamed", unchanged: "Unchanged", failed: "Problem", pending: "Updating", waiting: "Waiting" })[status] || status;
 }
 
 export function formatterEntryMatchesFilter(entry, filter) {

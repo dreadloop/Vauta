@@ -39,7 +39,7 @@ controls do not depend on duplicated height calculations.
 | --- | --- |
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
 | `styles.css` | Complete light/dark visual system and virtualized grid layout |
-| `formatter.html` / `formatter.css` | Accessible Rename files from tags window and its independent responsive layout |
+| `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
@@ -47,14 +47,14 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
-| `formatter.js` | Formatter source selection, filename pattern insertion, virtualized review/results, and native planning/apply orchestration |
+| `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
-| `src-tauri/src/filename_formatter.rs` | Filename pattern parsing, bounded metadata reads, filename planning, recoverable rename transaction, and recovery tests |
+| `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction, and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
 | `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations |
 | `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
@@ -231,9 +231,10 @@ JavaScript invokes these Rust commands:
 | `get_zoom` / `set_zoom` / `step_zoom` | Read/select/step application-wide zoom; only main and formatter callers, 80–150% in ten-point steps |
 | `set_document_edited` | Set the editor's native unsaved-change indicator on macOS; a no-op on other platforms |
 | `save_tracks` | Run the blocking transactional save worker |
-| `open_filename_formatter` | Focus or create the single Rename files from tags window |
+| `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
 | `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |
-| `plan_filename_renames` | Scan selected sources, read metadata, validate a filename pattern, and retain an opaque bounded rename plan |
+| `collect_filename_sources` | Discover canonical audio files and failed scan rows with bounded traversal, returning pending entries and `limitReached` |
+| `plan_filename_renames` | Read metadata for the explicit discovered file list, validate a filename pattern, and retain an opaque bounded rename plan |
 | `apply_filename_rename_plan` | Revalidate and apply the retained plan through a recoverable rename transaction |
 | `request_editor_paths` / `provide_editor_paths` | Hand the formatter a current snapshot of paths open in the editing grid |
 | `quit_application` | Authorize one native exit after frontend confirmation |
@@ -642,21 +643,55 @@ manifest retained after an in-session operation blocks native mutations before
 the operation releases its lock and emits `recovery-required`. The live session
 is retained behind the recovery screen and becomes usable again after clean recovery.
 
-## Rename files from tags
+## Automatic Filename Formatter
 
-The formatter is presented as experimental in the Tools dropdown and its window.
-Its initial warning explains that Vauta cannot undo its filename changes. It is a separate, single-instance webview window. Its
-review list is virtualized and does not enter `main.js`'s track session. A
-`{Artist} - {Title}` filename pattern is used by default; the native parser also supports
-`{Album}` and doubled literal braces. Each tag used in the pattern must have a saved value
-on disk, including for files open in the editor; unsaved grid values are not used.
-Filename patterns and retained inputs are bounded,
-and 1–8 native workers read metadata off the UI thread. The native preview is
-authoritative: it strips the
+Tools opens or focuses the formatter's separate, single-instance webview window.
+Its virtualized Preview filenames list does not enter `main.js`'s track session.
+The compact file toolbar sits above a full-width Filename pattern field and a
+complete sample filename. A `{Artist} - {Title}` pattern is used by default; the
+native parser also supports `{Album}` and doubled literal braces. Each tag used
+in the pattern must have a saved value on disk, including for files open in the
+editor; unsaved grid values are not used.
+
+`collect_filename_sources(paths)` uses the existing bounded traversal to return
+pending canonical file entries, failed scan rows, and `limitReached`. The frontend
+owns an explicit discovered file list independently of the opaque native plan.
+Removing a row through its button or context menu removes membership without
+changing the disk file. Pattern edits replan that list rather than rescanning
+folders, so removed files stay removed. Adding or dropping files triggers preview
+automatically; pattern edits debounce planning. Refresh preview replans the whole
+list and rescans only rows whose discovery failed.
+
+`filenameSchemeError` in `track-state.js` mirrors native `parse_scheme` so a bad
+pattern is reported at the pattern field. While the pattern is invalid, the
+frontend skips native planning and marks files Waiting rather than Problem. A new
+error appears after the typing pause; a visible error updates or clears on each
+edit. Native parsing stays authoritative, and
+`src-tauri/test-fixtures/filename-schemes.json` holds both parsers to the same
+verdicts.
+
+Discovery and planning share one serialized frontend operation queue. Additions
+and pattern edits can queue while a preview is updating. Each membership or pattern
+change invalidates the current plan; a revision check rejects stale asynchronous
+plan results. Apply is exclusive and cannot start while preview state is stale.
+The preview columns are Status, Current filename, and New filename. Problem
+reasons appear separately below filenames, with full diagnostics retained in
+Details.
+
+Filename patterns and retained inputs are bounded, and 1–8 native workers read
+metadata off the UI thread. Native plan admission revokes the previous plan and advances a generation under
+one short-held store lock. Only that generation can publish its result. Closing
+the formatter invalidates stored and in-flight plans, so an old window cannot
+overwrite a reopened window's newer preview.
+The native preview is authoritative: it strips the
 same forbidden filename characters, validates empty and reserved names, and
 resolves case/Unicode-normalized conflicts before storing an opaque in-process
-plan. Review, Apply, and problem-file selection are mutually exclusive in the frontend; delayed
-source-picker responses cannot mutate a running review or apply.
+plan. Rename opens a confirmation before applying that plan. Cancel has initial
+focus, and Cancel or Escape returns to the preview. Only explicit confirmation
+starts disk changes. Results remain visible; committed paths update the
+formatter's own source list. Retry problem files appears only after a rename
+with problems. It narrows the list to those files, refreshes their preview, and
+never automatically applies a plan.
 
 Preview and apply conflict checks inspect each destination at most once using
 non-following metadata (dangling symlinks and unreadable entries count as
@@ -800,7 +835,7 @@ resolution (`resolveTheme` / `isDarkTheme`) lives in `track-state.js`;
 `theme-init.js` keeps a minimal synchronous copy to guarantee the theme class is
 applied before `styles.css` paints.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
-focuses one 940×680 Rename files from tags window. The secondary window
+focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.
 
 The macOS combined Open panel deliberately leaves native file-type filtering
@@ -857,7 +892,7 @@ the E2E feature is included in a normal development or production build.
 | Paths per import request | 50,000 |
 | Native queued OS-open paths / path text | 50,000 / 4 MiB UTF-8; each path at most 32,768 bytes |
 | Frontend deferred OS-open paths / path text | 50,000 / 4 MiB estimated UTF-16; each path at most 32,768 code units |
-| Text in one import/save/formatter-plan request | 64 MiB after IPC deserialization |
+| Text in one import/save/formatter-discovery/plan request | 64 MiB after IPC deserialization |
 | Recovery record bytes / entries | 64 MiB during serialization and reading / 50,000 |
 | Recovery records per workflow | 50,000 |
 | Retained recovery errors per workflow | 8, each at most 16 KiB |
