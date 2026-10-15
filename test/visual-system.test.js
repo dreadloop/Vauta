@@ -130,11 +130,11 @@ test("the remaining toolbar commands are quiet until hovered", () => {
 
 test("the find result count hangs left of the field so results never move the controls", () => {
   assert.match(html, /id="find-query"[^>]*\/><\/span>\s*<span id="find-results"/);
-  assert.match(stylesheet, /\.find-bar \{\s*--find-count-room:\s*112px;[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*minmax\(var\(--find-count-room\), 1fr\) max-content minmax\(0, 1fr\);/);
+  assert.match(stylesheet, /\.find-bar \{\s*--find-count-room:\s*112px;[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*minmax\(var\(--find-count-room\), 1fr\) max-content minmax\(42px, 1fr\);/);
   assert.match(stylesheet, /\.find-content \{\s*grid-column:\s*2;/);
   assert.match(stylesheet, /\.find-results \{\s*position:\s*absolute;[^}]*right:\s*calc\(100% \+ 10px\);[^}]*max-width:\s*calc\(var\(--find-count-room\) - 10px\);[^}]*text-overflow:\s*ellipsis;/);
   // Below the native minimum width the count returns after the field with a stable slot.
-  assert.match(stylesheet, /@media \(max-width: 759px\) \{[\s\S]*?\.find-bar \{ display: block; \}[\s\S]*?\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*64px;/);
+  assert.match(stylesheet, /@media \(max-width: 759px\) \{[\s\S]*?\.find-bar \{ grid-template-columns: minmax\(0, 1fr\) 30px; column-gap: 12px; \}[\s\S]*?\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*64px;/);
 });
 
 test("the selection count sits outside its group so count changes never move the group", () => {

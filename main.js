@@ -1330,7 +1330,12 @@ function toggleFindMenu() {
   if (findMenu.classList.contains("hidden")) openFindMenu();
   else closeFindMenu({ returnFocus: true });
 }
-$("#find-action").onclick = () => openFind();
+$("#find-action").onclick = () => {
+  if (document.querySelector(".modal:not(.hidden)")) return;
+  closeFindMenu();
+  if (findState.open) closeFind();
+  else openFind();
+};
 findMenuAction.onclick = event => {
   event.stopPropagation();
   toggleFindMenu();
