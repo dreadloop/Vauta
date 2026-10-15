@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 const cell = (row, key) => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
 
@@ -67,6 +69,72 @@ async function revealMainWindow(browser) {
   await browser.activateWindow();
 }
 
+async function checkFindControls(browser, fixture) {
+  const originallyDark = await browser.executeSync('return document.documentElement.classList.contains("dark");');
+  for (const theme of ["light", "dark"]) {
+    await browser.executeSync('document.documentElement.classList.toggle("dark", arguments[0] === "dark");', [theme]);
+    let expandedWidth;
+    for (const expanded of [true, false]) {
+      if (!expanded) await browser.click("#toggle-replace");
+      await browser.click("#find-match-case");
+      // WebDriver dispatches synthetic keys without native button activation.
+      // Check keyboard focus presentation separately from click activation.
+      await browser.activateWindow();
+      await browser.executeSync('document.querySelector("#find-match-case").focus();');
+      await browser.pressEnter();
+      assert.equal(await browser.attribute("#find-match-case", "aria-pressed"), "true");
+      await browser.waitUntil(async () => await browser.executeSync(`
+        return !document.getAnimations().some(animation => animation.effect?.target?.closest?.("#find-bar"));
+      `), 5000, "Find control transitions did not finish");
+      const view = await browser.executeSync(`
+        const read = id => {
+          const node = document.getElementById(id), style = getComputedStyle(node), rect = node.getBoundingClientRect();
+          return { width: rect.width, height: rect.height, left: rect.left, right: rect.right,
+            border: style.borderTopColor, fill: style.backgroundColor, color: style.color, outline: style.outlineStyle };
+        };
+        return { toggle: read("toggle-replace"), matchCase: read("find-match-case"), field: read("find-field"), find: read("find-action"),
+          label: document.querySelector("#toggle-replace span")?.textContent,
+          iconTransform: getComputedStyle(document.querySelector("#toggle-replace svg")).transform,
+          placeholder: document.querySelector("#find-query").placeholder,
+          dividerCount: document.querySelectorAll("#find-bar .find-divider").length,
+          actionIcons: [...document.querySelectorAll(".replace-row button")].every(button => button.firstElementChild?.matches("svg[aria-hidden=true]")),
+          leadingIcon: document.querySelector("#toggle-replace").firstElementChild.tagName.toLowerCase() === "svg",
+          focused: document.activeElement.id, viewport: innerWidth };
+      `);
+      assert.equal(view.label, "Replace");
+      assert.equal(view.focused, "find-match-case");
+      assert.equal(view.matchCase.outline, "solid");
+      assert.notEqual(view.matchCase.border, view.field.border);
+      assert.notEqual(view.matchCase.fill, view.field.fill);
+      assert.equal(view.matchCase.height, view.field.height);
+      assert.equal(view.toggle.height, view.field.height);
+      assert(view.matchCase.right <= view.toggle.left && view.toggle.right <= view.viewport, JSON.stringify(view));
+      assert.equal(view.toggle.border, view.matchCase.border);
+      assert.match(view.toggle.border, /^(?:rgba\(0, 0, 0, 0\)|transparent)$/);
+      assert.equal(view.placeholder, "Find text");
+      assert.equal(view.dividerCount, 1);
+      assert.equal(view.actionIcons, true);
+      assert.equal(view.toggle.color, expanded ? view.matchCase.color : view.field.color);
+      assert.notEqual(view.toggle.fill, view.find.fill, "Replace must remain distinct from Find's neutral fill");
+      if (expanded) assert.notEqual(view.toggle.fill, view.field.fill);
+      assert.equal(view.iconTransform, "none");
+      assert.equal(view.leadingIcon, true);
+      if (expanded) expandedWidth = view.toggle.width;
+      else assert.equal(view.toggle.width, expandedWidth, "Replace must keep its width when collapsed");
+      if (process.env.VAUTA_E2E_SCREENSHOT_DIR && fixture.format === "mp3") {
+        const directory = path.resolve(process.env.VAUTA_E2E_SCREENSHOT_DIR);
+        mkdirSync(directory, { recursive: true });
+        const data = await browser.request("GET", browser.sessionPath("/screenshot"));
+        writeFileSync(path.join(directory, `find-controls-${theme}-${expanded ? "expanded" : "collapsed"}.png`), Buffer.from(data, "base64"));
+      }
+      await browser.click("#find-match-case");
+      assert.equal(await browser.attribute("#find-match-case", "aria-pressed"), "false");
+    }
+    await browser.click("#toggle-replace");
+  }
+  await browser.executeSync('document.documentElement.classList.toggle("dark", arguments[0]);', [originallyDark]);
+}
+
 export async function runFind(browser, fixture) {
   await browser.waitForText("#track-count", "3 tracks");
   if (fixture.seedDistinctBatchMetadata) await seedDistinctBatchMetadata(browser);
@@ -81,6 +149,7 @@ export async function runFind(browser, fixture) {
   `), true);
   await browser.click('#find-menu [data-find-mode="replace"]');
   assert.doesNotMatch(await browser.attribute("#replace-row", "class"), /\bhidden\b/);
+  await checkFindControls(browser, fixture);
   const findLayout = await browser.executeSync(`
     const find = document.querySelector("#find-query").getBoundingClientRect();
     const replace = document.querySelector("#replace-query").getBoundingClientRect();

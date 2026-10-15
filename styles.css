@@ -766,18 +766,28 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   padding: 0;
 }
 
-.find-option,
-.find-navigation,
-.find-replace-toggle {
+.find-navigation {
   border-color: transparent;
   background: transparent;
 }
 
-.find-option:hover:not(:disabled),
-.find-navigation:hover:not(:disabled),
-.find-replace-toggle:hover:not(:disabled) {
+.find-navigation:hover:not(:disabled) {
   border-color: transparent;
   background: var(--hover);
+  box-shadow: none;
+}
+
+.find-option,
+.find-replace-toggle {
+  flex: none;
+  border-color: transparent;
+  background: var(--surface-strong);
+}
+
+.find-option:hover:not(:disabled),
+.find-replace-toggle:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--surface-strong), var(--text) 6%);
   box-shadow: none;
 }
 
@@ -788,9 +798,31 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   color: var(--accent);
 }
 
+.find-option[aria-pressed="true"]:hover:not(:disabled),
+.find-replace-toggle[aria-expanded="true"]:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--selected-strong);
+}
+
 .find-replace-toggle,
 .replace-row button {
   height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.find-replace-toggle svg,
+.replacement-action-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .find-navigation svg {

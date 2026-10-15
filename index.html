@@ -113,11 +113,10 @@
       <div class="find-content">
         <div class="find-row">
           <label for="find-query">Find</label>
-          <span class="find-field"><svg class="find-field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="m15.5 15.5 4 4" /></svg><input id="find-query" type="search" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Title, artist, album, or filename" aria-controls="track-grid" aria-keyshortcuts="Control+F Meta+F" /></span>
+          <span class="find-field"><svg class="find-field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="m15.5 15.5 4 4" /></svg><input id="find-query" type="search" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Find text" aria-controls="track-grid" aria-keyshortcuts="Control+F Meta+F" /></span>
           <span id="find-results" class="find-results" role="status" aria-live="polite" aria-atomic="true"></span>
           <button id="find-previous" class="find-navigation" type="button" disabled title="Previous match (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5" /></svg></button>
           <button id="find-next" class="find-navigation" type="button" disabled title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
-          <span class="find-divider" aria-hidden="true"></span>
           <span class="select-field">
             <select id="find-field" title="Choose fields to search" aria-label="Find in">
               <option value="all">All fields</option>
@@ -129,13 +128,14 @@
             <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 6 5-6" /></svg>
           </span>
           <button id="find-match-case" class="find-option" type="button" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
-          <button id="toggle-replace" class="find-replace-toggle" type="button" title="Show Replace" aria-label="Show Replace" aria-controls="replace-row" aria-expanded="false">Replace</button>
+          <span class="find-divider" aria-hidden="true"></span>
+          <button id="toggle-replace" class="find-replace-toggle" type="button" title="Show or hide replacement field" aria-label="Replace" aria-controls="replace-row" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 10 5 5-5 5" /><path d="M4 4v7a4 4 0 0 0 4 4h12" /></svg><span>Replace</span></button>
         </div>
         <div id="replace-row" class="find-row replace-row hidden">
           <label for="replace-query">Replace</label>
-          <span class="find-field"><svg class="find-field-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 10 5 5-5 5" /><path d="M4 4v7a4 4 0 0 0 4 4h12" /></svg><input id="replace-query" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Replacement text" aria-controls="track-grid" aria-keyshortcuts="Control+Shift+F Meta+Shift+F" /></span>
-          <button id="replace-current" type="button" disabled title="Replace in this field and go to the next match">Replace and next</button>
-          <button id="replace-all" type="button" disabled>Replace all</button>
+          <span class="find-field"><svg class="find-field-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5-13 13-5 1 1-5Z" /><path d="m14 5 5 5" /></svg><input id="replace-query" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Replacement text" aria-controls="track-grid" aria-keyshortcuts="Control+Shift+F Meta+Shift+F" /></span>
+          <button id="replace-current" type="button" disabled title="Replace in this field and go to the next match"><svg class="replacement-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg><span>Replace and next</span></button>
+          <button id="replace-all" type="button" disabled><svg class="replacement-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4" /><path d="M3 11V8a2 2 0 0 1 2-2h16" /><path d="m7 22-4-4 4-4" /><path d="M21 13v3a2 2 0 0 1-2 2H3" /></svg><span>Replace all</span></button>
         </div>
       </div>
       <button id="close-find" class="find-navigation" type="button" title="Close find (Esc)" aria-label="Close find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button>

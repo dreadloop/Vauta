@@ -1167,7 +1167,7 @@ function updateFindControls() {
   findNext.disabled = !hasMatches;
   replaceCurrent.disabled = savingChanges || revertingSelection || findState.currentIndex < 0;
   replaceAll.disabled = savingChanges || revertingSelection || !hasMatches;
-  replaceAll.textContent = hasMatches ? `Replace all (${findState.matches.length})` : "Replace all";
+  replaceAll.querySelector("span").textContent = hasMatches ? `Replace all (${findState.matches.length})` : "Replace all";
   if (!findState.query) findResults.textContent = "";
   else if (!hasMatches) findResults.textContent = "No matching fields";
   else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} matching field${findState.matches.length === 1 ? "" : "s"}`;
@@ -1269,7 +1269,6 @@ function setReplaceOpen(open, { focus = false } = {}) {
   document.body.classList.toggle("find-replace-open", open);
   $("#replace-row").classList.toggle("hidden", !open);
   $("#toggle-replace").setAttribute("aria-expanded", String(open));
-  $("#toggle-replace").textContent = open ? "Hide replace" : "Replace";
   findBar.setAttribute("aria-label", open ? "Find and replace tracks" : "Find tracks");
   if (focus) (open ? replaceQuery : findQuery).focus();
   render();
@@ -1302,7 +1301,6 @@ function closeFind() {
   document.body.classList.remove("find-replace-open");
   $("#replace-row").classList.add("hidden");
   $("#toggle-replace").setAttribute("aria-expanded", "false");
-  $("#toggle-replace").textContent = "Replace";
   findBar.setAttribute("aria-label", "Find tracks");
   findBar.classList.add("hidden");
   $("#find-action").setAttribute("aria-expanded", "false");

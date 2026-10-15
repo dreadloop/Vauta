@@ -232,7 +232,8 @@ Genre, and Track #. The chevron beside Find opens Find or Find
 and Replace directly; **Ctrl/Cmd+Shift+F** also opens Replace. Matching is literal;
 characters such as `.` or `*` are not treated as patterns. Matching is
 case-insensitive by default.
-Turn on **Match case** when capitalization must match exactly, and use the field
+Enter a query in **Find text**. Turn on **Match case** (`Aa`) when capitalization
+must match exactly, and use the field
 menu to limit either operation to a visible metadata field or Filename. Cover art and
 hidden folder paths are not searched.
 
@@ -251,6 +252,9 @@ If an edit makes the current cell stop matching, Vauta updates the match count b
 keeps that cell and the viewport in place. The counter shows the number of
 remaining matches without marking another one current. The next **Enter** or
 **Shift+Enter** resumes after or before the edited cell.
+
+The **Replace** button shows or hides the replacement row. Its background stays
+highlighted while the row is open.
 
 Find and replace works in matching fields rather than individual highlighted text
 occurrences. **Replace and next** replaces every non-overlapping occurrence in the

@@ -20,8 +20,8 @@ test("find and replace exposes an accessible keyboard-operated search surface", 
   assert.match(html, /id="find-field"[^>]*aria-label="Find in"[\s\S]+?<option value="filename">Filename<\/option>/);
   assert.match(html, /id="find-match-case"[^>]*aria-label="Match case"[^>]*aria-pressed="false"/);
   assert.match(html, /id="replace-query"[^>]*maxlength="256"[^>]*aria-keyshortcuts="Control\+Shift\+F Meta\+Shift\+F"/);
-  assert.match(html, /id="replace-current"[^>]*disabled[^>]*>Replace and next<\/button>/);
-  assert.match(html, /id="replace-all"[^>]*disabled[^>]*>Replace all<\/button>/);
+  assert.match(html, /id="replace-current"[^>]*disabled[^>]*><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg><span>Replace and next<\/span><\/button>/);
+  assert.match(html, /id="replace-all"[^>]*disabled[^>]*><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg><span>Replace all<\/span><\/button>/);
   assert.match(html, /id="find-results"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"><\/span>/);
   // An empty query shows no result text; the placeholder already says what to type.
   assert.match(source, /if \(!findState\.query\) findResults\.textContent = "";/);
@@ -52,6 +52,55 @@ test("replacement text is cleared whenever Replace is hidden or Find is closed",
 
   assert.match(replaceVisibility, /if \(!open\) \{\s+findState\.replacement = "";\s+replaceQuery\.value = "";/);
   assert.match(closeFind, /findState\.replaceOpen = false;\s+findState\.replacement = "";\s+replaceQuery\.value = "";/);
+});
+
+test("Replace expansion preserves its label and leading replacement icon", () => {
+  const attributes = new Map();
+  const toggle = {
+    setAttribute: (key, value) => attributes.set(key, value),
+    set textContent(_) { assert.fail("Expansion must preserve the label and SVG children"); },
+  };
+  const findState = { replacement: "temporary" };
+  const replaceQuery = { value: "temporary", focus() {} };
+  const context = {
+    $: selector => selector === "#toggle-replace" ? toggle : { classList: { toggle() {} } },
+    document: { body: { classList: { toggle() {} } } },
+    findState, replaceQuery, findQuery: { focus() {} },
+    findBar: { setAttribute() {} }, render() {},
+  };
+  vm.runInNewContext(sourceSection(source, "function setReplaceOpen", "function openFind"), context);
+  for (const open of [true, false, true]) {
+    context.setReplaceOpen(open);
+    assert.equal(attributes.get("aria-expanded"), String(open));
+    assert.equal(findState.replaceOpen, open);
+  }
+  assert.equal(replaceQuery.value, "");
+  assert.match(html, /id="toggle-replace"[^>]*aria-label="Replace"[^>]*><svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg><span>Replace<\/span><\/button>/);
+});
+
+test("Find uses a field-independent placeholder and one divider before Replace", () => {
+  assert.match(html, /id="find-query"[^>]*placeholder="Find text"/);
+  const findBar = html.slice(html.indexOf('<section id="find-bar"'), html.indexOf('<button id="close-find"'));
+  assert.equal((findBar.match(/class="find-divider"/g) || []).length, 1);
+  assert.match(findBar, /id="find-match-case"[^>]*>Aa<\/button>\s+<span class="find-divider"[^>]*><\/span>\s+<button id="toggle-replace"/);
+});
+
+test("Replace all count updates preserve the action glyph", () => {
+  const label = { textContent: "Replace all" };
+  const replaceAll = {
+    querySelector(selector) { assert.equal(selector, "span"); return label; },
+    set textContent(_) { assert.fail("Count updates must preserve the icon"); },
+  };
+  const context = { findState: { matches: [], currentIndex: -1, query: "" },
+    findPrevious: {}, findNext: {}, replaceCurrent: {}, replaceAll,
+    findResults: {}, savingChanges: false, revertingSelection: false };
+  vm.runInNewContext(sourceSection(source, "function updateFindControls", "function refreshFindHighlights"), context);
+  for (const count of [0, 3, 1, 0]) {
+    context.findState.matches = Array(count).fill({});
+    context.updateFindControls();
+    assert.equal(label.textContent, count ? `Replace all (${count})` : "Replace all");
+    assert.equal(replaceAll.disabled, count === 0);
+  }
 });
 
 test("opening and navigating find do not replace the user's cell selection", () => {

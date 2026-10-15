@@ -15,8 +15,8 @@ test("replacement confirmation names both history stacks and keeps its accessibl
   assert.match(html, /id="cancel-replace-without-undo"[^>]*data-initial-focus/);
 });
 
-test("approved actions retain clear scopes and rejected replacement naming", () => {
-  assert.match(html, /title="Show Replace" aria-label="Show Replace"/);
+test("actions retain clear scopes and the Replace disclosure names its visible control", () => {
+  assert.match(html, /id="toggle-replace"[^>]*title="Show or hide replacement field" aria-label="Replace"[^>]*aria-controls="replace-row"[^>]*aria-expanded="false"/);
   assert.match(html, /id="clean-list"[^>]*title="Remove unchanged tracks from list"[^>]*aria-label="Remove unchanged tracks from list"[\s\S]+?>Remove unchanged tracks</);
   assert.match(html, /id="extract-cover-preview"[^>]*title="Save cover art…"[^>]*aria-label="Save cover art…"/);
   assert.match(html, /id="save-error-summary">Saved changes were kept\. The following files were not saved\.<\/p>/);
