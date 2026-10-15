@@ -166,6 +166,20 @@ export async function runZoomLayout(browser, fixture) {
         const findView = await browser.executeSync('const r=document.querySelector("#find-bar").getBoundingClientRect();const viewport=document.documentElement.getBoundingClientRect(); return {right:r.right,bottom:r.bottom,width:viewport.right,height:viewport.bottom,children:[...document.querySelectorAll("#find-bar input, #find-bar button, #find-bar select")].filter(n=>n.offsetParent).map(n=>({id:n.id,left:n.getBoundingClientRect().left,right:n.getBoundingClientRect().right}))};');
         if (!(findView.right <= findView.width && findView.bottom < findView.height)) await capture("find-failure");
         assert(findView.right<=findView.width && findView.bottom<findView.height,JSON.stringify({percent,width,height,theme,layout,findView}));
+        const closeLayout = await browser.executeSync(`
+          const bar = document.querySelector("#find-bar");
+          const close = document.querySelector("#close-find").getBoundingClientRect();
+          const content = document.querySelector(".find-content").getBoundingClientRect();
+          const row = document.querySelector(".find-row").getBoundingClientRect();
+          return {inset: bar.getBoundingClientRect().right - close.right,
+            padding: parseFloat(getComputedStyle(bar).paddingRight),
+            gap: close.left - content.right, topOffset: close.top - row.top};
+        `);
+        assert(Math.abs(closeLayout.inset - closeLayout.padding) < 1 && closeLayout.gap >= 11.9
+          && Math.abs(closeLayout.topOffset) < 1, JSON.stringify({percent,width,closeLayout}));
+        assert(findView.children.every(control => control.left >= -1 && control.right <= findView.width + 1),
+          JSON.stringify({percent,width,findView}));
+        await capture(`find-${width}-${percent}-${theme}-${layout}`);
         await browser.click("#close-find");
         await browser.executeSync('document.querySelector("#grid-wrap").scrollTop=1200;');
         await waitZoom(browser,percent);

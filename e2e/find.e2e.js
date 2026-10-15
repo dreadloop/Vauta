@@ -137,6 +137,30 @@ export async function runFind(browser, fixture) {
     return [input.selectionStart, input.selectionEnd, input.value.length];
   `), [0, 5, 5]);
   await browser.waitForText("#find-results", "1 of 3");
+  // The toolbar toggles both modes; the keyboard shortcut keeps Find open.
+  await browser.click("#find-action");
+  assert.match(await browser.attribute("#find-bar", "class"), /\bhidden\b/);
+  assert.equal(await browser.attribute("#find-action", "aria-expanded"), "false");
+  assert.equal(await browser.executeSync("return document.querySelectorAll('td.cell.find-match').length;"), 0);
+  await browser.click("#find-action");
+  await browser.waitForText("#find-results", "1 of 3");
+  assert.equal(await browser.executeSync('return document.querySelector("#find-query").value;'), "title");
+  await browser.click("#toggle-replace");
+  await setReplacement(browser, "temporary");
+  await browser.click("#find-action");
+  assert.match(await browser.attribute("#find-bar", "class"), /\bhidden\b/);
+  assert.match(await browser.attribute("#replace-row", "class"), /\bhidden\b/);
+  assert.equal(await browser.executeSync('return document.querySelector("#replace-query").value;'), "");
+  await browser.click("#find-action");
+  await browser.executeSync('document.querySelector("#find-next").focus();');
+  await browser.pressShortcut("f");
+  assert.doesNotMatch(await browser.attribute("#find-bar", "class"), /\bhidden\b/);
+  assert.equal(await browser.executeSync('return document.activeElement.id;'), "find-query");
+  await browser.click("#close-find");
+  assert.match(await browser.attribute("#find-bar", "class"), /\bhidden\b/);
+  await browser.click("#find-action");
+  await browser.pressShortcut("f");
+
   const countLayout = await browser.executeSync(`
     const field = document.querySelector("#find-query").getBoundingClientRect();
     const count = document.querySelector("#find-results").getBoundingClientRect();

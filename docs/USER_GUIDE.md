@@ -199,7 +199,9 @@ menu to limit either operation to a visible metadata field or Filename. Cover ar
 hidden folder paths are not searched.
 
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
-wraps at either end, and **Escape** closes the find bar. The result counter, just left
+wraps at either end. Click **Find** again, use the close button at the far right,
+or press **Escape** to close the interface, including Replace. The search query is
+kept for reopening; **Ctrl/Cmd+F** opens or refocuses Find. The result counter, just left
 of the search field, shows the current match and total. Finding highlights matching cells in yellow, marks
 the current one with a stronger yellow and a ring, and reveals it without
 replacing an existing multi-cell selection. On a long list, the current result is

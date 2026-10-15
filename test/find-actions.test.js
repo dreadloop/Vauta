@@ -2,6 +2,7 @@ import { sourceSection } from "./helpers/source-section.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
 
 const [html, source, styles] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
@@ -89,4 +90,29 @@ test("replacement preserves Find's selection and viewport contracts", () => {
   assert.doesNotMatch(replacementFunctions, /clearSelection\(|state\.selected\s*=/);
   assert.match(replacementFunctions, /if \(mode === "current"\) moveFindMatch\(1\)/);
   assert.match(replacementFunctions, /replaceAll\.onclick = \(\) => requestReplacement\(\[\.\.\.findState\.matches\], "all"\)/);
+});
+
+test("Find button toggles the interface and respects modal ownership", () => {
+  const calls = [];
+  const button = {};
+  const findState = { open: false };
+  let modalOpen = false;
+  vm.runInNewContext(sourceSection(source, '$("#find-action").onclick =', 'findMenuAction.onclick ='), {
+    $: () => button,
+    document: { querySelector: () => modalOpen },
+    findState,
+    closeFindMenu: () => calls.push("menu"),
+    openFind: () => { findState.open = true; calls.push("open"); },
+    closeFind: () => { findState.open = false; calls.push("close"); },
+  });
+  button.onclick();
+  assert.equal(findState.open, true);
+  button.onclick();
+  assert.equal(findState.open, false);
+  button.onclick();
+  assert.equal(findState.open, true);
+  modalOpen = true;
+  button.onclick();
+  assert.equal(findState.open, true);
+  assert.deepEqual(calls, ["menu", "open", "menu", "close", "menu", "open"]);
 });

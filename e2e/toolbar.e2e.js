@@ -273,7 +273,9 @@ export async function runResponsiveToolbar(browser) {
     const find = document.querySelector("#find-query").getBoundingClientRect();
     const replace = document.querySelector("#replace-query").getBoundingClientRect();
     const content = document.querySelector(".find-content").getBoundingClientRect();
-    const findBar = document.querySelector("#find-bar").getBoundingClientRect();
+    const findBarElement = document.querySelector("#find-bar");
+    const findBar = findBarElement.getBoundingClientRect();
+    const close = document.querySelector("#close-find").getBoundingClientRect();
     const selection = document.querySelector("#selection-toolbar");
     const selectionRect = selection.getBoundingClientRect();
     const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
@@ -283,6 +285,11 @@ export async function runResponsiveToolbar(browser) {
         const rect = control.getBoundingClientRect();
         return rect.left >= 0 && rect.right <= innerWidth;
       }),
+      closeRightInset: findBar.right - close.right,
+      expectedRightInset: parseFloat(getComputedStyle(findBarElement).paddingRight),
+      closeTop: close.top,
+      controlsTop: firstRow.getBoundingClientRect().top,
+      closeGap: close.left - content.right,
       findLeft: find.left,
       findWidth: find.width,
       replaceLeft: replace.left,
@@ -299,6 +306,9 @@ export async function runResponsiveToolbar(browser) {
     };
   `);
   assert(findLayout.controlsInViewport, "Find controls overflowed at the minimum window width");
+  assert(Math.abs(findLayout.closeRightInset - findLayout.expectedRightInset) < 1, JSON.stringify(findLayout));
+  assert(Math.abs(findLayout.closeTop - findLayout.controlsTop) < 1, JSON.stringify(findLayout));
+  assert(findLayout.closeGap >= 12, "Close must stay separate from the Find controls");
   assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(180, findLayout.viewportWidth * 0.276))) < 1);
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
