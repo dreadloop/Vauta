@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const filenameSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="filename"]';
@@ -173,6 +173,20 @@ export async function runFilenameFormatter(browser, fixture) {
     && detailsLayout.right <= detailsLayout.width + 1 && detailsLayout.closeTop >= 0
     && detailsLayout.closeBottom <= detailsLayout.height + 1, JSON.stringify(detailsLayout));
   await captureCopyReview(browser, "formatter-file-details-minimum-150", fixture);
+  const fieldLayout = await browser.executeSync(`
+    return [...document.querySelectorAll("button[data-field]")].map(button => {
+      const bounds = button.getBoundingClientRect();
+      return {field: button.dataset.field, label: button.textContent.trim(), fits: bounds.left >= 0
+        && bounds.right <= innerWidth + 1 && bounds.top >= 0 && bounds.bottom <= innerHeight + 1
+        && button.scrollWidth <= button.clientWidth + 1};
+    });
+  `);
+  assert.deepEqual(fieldLayout.map(({field, label}) => ({field, label})), [
+    {field: "Artist", label: "Artist"}, {field: "Title", label: "Title"},
+    {field: "Album", label: "Album"}, {field: "AlbumArtist", label: "Album Artist"},
+    {field: "Genre", label: "Genre"}, {field: "TrackNumber", label: "Track #"},
+  ]);
+  assert(fieldLayout.every(button => button.fits), `Tag buttons must fit at minimum size and 150% zoom: ${JSON.stringify(fieldLayout)}`);
   assert.equal(await browser.text("#error-details-text"), rowReason);
   assert.equal(await browser.text("#error-details-file"), realpathSync(fixture.fixturePath));
   await browser.pressEscape();
@@ -312,4 +326,81 @@ export async function runFilenameFormatter(browser, fixture) {
 
   await browser.switchToWindow(mainHandle);
   await browser.waitForText(filenameSelector, "Original artist - Original title");
+  await browser.executeSync(`
+    const select = document.querySelector("#tag-layout");
+    select.value = "appleMusic";
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+  `);
+  const editField = async (key, value) => {
+    const selector = `#track-grid tbody tr[data-track-id] td.cell[data-key="${key}"]`;
+    await browser.click(selector);
+    await browser.pressEnter();
+    const input = await browser.waitForElement(`${selector} input`);
+    await browser.clear(input);
+    if (value) await browser.sendKeys(input, value);
+    await browser.pressEnter();
+    await browser.waitForText(selector, value);
+  };
+  const extraFields = [
+    {key: "albumArtist", token: "AlbumArtist", label: "Album Artist", value: "Saved album artist"},
+    {key: "genre", token: "Genre", label: "Genre", value: "Saved genre"},
+    {key: "trackNumber", token: "TrackNumber", label: "Track #", value: "1"},
+  ];
+  // Normalize all formats to the same missing-tag baseline before editing the grid.
+  for (const field of extraFields) await editField(field.key, "");
+  if (await browser.executeSync('return !document.querySelector("#save-all").disabled;')) {
+    await browser.click("#save-all");
+  }
+  await browser.waitForText("#dirty-count", "0 unsaved tracks");
+  const missingTagBytes = readFileSync(renamedPath);
+  for (const field of extraFields) await editField(field.key, field.value);
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+
+  const formatterHandle = (await browser.windowHandles()).find(handle => handle !== mainHandle);
+  await browser.switchToWindow(formatterHandle);
+  await browser.click("#use-open-files");
+  for (const field of extraFields) {
+    await setPattern(browser, "");
+    await browser.click(`button[data-field="${field.token}"]`);
+    assert.equal(await browser.attribute("#filename-scheme", "value"), `{${field.token}}`);
+    await waitCounts(browser, {ready: 0, failed: 1, unchanged: 0});
+    const missingField = new RegExp(field.label.replace(" #", "(?: #| number)"), "i");
+    await browser.waitUntil(async () => missingField.test(await browser.attribute(".proposal", "title")), 5000,
+      `Expected a missing saved ${field.label} problem`);
+    assert.equal(await browser.executeSync('return document.querySelector("#rename-files").disabled;'), true);
+    assert.deepEqual(readFileSync(renamedPath), missingTagBytes, "Missing saved tags must never rename or rewrite a file, even when the editor has a value");
+  }
+  await setPattern(browser, "{AlbumArtist} - {Genre} - {TrackNumber} - {Title}");
+  await waitCounts(browser, {ready: 0, failed: 1, unchanged: 0});
+  await captureCopyReview(browser, "formatter-missing-saved-fields", fixture);
+
+  await browser.switchToWindow(mainHandle);
+  await browser.click("#save-all");
+  await browser.waitForText("#dirty-count", "0 unsaved tracks");
+  await browser.waitForText("#status", "Saved 1 track.");
+  const savedTags = fixture.read(renamedPath);
+  assert.equal(savedTags.tags.TPE2, "Saved album artist");
+  assert.equal(savedTags.tags.TCON, "Saved genre");
+  assert.match(savedTags.tags.TRCK, /^1(?:\/\d+)?$/);
+  assert.equal(savedTags.audioHash, fixture.audioHash);
+  const savedBytes = readFileSync(renamedPath);
+
+  await browser.switchToWindow(formatterHandle);
+  await browser.click("#refresh-preview");
+  await waitCounts(browser, {ready: 1, failed: 0, unchanged: 0});
+  const extendedStem = "Saved album artist - Saved genre - 01 - Original title";
+  await browser.waitUntil(async () => (await browser.text(".proposal")).includes(`${extendedStem}.${fixture.extension}`), 5000,
+    "All added fields use saved tags and track numbers have at least two digits");
+  await captureCopyReview(browser, "formatter-extended-fields-preview", fixture);
+  await browser.click("#rename-files");
+  await browser.waitForText("#warning-title", "Rename 1 file?");
+  await browser.click("#accept-warning");
+  await browser.waitForText("#action-summary", "1 renamed · 0 unchanged · 0 not renamed");
+  const extendedPath = path.join(fixture.directory, `${extendedStem}.${fixture.extension}`);
+  assert.equal(existsSync(renamedPath), false);
+  assert.deepEqual(readFileSync(extendedPath), savedBytes, "Formatting with extended fields preserves every file byte");
+  assert.deepEqual(fixture.read(extendedPath).tags, savedTags.tags);
+  await browser.switchToWindow(mainHandle);
+  await browser.waitForText(filenameSelector, extendedStem);
+  assert.equal(await browser.text("#status"), "Updated 1 open track after renaming.");
 }

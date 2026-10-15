@@ -180,6 +180,12 @@ test("filename scheme fields replace the selected range and leave the caret afte
     value: "{Artist} - Title",
     selectionStart: 8,
   });
+  for (const field of ["AlbumArtist", "Genre", "TrackNumber"]) {
+    assert.deepEqual(insertFilenameSchemeField("{Title}", 0, 7, field), {
+      value: `{${field}}`,
+      selectionStart: field.length + 2,
+    });
+  }
   assert.deepEqual(insertFilenameSchemeField("Name", 4, 4, "Title"), {
     value: "Name{Title}",
     selectionStart: 11,
@@ -1179,6 +1185,8 @@ test("scheme example renders tokens and escaped braces as a complete example fil
   assert.equal(formatSchemeExample(undefined), "Example filename.mp3");
   assert.equal(formatSchemeExample("{Artist} - {Title}"), "Example Artist - Example Title.mp3");
   assert.equal(formatSchemeExample("{Album}"), "Example Album.mp3");
+  assert.equal(formatSchemeExample("{AlbumArtist} - {TrackNumber} - {Title} - {Genre}"), "Example Album Artist - 01 - Example Title - Rock.mp3");
+  assert.equal(formatSchemeExample("{{{AlbumArtist}}} {{TrackNumber}} {TrackNumber}"), "{Example Album Artist} {TrackNumber} 01.mp3");
   assert.equal(formatSchemeExample("My {Title}"), "My Example Title.mp3");
   assert.equal(formatSchemeExample("Prefix {{Artist}}"), "Prefix {Artist}.mp3");
   assert.equal(formatSchemeExample("Suffix {{"), "Suffix {.mp3");
@@ -1249,9 +1257,9 @@ test("filename pattern errors say how to fix each pattern", () => {
     ["", "Enter a filename pattern."],
     ["{Artist", "Close the field with }, or type {{ for a literal brace."],
     ["Artist}", "Remove the extra }, or type }} for a literal brace."],
-    ["{}", "Enter Artist, Title, or Album inside the braces."],
-    ["{Artist} - {Year}", "Unknown field {Year}. Use Artist, Title, or Album."],
-    ["{{literal}}", "Include at least one field: Artist, Title, or Album."],
+    ["{}", "Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces."],
+    ["{Artist} - {Year}", "Unknown field {Year}. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber."],
+    ["{{literal}}", "Include at least one field: Artist, Title, Album, AlbumArtist, Genre, or TrackNumber."],
     [`{Title}${"x".repeat(250)}`, "Shorten the pattern to 256 characters or fewer."],
   ]) assert.equal(filenameSchemeError(scheme), message);
   assert.equal(filenameSchemeError(null), "Enter a filename pattern.");

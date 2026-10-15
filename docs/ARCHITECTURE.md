@@ -649,9 +649,12 @@ Tools opens or focuses the formatter's separate, single-instance webview window.
 Its virtualized Preview filenames list does not enter `main.js`'s track session.
 The compact file toolbar sits above a full-width Filename pattern field and a
 complete sample filename. A `{Artist} - {Title}` pattern is used by default; the
-native parser also supports `{Album}` and doubled literal braces. Each tag used
-in the pattern must have a saved value on disk, including for files open in the
-editor; unsaved grid values are not used.
+native parser also supports `{Album}`, `{AlbumArtist}`, `{Genre}`, `{TrackNumber}`,
+and doubled literal braces. Track numbers use at least two digits (1 becomes 01;
+123 stays 123); absent or zero track numbers count as missing. All fields are
+available in either editor layout, and Album Artist never falls back to Artist.
+Each tag used in the pattern must have a saved value on disk, including for files
+open in the editor; unsaved grid values are not used.
 
 `collect_filename_sources(paths)` uses the existing bounded traversal to return
 pending canonical file entries, failed scan rows, and `limitReached`. The frontend

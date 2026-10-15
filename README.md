@@ -16,7 +16,8 @@ copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light 
 themes with an automatic system option, and cover previews are built in.
 
 The separate **Automatic Filename Formatter** tool can rename an existing
-library from Title, Artist, and Album tags saved on disk without loading those files into the
+library from Title, Artist, Album, Album Artist, Genre, and Track # tags saved on disk
+without loading those files into the
 editing grid or rewriting their tags.
 
 Vauta does **not** identify songs, fetch metadata or artwork, play audio, organize a

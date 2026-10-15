@@ -21,11 +21,14 @@
       <section class="pattern-section" aria-label="Filename pattern">
         <div class="pattern-heading">
           <label for="filename-scheme">Filename pattern</label>
-          <div class="field-buttons" aria-label="Insert a tag field">
+          <div class="field-buttons" role="group" aria-label="Insert a tag field">
             <span>Insert</span>
             <button type="button" data-field="Artist">Artist</button>
             <button type="button" data-field="Title">Title</button>
             <button type="button" data-field="Album">Album</button>
+            <button type="button" data-field="AlbumArtist">Album Artist</button>
+            <button type="button" data-field="Genre">Genre</button>
+            <button type="button" data-field="TrackNumber">Track #</button>
           </div>
         </div>
         <input id="filename-scheme" value="{Artist} - {Title}" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="scheme-error scheme-example scheme-help" />

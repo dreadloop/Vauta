@@ -151,7 +151,8 @@ export function createBoundedSearchIndex(limit = maxSearchIndexBytes) {
   };
   return cache;
 }
-export const filenameSchemeFields = ["Artist", "Title", "Album"];
+export const filenameSchemeFields = ["Artist", "Title", "Album", "AlbumArtist", "Genre", "TrackNumber"];
+const filenameSchemeFieldList = "Artist, Title, Album, AlbumArtist, Genre, or TrackNumber";
 export const adjustableColumnNames = ["row", "title", "artist", "album_artist", "album", "genre", "track_number"];
 export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 45, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 90, filename: 255 });
 export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album_artist: 110, album: 110, genre: 110, track_number: 70, filename: 110 });
@@ -175,14 +176,16 @@ export function isDarkTheme(theme, prefersDark) {
 }
 
 export function formatSchemeExample(scheme) {
-  const example = String(scheme ?? "")
-    .replaceAll("{{", "\u0000")
-    .replaceAll("}}", "\u0001")
-    .replaceAll("{Artist}", "Example Artist")
-    .replaceAll("{Title}", "Example Title")
-    .replaceAll("{Album}", "Example Album")
-    .replaceAll("\u0000", "{")
-    .replaceAll("\u0001", "}");
+  const examples = {
+    Artist: "Example Artist", Title: "Example Title", Album: "Example Album",
+    AlbumArtist: "Example Album Artist", Genre: "Rock", TrackNumber: "01",
+  };
+  // Scan once so escaped braces cannot hide a field inside {{{Title}}}.
+  const example = String(scheme ?? "").replace(/{{|}}|\{([^{}]*)\}/g, (token, field) => {
+    if (token === "{{") return "{";
+    if (token === "}}") return "}";
+    return Object.hasOwn(examples, field) ? examples[field] : token;
+  });
   return `${example || "Example filename"}.mp3`;
 }
 
@@ -205,12 +208,12 @@ export function filenameSchemeError(scheme) {
     const end = value.indexOf("}", index + 1);
     if (end === -1) return "Close the field with }, or type {{ for a literal brace.";
     const token = value.slice(index + 1, end);
-    if (!token) return "Enter Artist, Title, or Album inside the braces.";
-    if (!filenameSchemeFields.includes(token)) return `Unknown field {${token}}. Use Artist, Title, or Album.`;
+    if (!token) return `Enter ${filenameSchemeFieldList} inside the braces.`;
+    if (!filenameSchemeFields.includes(token)) return `Unknown field {${token}}. Use ${filenameSchemeFieldList}.`;
     fields++;
     index = end + 1;
   }
-  return fields ? "" : "Include at least one field: Artist, Title, or Album.";
+  return fields ? "" : `Include at least one field: ${filenameSchemeFieldList}.`;
 }
 
 export function formatterStatusLabel(status) {

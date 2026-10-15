@@ -32,7 +32,7 @@ test("the formatter previews automatically and reserves its warning for disk cha
   assert.doesNotMatch(html, /id="(?:experimental-badge|review-names|copy-report)"/);
   assert.doesNotMatch(html, /Build filenames from|Open files use their tags currently saved|Choose music and review the scheme|Nothing has been reviewed/);
   assert.match(html, /id="filename-scheme" value="\{Artist\} - \{Title\}"/);
-  for (const field of ["Artist", "Title", "Album"]) {
+  for (const field of ["Artist", "Title", "Album", "AlbumArtist", "Genre", "TrackNumber"]) {
     assert.match(html, new RegExp(`data-field="${field}"`));
   }
   assert.match(html, /id="use-open-files"[^>]*>Use files open in Vauta</);

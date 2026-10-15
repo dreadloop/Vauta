@@ -175,18 +175,25 @@ or dropped. Changing the filename pattern updates the preview after a short paus
 Open tracks remain usable in the editing grid. After a successful rename, Vauta
 updates their disk paths and latest saved filename baselines. An unsaved filename
 edit in the grid is preserved and remains dirty against the new on-disk filename.
-The formatter reads metadata currently saved in each file, so save pending Artist,
-Title, or Album edits first if you want them used in the filename.
+The formatter reads metadata currently saved in each file, so save pending tag
+edits first if you want them used in the filename.
 
 The full-width **Filename pattern** field defaults to `{Artist} - {Title}`. The
-Artist, Title, and Album buttons insert fields at the current cursor or replace
-selected pattern text. A complete sample filename, such as
+Artist, Title, Album, Album Artist, Genre, and Track # buttons insert fields at
+the current cursor or replace selected pattern text. All six fields are available
+in either editor layout. A complete sample filename, such as
 `Example Artist - Example Title.mp3`, appears below the field. Literal text can
 appear between fields; use `{{` or `}}` for a literal brace. Each tag used in the
 pattern needs a non-empty value saved on disk for a file to be eligible. Unused
-tags can be blank. If the pattern is invalid, such as `{Year}` or an unclosed
-brace, the reason replaces the example after you pause typing. Files show
-Waiting until the pattern is fixed.
+tags can be blank. Album Artist must have its own value; Artist is not used as a
+substitute. `{TrackNumber}` uses at least two digits, such as `01`, `12`, or `123`,
+without a track total. Missing or zero track numbers count as empty.
+
+For example, `{TrackNumber} - {Title}` produces `01 - Example Title.mp3`, and
+`{AlbumArtist} - {Album} - {TrackNumber} - {Title}` includes the album details.
+Use `{Genre}` to include the genre. If the pattern is invalid, such as `{Year}` or
+an unclosed brace, the reason replaces the example after you pause typing. Files
+show Waiting until the pattern is fixed.
 
 The preview lists **Status**, **Current filename**, and **New filename**, with
 Ready, Unchanged, and Problem statuses. Problem reasons appear separately below

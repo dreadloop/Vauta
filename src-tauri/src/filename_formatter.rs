@@ -9,6 +9,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fs,
     io::ErrorKind,
@@ -99,6 +100,9 @@ enum TagField {
     Artist,
     Title,
     Album,
+    AlbumArtist,
+    Genre,
+    TrackNumber,
 }
 
 impl TagField {
@@ -107,14 +111,23 @@ impl TagField {
             Self::Artist => "Artist",
             Self::Title => "Title",
             Self::Album => "Album",
+            Self::AlbumArtist => "Album Artist",
+            Self::Genre => "Genre",
+            Self::TrackNumber => "Track #",
         }
     }
 
-    fn value(self, metadata: &AudioMetadata) -> &str {
+    fn value(self, metadata: &AudioMetadata) -> Cow<'_, str> {
         match self {
-            Self::Artist => metadata.artist(),
-            Self::Title => metadata.title(),
-            Self::Album => metadata.album(),
+            Self::Artist => Cow::Borrowed(metadata.artist()),
+            Self::Title => Cow::Borrowed(metadata.title()),
+            Self::Album => Cow::Borrowed(metadata.album()),
+            Self::AlbumArtist => Cow::Borrowed(metadata.album_artist()),
+            Self::Genre => Cow::Borrowed(metadata.genre()),
+            Self::TrackNumber => metadata
+                .track_number()
+                .map(|number| Cow::Owned(format!("{number:02}")))
+                .unwrap_or(Cow::Borrowed("")),
         }
     }
 }
@@ -307,12 +320,15 @@ fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
                     "Artist" => TagField::Artist,
                     "Title" => TagField::Title,
                     "Album" => TagField::Album,
+                    "AlbumArtist" => TagField::AlbumArtist,
+                    "Genre" => TagField::Genre,
+                    "TrackNumber" => TagField::TrackNumber,
                     "" => {
-                        return Err("Enter Artist, Title, or Album inside the braces.".to_string())
+                        return Err("Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces.".to_string())
                     }
                     _ => {
                         return Err(format!(
-                            "Unknown field '{{{token}}}'. Use Artist, Title, or Album"
+                            "Unknown field '{{{token}}}'. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber"
                         ))
                     }
                 };
@@ -370,7 +386,7 @@ fn render_scheme(parts: &[PatternPart], metadata: &AudioMetadata) -> Result<Stri
                         missing.push(*field);
                     }
                 } else {
-                    rendered.push_str(value);
+                    rendered.push_str(&value);
                 }
             }
         }
@@ -1556,15 +1572,133 @@ mod tests {
     }
 
     #[test]
+    fn track_number_patterns_pad_without_truncating_or_using_totals() {
+        let parts = parse_scheme("{TrackNumber} - {Title}").unwrap();
+        for (stored, expected) in [
+            ("1/12", "01"),
+            ("9", "09"),
+            ("10", "10"),
+            ("123", "123"),
+            ("4294967295", "4294967295"),
+        ] {
+            let mut tag = Tag::new();
+            tag.set_title("Title");
+            tag.set_text("TRCK", stored);
+            assert_eq!(
+                render_scheme(&parts, &AudioMetadata::Mp3(Some(tag))).unwrap(),
+                format!("{expected} - Title")
+            );
+        }
+        for stored in ["", "0", "0/12", "invalid", "4294967296"] {
+            let mut tag = Tag::new();
+            tag.set_title("Title");
+            tag.set_text("TRCK", stored);
+            assert_eq!(
+                render_scheme(&parts, &AudioMetadata::Mp3(Some(tag))).unwrap_err(),
+                "Track # is empty"
+            );
+        }
+    }
+
+    #[test]
+    fn new_pattern_fields_require_their_own_nonempty_values() {
+        let mut tag = Tag::new();
+        tag.set_artist("Artist must not substitute for Album Artist");
+        tag.set_album_artist("  ");
+        tag.set_genre("  ");
+        let metadata = AudioMetadata::Mp3(Some(tag));
+        for (scheme, expected) in [
+            ("{AlbumArtist}", "Album Artist is empty"),
+            ("{Genre}", "Genre is empty"),
+            ("{TrackNumber}", "Track # is empty"),
+            (
+                "{AlbumArtist} {Genre} {TrackNumber} {AlbumArtist}",
+                "Album Artist and Genre and Track # are empty",
+            ),
+        ] {
+            assert_eq!(
+                render_scheme(&parse_scheme(scheme).unwrap(), &metadata).unwrap_err(),
+                expected
+            );
+        }
+        assert_eq!(
+            render_scheme(&parse_scheme("{Artist}").unwrap(), &metadata).unwrap(),
+            "Artist must not substitute for Album Artist"
+        );
+    }
+
+    #[test]
+    fn extended_patterns_read_saved_tags_without_modifying_any_audio_format() {
+        let root = TempDir::new();
+        let parts =
+            parse_scheme("{AlbumArtist} - {Album} - {TrackNumber} - {Title} - {Genre}").unwrap();
+        for extension in ["mp3", "M4A", "FLAC"] {
+            let source = root.0.join(format!("Original.{extension}"));
+            match extension {
+                "mp3" => {
+                    tagged_mp3(&source, "Performer", "Title", "Album");
+                }
+                "M4A" => {
+                    tagged_m4a(&source);
+                }
+                "FLAC" => {
+                    tagged_flac(&source);
+                }
+                _ => unreachable!(),
+            }
+            let mut metadata = AudioMetadata::read_from_path(&source).unwrap();
+            metadata.set_album_artist("Album Artist");
+            metadata.set_album("Album");
+            metadata.set_title("Title");
+            metadata.set_genre("Jazz/Funk");
+            metadata.set_track_number(Some(7)).unwrap();
+            metadata.write_to_path(&source).unwrap();
+            // Planning must read the saved values, even if an editor has pending edits.
+            metadata.set_album_artist("Unsaved Album Artist");
+            metadata.set_genre("Unsaved Genre");
+            metadata.set_track_number(Some(99)).unwrap();
+            let before = fs::read(&source).unwrap();
+            let candidate = plan_one(source.clone(), &parts, 0);
+            assert_eq!(candidate.preview.status, "ready");
+            assert_eq!(
+                candidate.preview.proposed_filename,
+                Some(format!(
+                    "Album Artist - Album - 07 - Title - JazzFunk.{extension}"
+                ))
+            );
+            assert!(candidate.planned.is_some());
+            assert_eq!(fs::read(&source).unwrap(), before);
+            let saved = AudioMetadata::read_from_path(&source).unwrap();
+            assert_eq!(saved.album_artist(), "Album Artist");
+            assert_eq!(saved.genre(), "Jazz/Funk");
+            assert_eq!(saved.track_number(), Some(7));
+
+            metadata.set_album_artist("");
+            metadata.set_genre("");
+            metadata.set_track_number(None).unwrap();
+            metadata.write_to_path(&source).unwrap();
+            let before = fs::read(&source).unwrap();
+            let candidate = plan_one(source.clone(), &parts, 0);
+            assert_eq!(candidate.preview.status, "failed");
+            assert!(candidate.planned.is_none());
+            assert_eq!(
+                candidate.preview.reason.as_deref(),
+                Some("Album Artist and Track # and Genre are empty")
+            );
+            assert_eq!(fs::read(&source).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn invalid_patterns_retain_field_and_brace_diagnostics() {
         for (pattern, expected) in [
             ("", "Enter a filename pattern"),
             ("{Artist", "The filename pattern contains an unmatched '{'"),
             ("Title}", "The filename pattern contains an unmatched '}'"),
-            ("{}", "Enter Artist, Title, or Album inside the braces."),
+            ("{}", "Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces."),
             (
                 "{Unknown}",
-                "Unknown field '{Unknown}'. Use Artist, Title, or Album",
+                "Unknown field '{Unknown}'. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber",
             ),
             (
                 "literal",

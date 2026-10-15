@@ -69,7 +69,7 @@ test("native validation, import, and recovery guidance survives error presentati
     "For M4A files, Track # must be blank or between 1 and 65,535.",
     "Already open in Vauta.", "Already included in this import.",
     "Symbolic link skipped. Open the file directly to import its target.",
-    "Unknown field '{Year}'. Use Artist, Title, or Album",
+    "Unknown field '{Year}'. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber",
     "Add files or folders before reviewing filenames",
     "Review at most 50,000 files at once.", "Add at most 50,000 files or folders at once.",
     "Another file operation is already in progress",
