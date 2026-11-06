@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { tagFieldDefinitions } from "../track-state.js";
 
-const [html, source, stylesheet, formatterHtml, formatterSource, formatterStylesheet, labelArtwork] = await Promise.all([
+const [html, source, tokensStylesheet, stylesheet, formatterHtml, formatterSource, formatterStylesheet, labelArtwork] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../main.js", import.meta.url), "utf8"),
+  readFile(new URL("../tokens.css", import.meta.url), "utf8"),
   readFile(new URL("../styles.css", import.meta.url), "utf8"),
   readFile(new URL("../formatter.html", import.meta.url), "utf8"),
   readFile(new URL("../formatter.js", import.meta.url), "utf8"),
@@ -19,10 +20,15 @@ function rootVariables(css, selector = ":root") {
   return Object.fromEntries([...rule.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(match => [match[1], match[2].trim()]));
 }
 
+// The main window loads tokens.css before styles.css, so its own declarations come last.
+function editorTokens(selector) {
+  return Object.assign({}, ...[tokensStylesheet, stylesheet].map(css => rootVariables(css, selector)));
+}
+
 // Dark values override light ones, as the cascade does for `:root.dark`. The resolver takes a
 // token name, a `var()` reference, or `color-mix(in srgb, …)` of two of them, and returns hex.
-function themeTokens(css, theme) {
-  const tokens = { ...rootVariables(css, ":root"), ...(theme === "dark" ? rootVariables(css, ":root.dark") : {}) };
+function themeTokens(theme) {
+  const tokens = theme === "dark" ? { ...editorTokens(":root"), ...editorTokens(":root.dark") } : editorTokens(":root");
   const resolve = value => {
     if (value === undefined) return undefined;
     if (value.startsWith("--")) return resolve(tokens[value]);
@@ -69,22 +75,30 @@ function rule(css, selector) {
   return bodies[0];
 }
 
-test("editor and formatter share the authored light and dark visual vocabulary", () => {
+test("tokens.css defines the shared visual vocabulary for both themes", () => {
   for (const selector of [":root", ":root.dark"]) {
-    const editor = rootVariables(stylesheet, selector);
-    const formatter = rootVariables(formatterStylesheet, selector);
+    const tokens = rootVariables(tokensStylesheet, selector);
     for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--faint", "--line", "--accent", "--accent-fill", "--accent-fill-hover", "--on-accent", "--selected", "--hover", "--warn", "--warn-text", "--warn-soft", "--danger", "--success"]) {
-      assert.equal(formatter[token], editor[token], `${token} drifted in ${selector}`);
+      assert(tokens[token], `${token} is missing from tokens.css ${selector}`);
     }
   }
   for (const token of ["--radius-control", "--radius-panel", "--radius-dialog"]) {
-    assert.equal(rootVariables(formatterStylesheet)[token], rootVariables(stylesheet)[token], `${token} drifted`);
+    assert(rootVariables(tokensStylesheet)[token], `${token} is missing from tokens.css`);
+  }
+});
+
+test("neither window stylesheet redefines a token that tokens.css defines", () => {
+  const shared = Object.keys({ ...rootVariables(tokensStylesheet, ":root"), ...rootVariables(tokensStylesheet, ":root.dark") });
+  assert(shared.length > 0, "tokens.css defines no tokens");
+  for (const [name, css] of [["styles.css", stylesheet], ["formatter.css", formatterStylesheet]]) {
+    const declared = new Set([...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[\w-]+)\s*:/g)].map(([, token]) => token));
+    for (const token of shared) assert(!declared.has(token), `${name} redefines ${token}; change it in tokens.css`);
   }
 });
 
 test("text and filled controls keep readable contrast in both themes", () => {
   for (const theme of ["light", "dark"]) {
-    const token = themeTokens(stylesheet, theme);
+    const token = themeTokens(theme);
     for (const [foreground, background] of [
       ["--on-accent", "--accent-fill"],
       ["--on-accent", "--accent-fill-hover"],
@@ -110,7 +124,7 @@ test("small labels keep AA contrast on the backgrounds they sit on, including ho
   const menu = rule(stylesheet, ".toolbar-menu");
   const shortcut = rule(stylesheet, ".toolbar-menu kbd, .cell-context-menu kbd");
   for (const theme of ["light", "dark"]) {
-    const resolve = themeTokens(stylesheet, theme);
+    const resolve = themeTokens(theme);
     for (const [label, foreground, background] of [
       ["row number", declaration(rowNumber, "color"), declaration(rowNumber, "background")],
       ["row number on a hovered row", declaration(rowNumber, "color"), declaration(rowHover, "background")],
@@ -134,7 +148,7 @@ test("type weights and corner radii stay on the shared scale", () => {
       assert.match(radius, /^(?:(?:var\(--radius-(?:control|panel|dialog)\)|0)(?: (?:var\(--radius-(?:control|panel|dialog)\)|0))*|999px|50%|inherit|calc\(var\(--radius-control\) \+ 2px\))$/, `${name} uses border-radius ${radius}`);
     }
   }
-  assert.deepEqual(["--radius-control", "--radius-panel", "--radius-dialog"].map(token => rootVariables(stylesheet)[token]), ["6px", "10px", "14px"]);
+  assert.deepEqual(["--radius-control", "--radius-panel", "--radius-dialog"].map(token => rootVariables(tokensStylesheet)[token]), ["6px", "10px", "14px"]);
 });
 
 test("the editor shell uses intrinsic rows and fills Save only while edits are unsaved", () => {
@@ -222,7 +236,7 @@ test("a selected range has one outline with thinner seams between its cells", ()
 
 test("find matches are yellow so they cannot be mistaken for unsaved edits", () => {
   for (const selector of [":root", ":root.dark"]) {
-    const tokens = rootVariables(stylesheet, selector);
+    const tokens = editorTokens(selector);
     for (const token of ["--find", "--find-soft", "--find-strong"]) {
       assert(tokens[token], `${token} is missing in ${selector}`);
       assert.notEqual(tokens[token], tokens["--warn"], `${token} must differ from the unsaved color in ${selector}`);

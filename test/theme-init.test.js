@@ -11,9 +11,15 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 test("the saved theme is applied before the stylesheet can paint", async () => {
   const html = await readFile(path.join(projectRoot, "index.html"), "utf8");
+  const formatterHtml = await readFile(path.join(projectRoot, "formatter.html"), "utf8");
   const initializer = await readFile(path.join(projectRoot, "theme-init.js"), "utf8");
 
   assert(html.indexOf('src="/theme-init.js"') < html.indexOf('href="/styles.css"'));
+  // The theme class is set first, then tokens.css supplies the shared tokens before each window stylesheet.
+  for (const [page, stylesheet] of [[html, "styles.css"], [formatterHtml, "formatter.css"]]) {
+    assert(page.indexOf('src="/theme-init.js"') < page.indexOf('href="/tokens.css"'));
+    assert(page.indexOf('href="/tokens.css"') < page.indexOf(`href="/${stylesheet}"`));
+  }
   assert.match(initializer, /localStorage\.getItem\("vauta-theme"\)/);
   assert.match(initializer, /localStorage\.getItem\("vauta-dark-mode"\)/);
   assert.match(initializer, /matchMedia\("\(prefers-color-scheme: dark\)"\)/);

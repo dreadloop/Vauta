@@ -1,0 +1,60 @@
+/* Shared tokens for every Vauta window. Load this file before a window stylesheet, which may add window-only tokens. */
+
+:root {
+  --bg: #f2f1ed;
+  --surface: #fbfaf7;
+  --surface-strong: #ffffff;
+  --surface-muted: #f6f5f1;
+  --surface-raised: #ffffff;
+  --text: #20221f;
+  --muted: #6a6d67;
+  --faint: #6c6f68;
+  --line: #deddd6;
+  --line-strong: #c9c9c1;
+  --accent: #2f62d0;
+  --accent-hover: #2552b3;
+  --accent-fill: var(--accent);
+  --accent-fill-hover: var(--accent-hover);
+  --on-accent: #ffffff;
+  --selected: #e8effc;
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --warn: #b86c1e;
+  --warn-text: #935210;
+  --warn-soft: #fff0dc;
+  --danger: #b33b35;
+  --success: #317657;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-dialog: 14px;
+  --shadow-soft: 0 10px 30px rgb(35 37 33 / 0.12), 0 2px 8px rgb(35 37 33 / 0.06);
+  --shadow-modal: 0 24px 70px rgb(25 27 24 / 0.24), 0 4px 14px rgb(25 27 24 / 0.10);
+}
+
+:root.dark {
+  --bg: #121412;
+  --surface: #191b18;
+  --surface-strong: #20221f;
+  --surface-muted: #171916;
+  --surface-raised: #252724;
+  --text: #eef0ea;
+  --muted: #a2a69d;
+  --faint: #8c9087;
+  --line: #30332e;
+  --line-strong: #454941;
+  --accent: #8eb4ff;
+  --accent-hover: #a5c3ff;
+  /* Filled controls use a deeper blue so white labels stay readable; --accent
+     remains the lighter tone for text, outlines, and focus rings. */
+  --accent-fill: #3b68d4;
+  --accent-fill-hover: #426ed9;
+  --on-accent: #ffffff;
+  --selected: #263751;
+  --hover: color-mix(in srgb, var(--text) 8%, transparent);
+  --warn: #efaa56;
+  --warn-text: #efaa56;
+  --warn-soft: #3b2b1b;
+  --danger: #ff928b;
+  --success: #74cea0;
+  --shadow-soft: 0 14px 36px rgb(0 0 0 / 0.42), 0 2px 8px rgb(0 0 0 / 0.28);
+  --shadow-modal: 0 28px 80px rgb(0 0 0 / 0.58), 0 5px 18px rgb(0 0 0 / 0.34);
+}

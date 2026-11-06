@@ -73,7 +73,7 @@ test("open editor tracks synchronize after a committed external rename", async (
 test("the formatter window is packaged and receives only the existing narrow capability", async () => {
   const config = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", "tauri.conf.json"), "utf8"));
   const capability = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", "capabilities", "default.json"), "utf8"));
-  for (const asset of ["../formatter.html", "../formatter.js", "../formatter.css"]) {
+  for (const asset of ["../formatter.html", "../formatter.js", "../formatter.css", "../tokens.css"]) {
     assert(config.build.frontendDist.includes(asset), `${asset} is not packaged`);
   }
   assert(capability.windows.includes("filename-formatter"));

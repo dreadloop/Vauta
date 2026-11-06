@@ -26,6 +26,19 @@ test("every local frontend module is included in Tauri's asset allowlist", async
   }
 });
 
+test("every script and stylesheet linked by an HTML page is included in frontendDist", async () => {
+  const config = JSON.parse(await readFile(path.join(tauriRoot, "tauri.conf.json"), "utf8"));
+  const frontendAssets = new Set(config.build.frontendDist.map(asset => path.resolve(tauriRoot, asset)));
+  for (const page of ["index.html", "formatter.html"]) {
+    const html = await readFile(path.join(projectRoot, page), "utf8");
+    const linked = [...html.matchAll(/<(?:script|link)[^>]*\b(?:src|href)="\/([^"]+)"/g)].map(match => match[1]);
+    assert(linked.length > 0, `${page} links no assets`);
+    for (const asset of linked) {
+      assert(frontendAssets.has(path.join(projectRoot, asset)), `${asset} from ${page} is not included in frontendDist`);
+    }
+  }
+});
+
 test("the standard quality gate syntax-checks every packaged JavaScript asset", async () => {
   const [config, manifest] = await Promise.all([
     readFile(path.join(tauriRoot, "tauri.conf.json"), "utf8").then(JSON.parse),

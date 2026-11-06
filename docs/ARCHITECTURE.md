@@ -27,10 +27,10 @@ its measurements when startup finishes. Recovery separately removes the editor
 from layout.
 `src-tauri/src/main.rs` only calls the library's `run()` entry point.
 
-The editor and formatter remain separate documents, but their stylesheets share
-the same named light/dark color vocabulary, native typography, focus treatment,
-control geometry, and surface hierarchy. The editor shell uses intrinsic grid
-rows for the toolbar, optional Find surface, workspace, and status bar so visible
+The editor and formatter remain separate documents. Both load `tokens.css` first for
+the named light/dark color vocabulary, radii, and shadows. Their stylesheets also share
+native typography, focus treatment, control geometry, and surface hierarchy. The
+editor shell uses intrinsic grid rows for the toolbar, optional Find surface, workspace, and status bar so visible
 controls do not depend on duplicated height calculations.
 
 ## Source map
@@ -38,7 +38,8 @@ controls do not depend on duplicated height calculations.
 | Path | Responsibility |
 | --- | --- |
 | `index.html` | Accessible application shell, grid, menus, and dialogs |
-| `styles.css` | Complete light/dark visual system and virtualized grid layout |
+| `tokens.css` | Light and dark design tokens shared by both windows; loads after `theme-init.js` and before each window stylesheet |
+| `styles.css` | Main-window visual system, window-only tokens, and virtualized grid layout |
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
@@ -897,7 +898,8 @@ the operating system's appearance live while Auto is selected. The Automatic
 Filename Formatter window follows the stored theme and appearance changes while
 it is open. The canonical resolution (`resolveTheme` / `isDarkTheme`) lives in
 `track-state.js`; `theme-init.js` keeps a minimal synchronous copy to guarantee
-the theme class is applied before `styles.css` paints.
+the theme class is applied before `styles.css` paints. Theme colors, radii, and
+shadows are defined in `tokens.css`, which both windows load after `theme-init.js`.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

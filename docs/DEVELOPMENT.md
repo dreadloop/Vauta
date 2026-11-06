@@ -68,7 +68,8 @@ audio payload hash, and deletes the fixtures. Compare runs on the same machine.
 There is no frontend compilation step. A new local frontend module or asset must be
 listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
 `frontend-assets` test checks local static JavaScript imports reachable from
-`main.js` and `formatter.js`; verify other assets manually.
+`main.js` and `formatter.js`, and every script and stylesheet that `index.html` or
+`formatter.html` links.
 
 ## Where code should go
 
