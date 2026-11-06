@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// run() builds the whole Tauri app, and a second instance only exists in a running
+// desktop session, so the plugin and cleanup order can only be checked in the source.
 test("temporary cover cleanup only runs after the single-instance guard", async () => {
   const source = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
   const runFunction = source.match(/pub fn run\(\) \{[\s\S]+?\n\}/)?.[0];

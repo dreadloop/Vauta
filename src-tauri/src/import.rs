@@ -1123,6 +1123,57 @@ mod tests {
             .is_ok());
     }
 
+    #[test]
+    fn folder_scan_skips_ignored_entries_but_never_the_chosen_root() {
+        let root = TestDirectory::new();
+        // A hidden name on the chosen folder itself must not hide its contents.
+        let chosen = root.0.join(".chosen");
+        for directory in [".Trashes", "__MACOSX", "album"] {
+            fs::create_dir_all(chosen.join(directory)).unwrap();
+        }
+        for file in [
+            "keep.mp3",
+            "album/inside.flac",
+            ".hidden.mp3",
+            "Thumbs.db",
+            ".Trashes/dropped.mp3",
+            "__MACOSX/dropped.mp3",
+        ] {
+            fs::write(chosen.join(file), b"audio").unwrap();
+        }
+
+        let mut found = super::scan_folder_entries(&chosen)
+            .map(|entry| {
+                let (path, symlink) = entry.unwrap();
+                assert!(!symlink);
+                path.strip_prefix(&chosen)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect::<Vec<_>>();
+        found.sort();
+
+        assert_eq!(found, ["album/inside.flac", "keep.mp3"]);
+    }
+
+    #[test]
+    fn folder_scan_reports_an_unreadable_root_instead_of_skipping_it() {
+        let root = TestDirectory::new();
+        let entries = super::scan_folder_entries(&root.0.join("missing")).collect::<Vec<_>>();
+
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].is_err());
+    }
+
+    #[test]
+    fn import_limits_match_the_documented_runtime_limits() {
+        // README.md and docs/ARCHITECTURE.md list these values under "Runtime limits".
+        assert_eq!(MAX_IMPORTED_TRACKS, 50_000);
+        assert_eq!(MAX_PENDING_IMPORT_REQUESTS, 32);
+        assert_eq!(MAX_IMPORT_ISSUE_DETAILS, 100);
+    }
+
     #[cfg(unix)]
     #[test]
     fn picker_paths_report_non_unicode_selections_instead_of_dropping_them() {

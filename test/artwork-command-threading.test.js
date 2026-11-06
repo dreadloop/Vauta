@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// These commands open native dialogs or hand work to blocking workers, and no unit
+// test can observe which thread ran them. The conversion and export results have
+// their own Rust tests in artwork.rs; these source checks pin where they run.
 test("cover-art dialogs stay asynchronous while native windows are open", async () => {
   const source = await readFile(path.join(projectRoot, "src-tauri", "src", "artwork.rs"), "utf8");
 

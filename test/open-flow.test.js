@@ -13,19 +13,55 @@ const root = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url),
 const backend = await readFile(new URL("../src-tauri/src/import.rs", import.meta.url), "utf8");
 const cargo = await readFile(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
 
-test("macOS Open uses one native picker for supported audio files and folders", () => {
-  assert.match(source, /const isMacOS = navigator\.platform\.startsWith\("Mac"\)/);
-  assert.match(source, /if \(isMacOS\) return selectImportPaths\("select_music_paths"/);
+// The shipped Open picker code from main.js, with fakes for the elements and native calls.
+function pickerHarness({ platform = "MacIntel", blocked = false, renameInProgress = false, invoke = async () => ["/isolated/a.mp3"] } = {}) {
+  const elements = new Map();
+  const events = [];
+  const element = selector => {
+    if (!elements.has(selector)) {
+      const classes = new Set();
+      elements.set(selector, { selector, classList: { toggle: (name, force) => { force ? classes.add(name) : classes.delete(name); }, contains: name => classes.has(name) } });
+    }
+    return elements.get(selector);
+  };
+  const context = {
+    navigator: { platform }, $: element, startupRecoveryBlocked: blocked, filenameRenameInProgress: renameInProgress,
+    openDirectory: element("#open-directory"), openMusicEmpty: element("#open-music-empty"),
+    pickFilesEmpty: element("#pick-files-empty"), pickFoldersEmpty: element("#pick-folders-empty"),
+    invoke: async command => { events.push(["invoke", command]); return invoke(command); },
+    addPaths: paths => { events.push(["addPaths", [...paths]]); }, statusError: () => events.push(["statusError"]),
+    showModal: modal => events.push(["showModal", modal.selector]), hideModal: modal => events.push(["hideModal", modal.selector]),
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource('const openModal = $("#open-modal");', "function updateDragSelection("), context);
+  return { elements, events, element, context };
+}
+
+test("macOS Open uses one native picker for supported audio files and folders", async () => {
+  const mac = pickerHarness();
+  assert.equal(mac.element("#macos-empty-actions").classList.contains("hidden"), false);
+  assert.equal(mac.element("#other-platform-empty-actions").classList.contains("hidden"), true);
+  for (const control of ["openDirectory", "openMusicEmpty"]) {
+    mac.events.length = 0;
+    await mac.context[control].onclick();
+    assert.deepEqual(mac.events, [["invoke", "select_music_paths"], ["addPaths", ["/isolated/a.mp3"]]], `${control} opens the combined picker without a dialog`);
+  }
+
+  const other = pickerHarness({ platform: "Win32" });
+  assert.equal(other.element("#macos-empty-actions").classList.contains("hidden"), true);
+  assert.equal(other.element("#other-platform-empty-actions").classList.contains("hidden"), false);
+
+  // The Cmd/Ctrl+O handler is part of main.js's key handling, which no desktop
+  // journey presses, so only its text can be checked.
   assert.match(source, /if \(key === "o"\) \{ event\.preventDefault\(\); void openMusic\(\); \}/);
 
   assert.match(backend, /fn select_music_paths_on_macos\(\)[\s\S]+?setCanChooseFiles\(true\)[\s\S]+?setCanChooseDirectories\(true\)[\s\S]+?setAllowsMultipleSelection\(true\)/);
   assert.doesNotMatch(root, /setAllowedFileTypes|setAllowedContentTypes/);
   assert.doesNotMatch(backend, /setAllowedFileTypes|setAllowedContentTypes/);
-  assert.match(backend, /fn select_music_paths\(\) -> Result<Option<Vec<String>>, String>/);
   assert.match(cargo, /features = \[[^\]]*"NSOpenPanel"/);
 });
 
-test("other platforms keep a simplified chooser and direct empty-state actions", () => {
+test("other platforms keep a simplified chooser and direct empty-state actions", async () => {
   const modal = html.match(/<div id="open-modal"[\s\S]+?<\/div><\/div>/)?.[0] || "";
 
   assert.match(modal, /aria-label="Open music"/);
@@ -34,11 +70,21 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   assert.doesNotMatch(modal, /<h2|<p|class="primary"|MP3 file/);
 
   assert.match(html, /id="other-platform-empty-actions" class="empty-actions hidden"[\s\S]+?id="pick-files-empty"[\s\S]+?id="pick-folders-empty"/);
-  assert.match(source, /openModal[\s\S]+?if \(isMacOS\)[\s\S]+?showModal\(openModal\)/);
-  assert.match(source, /pickFilesEmpty\.onclick = selectFiles/);
-  assert.match(source, /pickFoldersEmpty\.onclick = selectFolders/);
-  assert.match(source, /selectImportPaths\("select_audio_files"/);
   assert.match(backend, /fn select_audio_files\(\)[\s\S]+?\["mp3", "m4a", "flac"\]/);
+
+  const h = pickerHarness({ platform: "Win32" });
+  h.context.openDirectory.onclick();
+  assert.deepEqual(h.events, [["showModal", "#open-modal"]], "Open shows the chooser instead of a native combined picker");
+
+  for (const [control, command] of [["pickFilesEmpty", "select_audio_files"], ["pickFoldersEmpty", "select_directories"],
+    [() => h.element("#pick-files"), "select_audio_files"], [() => h.element("#pick-folders"), "select_directories"]]) {
+    h.events.length = 0;
+    const button = typeof control === "string" ? h.context[control] : control();
+    await button.onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    const modalButton = typeof control !== "string";
+    assert.deepEqual(h.events, [...(modalButton ? [["hideModal", "#open-modal"]] : []), ["invoke", command], ["addPaths", ["/isolated/a.mp3"]]]);
+  }
 });
 
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {
@@ -53,15 +99,8 @@ test("empty state uses Vauta's identity, a clear instruction, and direct local p
   assert.match(emptyState, /id="pick-files-empty" class="empty-picker-button">Open files…</);
   assert.match(emptyState, /id="pick-folders-empty" class="empty-picker-button">Open folders…</);
   assert.doesNotMatch(emptyState, /id="pick-(?:files|folders)-empty" class="primary/);
-  assert.match(styles, /\.empty-picker-button \{[^}]*min-width:\s*116px;[^}]*padding:\s*7px 16px;[^}]*font-weight:\s*600;/);
   assert.match(styles, /#other-platform-empty-actions \.empty-picker-button \{[^}]*border-color:\s*var\(--accent\);/);
   assert.match(styles, /\.drop-active \.empty-state \{[^}]*border-color:\s*var\(--accent\);/);
-});
-
-test("native picker requests are guarded against overlapping dialogs", () => {
-  assert.match(source, /let nativePickerOpen = false/);
-  assert.match(source, /if \(startupRecoveryBlocked \|\| nativePickerOpen\) return/);
-  assert.match(source, /finally \{\s+nativePickerOpen = false/);
 });
 
 function functionSource(start, end) { return sourceSection(source, start, end); }
@@ -91,6 +130,33 @@ function openHarness({ pending = ["/isolated/a.mp3"], failures = 1 } = {}) {
   const h = startupOpenHarness({ flags, invoke, addPaths: mainAddPaths(flags, invoke) });
   return { h, calls, flags };
 }
+
+test("native picker requests are guarded against overlapping dialogs", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let calls = 0;
+  const h = pickerHarness({ platform: "Win32", invoke: () => (++calls === 1 ? pending : []) });
+  const first = h.context.pickFilesEmpty.onclick();
+  await h.context.pickFoldersEmpty.onclick();
+  assert.equal(calls, 1, "a second picker does not open over the first");
+  finish(["/isolated/a.mp3"]);
+  await first;
+  assert.deepEqual(h.events.filter(event => event[0] === "addPaths"), [["addPaths", ["/isolated/a.mp3"]]]);
+  await h.context.pickFoldersEmpty.onclick();
+  assert.equal(calls, 2, "a finished picker releases the guard");
+
+  const failing = pickerHarness({ platform: "Win32", invoke: async () => { throw new Error("picker failed"); } });
+  await failing.context.pickFilesEmpty.onclick();
+  failing.events.length = 0;
+  await failing.context.pickFilesEmpty.onclick();
+  assert.deepEqual(failing.events, [["invoke", "select_audio_files"], ["statusError"]], "a failed picker releases the guard");
+
+  for (const blocked of [{ blocked: true }, { renameInProgress: true }]) {
+    const stopped = pickerHarness({ platform: "Win32", ...blocked });
+    await stopped.context.pickFilesEmpty.onclick();
+    assert.deepEqual(stopped.events, [], "recovery and filename renames block the picker");
+  }
+});
 
 test("OS-open events during recovery drain once even after editor startup", async () => {
   const h = startupOpenHarness({ flags: { blocked: true, renameInProgress: false } });

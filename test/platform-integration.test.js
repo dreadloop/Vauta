@@ -1,4 +1,3 @@
-import { sourceSection } from "./helpers/source-section.js";
 import { settle, startupOpenHarness } from "./helpers/startup-open.js";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
@@ -87,9 +86,12 @@ test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening
   assert.doesNotMatch(session, /std::env::args\(\)/);
 });
 
+// Import progress flushing without a visible animation frame is checked in
+// import-performance.test.js.
 test("startup installs path and import-progress listeners before draining launch paths", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
   // main.js hands startup-open.js the import-progress registration it must await.
+  // The module's own ordering runs below, so only this wiring is a source check.
   assert.match(frontend, /const trackLoadProgressListenerReady = listenWithRetry\("track-load-progress"/);
   assert.match(frontend, /installStartupOpen\(\{[\s\S]+?trackLoadProgressReady: trackLoadProgressListenerReady,/);
 
@@ -108,12 +110,4 @@ test("startup installs path and import-progress listeners before draining launch
     assert.deepEqual(h.commands(), ["take_pending_open_paths"]);
     assert.deepEqual(h.imports, [["/isolated/launch.mp3"]]);
   }
-});
-
-test("import progress flushing does not depend on a visible animation frame", async () => {
-  const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const progressListener = sourceSection(frontend, 'const trackLoadProgressListenerReady = listenWithRetry("track-load-progress"', "const importDetailsModal");
-
-  assert.match(progressListener, /queueMicrotask\(flushLoadProgress\)/);
-  assert.doesNotMatch(progressListener, /requestAnimationFrame/);
 });

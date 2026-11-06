@@ -759,6 +759,12 @@ mod tests {
     /// `setup` needs a running Tauri app, which unit tests cannot create, so
     /// this pins the startup ordering and fatality choices in the source.
     #[test]
+    fn parsed_tag_cache_byte_limit_matches_the_documented_runtime_limit() {
+        // docs/ARCHITECTURE.md lists this value under "Runtime limits".
+        assert_eq!(crate::MAX_PARSED_TAG_CACHE_BYTES, 128 * 1024 * 1024);
+    }
+
+    #[test]
     fn startup_runs_recovery_before_cosmetic_setup_and_keeps_only_the_quit_menu_fatal() {
         let source = include_str!("lib.rs");
         let setup = &source[source.find(".setup(|app| {").unwrap()..];

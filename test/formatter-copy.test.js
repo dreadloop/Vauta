@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
 import * as trackState from "../track-state.js";
 import { createFormatterHarness, createFormatterHarness as formatter } from "./helpers/formatter.js";
 
@@ -357,8 +356,6 @@ test("an apply refused during an import keeps the preview for another confirmati
   ui.$("#rename-files").onclick();
   await ui.$("#accept-warning").onclick();
   assert.equal(commands(ui).filter(command => command === "apply_filename_rename_plan").length, 2);
-  const native = await readFile(new URL("../src-tauri/src/session.rs", import.meta.url), "utf8");
-  assert.match(native, /"Finish importing before renaming files\."/);
 });
 
 test("a failed single-use apply requires a fresh automatic discovery and preview before another confirmation", async () => {

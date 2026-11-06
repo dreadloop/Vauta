@@ -3,30 +3,77 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { closeFlowHarness } from "./helpers/close-flow.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("close requests made during a save are handled after it finishes", async () => {
-  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const closeHandler = source.match(/function requestAppClose\(\) \{[\s\S]+?\n\}/)?.[0];
-  const saveFunction = source.match(/async function saveAll\([\s\S]+?\n\}/)?.[0];
+// saveAll calls continueQueuedClose after it clears savingChanges. The desktop
+// journey "Vauta deferred a native close request until an in-flight save
+// committed" (runCloseDuringSave) covers that call.
 
-  assert(closeHandler, "close handler was not found");
-  assert(saveFunction, "save function was not found");
-  assert.match(closeHandler, /if \(savingChanges\) \{[\s\S]+?closeRequestedAfterSave = true;[\s\S]+?Finishing the save before closing/);
-  assert.match(saveFunction, /savingChanges = false;[\s\S]+?continueQueuedClose\(\);/);
-  assert.match(source, /function continueQueuedClose\(\) \{[\s\S]+?saveErrorModal\.classList[\s\S]+?closeRequestedAfterSave = false;[\s\S]+?requestAppClose\(\);/);
-  assert.match(source, /close-save-errors[\s\S]+?continueQueuedClose\(\)/);
+test("a close request made during a save waits, then closes once the save finishes", () => {
+  const h = closeFlowHarness();
+  h.context.savingChanges = true;
+  h.requestClose();
+  assert.deepEqual(h.statuses(), ["Finishing the save before closing…"]);
+  assert.equal(h.closeQueued(), true);
+  assert.equal(h.quits(), 0);
+  assert.equal(h.promptShown(), false);
+
+  h.continueQueuedClose();
+  assert.equal(h.quits(), 0, "a close that is still waiting on the save does not run");
+  assert.equal(h.closeQueued(), true);
+
+  h.context.savingChanges = false;
+  h.continueQueuedClose();
+  assert.equal(h.closeQueued(), false, "the queued close is consumed");
+  assert.equal(h.quits(), 1, "a clean editor quits");
 });
 
-test("close requests also wait for an external filename transaction", async () => {
-  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const session = await readFile(path.join(projectRoot, "src-tauri", "src", "session.rs"), "utf8");
+test("a queued close asks about unsaved changes after the save finishes", () => {
+  const h = closeFlowHarness({ tracks: [{ dirty: true }] });
+  h.context.savingChanges = true;
+  h.requestClose();
+  h.context.savingChanges = false;
+  h.continueQueuedClose();
+  assert.equal(h.promptShown(), true);
+  assert.equal(h.quits(), 0);
+});
+
+test("a queued close waits while save errors are showing and resumes when they are dismissed", () => {
+  const h = closeFlowHarness({ saveErrorsOpen: true });
+  h.context.savingChanges = true;
+  h.requestClose();
+  h.context.savingChanges = false;
+  h.continueQueuedClose();
+  assert.equal(h.quits(), 0);
+  assert.equal(h.closeQueued(), true);
+  assert.equal(h.statuses().at(-1), "Save finished with errors. Review them before closing.");
+
+  h.dismissSaveErrors();
+  assert.equal(h.context.saveFailureRecords.length, 0);
+  assert.equal(h.closeQueued(), false);
+  assert.equal(h.quits(), 1);
+});
+
+test("close requests also wait for an external filename transaction", () => {
+  const h = closeFlowHarness();
+  h.context.filenameRenameInProgress = true;
+  h.requestClose();
+  assert.deepEqual(h.statuses(), ["Finishing filename changes before closing…"]);
+  assert.equal(h.quits(), 0);
+  assert.equal(h.closeQueued(), true);
+
+  h.fire("filename-rename-finished", { renamed: [] });
+  assert.equal(h.context.filenameRenameInProgress, false);
+  assert.equal(h.closeQueued(), false, "the finished rename resumes the queued close");
+  assert.equal(h.quits(), 1);
+});
+
+test("the Rust exit gate and the filename transaction guard stay in place", async () => {
+  // FileMutationGuard::new needs a live AppHandle, so no Rust unit test can run
+  // the formatter's rename claim. The deferred-exit rule itself is covered by
+  // mutation_lifecycle_defers_exit_until_the_active_operation_finishes in session.rs.
   const formatter = await readFile(path.join(projectRoot, "src-tauri", "src", "filename_formatter.rs"), "utf8");
-  const closeHandler = source.match(/function requestAppClose\(\) \{[\s\S]+?\n\}/)?.[0];
-  assert.match(closeHandler, /if \(filenameRenameInProgress\) \{[\s\S]+?closeRequestedAfterSave = true;[\s\S]+?Finishing filename changes before closing/);
-  assert.match(source, /listenWithRetry\("filename-rename-finished"[\s\S]+?filenameRenameInProgress = false;[\s\S]+?continueQueuedClose\(\)/);
-  assert.match(session, /struct FileMutationLifecycle[\s\S]+?active: Option<FileMutationKind>[\s\S]+?exit_requested: bool/);
-  assert.match(session, /fn request_exit\([\s\S]+?lifecycle\.active\.is_some\(\)[\s\S]+?lifecycle\.exit_requested = true/);
   assert.match(formatter, /FileMutationGuard::new\([\s\S]+?FileMutationKind::FilenameRename/);
 });

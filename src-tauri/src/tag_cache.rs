@@ -267,6 +267,12 @@ mod tests {
     }
 
     #[test]
+    fn parsed_tag_cache_entry_limit_matches_the_documented_runtime_limit() {
+        // docs/ARCHITECTURE.md lists this value under "Runtime limits".
+        assert_eq!(MAX_PARSED_TAG_CACHE_ENTRIES, 512);
+    }
+
+    #[test]
     fn parsed_tag_cache_serves_repeated_lookups_from_memory() {
         let mut cache = ParsedTagCache::default();
         let tag = empty_cached_metadata();

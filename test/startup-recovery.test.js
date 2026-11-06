@@ -2,20 +2,34 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { settle, startupOpenHarness } from "./helpers/startup-open.js";
+import { themeInitHarness } from "./helpers/theme-init.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-const theme = await readFile(new URL("../theme-init.js", import.meta.url), "utf8");
 const rust = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 const saveTransaction = await readFile(new URL("../src-tauri/src/save_transaction.rs", import.meta.url), "utf8");
 const importer = await readFile(new URL("../src-tauri/src/import.rs", import.meta.url), "utf8");
 const formatter = await readFile(new URL("../src-tauri/src/filename_formatter.rs", import.meta.url), "utf8");
 
-test("startup recovery chooses the visible surface before revealing the window", () => {
-  assert.match(theme, /invoke\("startup_recovery_status"\)/);
-  assert.match(theme, /dataset\.startupMode = recovery\.blocked \? "recovery" : "editor"/);
-  assert.match(theme, /dispatchEvent\(new CustomEvent\("vauta-startup-ready"/);
-  const startupHandler = theme.slice(theme.indexOf('window.addEventListener("load"'));
-  assert.ok(startupHandler.indexOf('invoke("startup_recovery_status")') < startupHandler.indexOf("await revealWithRetry()"));
+test("startup recovery chooses the visible surface before revealing the window", async () => {
+  for (const [recovery, mode] of [[{ blocked: true, issues: [{ workflow: "save", message: "x" }] }, "recovery"], [{ blocked: false, issues: [] }, "editor"]]) {
+    const h = themeInitHarness({ invoke: async () => recovery });
+    await h.load();
+    assert.deepEqual(h.calls, ["startup_recovery_status", "reveal_window"], "the surface is chosen before the window is shown");
+    assert.equal(h.documentElement.dataset.startupMode, mode);
+    assert.equal(h.dispatched.length, 1);
+    assert.equal(h.dispatched[0].type, "vauta-startup-ready");
+    assert.equal(h.dispatched[0].detail, recovery);
+  }
+});
+
+test("an unreadable recovery status blocks the editor but still reveals the window", async () => {
+  const h = themeInitHarness({ invoke: async command => { if (command === "startup_recovery_status") throw new Error("status unavailable"); } });
+  await h.load();
+  assert.equal(h.documentElement.dataset.startupMode, "recovery");
+  assert.equal(h.dispatched[0].detail.blocked, true);
+  assert.match(h.dispatched[0].detail.issues[0].message, /status unavailable/);
+  assert.deepEqual(h.calls, ["startup_recovery_status", "reveal_window"], "the user can see the recovery screen");
+  assert.equal(h.errors.length, 1);
 });
 
 test("the recovery screen offers safe resolution actions without an override", async () => {
@@ -170,6 +184,8 @@ test("the pre-paint recovery status is presented once and later updates are subs
   assert.match(failing.status(), /^Could not receive recovery updates\./);
 });
 
+// These commands take a live AppHandle and managed State, so no Rust unit test can
+// call them while recovery is blocked, and no desktop journey tries a blocked command.
 test("native import and mutation entry points enforce startup recovery", () => {
   for (const [file, signature] of [
     [importer, "fn load_tracks_incrementally("],

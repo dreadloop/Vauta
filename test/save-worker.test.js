@@ -6,6 +6,10 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// save_tracks and save_tracks_blocking take a live AppHandle (journal directory and
+// progress events), so no Rust unit test can run them. These source checks pin the
+// threading and progress rules; the staged-save results themselves are covered by
+// the save_transaction tests and the desktop save journeys.
 test("disk-heavy saving runs outside the Tauri command thread", async () => {
   const source = await readFile(path.join(projectRoot, "src-tauri", "src", "save_transaction.rs"), "utf8");
   const command = source.match(/#\[tauri::command\]\n(?:pub\(crate\) )?async fn save_tracks\([\s\S]+?\n\}/)?.[0];

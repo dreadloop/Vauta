@@ -776,6 +776,13 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_limits_match_the_documented_runtime_limits() {
+        // docs/ARCHITECTURE.md lists these values under "Runtime limits".
+        assert_eq!(THUMBNAIL_DIMENSION, 128);
+        assert_eq!(MAX_THUMBNAIL_CACHE_ENTRIES, 512);
+    }
+
+    #[test]
     fn identifies_jpeg_bytes_from_their_signature() {
         assert!(is_jpeg(&[0xff, 0xd8, 0xff, 0xe0]));
         assert!(!is_jpeg(b"\x89PNG\r\n\x1a\n"));
