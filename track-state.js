@@ -793,6 +793,26 @@ export function currentCoverKey(track) {
   return track.coverKey ?? track.coverPath ?? "";
 }
 
+// Undo of a cover change needs each original extracted to a temporary file of
+// up to 32 MiB. One Clear or Paste may preserve this many; a larger one runs
+// without undo after the user confirms.
+export const maxUndoableCoverChanges = 200;
+
+// Tracks whose embedded artwork has not been extracted yet. Only these cost
+// disk space to preserve; tracks with no artwork or an extracted original do not.
+export function originalCoversToPreserve(tracks) {
+  return [...new Set(tracks)].filter(track => currentCoverKey(track) === embeddedArtworkKey && !track.coverPath);
+}
+
+// `affected` counts every track whose current artwork the change clears or
+// replaces, which is what the confirmation reports. The limit itself applies
+// only to originals that still need extracting.
+export function planOriginalCoverPreservation(tracks) {
+  const originals = originalCoversToPreserve(tracks);
+  const affected = [...new Set(tracks)].filter(track => currentCoverKey(track) !== "").length;
+  return { originals, affected, requiresConfirmation: originals.length > maxUndoableCoverChanges };
+}
+
 function addCoverPaths(paths, value) {
   if (!value || typeof value !== "object") return;
   for (const key of ["coverPath", "coverKey"]) {

@@ -35,6 +35,7 @@ handoff. No test should read or write a personal music library.
 | --- | --- |
 | Editing, selection, dirty state, history, or filename display | `test/track-state.test.js` |
 | Undo/Redo byte or action budgets, replacement admission, or removal-history mapping | `test/history-budget.test.js` |
+| The 200-cover limit, its no-undo confirmation, or original-cover progress | `test/cover-change-undo-limit.test.js` |
 | Rejected or offscreen cell edits, or modal focus return | `test/cell-editing.test.js` and `test/focus-management.test.js` |
 | UI orchestration or configuration | A focused `test/*.test.js` file |
 | Metadata, paths, filesystem operations, or recovery | A Rust test with isolated files |

@@ -1,7 +1,7 @@
 import { installZoomControls } from "./zoom.js";
 import { createWindowChrome } from "./window-chrome.js";
 import { createArtworkDropPreview } from "./artwork-drop.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, originalCoversToPreserve, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -185,8 +185,10 @@ const replaceQuery = $("#replace-query");
 const replaceCurrent = $("#replace-current");
 const replaceAll = $("#replace-all");
 const replaceUndoModal = $("#replace-undo-modal");
+const coverUndoModal = $("#cover-undo-modal");
 let findReturnFocus = null;
 let pendingReplacement = null;
+let pendingCoverConfirmation = null;
 const previewContextAction = contextMenu.querySelector('[data-action="preview"]');
 const extractCoverContextAction = contextMenu.querySelector('[data-action="extract-cover"]');
 const copyContextAction = contextMenu.querySelector('[data-action="copy"]');
@@ -648,7 +650,9 @@ function stopEditing() {
   state.editing = null;
 }
 // Returns null for invalid input, false for an unchanged edit, and true for a recorded edit.
-function updateTracks(updates) {
+// With { undoable: false } the change is applied without a history entry and
+// both stacks are cleared, as for an over-budget Replace all.
+function updateTracks(updates, { undoable = true } = {}) {
   // History stores only user-editable values. Derived save state must be
   // recalculated against the latest savedValues when an action is replayed.
   const normalizedUpdates = [];
@@ -666,7 +670,12 @@ function updateTracks(updates) {
   if (!changes.length) return false;
   const action = { type: "patch", changes };
   if (!applyAction(action, true)) return null;
-  record(action); return true;
+  if (undoable) record(action);
+  else {
+    clearHistory();
+    queueTempCoverCleanup(coverPathsInAction(action));
+  }
+  return true;
 }
 function cancelQueuedCoverLoad(index) {
   const [task] = coverLoadQueue.splice(index, 1);
@@ -785,19 +794,70 @@ function ensureTrackCoverPreview(track) {
   coverPreviewLoadPromises.set(track.id, promise);
   return promise;
 }
-async function preserveOriginalCovers(tracks) {
-  const originals = [...new Set(tracks)].filter(track => currentCoverKey(track) === embeddedArtworkKey && !track.coverPath);
+async function preserveOriginalCovers(tracks, { onProgress = null } = {}) {
+  const originals = originalCoversToPreserve(tracks);
   if (!originals.length) return;
   const paths = new Array(originals.length);
   let next = 0;
+  let finished = 0;
+  onProgress?.(0, originals.length);
   const workers = Array.from({ length: Math.min(MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS, originals.length) }, async () => {
     while (next < originals.length) {
       const index = next++;
       paths[index] = await ensureTrackCover(originals[index]);
+      finished += 1;
+      onProgress?.(finished, originals.length);
     }
   });
   await Promise.all(workers);
   if (paths.some(path => !path)) throw new Error("The original cover art could not be loaded, so it was left unchanged.");
+}
+const COVER_PROGRESS_INTERVAL_MS = 100;
+function coverPreparationProgress() {
+  let lastReport = 0;
+  return (finished, total) => {
+    const now = Date.now();
+    if (finished > 0 && finished < total && now - lastReport < COVER_PROGRESS_INTERVAL_MS) return;
+    lastReport = now;
+    status(`Preparing original cover art (${finished} of ${total})…`);
+  };
+}
+function confirmCoverChangeWithoutUndo(kind, count) {
+  const tracks = `${count.toLocaleString()} track${count === 1 ? "" : "s"}`;
+  const clearing = kind === "clear";
+  $("#cover-undo-title").textContent = `${clearing ? "Clear" : "Replace"} artwork on ${tracks} without undo?`;
+  $("#cover-undo-warning").textContent =
+    "This change cannot be undone, and Vauta clears the undo and redo history. "
+    + "Any other selected cells in this action cannot be undone either. Files change only when you save.";
+  $("#confirm-cover-without-undo").textContent = `${clearing ? "Clear" : "Replace"} without undo`;
+  return new Promise(resolve => {
+    pendingCoverConfirmation = resolve;
+    showModal(coverUndoModal);
+  });
+}
+function settleCoverConfirmation(confirmed) {
+  const resolve = pendingCoverConfirmation;
+  pendingCoverConfirmation = null;
+  hideModal(coverUndoModal);
+  resolve?.(confirmed);
+}
+// Resolves to null when the user cancels. Above the undo limit, the whole
+// action runs without undo and no original cover is extracted.
+async function prepareCoverChange(coverTracks, kind) {
+  const plan = planOriginalCoverPreservation(coverTracks);
+  if (plan.requiresConfirmation) {
+    if (pendingCoverConfirmation) {
+      status("Answer the open artwork prompt first.");
+      return null;
+    }
+    if (!await confirmCoverChangeWithoutUndo(kind, plan.affected)) {
+      status("Nothing was changed.");
+      return null;
+    }
+    return { undoable: false, reportedProgress: false };
+  }
+  await preserveOriginalCovers(coverTracks, { onProgress: coverPreparationProgress() });
+  return { undoable: true, reportedProgress: plan.originals.length > 0 };
 }
 async function loadSavedCoverPaths(tracks) {
   const paths = new Map();
@@ -1664,6 +1724,16 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
   $("#cancel-replace-without-undo").click();
 });
+$("#confirm-cover-without-undo").onclick = () => settleCoverConfirmation(true);
+$("#cancel-cover-without-undo").onclick = () => settleCoverConfirmation(false);
+coverUndoModal.addEventListener("pointerdown", event => {
+  if (event.target === coverUndoModal) settleCoverConfirmation(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || coverUndoModal.classList.contains("hidden")) return;
+  event.preventDefault();
+  settleCoverConfirmation(false);
+});
 const UI_WATCHDOG_MS = 100;
 function scheduleUiCallback(callback) {
   let fired = false;
@@ -1808,12 +1878,15 @@ async function clearCellsImpl(cells) {
   }
   try {
     const coverTracks = targets.filter(({ key }) => key === "coverPath").map(({ trackId }) => state.tracksById.get(trackId)).filter(Boolean);
-    if (coverTracks.some(track => currentCoverKey(track) === embeddedArtworkKey && !track.coverPath)) status("Preparing original cover art…");
-    await preserveOriginalCovers(coverTracks);
+    const change = await prepareCoverChange(coverTracks, "clear");
+    if (!change) return;
     if (updateTracks(targets.map(({ trackId, key }) => {
       const track = state.tracksById.get(trackId);
       return track ? { track, values: key === "coverPath" ? { coverPath: "", coverChanged: true, dirty: true } : { [key]: "", dirty: true } } : null;
-    }).filter(Boolean))) render();
+    }).filter(Boolean), { undoable: change.undoable })) {
+      render();
+      if (change.reportedProgress || !change.undoable) status("Cleared selected values.");
+    }
   } catch (error) { statusError("Could not clear selected values.", error); }
 }
 function toggleCell(row, key) {
@@ -2952,9 +3025,10 @@ async function installPastedCover(path, snapshot) {
       .filter(({ key }) => key === "coverPath")
       .map(({ row }) => snapshot.tracks[row])
       .filter(track => track && state.tracksById.get(track.id) === track))];
-    await preserveOriginalCovers(coverTracks);
     if (!coverTracks.length) return;
-    installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })));
+    const change = await prepareCoverChange(coverTracks, "replace");
+    if (!change) return;
+    installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })), { undoable: change.undoable });
     if (installed === null) return;
     render();
     status("Pasted cover art.");
@@ -3105,6 +3179,9 @@ function presentStartupRecovery(statusValue) {
     return;
   }
   startupRecoveryPresented = true;
+  // Cancel an open artwork prompt so its pending edit settles and Save or Quit
+  // waiting on it can continue after recovery.
+  if (pendingCoverConfirmation) settleCoverConfirmation(false);
   closePromptOpen = false;
   modalReturnFocus = null;
   document.querySelectorAll(".modal:not(.hidden)").forEach(modal => modal.classList.add("hidden"));

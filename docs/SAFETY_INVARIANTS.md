@@ -217,6 +217,18 @@ without Tauri or a DOM.
     text is treated as absent so a copied cell or row does not add an empty row.
 11. Keyboard, toolbar, and context-menu clipboard reads snapshot stable track
     targets before awaiting native data.
+12. Undoing a cover change needs each original extracted to a temporary file of up
+    to 32 MiB, so one Clear or image Paste preserves at most
+    `maxUndoableCoverChanges` (200) originals. Only tracks whose embedded artwork
+    is not yet extracted count. A larger change requires confirmation before any
+    extraction. After confirmation the whole action, including text cells in the
+    same selection, is applied without an undo entry, both history stacks are
+    cleared as for an over-budget Replace all, and covers that no track or action
+    references are queued for cleanup. Cancel changes nothing and releases a
+    pasted file that was not installed. The limit applies per action; the
+    history action limit bounds how many such actions undo retains. At or below the limit, the status bar
+    reports "Preparing original cover art (n of N)…", throttled to one update per
+    100 ms. Single-track drop and the file picker do not extract originals in bulk.
 
 ## Imports and responsiveness
 

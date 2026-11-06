@@ -456,6 +456,15 @@ JPEG is preserved, otherwise the image is re-encoded at quality 88 and
 resized to fit within 3000×3000. GIF decoding is not compiled in; a safe embedded
 GIF may be exposed unchanged to the webview.
 
+Clear and image Paste preserve each original cover so Undo can restore it. Up to
+200 originals (`maxUndoableCoverChanges` in `track-state.js`) are extracted, with
+progress in the status bar. A larger change asks for confirmation before any
+extraction and, once confirmed, applies without an undo entry and clears both
+history stacks, like an over-budget Replace all. `planOriginalCoverPreservation`
+decides this; `prepareCoverChange` in `main.js` runs the confirmation or the
+extraction for both paths. See
+[Safety invariants](SAFETY_INVARIANTS.md#artwork) for the full contract.
+
 Temporary full-quality images live under the current session's child of
 `$TEMP/vauta_covers`. Ownership is tracked across live tracks, undo/redo history,
 and active async operations. Only unreferenced, current-session paths can be
@@ -958,6 +967,7 @@ the E2E feature is included in a normal development or production build.
 | Planned replacement result text | 128 MiB before atomic session admission |
 | Combined undo/redo history | 50 actions and 64 MiB estimated data |
 | Undoable replacement patch | 32 MiB estimated retained patch data |
+| Undoable cover changes in one Clear or Paste | 200 original covers, each up to 32 MiB on disk |
 | Filename pattern | 256 UTF-16 code units |
 | Filename formatter entries, including failures | 50,000 |
 | Filename formatter tag-read workers | 1–8 |

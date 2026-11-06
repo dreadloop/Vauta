@@ -292,6 +292,15 @@ context menu, this action is called **Clear value**, **Clear selected values**, 
 **Remove cover art**, according to the selection. Filename cells cannot be
 cleared.
 
+Clearing or pasting artwork on cells that already have embedded artwork keeps the
+originals so Undo can restore them. For up to 200 tracks, the status bar shows
+**Preparing original cover art (n of N)…** while Vauta saves them. For more than
+200 tracks, Vauta asks **Clear artwork on N tracks without undo?** or **Replace
+artwork on N tracks without undo?** before changing anything. Cancel changes
+nothing. Continuing applies the whole action, including any text cells you
+selected with it, and clears the undo and redo history. Files are still unchanged
+until **Save all** is used.
+
 Text copy uses tab-separated columns. Copy is intentionally limited to a selection
 within one row. Copy and Paste are available from the toolbar, the cell context
 menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:

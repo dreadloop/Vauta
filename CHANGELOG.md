@@ -14,6 +14,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Changed
 
+- Clearing or pasting artwork on more than 200 tracks at once asks before
+  continuing without undo, and smaller changes show progress while the original
+  covers are saved for undo.
 - Automatic Filename Formatter previews renames automatically, marks which files join
   the plan, allows removing rows, and confirms immediately before renaming.
 - The Find toolbar button toggles the whole Find interface, and Close sits at the

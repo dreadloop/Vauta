@@ -115,7 +115,7 @@ test("rejected cover paste preserves its error and releases uninstalled artwork"
   const released = [];
   let message = "";
   const context = { state: { tracksById: new Map([[1, current]]) },
-    registerActiveTempCoverPath: path => path, preserveOriginalCovers: async () => {},
+    registerActiveTempCoverPath: path => path, prepareCoverChange: async () => ({ undoable: true }),
     releaseActiveTempCoverPath: (...args) => released.push(args),
     updateTracks() { message = "Safety limit rejected artwork"; return null; },
     render() { assert.fail("Rejected artwork must not render"); }, status: value => { message = value; } };
