@@ -17,9 +17,8 @@
 //!   call `read_artwork_file`, `cover_mime_type`, and `session_cover_source`.
 
 use super::{
-    audio_metadata::AudioMetadata, fs_durable::remove_file_if_exists,
-    tag_cache::parsed_tag_from_cache, validate_request_strings, SessionFileRegistry,
-    TEMP_FILE_COUNTER,
+    audio_metadata::AudioMetadata, fs_durable::remove_file_if_exists, session::SessionFileRegistry,
+    tag_cache::parsed_tag_from_cache, validate_request_strings, TEMP_FILE_COUNTER,
 };
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader, Limits};
 use rfd::AsyncFileDialog;

@@ -6,9 +6,11 @@ use super::{
         recover_journals, revoke_transaction_commit, sync_original_directories,
         transaction_marker_path,
     },
-    replace_registered_files_after_commit, transaction_data_dir, FileMutationCoordinator,
-    FileMutationGuard, FileMutationKind, ImportCoordinator, SessionFileRegistry,
-    StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    session::{
+        replace_registered_files_after_commit, FileMutationCoordinator, FileMutationGuard,
+        FileMutationKind, SessionFileRegistry,
+    },
+    transaction_data_dir, ImportCoordinator, StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use crate::filename_rules::{
     describe_filename_problem, filename_conflict_reasons, inspect_destination, portable_path_key,
@@ -511,7 +513,7 @@ fn accept_music_path(
     if paths.len() + failures.len() >= MAX_IMPORTED_TRACKS {
         return true;
     }
-    let canonical = match crate::validate_audio_source(&candidate) {
+    let canonical = match crate::session::validate_audio_source(&candidate) {
         Ok(path) => path,
         Err(error) => {
             failures.push(RenamePreviewEntry::failed(

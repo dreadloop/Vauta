@@ -9,25 +9,21 @@
 //! Deliberate choices about what stayed in `lib.rs`:
 //! - `MAX_IMPORTED_TRACKS` is a shared count bound. Drop admission, the formatter,
 //!   and recovery records also use it.
-//! - The session file registry (`SessionFileRegistry`, including
-//!   `register_tracking_new` and `revoke`) and `validate_audio_source`, which the
-//!   registry and the formatter call. Imports reach them through `super::`.
-//! - `FileMutationCoordinator::enqueue_import`, which holds the mutation lifecycle
-//!   lock while it enqueues here.
 //! - `is_ignored_discovered_entry`, which the formatter's discovery shares with
 //!   `scan_folder_entries`.
 //! - `SaveSourceFingerprint`, the retained-byte accounting, and
 //!   `validate_request_strings`, which saves and the metadata readers share.
-//! - The OS-open queue, which forwards launch paths to the frontend and never
-//!   enters this queue directly.
-//! - Tests that cover imports together with the registry, the mutation
-//!   coordinator, or saves.
+//! - Tests that cover imports together with the session registry or saves.
+//!
+//! The OS-open queue in `session.rs` forwards launch paths to the frontend and
+//! never enters this queue directly.
 
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
     filename_rules::portable_path_key,
-    is_ignored_discovered_entry, validate_request_strings, FileMutationCoordinator,
-    SaveSourceFingerprint, SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    is_ignored_discovered_entry,
+    session::{FileMutationCoordinator, SessionFileRegistry},
+    validate_request_strings, SaveSourceFingerprint, StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use rfd::FileDialog;
 use serde::Serialize;
