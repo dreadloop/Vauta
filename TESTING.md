@@ -50,6 +50,7 @@ handoff. No test should read or write a personal music library.
 | Temporary cover ownership, cleanup batching, retry limits, or Undo and Redo while a cover is being deleted | `test/temp-cover-lifecycle.test.js`, which imports `cover-store.js` |
 | Menu keyboard navigation, the Tools menu, or the cell context menu's positioning, focus return, and dismissal | `test/menus.test.js`, which imports `menus.js` |
 | The Settings panel, theme choice and storage, system appearance, or the stored tag layout | `test/settings-panel.test.js`, which imports `settings-panel.js` |
+| Find bar and menu behavior, result text, match navigation, Replace, the undo budget dialog, or Find keyboard and IME handling | `test/find-replace.test.js`, which imports `find-replace.js`; the Find markup and `main.js` wiring are source checks in `test/find-actions.test.js` |
 | Native capability, CSP, or asset-scope changes | `test/capabilities.test.js` |
 
 First reproduce the failure. Then implement the fix, run the focused test, run
@@ -93,6 +94,13 @@ elements that record classes, attributes, focus, and listeners. `test/helpers/me
 test steps them, and `runFrames` fails after ten rounds, so a callback that keeps rescheduling
 cannot hang the run. Source checks remain for the `index.html` ARIA attributes, the panel CSS,
 and the `main.js` wiring of the installers.
+`find-replace.js` tests use `test/helpers/find-replace.js`, which installs the real module on the
+`fake-dom.js` elements with the real `track-state.js` scans and plans. Its fake `applyAction` applies
+the patch with `applyTrackChange` and refreshes Find the way `main.js` does, and `record`,
+`clearHistory`, `render`, and the status callbacks log their calls so tests can check their order.
+Nothing in these tests waits; animation frames run only when a test steps them. The
+`main.js` wiring of the installer, `applyAction`'s Find refresh, and the cell highlight in
+`updateTrackCell` remain source and slice checks.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
 The source-section helper rejects

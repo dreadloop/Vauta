@@ -5,7 +5,10 @@ import { enabledMenuItems, installMenuKeyboard } from "../menus.js";
 import { createFakeDom, fakeElement, keyEvent, menuItem, targetWithin } from "./helpers/fake-dom.js";
 import { contextMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
 
-const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
+const [source, findSource] = await Promise.all([
+  readFile(new URL("../main.js", import.meta.url), "utf8"),
+  readFile(new URL("../find-replace.js", import.meta.url), "utf8"),
+]);
 
 function keyboardHarness({ withTrigger = true, closeOnTab = false, labels = ["a", "b", "c"] } = {}) {
   const dom = createFakeDom();
@@ -25,10 +28,10 @@ function keyboardHarness({ withTrigger = true, closeOnTab = false, labels = ["a"
   return { dom, items, menu, trigger, log, press, focused: () => dom.document.activeElement };
 }
 
-test("main.js installs the shared menu helpers for the Find menu and the extracted menus", () => {
-  assert.match(source, /import \{[^}]*\binstallMenuKeyboard\b[^}]*\} from "\.\/menus\.js"/);
-  assert.match(source, /installMenuKeyboard\(findMenu, \{\s+items: enabledMenuItems\(findMenu\),/);
-  assert.match(source, /installToolsMenu\(\{\s+document, window, trigger: toolsMenuAction, menu: toolsMenu, closeFindMenu, invoke, statusError,/);
+test("main.js and find-replace.js install the shared menu helpers for the Find menu and the extracted menus", () => {
+  assert.match(findSource, /import \{[^}]*\binstallMenuKeyboard\b[^}]*\} from "\.\/menus\.js"/);
+  assert.match(findSource, /installMenuKeyboard\(findMenu, \{\s+items: enabledMenuItems\(findMenu\),/);
+  assert.match(source, /installToolsMenu\(\{\s+document, window, trigger: toolsMenuAction, menu: toolsMenu, closeFindMenu: find\.closeMenu, invoke, statusError,/);
   assert.match(source, /installCellContextMenu\(\{\s+document, window, menu: contextMenu, grid, targetForTrackId, runAction: runContextMenuAction,/);
 });
 

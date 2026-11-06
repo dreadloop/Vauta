@@ -16,7 +16,7 @@ function harness(count = 2) {
   const context = {
     state: { selected, editing: null, tracks: [{ title: "Pending", dirty: true }], undo: ["edit"], redo: ["redo"] },
     startupRecoveryBlocked: false, nativePickerOpen: false, saveWaiting: false,
-    savingChanges: false, revertingSelection: false, findState: { open: false },
+    savingChanges: false, revertingSelection: false, find: { state: { open: false } },
     selectionAnchor: {}, selectionRect: {}, activeCell: {},
     selectionDrag: true, selectionAdditiveDrag: true, selectionDragMoved: true,
     selectionPointer: {}, selectionPointerId: 1, selectionDragOrigin: {}, selectionDragStartScrollTop: 20,
@@ -67,7 +67,7 @@ test("Escape leaves selection intact when another interaction owns it", () => {
     (c, e) => { e.target.closest = () => ({}); },
     ...["startupRecoveryBlocked", "nativePickerOpen", "saveWaiting", "savingChanges", "revertingSelection"].map(key => c => { c[key] = true; }),
     c => { c.state.editing = {}; },
-    c => { c.findState.open = true; },
+    c => { c.find.state.open = true; },
     c => { c.document.querySelector = () => ({}); },
     ...["findMenu", "toolsMenu", "contextMenu", "settingsPanel"].map(key => c => { c[key].classList.contains = () => false; }),
   ];

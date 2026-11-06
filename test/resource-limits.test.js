@@ -132,7 +132,8 @@ test("rejected editor actions preserve tracks and do not refresh or record histo
   const budget = model.createSessionTextBudget(2200);
   assert.equal(budget.admit([current]), null);
   const context = { ...model, state: { tracks: [current], tracksById: new Map([[1, current]]) },
-    sessionTextBudget: budget, status() {}, statusError() {}, refreshFindResults() { throw new Error("Rejected edits must not refresh"); } };
+    sessionTextBudget: budget, status() {}, statusError() {},
+    find: { invalidateSearchText() {}, refreshResults() { throw new Error("Rejected edits must not refresh"); } } };
   vm.createContext(context);
   vm.runInContext(section("function applyAction(", "function stopEditing(") + ";this.apply=applyAction", context);
   const action = { type: "patch", changes: [model.createTrackChange(current, { title: "x".repeat(1000) })] };
@@ -140,20 +141,15 @@ test("rejected editor actions preserve tracks and do not refresh or record histo
   assert.equal(current.title, "Title");
 });
 
-test("rejected Undo and non-undoable Replace preserve their history stacks", () => {
+test("rejected Undo preserves its history stacks", () => {
   const action = { type: "patch", changes: [] };
-  let cleared = false;
   const context = { state: { undo: [action], redo: [] }, historyActionTouchesDeletingCover: () => false,
-    applyAction: () => false, status() {}, clearHistory() { cleared = true; } };
+    applyAction: () => false, status() {} };
   vm.createContext(context);
-  vm.runInContext(section("function undo()", "function selectedRows()")
-    + section("function applyReplacement(", "function requestReplacement(")
-    + ';this.undo=undo;this.replace=applyReplacement', context);
+  vm.runInContext(section("function undo()", "function selectedRows()") + ';this.undo=undo', context);
   context.undo();
   assert.equal(context.state.undo[0], action);
   assert.equal(context.state.redo.length, 0);
-  context.replace({ fieldCount: 1, action }, "all", { undoable: false });
-  assert.equal(cleared, false);
 });
 
 test("removal records history and clears selection only after admission", () => {

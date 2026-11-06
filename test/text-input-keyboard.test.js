@@ -12,10 +12,8 @@ test("IME composition keys are distinguished from committed text input", () => {
   assert.ok(!isImeKey({}));
 });
 
-test("IME composition keys do not trigger inline edit, Find, Replace, or grid actions", () => {
+test("IME composition keys do not trigger inline edit or grid actions", () => {
   assert.match(source, /input\.addEventListener\("keydown", e => \{\s*if \(isImeKey\(e\)\) return;/);
-  assert.match(source, /findQuery\.addEventListener\("keydown", event => \{\s*if \(isImeKey\(event\)\) return;/);
-  assert.match(source, /replaceQuery\.addEventListener\("keydown", event => \{\s*if \(isImeKey\(event\)\) return;/);
   assert.match(source, /\$\("#grid-wrap"\)\.addEventListener\("keydown", e => \{\s*if \(isImeKey\(e\)\) return;/);
 });
 

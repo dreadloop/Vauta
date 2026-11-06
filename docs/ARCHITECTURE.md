@@ -48,10 +48,11 @@ controls do not depend on duplicated height calculations.
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
 | `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, and cell context menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item) and the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`) |
 | `settings-panel.js` | The Settings panel (open, close, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` setting |
+| `find-replace.js` | The Find bar, the Find menu, and Replace: the Find state (query, field, case, matches, current match and anchor), the folded search index, result text and control states, match navigation, Replace and next, Replace all, the oversized-replacement dialog, and their keyboard handling including the IME guards. Pure scans and plans stay in `track-state.js` |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
-| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, and `settings-panel.js` to the editor; it also keeps the Find bar and its menu, and the code that applies a tag layout |
+| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, `settings-panel.js`, and `find-replace.js` to the editor; it also keeps the code that applies a tag layout and the cell highlight classes applied while rows render |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window and text clipboard commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
@@ -117,7 +118,7 @@ Tab moves, and Shift+Arrow range extension, scroll the grid vertically with
 `revealRow` and sideways with `horizontalRevealScrollLeft` in `track-state.js`.
 Mouse clicks do not scroll sideways. Tab at the last cell and Shift+Tab at the first
 cell leave the grid. The ContextMenu key and Shift+F10 open the cell context menu
-at the active cell. The Find menu, Tools menu, and cell context menu share
+at the active cell. The Find menu (in `find-replace.js`), Tools menu, and cell context menu share
 `installMenuKeyboard` from `menus.js`, which handles Arrow, Home, End, and Escape.
 
 The main editor reserves Escape for editing cancellation, surface dismissal, and
@@ -185,7 +186,9 @@ the main thread; only the editor window may invoke this command. Other platforms
 do not send updates. An IPC failure is logged and retried on the next control
 refresh without changing editing or save state.
 
-Find operates on the complete in-memory track session rather than mounted DOM
+`find-replace.js` holds the Find state and runs the scans described here; the pure
+matching and replacement planning stay in `track-state.js`. Find operates on the complete
+in-memory track session rather than mounted DOM
 rows. A literal query checks the active layout's searchable metadata and displayed filename stem
 in grid order, with optional case-sensitive and single-field scopes. Matches
 retain stable track IDs and field names, so sorting, incremental imports, edits,
@@ -260,12 +263,27 @@ callbacks, and returns `open` and `close` (the cell context menu returns `show` 
 receives `closeFindMenu`, and the Settings panel receives `closeFindMenu`,
 `closeToolsMenu`, and `applyTagLayout`. `showModal` calls the panel's `close`.
 `applyTagLayout` stays in `main.js` because it rewrites the grid columns, selection,
-sort, and Find state; the panel only forwards the chosen layout with `persist: true`.
+sort, and Find state (through `find.dropUnsearchableField` and `find.rebuildFieldOptions`); the panel only forwards the chosen layout with `persist: true`.
 Opening the cell context menu also stays in `main.js`. It commits an active edit, selects
 the cell, and refreshes the item labels before calling `show`. The menu runs a clicked
 item through `runAction` after it closes and returns focus to the grid, and `main.js`
-dispatches the action. The Find menu stays beside the Find bar in `main.js` until Find and
-Replace move out, and it uses `installMenuKeyboard` from `menus.js`.
+dispatches the action. The Find menu lives with the Find bar in `find-replace.js` and uses
+`installMenuKeyboard` from `menus.js`.
+
+`find-replace.js` exports `installFindReplace`, which owns the Find state object and the
+folded search index and returns `state`, `open`, `closeMenu`, `updateControls`,
+`refreshResults`, `refreshHighlights`, `currentMatchId`, `rebuildFieldOptions`,
+`dropUnsearchableField`, and `invalidateSearchText`. `main.js` reads `find.state` (`open`,
+`matchMasks`, `findHighlightsDirty`) while it renders cells and applies the `find-match` and
+`find-current` classes in `updateTrackCell`, but never writes it. The module receives
+`state`, the element references, and callbacks: `isBusy` (a save or revert is running, which
+disables Replace), `searchableFields`, `forEachRenderedCell` (visits mounted cells for the
+highlight pass), `targetForTrackId`, `centerRow`, `revealField`, `render`, `applyAction`,
+`record`, `clearHistory`, `updateControls`, `status`, `statusError`, `showModal`,
+`hideModal`, and `closeToolsMenu`. Selection, editing, and saving are not injected, so Find
+cannot change them. `main.js` installs the module before the Tools menu, which keeps the
+Find menu's document `pointerdown` listener ahead of the Tools menu's, and passes
+`find.closeMenu` to the Tools menu and the Settings panel.
 
 ## Native command and event contract
 

@@ -40,9 +40,9 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
 
 test("tag layouts default safely and rebuild the active field policy", () => {
   assert.match(source, /let tagLayout = storedTagLayout\(settingsStorage\);\s+let editable = \[\.\.\.fieldsForTagLayout\(tagLayout\)\];\s+let searchable = \[\.\.\.searchableFieldsForTagLayout\(tagLayout\)\]/);
-  assert.match(source, /function applyTagLayout\(nextLayout,[\s\S]+?state\.selected = nextSelection[\s\S]+?rebuildFindFieldOptions\(\);[\s\S]+?rebuildGridColumns\(\)/);
+  assert.match(source, /function applyTagLayout\(nextLayout,[\s\S]+?state\.selected = nextSelection[\s\S]+?find\.rebuildFieldOptions\(\);[\s\S]+?rebuildGridColumns\(\)/);
   assert.equal(source.match(/if \(persist\) saveTagLayout\(settingsStorage, tagLayout\);/g)?.length, 2, "both the unchanged and the switched layout paths persist");
-  assert.match(source, /installSettingsPanel\(\{\s+document, window, getStorage: settingsStorage,\s+action: settingsAction, panel: settingsPanel, closeButton: \$\("#close-settings"\), themeGroup: darkMode,\s+tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu, closeToolsMenu,/);
+  assert.match(source, /installSettingsPanel\(\{\s+document, window, getStorage: settingsStorage,\s+action: settingsAction, panel: settingsPanel, closeButton: \$\("#close-settings"\), themeGroup: darkMode,\s+tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu: find\.closeMenu, closeToolsMenu,/);
 });
 
 test("the stored tag layout falls back to Spotify for unknown values and unavailable storage", () => {
@@ -272,7 +272,7 @@ test("layout switching retains invalid active input and restores the selected la
     rebuildGridColumns() { changed = true; } };
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
-  vm.runInContext(functionSource("function applyTagLayout(", "rebuildFindFieldOptions();\nconst { close: closeSettingsPanel }"), context);
+  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel }"), context);
   context.applyTagLayout("spotify", { persist: true });
   assert.equal(context.tagLayoutControl.value, "appleMusic");
   assert.equal(context.tagLayout, "appleMusic");

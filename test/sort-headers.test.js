@@ -62,7 +62,7 @@ test("sorted arrivals remap keyboard focus and selection anchor to stable tracks
     MAX_SESSION_TRACKS: 50000, sessionTextBudget: state.createSessionTextBudget(), lastCellPointerDown: null, selectionAnchor: { row: 0, key: "title" }, activeCell: { row: 0, key: "artist" }, selectionRect: {},
     filenameContentWidthCache: { append() {} }, compareTracks: (a, b) => a.title.localeCompare(b.title),
     dirtyCounter: { bump() {} }, selectionControlsCacheValid: true,
-    invalidateSelectionBounds() {}, refreshFindResults() {}, applyColumnWidths() {},
+    invalidateSelectionBounds() {}, find: { refreshResults() {} }, applyColumnWidths() {},
   };
   context.rebuildTrackIndexes = () => state.rebuildTrackIndexes(context.state.tracks, context.state.tracksById, context.state.rowsByTrackId);
   context.targetForTrackId = (id, key) => state.trackTarget(context.state.tracks, id, key, context.state.rowsByTrackId);
@@ -99,7 +99,7 @@ test("sort preserves stable anchors and requests a non-navigating Find refresh",
   let refresh;
   const context = {state: {tracks}, selectionAnchor: {row: 0, key: "title"}, activeCell: {row: 1, key: "artist"},
     compareTracks: (a,b) => a.title.localeCompare(b.title), rebuildTrackIndexes() {}, invalidateSelectionBounds() {},
-    targetForTrackId: (id,key) => ({row: tracks.findIndex(t => t.id === id), key}), refreshFindResults: options => {refresh = options;}};
+    targetForTrackId: (id,key) => ({row: tracks.findIndex(t => t.id === id), key}), find: { refreshResults: options => {refresh = options;} }};
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("function applyCurrentSort()", "function sortTracks("), context);

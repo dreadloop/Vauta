@@ -74,6 +74,12 @@ export function fakeElement(dom, { hidden = false, items = [], within = [], sele
     },
     setAttribute: (key, value) => attributes.set(key, value),
     getAttribute: key => attributes.get(key) ?? null,
+    removeAttribute: key => attributes.delete(key),
+    value: "", textContent: "", isConnected: true, selectCount: 0, clickCount: 0, children: [],
+    replaceChildren(...children) { element.children = children; },
+    select() { element.selectCount += 1; },
+    // Like a real click: the onclick property runs, then any click listeners.
+    click(event = {}) { element.clickCount += 1; element.onclick?.(event); return element.emit("click", event); },
     addEventListener(eventName, handler) { listeners.push({ name: eventName, handler }); },
     emit: (eventName, event) => listeners.filter(listener => listener.name === eventName).map(listener => listener.handler(event)),
     hasListener: eventName => listeners.some(listener => listener.name === eventName),
