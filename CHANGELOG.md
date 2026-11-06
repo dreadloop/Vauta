@@ -59,6 +59,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   tracks still loading are not left pointing at moved files.
 - Startup recovery of an interrupted save runs even if window styling or saved
   zoom fails to apply.
+- On macOS, Vauta still starts, and shows startup recovery when needed, if
+  native file-drop support fails to install.
 - Cover art previews no longer show another file's artwork after two same-size
   files swap names.
 - Automatic Filename Formatter no longer lists a rename for names that differ only

@@ -4862,7 +4862,11 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
-                    file_drop_macos::install(&window)?;
+                    // Without the native reader, drops onto the window fail;
+                    // everything else keeps working.
+                    if let Err(error) = file_drop_macos::install(&window) {
+                        eprintln!("Could not install native file-drop support: {error}");
+                    }
                     let aligned = zoom::current_percent(app.handle())
                         .and_then(|percent| window_chrome_macos::update(&window, percent));
                     if let Err(error) = aligned {
@@ -5436,7 +5440,10 @@ mod tests {
         assert!(recovery < position("zoom::initialize("));
         assert!(recovery < position("zoom::install_menu("));
         assert!(recovery < position("window_chrome_macos::update("));
+        assert!(recovery < position("file_drop_macos::install("));
         assert!(setup.contains("if let Err(error) = zoom::initialize("));
+        assert!(setup.contains("if let Err(error) = file_drop_macos::install("));
+        assert!(!setup.contains("file_drop_macos::install(&window)?;"));
         assert!(!setup.contains("zoom::current_percent(app.handle())?"));
         assert!(setup.contains("let aligned = zoom::current_percent("));
         assert!(setup.contains("replace_quit_menu(app.handle())?;"));

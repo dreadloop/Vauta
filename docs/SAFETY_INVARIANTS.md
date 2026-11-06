@@ -303,10 +303,10 @@ without Tauri or a DOM.
    state is unknown, native coordinate drops must reject without choosing a row.
    macOS browser drop targets remain in CSS coordinates and bypass that conversion.
    Zoom menu failures must not prevent startup, file opening, or recovery.
-   Startup runs recovery before any cosmetic setup. Restoring saved zoom and
-   aligning the macOS window controls log failures and continue. Replacing the
-   macOS Quit menu stays fatal, because without it Cmd+Q skips the unsaved-changes
-   prompt.
+   Startup runs recovery before any cosmetic setup. Restoring saved zoom,
+   aligning the macOS window controls, and installing the macOS native
+   file-drop handler log failures and continue. Replacing the macOS Quit menu
+   stays fatal, because without it Cmd+Q skips the unsaved-changes prompt.
 
 ## Change checklists
 

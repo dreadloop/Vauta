@@ -424,7 +424,10 @@ the existing count, URL, and aggregate text bounds. Classification visits one UR
 at a time without retaining paths, reading image contents, or creating a drop
 snapshot. Every item must pass validation, even after finding an image. Non-file
 and remote references do not qualify. The release reader installs independently;
-a missing or incompatible optional hover hook disables only the preview.
+a missing or incompatible optional hover hook disables only the preview. If the
+native install fails at startup, Vauta logs the error, still launches and
+recovers interrupted saves, and drops onto the window fail; opening, recovery,
+and saving are unaffected.
 The hint payload is `{sessionId, phase, hasImageFile}`. Session IDs increase on
 entry; phases are `enter`, `leave`, and `drop`. Stale hints cannot revive completed
 sessions. Replacing a live session discards its old pointer, including non-image
@@ -813,8 +816,9 @@ for later updates. If a candidate's native title differs from Tauri's title, it 
 ignored; when none can be linked, setup adds View with Full Screen and zoom actions.
 Menu installation errors are logged and leave `nativeShortcuts` false rather than
 aborting startup or recovery. Setup runs startup recovery before any cosmetic
-step. A failure restoring saved zoom or aligning the macOS window controls is
-logged and startup continues; replacing the macOS Quit menu remains fatal because
+step. A failure restoring saved zoom, aligning the macOS window controls, or
+installing the macOS native file-drop handler is logged and startup continues;
+replacing the macOS Quit menu remains fatal because
 Cmd+Q would otherwise skip the unsaved-changes prompt. With that flag false, macOS handles Cmd−/=/+/0 in
 the shared frontend handler; Settings and native zoom commands remain usable.
 The frontend reports that the native zoom menu is unavailable.
