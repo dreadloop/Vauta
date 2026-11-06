@@ -64,7 +64,8 @@ controls do not depend on duplicated height calculations.
 | `about.toml` / `scripts/licenses.hbs` | macOS dependency license selection and notice generation |
 | `.github/workflows/` | Standard quality checks and gated draft macOS releases |
 | `.github/dependabot.yml` | Monthly dependency and Actions update proposals |
-| `src-tauri/capabilities/default.json` | Narrow frontend permissions |
+| `src-tauri/capabilities/default.json` | Explicit narrow frontend permissions for both webviews |
+| `src-tauri/capabilities-e2e/e2e.json` | Test-only webview permissions, loaded only for `e2e` builds |
 | `test/` | Fast JavaScript behavior and structural regression tests |
 | `e2e/` | Isolated real-desktop journeys and audio fixture tooling |
 | `e2e/artwork-source/` / `scripts/generate-test-artwork.mjs` | Dedicated test artwork and regeneration of PNGs and embedded FLAC pictures without changing audio |
@@ -883,9 +884,16 @@ folders while classifying unsupported files.
 All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. The Content Security Policy permits only packaged content,
 Tauri IPC, local asset images, and data images. Asset-protocol access is scoped to
-temporary Vauta cover files. The frontend capability grants only core defaults,
-toolbar-region dragging. Tauri's core defaults provide native double-click
-maximization.
+temporary Vauta cover files. The frontend capability lists its core permissions
+explicitly: event listen and unlisten, the fullscreen query, and toolbar-region
+dragging and double-click maximizing. It never grants `core:default`, the menu or tray API, or event emission,
+so a webview script cannot replace the app menu (dropping the Quit replacement that
+runs the unsaved-change prompt) or forge internal events such as
+`filename-rename-finished` or `exit-requested`. Tauri's drag-region script calls
+`internal_toggle_maximize` on double-click, so that permission stays granted. App
+commands registered on the Rust side are governed by the command handler, not the
+capability ACL, so this narrow list does not affect `invoke` of Vauta's own
+commands.
 
 The test-only commands `set_e2e_save_delay` (up to 2,000 ms) and
 `set_e2e_commit_failure` inject bounded save delay and commit/revocation failures
@@ -919,6 +927,10 @@ E2E editor and formatter webviews use
 nonpersistent browser storage so test preferences cannot change real preferences;
 normal builds retain their persistent storage. Neither the activation command nor
 the E2E feature is included in a normal development or production build.
+The desktop suite emits events from the webview to drive import, close, and
+recovery journeys. `src-tauri/build.rs` loads `capabilities-e2e/e2e.json` only when `CARGO_FEATURE_E2E` is set, so the event-emit and window-read
+permissions the harness scripts call never reach a normal development or production
+build. The production capability stays active in both builds.
 
 ## Runtime limits
 

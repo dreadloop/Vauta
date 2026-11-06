@@ -283,7 +283,11 @@ without Tauri or a DOM.
 5. The normal app must never expose the end-to-end WebDriver server.
 6. New frontend assets must be added to Tauri's packaged asset list.
 7. New native capabilities, CSP sources, asset scopes, or IPC commands should be as
-   narrow as the feature allows and documented in `docs/ARCHITECTURE.md`.
+   narrow as the feature allows and documented in `docs/ARCHITECTURE.md`. The
+   production capability lists every permission explicitly, never grants
+   `core:default`, and never grants the menu, tray, or event-emit APIs.
+   Permissions the desktop suite needs only to emit test events live in a separate
+   capability loaded only for `e2e` builds.
 8. Native saves accept only canonical audio paths registered by the current import
    session and current-session artwork paths. Successful editor or formatter
    renames move, but never create, file authorization. Mapping batches evaluate

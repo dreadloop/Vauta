@@ -43,6 +43,7 @@ handoff. No test should read or write a personal music library.
 | Release admission, local-build and release compiler path, compiler path privacy, or artwork metadata | `test/release.test.js` |
 | Test artwork dimensions, format consistency, or embedded FLAC fixture preservation | `test/artwork-fixtures.test.js` |
 | Session text admission, search-cache eviction, or deferred open paths | `test/resource-limits.test.js` and native `resource_` tests |
+| Native capability, CSP, or asset-scope changes | `test/capabilities.test.js` |
 
 First reproduce the failure. Then implement the fix, run the focused test, run
 `npm run check`, and run desktop tests when the affected workflow requires them.
@@ -65,7 +66,10 @@ Other tests execute isolated orchestration functions or assert source and
 configuration contracts. They protect submitted save snapshots, partial and
 explicit authoritative retries, stale artwork responses, pending edits, close
 admission, focus, drag targets, zoom reconciliation, import handoff, packaged
-assets, and production/test feature separation. The source-section helper rejects
+assets, production/test feature separation, and the native capability contract.
+`capabilities.test.js` pins the explicit production permission allowlist (no
+`core:default`, menu, tray, or event emission) and the e2e-only capability contents.
+The source-section helper rejects
 missing or ambiguous function boundaries. `document-edited.test.js`, `zoom.test.js`,
 `artwork-drop.test.js`, `e2e-runner.test.js`, and `authoritative-save.test.js` cover
 their respective native indicators, zoom, drag targets, runner isolation, and
@@ -147,7 +151,10 @@ and verify undo/redo and a subsequent save without changing audio bytes.
 single-instance plugin with the embedded WebDriver plugin, exactly pinned to
 1.3.0 because 1.2.0 had incompatible macOS source, and
 adds bounded fault-injection commands. Normal development and release builds must
-never enable this feature or expose that server.
+never enable this feature or expose that server. The feature also adds
+`capabilities-e2e/e2e.json`, which grants the event emission and window reads the
+harness scripts call. `src-tauri/build.rs` loads it only when the feature is
+enabled, so normal builds keep the narrow production capability alone.
 
 The harness starts the actual native application with synthetic audio, activates
 each window, and runs journeys sequentially. Each journey has its own transaction

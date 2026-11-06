@@ -77,5 +77,5 @@ test("the formatter window is packaged and receives only the existing narrow cap
     assert(config.build.frontendDist.includes(asset), `${asset} is not packaged`);
   }
   assert(capability.windows.includes("filename-formatter"));
-  assert.deepEqual(capability.permissions, ["core:default", "core:window:allow-start-dragging"]);
+  assert(!capability.permissions.includes("core:default"));
 });
