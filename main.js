@@ -1,7 +1,8 @@
 import { installZoomControls } from "./zoom.js";
 import { createWindowChrome } from "./window-chrome.js";
 import { createArtworkDropPreview } from "./artwork-drop.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, originalCoversToPreserve, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { installStartupOpen } from "./startup-open.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, isSupportedZoomPercent, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, originalCoversToPreserve, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -72,8 +73,6 @@ let selectionControlsFrame = null;
 let activeCell = null;
 let filenameRenameInProgress = false;
 let startupRecoveryBlocked = true;
-let startupRecoveryPresented = false;
-let editorStartupActivated = false;
 let selectionBoundsCache = null;
 let selectionBoundsCacheValid = false;
 let selectionControlsCache = null;
@@ -167,14 +166,6 @@ const contextMenu = $("#cell-context-menu");
 const gridSymbols = new Map([...$("#grid-symbols").content.children].map(symbol => [symbol.dataset.symbol, symbol]));
 const gridSymbol = name => gridSymbols.get(name).cloneNode(true);
 const findBar = $("#find-bar");
-const startupRecovery = $("#startup-recovery");
-const startupRecoverySummary = $("#startup-recovery-summary");
-const startupRecoveryDirectory = $("#startup-recovery-directory");
-const startupRecoveryIssues = $("#startup-recovery-issues");
-const retryStartupRecovery = $("#retry-startup-recovery");
-const showStartupRecoveryFiles = $("#show-startup-recovery-files");
-const copyStartupRecoveryDetails = $("#copy-startup-recovery-details");
-const quitStartupRecovery = $("#quit-startup-recovery");
 const findQuery = $("#find-query");
 const findResults = $("#find-results");
 const findPrevious = $("#find-previous");
@@ -2152,7 +2143,7 @@ function flushLoadProgress() {
     } else status(`Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
   });
   if (added) render();
-  void drainDeferredOpenPaths();
+  void startupOpen.drainDeferredOpenPaths();
 }
 const trackLoadProgressListenerReady = listenWithRetry("track-load-progress", event => {
   const { jobId, tracks, scanned, loaded, finished, limitReached = false, issueCounts = emptyImportIssueCounts(), issues = [] } = event.payload;
@@ -3091,167 +3082,32 @@ $("#revert-selected").onclick = () => { void revertSelection(); };
 $("#clear-selection-action").onclick = clearUserSelection;
 $("#undo-action").onclick = undo;
 $("#redo-action").onclick = redo;
-const deferredOpenPaths = new Set();
-let deferredOpenPathBytes = 0;
-let rejectedOpenPathCount = 0;
-let drainingDeferredOpenPaths = false;
-function enqueueDeferredOpenPaths(paths) {
-  let rejected = 0;
-  for (const path of paths) {
-    if (deferredOpenPaths.has(path)) continue;
-    if (typeof path !== "string" || path.length > 32_768 || deferredOpenPaths.size >= MAX_SESSION_TRACKS
-        || deferredOpenPathBytes + path.length * 2 > maxDeferredOpenPathBytes) {
-      rejected += 1;
-      continue;
-    }
-    deferredOpenPaths.add(path);
-    deferredOpenPathBytes += path.length * 2;
-  }
-  if (rejected) reportRejectedOpenPaths(rejected);
-}
-function reportRejectedOpenPaths(count) {
-  if (!Number.isSafeInteger(count) || count <= 0) return;
-  rejectedOpenPathCount += count;
-  const single = rejectedOpenPathCount === 1;
-  status(`${rejectedOpenPathCount} file-open request${single ? " was" : "s were"} not loaded. Rename any file whose name has unsupported characters, or reopen the files after the current import or recovery finishes.`);
-}
-async function drainDeferredOpenPaths() {
-  if (drainingDeferredOpenPaths || startupRecoveryBlocked || filenameRenameInProgress) return;
-  drainingDeferredOpenPaths = true;
-  try {
-    while (deferredOpenPaths.size && !startupRecoveryBlocked && !filenameRenameInProgress) {
-      const paths = [];
-      for (const path of deferredOpenPaths) { paths.push(path); if (paths.length === 512) break; }
-      // Both started and queued imports count as acceptance. Rejection leaves
-      // this batch intact for the next completion, open event, or recovery retry.
-      if (!await addPaths(paths)) break;
-      for (const path of paths) { deferredOpenPaths.delete(path); deferredOpenPathBytes -= path.length * 2; }
-    }
-  } finally {
-    drainingDeferredOpenPaths = false;
-  }
-}
-const openPathsListenerReady = listenWithRetry("open-paths", event => {
-  enqueueDeferredOpenPaths(event.payload);
-  void activateEditorStartup();
+const startupOpen = installStartupOpen({
+  invoke, listenWithRetry, document, window, status, statusError, addPaths, scheduleUiCallback,
+  statusText: () => statusEl.textContent,
+  requestClose: requestAppClose,
+  maxSessionTracks: MAX_SESSION_TRACKS,
+  trackLoadProgressReady: trackLoadProgressListenerReady,
+  isRecoveryBlocked: () => startupRecoveryBlocked,
+  setRecoveryBlocked: blocked => { startupRecoveryBlocked = blocked; },
+  isFilenameRenameInProgress: () => filenameRenameInProgress,
+  cancelArtworkDrag: () => artworkDropPreview.cancelDrag(),
+  releaseEditorPrompts,
+  elements: {
+    recovery: $("#startup-recovery"), summary: $("#startup-recovery-summary"),
+    directory: $("#startup-recovery-directory"), issues: $("#startup-recovery-issues"),
+    retry: $("#retry-startup-recovery"), showFiles: $("#show-startup-recovery-files"),
+    copyDetails: $("#copy-startup-recovery-details"), quit: $("#quit-startup-recovery"),
+    closeSave: $("#close-save"), openDirectory,
+  },
 });
-const openPathRejectionsListenerReady = listenWithRetry("open-paths-rejected", event => {
-  reportRejectedOpenPaths(event.payload);
-});
-async function activateEditorStartup() {
-  try {
-    await Promise.all([trackLoadProgressListenerReady, openPathsListenerReady, openPathRejectionsListenerReady]);
-    if (startupRecoveryBlocked) return;
-    if (!editorStartupActivated) {
-      editorStartupActivated = true;
-      enqueueDeferredOpenPaths(await invoke("take_pending_open_paths"));
-    }
-    await drainDeferredOpenPaths();
-    if (!startupRecoveryBlocked && !statusEl.textContent) status("Ready.");
-  } catch (error) {
-    editorStartupActivated = false;
-    console.error("Could not initialize operating-system file opening", error);
-    statusError("Could not receive files opened from the system.", error);
-  }
-}
-function startupRecoveryDetails(statusValue) {
-  const issueLines = statusValue.issues.map(issue => `${recoveryWorkflowLabel(issue.workflow)}: ${errorDetails(issue.message)}`);
-  if (statusValue.omittedIssueCount) issueLines.push(`${statusValue.omittedIssueCount} more recovery problem${statusValue.omittedIssueCount === 1 ? " was" : "s were"} omitted.`);
-  return [`Recovery folder: ${statusValue.recoveryDirectory}`, ...issueLines].join("\n");
-}
-function setRecoverySummary(message) {
-  startupRecoverySummary.textContent = message;
-  startupRecoverySummary.title = "";
-}
-function recoveryActionError(fallback, error) {
-  const presentation = errorPresentation(error, fallback);
-  setRecoverySummary(presentation.message);
-  startupRecoveryIssues.querySelector("[data-action-error]")?.remove();
-  const item = document.createElement("li");
-  item.dataset.actionError = "true";
-  item.textContent = presentation.detail || presentation.message;
-  startupRecoveryIssues.append(item);
-  startupRecovery.dataset.actionError = presentation.detail || presentation.message;
-}
-function presentStartupRecovery(statusValue) {
-  startupRecoveryBlocked = Boolean(statusValue.blocked);
-  if (startupRecoveryBlocked) artworkDropPreview.cancelDrag();
-  $("#close-save").disabled = startupRecoveryBlocked;
-  if (!startupRecoveryBlocked) {
-    document.documentElement.dataset.startupMode = "editor";
-    void activateEditorStartup();
-    if (startupRecoveryPresented) scheduleUiCallback(() => openDirectory.focus());
-    return;
-  }
-  startupRecoveryPresented = true;
-  // Cancel an open artwork prompt so its pending edit settles and Save or Quit
-  // waiting on it can continue after recovery.
+// Cancel an open artwork prompt so its pending edit settles and Save or Quit
+// waiting on it can continue after recovery.
+function releaseEditorPrompts() {
   if (pendingCoverConfirmation) settleCoverConfirmation(false);
   closePromptOpen = false;
   modalReturnFocus = null;
-  document.querySelectorAll(".modal:not(.hidden)").forEach(modal => modal.classList.add("hidden"));
-  document.documentElement.dataset.startupMode = "recovery";
-  const count = statusValue.issues.length + (statusValue.omittedIssueCount || 0);
-  setRecoverySummary(count === 1
-    ? "1 unresolved recovery problem."
-    : `${count} unresolved recovery problems.`);
-  startupRecovery.dataset.actionError = "";
-  startupRecoveryDirectory.textContent = `Recovery folder: ${statusValue.recoveryDirectory}`;
-  startupRecoveryIssues.replaceChildren(...statusValue.issues.map(issue => {
-    const item = document.createElement("li");
-    const workflow = recoveryWorkflowLabel(issue.workflow);
-    const presentation = errorPresentation(issue.message, "Recovery could not finish. Retry recovery.");
-    item.textContent = `${workflow}: ${presentation.message}`;
-    item.title = presentation.detail;
-    return item;
-  }));
-  startupRecovery.dataset.details = startupRecoveryDetails(statusValue);
-  scheduleUiCallback(() => retryStartupRecovery.focus());
 }
-retryStartupRecovery.onclick = async () => {
-  const retryCount = Number(startupRecovery.dataset.retryCount || 0) + 1;
-  retryStartupRecovery.disabled = true;
-  retryStartupRecovery.setAttribute("aria-busy", "true");
-  setRecoverySummary("Retrying recovery…");
-  try {
-    presentStartupRecovery(await invoke("retry_startup_recovery"));
-  } catch (error) {
-    recoveryActionError("Could not retry recovery.", error);
-  } finally {
-    startupRecovery.dataset.retryCount = String(retryCount);
-    retryStartupRecovery.disabled = false;
-    retryStartupRecovery.removeAttribute("aria-busy");
-  }
-};
-showStartupRecoveryFiles.onclick = async () => {
-  if (showStartupRecoveryFiles.disabled) return;
-  showStartupRecoveryFiles.disabled = true;
-  showStartupRecoveryFiles.setAttribute("aria-busy", "true");
-  setRecoverySummary("Opening the recovery folder…");
-  try {
-    await invoke("show_startup_recovery_files");
-  } catch (error) {
-    recoveryActionError("Could not open the recovery folder.", error);
-  } finally {
-    showStartupRecoveryFiles.disabled = false;
-    showStartupRecoveryFiles.removeAttribute("aria-busy");
-  }
-};
-copyStartupRecoveryDetails.onclick = async () => {
-  try {
-    const detail = startupRecovery.dataset.actionError;
-    const text = `${startupRecovery.dataset.details || ""}${detail ? `\nLast recovery action: ${detail}` : ""}`;
-    await invoke("write_text_to_clipboard", { text });
-    setRecoverySummary("Copied recovery details.");
-  } catch (error) {
-    recoveryActionError("Could not copy recovery details.", error);
-  }
-};
-quitStartupRecovery.onclick = requestAppClose;
-void listenWithRetry("recovery-required", event => presentStartupRecovery(event.payload))
-  .catch(error => statusError("Could not receive recovery updates.", error));
-window.addEventListener("vauta-startup-ready", event => presentStartupRecovery(event.detail), { once: true });
-if (window.__VAUTA_STARTUP_RECOVERY__) presentStartupRecovery(window.__VAUTA_STARTUP_RECOVERY__);
 function artworkDropBlocked() {
   return startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress;
 }
@@ -3528,7 +3384,7 @@ const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-fin
     applyColumnWidths();
   }
   filenameRenameInProgress = false;
-  void drainDeferredOpenPaths();
+  void startupOpen.drainDeferredOpenPaths();
   status(updated.length
     ? `Updated ${updated.length} open track${updated.length === 1 ? "" : "s"} after renaming.`
     : "Filename operation finished. Check the result in the formatter.");

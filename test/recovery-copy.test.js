@@ -1,132 +1,94 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import vm from "node:vm";
-import { errorPresentation } from "../track-state.js";
+import { startupOpenHarness } from "./helpers/startup-open.js";
 
-const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-
-function recoveryUi() {
-  const children = [];
-  const context = {
-    errorPresentation,
-    startupRecovery: { dataset: { details: "Recovery folder: fixture\nSave: original failure" } },
-    startupRecoverySummary: { textContent: "", title: "stale diagnostic" },
-    startupRecoveryIssues: {
-      append(item) { children.push(item); },
-      querySelector() { return children.length ? { remove() { children.pop(); } } : null; },
-    },
-    document: { createElement: () => ({ dataset: {}, textContent: "" }) },
-    retryStartupRecovery: { setAttribute() {}, removeAttribute() {} },
-    showStartupRecoveryFiles: { setAttribute() {}, removeAttribute() {} }, copyStartupRecoveryDetails: {},
-    presentStartupRecovery() {}, invoke: async () => { throw new Error("dependency failed"); },
-  };
-  vm.createContext(context);
-  vm.runInContext(section("function setRecoverySummary(", "function presentStartupRecovery(")
-    + section("retryStartupRecovery.onclick =", "quitStartupRecovery.onclick ="), context);
-  return { context, children };
+// Recovery is shown the way the app shows it: native status arrives while the
+// editor is blocked, then the user acts on the recovery screen.
+function recoveryUi(invoke) {
+  const h = startupOpenHarness({ invoke });
+  h.fire("recovery-required", { blocked: true, recoveryDirectory: "fixture", issues: [{ workflow: "save", message: "original failure" }] });
+  return h;
 }
 
 test("recovery action failures remain accessible and appear in copied details", async () => {
-  const { context, children } = recoveryUi();
-  await context.retryStartupRecovery.onclick();
-  assert.equal(context.startupRecoverySummary.textContent, "Could not retry recovery.");
-  assert.equal(context.startupRecoverySummary.title, "");
-  assert.equal(children[0].textContent, "dependency failed");
-  assert.equal(context.retryStartupRecovery.disabled, false);
-  context.invoke = async () => { throw new Error("latest failure"); };
-  await context.showStartupRecoveryFiles.onclick();
-  assert.equal(children.length, 1, "Retain only the latest action diagnostic");
-  assert.equal(children[0].textContent, "latest failure");
+  const h = recoveryUi(async () => { throw new Error("dependency failed"); });
+  const { summary, issues, retry, showFiles, copyDetails } = h.elements;
+  await retry.onclick();
+  assert.equal(summary.textContent, "Could not retry recovery.");
+  assert.equal(summary.title, "");
+  assert.equal(issues.children.at(-1).textContent, "dependency failed");
+  assert.equal(retry.disabled, false);
+
+  h.setInvoke(async () => { throw new Error("latest failure"); });
+  const staleCount = issues.children.length;
+  await showFiles.onclick();
+  assert.equal(issues.children.length, staleCount, "Retain only the latest action diagnostic");
+  assert.equal(issues.children.at(-1).textContent, "latest failure");
   let copied;
-  context.invoke = async (_command, args) => { copied = args.text; };
-  await context.copyStartupRecoveryDetails.onclick();
+  h.setInvoke(async (command, args) => { assert.equal(command, "write_text_to_clipboard"); copied = args.text; });
+  await copyDetails.onclick();
   assert.equal(copied, "Recovery folder: fixture\nSave: original failure\nLast recovery action: latest failure");
-  assert.equal(context.startupRecoverySummary.textContent, "Copied recovery details.");
-  assert.equal(context.startupRecoverySummary.title, "");
+  assert.equal(summary.textContent, "Copied recovery details.");
+  assert.equal(summary.title, "");
 });
 
 test("recovery progress clears stale hover text and bounds action diagnostics", async () => {
-  const { context, children } = recoveryUi();
-  context.invoke = async () => {
-    assert.equal(context.startupRecoverySummary.textContent, "Retrying recovery…");
-    assert.equal(context.startupRecoverySummary.title, "");
+  const h = recoveryUi(async () => {});
+  const { summary, issues, retry, recovery } = h.elements;
+  summary.title = "stale diagnostic";
+  h.setInvoke(async () => {
+    assert.equal(summary.textContent, "Retrying recovery…");
+    assert.equal(summary.title, "");
     throw new Error("x".repeat(20_000));
-  };
-  await context.retryStartupRecovery.onclick();
-  assert.equal(children[0].textContent.length, 16_384);
-  assert.equal(context.startupRecovery.dataset.actionError.length, 16_384);
+  });
+  await retry.onclick();
+  assert.equal(issues.children.at(-1).textContent.length, 16_384);
+  assert.equal(recovery.dataset.actionError.length, 16_384);
 });
-
 
 test("opening recovery files reports a pending request and clears its busy state", async () => {
-  const { context } = recoveryUi();
+  const h = recoveryUi(async () => {});
+  const { summary, showFiles } = h.elements;
   let finish;
-  context.invoke = () => new Promise(resolve => { finish = resolve; });
-  const pending = context.showStartupRecoveryFiles.onclick();
-  assert.equal(context.showStartupRecoveryFiles.disabled, true);
-  assert.equal(context.startupRecoverySummary.textContent, "Opening the recovery folder…");
+  h.setInvoke(() => new Promise(resolve => { finish = resolve; }));
+  const pending = showFiles.onclick();
+  assert.equal(showFiles.disabled, true);
+  assert.equal(showFiles.attributes.get("aria-busy"), "true");
+  assert.equal(summary.textContent, "Opening the recovery folder…");
   finish();
   await pending;
-  assert.equal(context.showStartupRecoveryFiles.disabled, false);
-  assert.equal(context.startupRecoverySummary.textContent, "Opening the recovery folder…");
+  assert.equal(showFiles.disabled, false);
+  assert.equal(showFiles.attributes.has("aria-busy"), false);
+  assert.equal(summary.textContent, "Opening the recovery folder…");
 });
 
-function startupUi() {
-  const context = {
-    trackLoadProgressListenerReady: Promise.resolve(),
-    openPathsListenerReady: Promise.resolve(),
-    openPathRejectionsListenerReady: Promise.resolve(),
-    startupRecoveryBlocked: true,
-    editorStartupActivated: false,
-    statusEl: { textContent: "" },
-    invoke: async () => [],
-    enqueueDeferredOpenPaths() {},
-    drainDeferredOpenPaths: async () => {},
-    console: { error() {} },
-    status(message) { context.statusEl.textContent = message; },
-    statusError(message) { context.statusEl.textContent = message; },
-  };
-  vm.createContext(context);
-  vm.runInContext(section("async function activateEditorStartup(", "function startupRecoveryDetails("), context);
-  return context;
-}
-
-test("startup announces readiness only after recovery and pending file opening finish", async () => {
-  const context = startupUi();
-  await context.activateEditorStartup();
-  assert.equal(context.statusEl.textContent, "");
-  assert.equal(context.editorStartupActivated, false);
-
-  context.startupRecoveryBlocked = false;
+test("Retry recovery keeps its busy state until the native retry finishes and counts each attempt", async () => {
+  const h = recoveryUi(async () => {});
+  const { retry, recovery } = h.elements;
   let finish;
-  context.invoke = () => new Promise(resolve => { finish = resolve; });
-  const pending = context.activateEditorStartup();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(context.statusEl.textContent, "");
-  finish([]);
+  h.setInvoke(() => new Promise(resolve => { finish = resolve; }));
+  const pending = retry.onclick();
+  assert.equal(retry.disabled, true);
+  assert.equal(retry.attributes.get("aria-busy"), "true");
+  finish({ blocked: true, recoveryDirectory: "fixture", issues: [] });
   await pending;
-  assert.equal(context.statusEl.textContent, "Ready.");
+  assert.equal(retry.disabled, false);
+  assert.equal(retry.attributes.has("aria-busy"), false);
+  assert.equal(recovery.dataset.retryCount, "1");
+  h.setInvoke(async () => ({ blocked: true, recoveryDirectory: "fixture", issues: [] }));
+  await retry.onclick();
+  assert.equal(recovery.dataset.retryCount, "2");
 });
 
-test("startup readiness preserves operation messages and never replaces a failure", async () => {
-  const context = startupUi();
-  context.startupRecoveryBlocked = false;
-  context.drainDeferredOpenPaths = async () => context.status("Scanning folders and reading tags…");
-  await context.activateEditorStartup();
-  assert.equal(context.statusEl.textContent, "Scanning folders and reading tags…");
-
-  context.editorStartupActivated = false;
-  context.invoke = async () => { throw new Error("unavailable"); };
-  await context.activateEditorStartup();
-  assert.equal(context.statusEl.textContent, "Could not receive files opened from the system.");
-});
-
-test("recovery becoming blocked during startup prevents a ready announcement", async () => {
-  const context = startupUi();
-  context.startupRecoveryBlocked = false;
-  context.drainDeferredOpenPaths = async () => { context.startupRecoveryBlocked = true; };
-  await context.activateEditorStartup();
-  assert.equal(context.statusEl.textContent, "");
+test("copied details list every recovery problem and report omitted ones", async () => {
+  const h = recoveryUi(async () => {});
+  h.fire("recovery-required", {
+    blocked: true, recoveryDirectory: "fixture", omittedIssueCount: 1,
+    issues: [{ workflow: "save", message: "first" }, { workflow: "filenameRename", message: "second" }],
+  });
+  assert.equal(h.elements.summary.textContent, "3 unresolved recovery problems.");
+  let copied;
+  h.setInvoke(async (_command, args) => { copied = args.text; });
+  await h.elements.copyDetails.onclick();
+  assert.equal(copied, "Recovery folder: fixture\nSave: first\nFilename rename: second\n1 more recovery problem was omitted.");
 });

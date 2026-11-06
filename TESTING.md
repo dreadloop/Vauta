@@ -43,7 +43,8 @@ handoff. No test should read or write a personal music library.
 | A complete user or native workflow | A desktop journey plus a focused lower-layer test |
 | Release admission, local-build and release compiler path, compiler path privacy, or artwork metadata | `test/release.test.js` |
 | Test artwork dimensions, format consistency, or embedded FLAC fixture preservation | `test/artwork-fixtures.test.js` |
-| Session text admission, search-cache eviction, or deferred open paths | `test/resource-limits.test.js` and native `resource_` tests |
+| Session text admission, search-cache eviction, or deferred open path bounds | `test/resource-limits.test.js` and native `resource_` tests |
+| Startup recovery screen, recovery actions, OS-open queue draining, or startup readiness | `test/startup-recovery.test.js`, `test/open-flow.test.js`, and `test/recovery-copy.test.js`, which import `startup-open.js` |
 | Native capability, CSP, or asset-scope changes | `test/capabilities.test.js` |
 
 First reproduce the failure. Then implement the fix, run the focused test, run
@@ -68,6 +69,9 @@ configuration contracts. They protect submitted save snapshots, partial and
 explicit authoritative retries, stale artwork responses, pending edits, close
 admission, focus, drag targets, zoom reconciliation, import handoff, packaged
 assets, production/test feature separation, and the native capability contract.
+`startup-open.js` tests install the module through `test/helpers/startup-open.js`,
+which supplies fake elements, `invoke`, listener registration, and the recovery
+flag, so they run the shipped code instead of slices of `main.js`.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
 The source-section helper rejects
@@ -98,7 +102,8 @@ without applying. Desktop journeys
 should exercise automatic preview and the explicit confirmation before disk changes.
 `user-facing-errors.test.js` checks headline truncation, retained numeric diagnostics,
 validation guidance, and platform shortcuts. `recovery-copy.test.js` checks retained
-recovery action diagnostics, copied details, and busy-state cleanup.
+recovery action diagnostics, copied details, and busy-state cleanup against
+`startup-open.js`.
 `static-copy.test.js` checks static status and warning accessibility contracts;
 `license-template.test.js` checks retained dependency and embedded icon license text.
 

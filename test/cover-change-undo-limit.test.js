@@ -396,9 +396,21 @@ test("the confirmation counts every track whose artwork the action changes", asy
   await clearing;
 });
 
-test("startup recovery cancels an open artwork prompt so waiting edits settle", () => {
-  const recovery = section("function presentStartupRecovery(", "document.documentElement.dataset.startupMode = \"recovery\"");
-  assert.match(recovery, /if \(pendingCoverConfirmation\) settleCoverConfirmation\(false\);[\s\S]+querySelectorAll\("\.modal:not\(\.hidden\)"\)/);
+test("startup recovery cancels an open artwork prompt so waiting edits settle", async () => {
+  const tracks = Array.from({ length: 201 }, (_, i) => embeddedTrack(i + 1));
+  const h = harness(tracks);
+  const clearing = h.context.clearCellsImpl(coverTargets(tracks));
+  await h.nextTurn();
+  assert.equal(h.modalOpen(), true);
+  Object.assign(h.context, { closePromptOpen: true, modalReturnFocus: {} });
+  vm.runInContext(section("function releaseEditorPrompts(", "function artworkDropBlocked("), h.context);
+  h.context.releaseEditorPrompts();
+  assert.equal(h.modalOpen(), false, "The artwork prompt settles as cancelled");
+  assert.equal(h.context.closePromptOpen, false);
+  assert.equal(h.context.modalReturnFocus, null);
+  await withinTimeout(clearing);
+  assert.equal(tracks[0].coverPath, "", "The cancelled edit changes nothing");
+  assert.doesNotThrow(() => h.context.releaseEditorPrompts(), "Releasing with no open prompt is harmless");
 });
 
 test("a second cover confirmation cannot replace the open one", async () => {

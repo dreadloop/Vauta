@@ -9,7 +9,6 @@ const rust = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url),
 test("native listener registration retries and reports persistent failures", () => {
   assert.match(source, /async function listenWithRetry[\s\S]+?tauri\.event\.listen\(eventName, handler\)[\s\S]+?setTimeout\(resolve, 0\)[\s\S]+?tauri\.event\.listen\(eventName, handler\)/);
   assert.match(source, /Promise\.all\(\[filenameRenameStartedListenerReady, filenameRenameFinishedListenerReady\]\)[\s\S]+?disabled = true[\s\S]+?statusError\(/);
-  assert.match(source, /Could not receive files opened from the system/);
 });
 
 test("startup reveal has frontend retry and native watchdog", () => {

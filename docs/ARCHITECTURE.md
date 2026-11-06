@@ -44,10 +44,11 @@ controls do not depend on duplicated height calculations.
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
+| `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
-| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
+| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, and `startup-open.js` to the editor |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, the session file registry, the file-mutation coordinator, transactional saves, and tests |
@@ -222,6 +223,17 @@ patch is not applied until the user explicitly accepts a non-undoable operation;
 that path clears both history stacks before applying the patch. This history
 barrier prevents a later undo from acting on an older edit while leaving the
 replacement in place.
+
+`startup-open.js` owns the startup recovery screen and the queue of
+operating-system open paths. `main.js` still owns the `startupRecoveryBlocked` flag
+because many editor actions refuse to run while it is set. It gives the module a
+reader and a writer for that flag, the filename-rename flag, `addPaths`, the status
+functions, and a callback that settles an open artwork prompt and clears the close-prompt
+state when recovery blocks the editor. The module registers the `open-paths`,
+`open-paths-rejected`, and `recovery-required` listeners and awaits the
+`track-load-progress` registration from `main.js` before it takes native launch
+paths. `main.js` calls its `drainDeferredOpenPaths` after each import progress
+flush and after a filename rename finishes.
 
 ## Native command and event contract
 
@@ -861,7 +873,8 @@ arguments with `args_os`; a non-Unicode argument, or one whose canonical path is
 non-Unicode, counts into the same rejected report as the native queue limits. Frontend readiness and the
 pending path queue share one mutex-protected transition: paths accepted before the
 transition are returned once by `take_pending_open_paths`, while paths accepted
-after it are emitted through `open-paths`. The frontend does not make that transition
+after it are emitted through `open-paths`. `startup-open.js` is the frontend half of
+this protocol. It does not make that transition
 until the `open-paths`, `open-paths-rejected`, and `track-load-progress` listeners are installed, so a
 fast startup import cannot finish before its result listener exists. The footer
 shows "Ready." after recovery clears and pending file opening is initialized,

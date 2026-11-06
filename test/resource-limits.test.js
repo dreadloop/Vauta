@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import * as model from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
+import { settle, startupOpenHarness } from "./helpers/startup-open.js";
 
 function track(id, title = "Title") {
   const result = { id, title, filename: "track.mp3", path: "/music/track.mp3", canonicalPath: "/music/track.mp3" };
@@ -169,43 +170,76 @@ test("removal records history and clears selection only after admission", () => 
 
 test("frontend open-path queue limits retained text across events and releases admitted batches", async () => {
   let accepted = false;
-  const messages = [];
-  const context = { MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: 24,
-    startupRecoveryBlocked: false, filenameRenameInProgress: false, status: message => messages.push(message),
-    addPaths: async () => accepted, listenWithRetry: () => Promise.resolve() };
-  vm.createContext(context);
-  vm.runInContext(section("const deferredOpenPaths =", "function startupRecoveryDetails(")
-    + ';this.enqueue=enqueueDeferredOpenPaths;this.drain=drainDeferredOpenPaths;this.paths=deferredOpenPaths;this.bytes=()=>deferredOpenPathBytes', context);
-  context.enqueue(["/a.mp3", "/a.mp3", "/b.mp3", "/c.mp3", "/d.mp3"]);
-  assert.equal(messages.length, 1, "One status per rejected batch");
-  assert.equal(context.paths.size, 2);
-  assert.equal(context.bytes(), 24);
-  await context.drain();
-  assert.equal(context.paths.size, 2);
+  const h = startupOpenHarness({
+    flags: { blocked: false, renameInProgress: false }, maxSessionTracks: 2,
+    addPaths: async paths => { h.imports.push([...paths]); return accepted; },
+  });
+  h.fire("open-paths", ["/a.mp3", "/a.mp3", "/b.mp3", "/c.mp3", "/d.mp3"]);
+  await settle();
+  assert.equal(h.status().startsWith("2 file-open requests were not loaded."), true, "One status per rejected batch");
+  assert.deepEqual(h.imports, [["/a.mp3", "/b.mp3"]], "Duplicates collapse and only the admitted paths are retained");
+  await h.api.drainDeferredOpenPaths();
+  assert.deepEqual(h.imports.at(-1), ["/a.mp3", "/b.mp3"], "A rejected handoff retains the batch");
   accepted = true;
-  await context.drain();
-  assert.equal(context.paths.size, 0);
-  assert.equal(context.bytes(), 0);
-  context.enqueue(["/c.mp3"]);
-  assert.equal(context.paths.size, 1);
-  assert(messages.some(message => message.includes("file-open requests were not loaded")));
+  await h.api.drainDeferredOpenPaths();
+  h.imports.length = 0;
+  await h.api.drainDeferredOpenPaths();
+  assert.deepEqual(h.imports, [], "An accepted batch is released");
+  h.fire("open-paths", ["/c.mp3"]);
+  await settle();
+  assert.deepEqual(h.imports, [["/c.mp3"]], "Released slots admit later paths");
+  assert(h.status().includes("file-open requests were not loaded"));
+});
+
+test("frontend open-path queue stops at its retained-byte budget and rejects unusable paths", async () => {
+  let accepted = false;
+  const h = startupOpenHarness({
+    flags: { blocked: false, renameInProgress: false },
+    addPaths: async paths => { h.imports.push([...paths]); return accepted; },
+  });
+  const longPath = index => `/${String(index).padStart(5, "0")}${"x".repeat(32_768 - 6)}`;
+  const budgetPaths = Array.from({ length: model.maxDeferredOpenPathBytes / (32_768 * 2) }, (_, index) => longPath(index));
+  h.fire("open-paths", budgetPaths);
+  await settle();
+  assert.deepEqual(h.imports.at(-1), budgetPaths, "Paths that exactly fill the budget are all retained");
+  h.fire("open-paths", [longPath(9999), `/${"x".repeat(32_768)}`, 7, null]);
+  await settle();
+  assert.match(h.status(), /^4 file-open requests were not loaded\./);
+  assert.deepEqual(h.imports.at(-1), budgetPaths, "Over-budget, oversized, and non-string paths are not retained");
+  accepted = true;
+  await h.api.drainDeferredOpenPaths();
+  assert.deepEqual(h.imports.at(-1), budgetPaths);
+  h.imports.length = 0;
+  h.fire("open-paths", [longPath(9999)]);
+  await settle();
+  assert.deepEqual(h.imports, [[longPath(9999)]], "An accepted batch returns its bytes to the budget");
+});
+
+test("native open-path rejections report counts and ignore invalid values", async () => {
+  const h = startupOpenHarness();
+  for (const count of [0, -1, 1.5, Number.NaN, "3", null, undefined]) h.fire("open-paths-rejected", count);
+  assert.equal(h.status(), "");
+  h.fire("open-paths-rejected", 1);
+  assert.match(h.status(), /^1 file-open request was not loaded\./);
+  h.fire("open-paths-rejected", 2);
+  assert.match(h.status(), /^3 file-open requests were not loaded\./);
 });
 
 test("OS-open rejections remain a session report and do not contaminate another import", () => {
   const counts = { unsupported: 0, duplicate: 0, access: 0, tagRead: 0 };
   const messages = [];
-  const context = { MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: 24, MAX_IMPORT_ISSUE_DETAILS: 100,
+  const h = startupOpenHarness();
+  h.fire("open-paths-rejected", 3);
+  assert.match(h.status(), /^3 file-open requests/);
+  const context = { MAX_SESSION_TRACKS: 50000, MAX_IMPORT_ISSUE_DETAILS: 100,
     state: { tracks: [], loadingJobs: new Map([[1, { loaded: 0, issueCounts: { ...counts }, localIssues: [] }]]) },
     status: message => messages.push(message), listenWithRetry: () => Promise.resolve(),
     statusWithImportIssues() { assert.fail("A clean import inherited unrelated queue failures"); },
     appendTracks: () => ({ addedTracks: [], rejectedIssues: [] }), emptyImportIssueCounts: () => ({ ...counts }),
-    drainDeferredOpenPaths() {} };
+    startupOpen: { drainDeferredOpenPaths() {} } };
   vm.createContext(context);
-  vm.runInContext(section("const deferredOpenPaths =", "async function drainDeferredOpenPaths()")
-    + section("const pendingLoadProgress =", "const trackLoadProgressListenerReady =")
+  vm.runInContext(section("const pendingLoadProgress =", "const trackLoadProgressListenerReady =")
     + ';pendingLoadProgress.set(1, {jobId: 1, tracks: [], scanned: 0, finished: true, issueCounts: {}, issues: []});', context);
-  context.reportRejectedOpenPaths(3);
-  assert.match(messages[0], /3 file-open requests/);
   context.flushLoadProgress();
   assert.equal(messages.at(-1), "Loaded 0 tracks after scanning 0 files.");
 });

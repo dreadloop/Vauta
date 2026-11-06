@@ -1,4 +1,5 @@
 import { sourceSection } from "./helpers/source-section.js";
+import { settle, startupOpenHarness } from "./helpers/startup-open.js";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -86,10 +87,25 @@ test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening
 
 test("startup installs path and import-progress listeners before draining launch paths", async () => {
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
-
+  // main.js hands startup-open.js the import-progress registration it must await.
   assert.match(frontend, /const trackLoadProgressListenerReady = listenWithRetry\("track-load-progress"/);
-  assert.match(frontend, /const openPathsListenerReady = listenWithRetry\("open-paths"/);
-  assert.match(frontend, /Promise\.all\(\[trackLoadProgressListenerReady, openPathsListenerReady, openPathRejectionsListenerReady\]\)[\s\S]+?invoke\("take_pending_open_paths"\)/);
+  assert.match(frontend, /installStartupOpen\(\{[\s\S]+?trackLoadProgressReady: trackLoadProgressListenerReady,/);
+
+  for (const pendingEvent of ["track-load-progress", "open-paths", "open-paths-rejected"]) {
+    let register;
+    const h = startupOpenHarness({
+      flags: { blocked: false, renameInProgress: false },
+      invoke: async command => (command === "take_pending_open_paths" ? ["/isolated/launch.mp3"] : undefined),
+      listenReady: { [pendingEvent]: new Promise(resolve => { register = resolve; }) },
+    });
+    h.fire("recovery-required", { blocked: false, issues: [] });
+    await settle();
+    assert.deepEqual(h.commands(), [], `Launch paths must wait for the ${pendingEvent} listener`);
+    register();
+    await settle();
+    assert.deepEqual(h.commands(), ["take_pending_open_paths"]);
+    assert.deepEqual(h.imports, [["/isolated/launch.mp3"]]);
+  }
 });
 
 test("import progress flushing does not depend on a visible animation frame", async () => {

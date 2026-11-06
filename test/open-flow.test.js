@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import * as state from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
+import { settle, startupOpenHarness } from "./helpers/startup-open.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
@@ -65,99 +66,112 @@ test("native picker requests are guarded against overlapping dialogs", () => {
 });
 
 function functionSource(start, end) { return sourceSection(source, start, end); }
-function section(start, end, text = source) { const offset = text.indexOf(start); assert(offset >= 0); return text.slice(offset, text.indexOf(end, offset)); }
-
-function openHarness() {
-  const calls = [];
-  let failures = 1;
-  const context = { state: { loadingJobs: new Map() }, startupRecoveryBlocked: false, filenameRenameInProgress: false, editorStartupActivated: false,
-    MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: state.maxDeferredOpenPathBytes, crypto: { randomUUID: () => String(calls.length) }, emptyImportIssueCounts: () => ({}),
-    trackLoadProgressListenerReady: Promise.resolve(), listenWithRetry: () => Promise.resolve(),
-    statusEl: { textContent: "" },
-    status(message) { context.statusEl.textContent = message; },
-    statusError(message) { context.statusEl.textContent = message; }, console,
-    async invoke(command, args) {
-      if (command === "take_pending_open_paths") return ["/isolated/a.mp3"];
-      calls.push([...args.paths]);
-      if (failures-- > 0) throw new Error("Import queue full");
-      return false; // admitted to the native queue, not started immediately
-    },
+// The shipped addPaths from main.js, so the queue is exercised against the real
+// acceptance rules: a started or queued import accepts and a thrown error rejects.
+function mainAddPaths(flags, invoke) {
+  const context = {
+    state: { loadingJobs: new Map() }, crypto: { randomUUID: () => "id" }, emptyImportIssueCounts: () => ({}),
+    invoke, status() {}, statusError() {},
   };
+  Object.defineProperty(context, "startupRecoveryBlocked", { get: () => flags.blocked });
   vm.createContext(context);
-  vm.runInContext(section("async function addPaths(", "const pendingLoadProgress") + section("const deferredOpenPaths =", "function startupRecoveryDetails(")
-    + ';this.activate=activateEditorStartup;this.drain=drainDeferredOpenPaths;this.queued=deferredOpenPaths;this.enqueue=enqueueDeferredOpenPaths', context);
-  return { context, calls };
+  vm.runInContext(functionSource("async function addPaths(", "const pendingLoadProgress"), context);
+  return context.addPaths;
+}
+
+function openHarness({ pending = ["/isolated/a.mp3"], failures = 1 } = {}) {
+  const calls = [];
+  const flags = { blocked: false, renameInProgress: false };
+  const invoke = async (command, args) => {
+    if (command === "take_pending_open_paths") return pending;
+    assert.equal(command, "load_tracks_incrementally");
+    calls.push([...args.paths]);
+    if (failures-- > 0) throw new Error("Import queue full");
+    return false; // admitted to the native queue, not started immediately
+  };
+  const h = startupOpenHarness({ flags, invoke, addPaths: mainAddPaths(flags, invoke) });
+  return { h, calls, flags };
 }
 
 test("OS-open events during recovery drain once even after editor startup", async () => {
-  let listener;
-  const imports = [];
-  const context = {
-    startupRecoveryBlocked: true, editorStartupActivated: true, filenameRenameInProgress: false,
-    MAX_SESSION_TRACKS: 50000, maxDeferredOpenPathBytes: state.maxDeferredOpenPathBytes,
-    statusEl: { textContent: "" },
-    status(message) { context.statusEl.textContent = message; }, console, trackLoadProgressListenerReady: Promise.resolve(),
-    listenWithRetry(name, callback) { if (name === "open-paths") listener = callback; return Promise.resolve(); },
-    addPaths: async paths => { imports.push(paths); return true; },
-  };
-  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-  vm.runInContext(functionSource("const deferredOpenPaths =", "function startupRecoveryDetails(") + ";this.activate=activateEditorStartup", context);
-  listener({ payload: ["/isolated/A.mp3"] });
-  listener({ payload: ["/isolated/A.mp3", "/isolated/B.flac"] });
-  assert.equal(imports.length, 0);
-  context.startupRecoveryBlocked = false;
-  await context.activate(); await context.activate();
-  assert.equal(imports.length, 1);
-  assert.deepEqual(Array.from(imports[0]), ["/isolated/A.mp3", "/isolated/B.flac"]);
+  const h = startupOpenHarness({ flags: { blocked: true, renameInProgress: false } });
+  h.fire("open-paths", ["/isolated/A.mp3"]);
+  h.fire("open-paths", ["/isolated/A.mp3", "/isolated/B.flac"]);
+  await settle();
+  assert.equal(h.imports.length, 0);
+  assert.deepEqual(h.commands(), [], "A blocked startup must not take or drain launch paths");
+  h.fire("recovery-required", { blocked: false, issues: [] });
+  await settle();
+  h.fire("recovery-required", { blocked: false, issues: [] });
+  h.fire("open-paths", []);
+  await settle();
+  assert.deepEqual(h.imports, [["/isolated/A.mp3", "/isolated/B.flac"]]);
+  assert.deepEqual(h.commands(), ["take_pending_open_paths"], "Launch paths are taken from native once");
 });
 
 test("native admission rejection preserves drained launch paths until a successful queued handoff", async () => {
-  const { context, calls } = openHarness();
-  await context.activate();
-  assert.equal(context.queued.size, 1);
-  await context.activate();
-  assert.equal(context.queued.size, 0);
-  await context.activate();
-  assert.equal(calls.length, 2);
+  const { h, calls } = openHarness();
+  h.fire("recovery-required", { blocked: false, issues: [] });
+  await settle();
+  assert.equal(calls.length, 1);
+  h.fire("open-paths", []);
+  await settle();
+  assert.equal(calls.length, 2, "The rejected batch is retried on the next open event");
+  h.fire("open-paths", []);
+  await settle();
+  assert.equal(calls.length, 2, "A queued handoff releases the batch");
+  assert.deepEqual(calls[0], ["/isolated/a.mp3"]);
   assert.deepEqual(calls[0], calls[1]);
 });
 
 test("renewed recovery and overlapping drain attempts neither lose nor duplicate OS-open paths", async () => {
-  const { context } = openHarness();
-  context.enqueue(["/isolated/b.mp3"]);
-  let finish; let calls = 0;
-  context.invoke = async () => { calls++; return new Promise(resolve => { finish = resolve; }); };
-  const draining = context.drain();
-  await context.drain();
-  assert.equal(calls, 1);
-  context.startupRecoveryBlocked = true;
+  const flags = { blocked: true, renameInProgress: false };
+  const calls = [];
+  let finish;
+  const invoke = async (_command, args) => { calls.push([...args.paths]); return new Promise(resolve => { finish = resolve; }); };
+  const h = startupOpenHarness({ flags, addPaths: mainAddPaths(flags, invoke) });
+  h.fire("open-paths", ["/isolated/b.mp3"]);
+  await settle();
+  flags.blocked = false;
+  const draining = h.api.drainDeferredOpenPaths();
+  await h.api.drainDeferredOpenPaths();
+  assert.equal(calls.length, 1, "An overlapping drain does not start a second import");
+  flags.blocked = true;
   finish(false); await draining; // false is an admitted queued import
-  assert.equal(context.queued.size, 0);
-  context.enqueue(["/isolated/c.mp3"]);
-  await context.drain();
-  assert.equal(context.queued.size, 1);
-  context.startupRecoveryBlocked = false;
-  const retry = context.drain(); finish(true); await retry;
-  assert.equal(context.queued.size, 0); assert.equal(calls, 2);
+  h.fire("open-paths", ["/isolated/c.mp3"]);
+  await h.api.drainDeferredOpenPaths();
+  assert.equal(calls.length, 1, "A blocked drain keeps the new path queued");
+  flags.blocked = false;
+  const retry = h.api.drainDeferredOpenPaths(); await settle(); finish(true); await retry;
+  assert.deepEqual(calls, [["/isolated/b.mp3"], ["/isolated/c.mp3"]]);
+  await h.api.drainDeferredOpenPaths();
+  assert.equal(calls.length, 2, "Admitted paths leave the queue");
 });
 
 test("renewed native recovery rejection retains the in-flight open batch", async () => {
-  const { context, calls } = openHarness();
-  context.enqueue(["/isolated/retry.mp3"]);
-  context.invoke = async () => {
-    context.startupRecoveryBlocked = true;
-    throw new Error("Resolve the interrupted file operation before using Vauta.");
+  const flags = { blocked: false, renameInProgress: false };
+  const calls = [];
+  let mode = "block";
+  const invoke = async (_command, args) => {
+    calls.push([...args.paths]);
+    if (mode === "block") {
+      flags.blocked = true;
+      throw new Error("Resolve the interrupted file operation before using Vauta.");
+    }
+    return true;
   };
-  await context.drain();
-  assert.equal(context.queued.size, 1);
-  await context.drain();
-  assert.equal(context.queued.size, 1);
-  context.startupRecoveryBlocked = false;
-  context.invoke = async (_command, args) => { calls.push([...args.paths]); return true; };
-  await context.drain();
-  assert.equal(context.queued.size, 0);
-  assert.deepEqual(calls, [["/isolated/retry.mp3"]]);
+  const h = startupOpenHarness({ flags, addPaths: mainAddPaths(flags, invoke) });
+  h.fire("open-paths", ["/isolated/retry.mp3"]);
+  await settle();
+  assert.equal(calls.length, 1);
+  await h.api.drainDeferredOpenPaths();
+  assert.equal(calls.length, 1, "A blocked drain does not retry");
+  flags.blocked = false;
+  mode = "accept";
+  await h.api.drainDeferredOpenPaths();
+  assert.deepEqual(calls, [["/isolated/retry.mp3"], ["/isolated/retry.mp3"]]);
+  await h.api.drainDeferredOpenPaths();
+  assert.equal(calls.length, 2, "The accepted batch leaves the queue");
 });
 
 test("picker rejection explains unsupported paths and releases picker state", async () => {
