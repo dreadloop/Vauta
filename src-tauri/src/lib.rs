@@ -6846,12 +6846,44 @@ mod tests {
     #[test]
     fn saving_an_mp3_with_an_extended_header_replaces_the_whole_old_tag() {
         let long_title = "A much longer title than the original one".repeat(4);
-        for version in [Version::Id3v23, Version::Id3v24] {
-            for padding in [0, 4096] {
-                assert_framed_mp3_save(version, true, false, padding, "Short", true);
-                assert_framed_mp3_save(version, true, false, padding, &long_title, padding == 4096);
-            }
+        for padding in [0, 4096] {
+            assert_framed_mp3_save(Version::Id3v24, true, false, padding, "Short", true);
+            assert_framed_mp3_save(
+                Version::Id3v24,
+                true,
+                false,
+                padding,
+                &long_title,
+                padding == 4096,
+            );
         }
+    }
+
+    #[test]
+    fn saving_an_mp3_with_an_id3v23_extended_header_is_refused_and_writes_nothing() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        write_mp3_with_framing(&path, Version::Id3v23, true, false, 0);
+        let before = fs::read(&path).unwrap();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "Edited".to_string();
+
+        let error = prepare_save(0, &track).err().expect("save must be refused");
+
+        assert!(
+            error.contains("ID3v2.3 tags with an extended header"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let leftovers: Vec<_> = fs::read_dir(&root.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != "track.mp3")
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no staged files remain: {leftovers:?}"
+        );
     }
 
     #[test]

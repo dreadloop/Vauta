@@ -30,7 +30,9 @@ when appropriate, and this document together.
    A preparation manifest can be removed only after every recorded artifact has
    been durably deleted or transferred to a durable transaction journal.
 7. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or
-   malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites
+   malformed ID3/M4A/FLAC metadata is not silently replaced. An ID3v2.3 tag with
+   an extended header is refused on read, because the pinned parser misreads its
+   size and would return an empty tag that a save writes over the real frames. Metadata rewrites
    for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving
    pure audio payload bytes. The tag may carry zero padding: it fills the existing
    tag region when the new tag fits, and otherwise adds 2 KiB. Padding stays in the

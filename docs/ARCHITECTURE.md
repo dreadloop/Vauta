@@ -1021,8 +1021,10 @@ add memory beyond retained-data budgets.
 ID3 reads snapshot only the bounded tag bytes, validate actual decompressed output
 with a shared budget, and parse that same immutable snapshot with the exactly pinned
 `id3` 1.17.2 parser. The preflight handles ID3v2.2/2.3/2.4, whole-tag and per-frame
-unsynchronisation, compressed frames, extended headers, and nested CHAP/CTOC
-frames. It counts nested decoded data and 256 bytes per frame conservatively;
+unsynchronisation, compressed frames, ID3v2.4 extended headers, and nested
+CHAP/CTOC frames. It refuses ID3v2.3 extended headers: ID3v2.3 sizes them without
+the 4-byte size field, but the pinned parser reads them the ID3v2.4 way, skips too
+few bytes, and returns a tag with no frames. It counts nested decoded data and 256 bytes per frame conservatively;
 declared decompressed sizes never authorize an allocation. ID3v1 fallback reads
 only its fixed-size trailer. All format adapters reject measured retained
 metadata beyond 128 MiB after parsing as well as their format-specific preflights.

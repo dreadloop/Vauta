@@ -143,6 +143,8 @@ fn validate_frames(
     Ok(())
 }
 
+const UNSUPPORTED_V23_EXTENDED_HEADER: &str = "Could not read ID3 tags: Vauta cannot read ID3v2.3 tags with an extended header without losing existing tags. Re-save the tags in another tag editor, then open the file again.";
+
 fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<(), String> {
     let header = bytes.get(..10).ok_or_else(invalid)?;
     let version = header[3];
@@ -151,8 +153,15 @@ fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<(), String> {
             "Could not read ID3 tags: unsupported tag version or whole-tag compression".to_string(),
         );
     }
+    if version == 3 && header[5] & 0x40 != 0 {
+        // ID3v2.3 sizes its extended header without the 4-byte size field, but
+        // the locked parser reads it the ID3v2.4 way. It would skip too few
+        // bytes, stop at what looks like padding, and return an empty tag that
+        // a later save would write over the user's existing frames.
+        return Err(UNSUPPORTED_V23_EXTENDED_HEADER.to_string());
+    }
     let mut body = bytes.get(10..).ok_or_else(invalid)?;
-    if version != 2 && header[5] & 0x40 != 0 {
+    if version == 4 && header[5] & 0x40 != 0 {
         // Match the locked parser's extended-header framing before frame scanning.
         let size = synchsafe(body.get(..4).ok_or_else(invalid)?)?;
         if size < 6 {
@@ -394,24 +403,46 @@ mod tests {
         assert!(validate_snapshot(&extended, 4096).is_err());
     }
 
+    fn with_extended_header(tag: &Tag, version: Version, extended: &[u8]) -> Vec<u8> {
+        let plain = encoded(tag, version, false, false);
+        let mut body = extended.to_vec();
+        body.extend(&plain[10..]);
+        let mut bytes = plain[..6].to_vec();
+        bytes[5] |= 0x40;
+        bytes.extend(safe_size(body.len()));
+        bytes.extend(body);
+        bytes
+    }
+
     #[test]
-    fn id3_extended_headers_match_both_pinned_parser_versions() {
+    fn id3v24_extended_headers_match_the_pinned_parser() {
         let mut tag = Tag::new();
         tag.set_title("Extended title");
-        for version in [Version::Id3v23, Version::Id3v24] {
-            let plain = encoded(&tag, version, false, false);
-            let mut body = vec![0, 0, 0, 6, 1, 0];
-            body.extend(&plain[10..]);
-            let mut bytes = plain[..6].to_vec();
-            bytes[5] |= 0x40;
-            bytes.extend(safe_size(body.len()));
-            bytes.extend(body);
-            validate_snapshot(&bytes, 4096).unwrap();
-            assert_eq!(
-                Tag::read_from2(Cursor::new(bytes)).unwrap().title(),
-                Some("Extended title")
-            );
-        }
+        let bytes = with_extended_header(&tag, Version::Id3v24, &[0, 0, 0, 6, 1, 0]);
+        validate_snapshot(&bytes, 4096).unwrap();
+        assert_eq!(
+            Tag::read_from2(Cursor::new(bytes)).unwrap().title(),
+            Some("Extended title")
+        );
+    }
+
+    #[test]
+    fn id3v23_extended_headers_are_refused_instead_of_read_as_empty() {
+        let mut tag = Tag::new();
+        tag.set_title("Keep this title");
+        // A spec-form ID3v2.3 extended header: size 6 excludes the size field,
+        // then flags and a padding size. The pinned parser loses every frame.
+        let spec_form =
+            with_extended_header(&tag, Version::Id3v23, &[0, 0, 0, 6, 0, 0, 0, 0, 0, 0]);
+        let parsed = Tag::read_from2(Cursor::new(&spec_form)).unwrap();
+        assert_eq!(parsed.title(), None, "the pinned parser misreads this form");
+        assert_eq!(
+            validate_snapshot(&spec_form, 4096).unwrap_err(),
+            UNSUPPORTED_V23_EXTENDED_HEADER
+        );
+        // The ID3v2.4-style form is refused too, because ID3v2.3 never uses it.
+        let v24_form = with_extended_header(&tag, Version::Id3v23, &[0, 0, 0, 6, 1, 0]);
+        assert!(validate_snapshot(&v24_form, 4096).is_err());
     }
 
     #[test]

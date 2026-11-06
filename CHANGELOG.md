@@ -47,6 +47,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - Saving an MP3 whose tag has an extended header or footer no longer leaves part of
   the old tag before the audio.
+- Vauta no longer opens an MP3 whose ID3v2.3 tag has an extended header as if it
+  had no tags, which let a save drop the existing tags. It now reports that the
+  file cannot be read.
 - macOS window controls stay aligned after the unsaved marker changes.
 - Save and recovery outcomes stay accurate when part of a batch fails.
 - An open Automatic Filename Formatter window follows Theme and system appearance
