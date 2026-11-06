@@ -165,12 +165,7 @@ test("clearing recovery restores the editor and returns focus only after a recov
   assert.equal(recovered.elements.closeSave.disabled, false);
 });
 
-test("the pre-paint recovery status is presented once and later updates are subscribed", async () => {
-  const bootstrapped = startupOpenHarness({ bootstrapRecovery: { blocked: true, recoveryDirectory: "/early", issues: [] } });
-  assert.equal(bootstrapped.flags.blocked, true);
-  assert.equal(bootstrapped.documentMode(), "recovery");
-  assert.equal(bootstrapped.elements.directory.textContent, "Recovery folder: /early");
-
+test("the startup-ready recovery status is presented once and later updates are subscribed", async () => {
   const h = startupOpenHarness();
   assert.equal(h.documentMode(), undefined, "Nothing is presented before native status arrives");
   const ready = h.windowHandler("vauta-startup-ready");

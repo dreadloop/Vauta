@@ -42,18 +42,17 @@ window.addEventListener("load", () => {
   setTimeout(async () => {
     try {
       const recovery = await window.__TAURI__.core.invoke("startup_recovery_status");
-      window.__VAUTA_STARTUP_RECOVERY__ = recovery;
       document.documentElement.dataset.startupMode = recovery.blocked ? "recovery" : "editor";
       window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: recovery }));
     } catch (error) {
       document.documentElement.dataset.startupMode = "recovery";
-      window.__VAUTA_STARTUP_RECOVERY__ = {
+      const recovery = {
         blocked: true,
         issues: [{ workflow: "startup", message: String(error) }],
         omittedIssueCount: 0,
         recoveryDirectory: "Unavailable",
       };
-      window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: window.__VAUTA_STARTUP_RECOVERY__ }));
+      window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: recovery }));
       console.error("Could not determine Vauta startup recovery state", error);
     }
     await revealWithRetry();

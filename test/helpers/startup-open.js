@@ -28,7 +28,7 @@ export function fakeElement() {
 // recovery flag lives in `flags`, as it lives in main.js, so tests can also
 // change it the way another part of the editor would.
 export function startupOpenHarness({
-  flags = { blocked: true, renameInProgress: false }, maxSessionTracks = 50_000, bootstrapRecovery,
+  flags = { blocked: true, renameInProgress: false }, maxSessionTracks = 50_000,
   invoke: handleInvoke = async command => (command === "take_pending_open_paths" ? [] : undefined),
   addPaths: customAddPaths, listenReady = {},
 } = {}) {
@@ -54,7 +54,6 @@ export function startupOpenHarness({
     },
   };
   const window = {
-    __VAUTA_STARTUP_RECOVERY__: bootstrapRecovery,
     addEventListener(name, handler, options) { windowHandlers.set(name, { handler, options }); },
   };
   let statusText = "";

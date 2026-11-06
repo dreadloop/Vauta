@@ -172,7 +172,8 @@ export function installStartupOpen({
   quitStartupRecovery.onclick = requestClose;
   void listenWithRetry("recovery-required", event => presentStartupRecovery(event.payload))
     .catch(error => statusError("Could not receive recovery updates.", error));
+  // theme-init.js reads the recovery status only after the window load event, and
+  // module scripts always finish before load, so this listener cannot miss it.
   window.addEventListener("vauta-startup-ready", event => presentStartupRecovery(event.detail), { once: true });
-  if (window.__VAUTA_STARTUP_RECOVERY__) presentStartupRecovery(window.__VAUTA_STARTUP_RECOVERY__);
   return { drainDeferredOpenPaths };
 }
