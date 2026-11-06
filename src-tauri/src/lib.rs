@@ -5016,7 +5016,7 @@ mod tests {
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
-        v1, v1v2, Frame, Tag, TagLike, Version,
+        v1, v1v2, Encoder, Frame, Tag, TagLike, Version,
     };
     use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageReader};
     use metaflac::{
@@ -6599,6 +6599,141 @@ mod tests {
         assert_eq!(staged_pictures.len(), 2);
         assert_eq!(staged_pictures[0].data, original_cover);
         assert_eq!(staged_pictures[1].data, secondary_cover);
+    }
+
+    /// Writes a tagged MP3 whose ID3v2.4 tag is followed by `padding` zero bytes
+    /// (none when `None`), like files from editors that reserve room for edits.
+    fn write_mp3_with_padding(path: &Path, padding: Option<usize>) -> Vec<u8> {
+        let audio = test_audio_payload();
+        fs::write(path, &audio).unwrap();
+        let mut tag = Tag::new();
+        tag.set_title("Original title");
+        tag.set_artist("Original artist");
+        tag.set_album("Original album");
+        let mut encoder = Encoder::new().version(Version::Id3v24);
+        if let Some(padding) = padding {
+            encoder = encoder.padding(padding);
+        }
+        encoder.write_to_path(&tag, path).unwrap();
+        audio
+    }
+
+    /// Header plus declared body, which includes any padding.
+    fn id3v2_region_length(path: &Path) -> usize {
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(&bytes[..3], b"ID3");
+        10 + bytes[6..10]
+            .iter()
+            .fold(0usize, |size, byte| (size << 7) | usize::from(byte & 0x7f))
+    }
+
+    /// Length of the staged tag without any padding.
+    fn unpadded_tag_length(path: &Path) -> usize {
+        let mut encoded = Vec::new();
+        Encoder::new()
+            .version(Version::Id3v24)
+            .encode(&Tag::read_from_path(path).unwrap(), &mut encoded)
+            .unwrap();
+        encoded.len()
+    }
+
+    #[test]
+    fn saving_an_mp3_title_edit_reuses_the_padded_tag_region() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_mp3_with_padding(&path, Some(4096));
+        let mut with_v1 = fs::read(&path).unwrap();
+        with_v1.extend_from_slice(&id3v1_tag_bytes("Old", "Old", "Old", "", "", None, 17));
+        fs::write(&path, &with_v1).unwrap();
+        let region = id3v2_region_length(&path);
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "Edited".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        let staged = fs::read(&prepared.staged).unwrap();
+        assert_eq!(id3v2_region_length(&prepared.staged), region);
+        assert_eq!(staged.len(), with_v1.len() - 128, "only ID3v1 is removed");
+        assert_eq!(&staged[region..], &audio[..], "audio bytes stay in place");
+        assert!(
+            staged[region - 1000..region].iter().all(|byte| *byte == 0),
+            "unused tag space remains as padding"
+        );
+        assert_eq!(
+            Tag::read_from_path(&prepared.staged).unwrap().title(),
+            Some("Edited")
+        );
+        assert_eq!(fs::read(&path).unwrap(), with_v1);
+    }
+
+    #[test]
+    fn saving_an_mp3_tag_that_outgrows_its_region_adds_headroom_padding() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_mp3_with_padding(&path, Some(64));
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "x".repeat(6000);
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        let region = id3v2_region_length(&prepared.staged);
+        assert_eq!(region, unpadded_tag_length(&prepared.staged) + 2048);
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        assert_eq!(fs::read(&prepared.staged).unwrap()[region..], audio[..]);
+        assert_eq!(
+            Tag::read_from_path(&prepared.staged).unwrap().title(),
+            Some(track.title.as_str())
+        );
+    }
+
+    #[test]
+    fn saving_an_unpadded_mp3_keeps_its_length_when_the_tag_shrinks() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_mp3_with_padding(&path, None);
+        let original_length = fs::metadata(&path).unwrap().len();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "Short".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(
+            fs::metadata(&prepared.staged).unwrap().len(),
+            original_length
+        );
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        assert_eq!(
+            Tag::read_from_path(&prepared.staged).unwrap().title(),
+            Some("Short")
+        );
+    }
+
+    #[test]
+    fn saving_an_unpadded_mp3_adds_headroom_when_the_tag_grows() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_mp3_with_padding(&path, None);
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = "A much longer title than the original one".to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        let region = id3v2_region_length(&prepared.staged);
+        assert_eq!(region, unpadded_tag_length(&prepared.staged) + 2048);
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        assert_eq!(fs::read(&prepared.staged).unwrap()[region..], audio[..]);
+        assert_eq!(
+            Tag::read_from_path(&prepared.staged).unwrap().title(),
+            Some(track.title.as_str())
+        );
     }
 
     #[test]

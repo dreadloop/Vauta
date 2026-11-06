@@ -14,6 +14,7 @@ successful return values.
 | `npm run test:e2e` | Build and drive the test-only desktop application |
 | `npm run test:frontend:coverage` | Diagnostic coverage for modules executed by Node |
 | `npm run benchmark:performance` | Diagnostic timing and memory measurements at the 50,000-track limit |
+| `npm run benchmark:save` | Diagnostic timing of staging an MP3 save on a synthetic 64 MiB file |
 
 `npm test` and `npm run test:all` run the frontend and Rust suites. The standard
 quality gate does not include desktop tests. Run the full desktop suite for
@@ -99,8 +100,8 @@ recovery action diagnostics, copied details, and busy-state cleanup.
 `static-copy.test.js` checks static status and warning accessibility contracts;
 `license-template.test.js` checks retained dependency and embedded icon license text.
 
-The performance benchmark is informational. Machine-dependent timing and heap
-measurements must not become correctness thresholds.
+The performance and save benchmarks are informational. Machine-dependent timing and
+heap measurements must not become correctness thresholds.
 
 ## Native tests
 
@@ -112,6 +113,10 @@ Metadata tests assert the edited tags, preserved unrelated metadata, and unchang
 audio payload. They cover missing and malformed tags, hidden fields, track totals,
 zero track numbers, unchanged artwork, explicit replacement/removal, format-specific
 allocation limits, and private file permissions.
+
+MP3 save tests (`saving_an_*mp3*` in `lib.rs`, `mp3_tag_*` in `audio_metadata.rs`) cover a
+title edit that reuses a padded tag region with an unchanged file length, a tag that
+outgrows its region and gets 2 KiB of headroom, and unpadded files that shrink or grow.
 
 Filesystem and recovery tests cover preparation manifests, no-overwrite
 installation, filename swaps, dangling symlinks, external source revisions, partial

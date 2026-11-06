@@ -552,6 +552,20 @@ For every submitted track with metadata changes, Rust:
 5. writes ID3v2.4 for MP3 and removes any legacy ID3v1 trailer, only the iTunes metadata-item list for M4A, or native Vorbis Comments and PICTURE blocks for FLAC; and
 6. flushes the staged file.
 
+The `id3` crate writes no padding by default, and when a rewritten tag changes size
+it moves every byte after the tag. Rust therefore sizes the new MP3 tag before
+writing it (`write_mp3_tag` in `audio_metadata.rs`). The leading ID3v2 region is
+the 10-byte header, the declared body (which includes padding), and any zero bytes
+after it. A new tag that fits that region gets zero padding that fills it exactly,
+so the file length and the audio offsets stay the same and only the tag bytes
+change. Any other tag gets 2 KiB of zero padding, so later small edits fit. Padding
+kept from an existing region is capped at 1 MiB, which also bounds the zero bytes
+scanned and buffered. A file with an ID3v2 footer or extended header, a tag declared
+past the end of the file, or no leading tag takes the 2 KiB path. `npm run
+benchmark:save` measures this on a 64 MiB fixture. Fitting the region avoids
+the extra pass that moves the audio after the tag; the copy into `.staged` still
+happens.
+
 When no metadata changes (all supported fields match the file on disk and
 artwork is untouched), the `.staged` file is instead a hard link to the original
 in the same directory: no bytes are copied or rewritten, so a filename-only rename

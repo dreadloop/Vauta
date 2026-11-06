@@ -38,6 +38,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Cover thumbnails stay sharp at 150% zoom on high-resolution displays.
 - The first Find search after an import is about three times faster on large
   libraries.
+- Saving tags on large MP3 files is faster. Vauta writes the tag into the space the
+  old tag used when it fits, so the audio is not rewritten. On a 64 MiB file, a
+  title edit took about 5 ms instead of 40 ms on macOS APFS. Saved MP3 tags now end
+  with zero padding that leaves room for later edits.
 
 ### Fixed
 

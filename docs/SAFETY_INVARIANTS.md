@@ -32,7 +32,9 @@ when appropriate, and this document together.
 7. An absent ID3 tag or FLAC Vorbis Comment block is valid; unreadable or
    malformed ID3/M4A/FLAC metadata is not silently replaced. Metadata rewrites
    for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving
-   pure audio payload bytes.
+   pure audio payload bytes. The tag may carry zero padding: it fills the existing
+   tag region when the new tag fits, and otherwise adds 2 KiB. Padding stays in the
+   tag region and never touches the payload.
 8. Audio payload bytes must survive tag and artwork changes.
 9. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported

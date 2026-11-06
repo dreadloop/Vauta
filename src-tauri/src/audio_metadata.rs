@@ -3,7 +3,7 @@ use crate::sync_directory;
 use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
-    v1v2, Tag as Id3Tag, TagLike, Version,
+    v1, Encoder as Id3Encoder, Tag as Id3Tag, TagLike, Version,
 };
 use metaflac::{
     block::{PictureType as FlacPictureType, SeekPoint},
@@ -12,13 +12,119 @@ use metaflac::{
 use mp4ameta::{Data, Img, ReadConfig, Tag as Mp4Tag, WriteConfig};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom, Write},
     mem::size_of,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 static FLAC_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Zero padding added to a tag that does not fit the existing tag region, so
+/// later small edits fit without moving the audio.
+const MP3_TAG_HEADROOM_BYTES: u64 = 2048;
+/// Largest padding kept after a tag. A larger existing region shrinks to this
+/// size, which also bounds the zero bytes scanned and buffered during a save.
+const MAX_MP3_TAG_PADDING_BYTES: u64 = 1 << 20;
+
+struct ByteCounter(u64);
+
+impl Write for ByteCounter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0 += buffer.len() as u64;
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Returns the size of the leading ID3v2 region that `id3` replaces on a write:
+/// the 10-byte header, the declared tag body, and any zero bytes after it.
+/// Returns `None` when the file has no plain leading tag this code can size
+/// exactly (no tag, a footer or extended header, or a tag declared past the
+/// end of the file).
+fn existing_id3v2_region(file: &mut File) -> io::Result<Option<u64>> {
+    let region = scan_id3v2_region(file);
+    // `id3` probes the file format from the current position, so the cursor
+    // must be back at the start before it writes.
+    file.seek(SeekFrom::Start(0))?;
+    region
+}
+
+fn scan_id3v2_region(file: &mut File) -> io::Result<Option<u64>> {
+    let length = file.metadata()?.len();
+    let mut header = [0u8; 10];
+    file.seek(SeekFrom::Start(0))?;
+    if length < 12 || file.read_exact(&mut header).is_err() || &header[..3] != b"ID3" {
+        return Ok(None);
+    }
+    // Extended header (0x40) and footer (0x10) change where the tag ends.
+    if !(2..=4).contains(&header[3]) || header[5] & 0x50 != 0 {
+        return Ok(None);
+    }
+    let declared = header[6..10]
+        .iter()
+        .fold(0u64, |size, byte| (size << 7) | u64::from(byte & 0x7f));
+    let tag_end = 10 + declared;
+    if tag_end >= length {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(tag_end))?;
+    let mut zeros = 0u64;
+    let mut buffer = [0u8; 8192];
+    'scan: while zeros < MAX_MP3_TAG_PADDING_BYTES {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        for byte in &buffer[..count] {
+            if *byte != 0 {
+                break 'scan;
+            }
+            zeros += 1;
+        }
+    }
+    Ok(Some(tag_end + zeros))
+}
+
+/// Chooses the padding that keeps the audio payload in place. A new tag that
+/// fits the existing region fills it exactly, so the file length and every
+/// audio byte offset stay the same. Any other tag gets fixed headroom.
+fn mp3_tag_padding(region: Option<u64>, encoded: u64) -> u64 {
+    match region {
+        Some(region) if region >= encoded => (region - encoded).min(MAX_MP3_TAG_PADDING_BYTES),
+        _ => MP3_TAG_HEADROOM_BYTES,
+    }
+}
+
+/// Writes `tag` as ID3v2.4 and removes any ID3v1 tag, like `v1v2::write_to_path`,
+/// but pads the tag so an unchanged region size avoids shifting the audio.
+/// The `id3` crate otherwise writes no padding, so every tag size change
+/// rewrites the whole file after the tag and drops the padding for good.
+fn write_mp3_tag(path: &Path, tag: &Id3Tag) -> Result<(), String> {
+    let error = |error: &dyn std::fmt::Display| format!("Could not write ID3 tags: {error}");
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| error(&e))?;
+    let region = existing_id3v2_region(&mut file).map_err(|e| error(&e))?;
+    let mut encoded = ByteCounter(0);
+    Id3Encoder::new()
+        .version(Version::Id3v24)
+        .encode(tag, &mut encoded)
+        .map_err(|e| error(&e))?;
+    let padding = mp3_tag_padding(region, encoded.0);
+    Id3Encoder::new()
+        .version(Version::Id3v24)
+        .padding(padding as usize)
+        .write_to_file(tag, &mut file)
+        .map_err(|e| error(&e))?;
+    v1::Tag::remove_from_file(&mut file).map_err(|e| error(&e))?;
+    Ok(())
+}
 
 #[derive(Clone, Debug)]
 struct RawVorbisComment {
@@ -360,8 +466,7 @@ impl AudioMetadata {
     pub(crate) fn write_to_path(&self, path: &Path) -> Result<(), String> {
         self.validate_write_size()?;
         match self {
-            Self::Mp3(Some(tag)) => v1v2::write_to_path(path, tag, Version::Id3v24)
-                .map_err(|error| format!("Could not write ID3 tags: {error}")),
+            Self::Mp3(Some(tag)) => write_mp3_tag(path, tag),
             Self::Mp3(None) => Ok(()),
             Self::M4a(tag) => {
                 let config = WriteConfig {
@@ -1110,7 +1215,8 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     use super::replace_flac_rewrite_with;
     use super::{
-        parse_raw_vorbis_comment, replace_flac_rewrite, validate_m4a_metadata_allocations,
+        existing_id3v2_region, mp3_tag_padding, parse_raw_vorbis_comment, replace_flac_rewrite,
+        validate_m4a_metadata_allocations,
     };
     use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
     use std::{
@@ -1121,6 +1227,52 @@ mod tests {
     };
 
     static TEST_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn id3v2_file(flags: u8, declared: u8, after_tag: &[u8]) -> TestFile {
+        let file = TestFile::new("mp3");
+        let mut bytes = vec![b'I', b'D', b'3', 4, 0, flags, 0, 0, 0, declared];
+        bytes.extend(std::iter::repeat_n(b'x', usize::from(declared)));
+        bytes.extend_from_slice(after_tag);
+        fs::write(&file.0, bytes).unwrap();
+        file
+    }
+
+    fn region_of(file: &TestFile) -> Option<u64> {
+        let mut handle = File::open(&file.0).unwrap();
+        let region = existing_id3v2_region(&mut handle).unwrap();
+        assert_eq!(handle.stream_position().unwrap(), 0, "cursor must reset");
+        region
+    }
+
+    #[test]
+    fn mp3_tag_region_includes_declared_body_and_trailing_zeros() {
+        let file = id3v2_file(0, 20, &[0, 0, 0, 0xff, 0xfb, 1, 2, 3]);
+        assert_eq!(region_of(&file), Some(10 + 20 + 3));
+    }
+
+    #[test]
+    fn mp3_tag_region_is_unknown_for_layouts_it_cannot_size() {
+        let audio = [0xff, 0xfb, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        assert_eq!(region_of(&id3v2_file(0x40, 20, &audio)), None);
+        assert_eq!(region_of(&id3v2_file(0x10, 20, &audio)), None);
+        let untagged = TestFile::new("mp3");
+        fs::write(&untagged.0, audio).unwrap();
+        assert_eq!(region_of(&untagged), None);
+        let truncated = TestFile::new("mp3");
+        let mut bytes = vec![b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, 120];
+        bytes.extend_from_slice(&[b'x'; 40]);
+        fs::write(&truncated.0, bytes).unwrap();
+        assert_eq!(region_of(&truncated), None);
+    }
+
+    #[test]
+    fn mp3_tag_padding_fills_the_region_or_adds_headroom() {
+        assert_eq!(mp3_tag_padding(Some(110), 100), 10);
+        assert_eq!(mp3_tag_padding(Some(100), 100), 0);
+        assert_eq!(mp3_tag_padding(Some(99), 100), 2048);
+        assert_eq!(mp3_tag_padding(None, 100), 2048);
+        assert_eq!(mp3_tag_padding(Some(100 + (5 << 20)), 100), 1 << 20);
+    }
 
     struct TestFile(PathBuf);
 

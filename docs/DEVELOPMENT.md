@@ -37,6 +37,7 @@ the workflow files record the runner configuration.
 | `npm run test:frontend` | Run Node tests |
 | `npm run test:frontend:coverage` | Run Node tests with coverage |
 | `npm run benchmark:performance` | Run diagnostic 50,000-track frontend measurements |
+| `npm run benchmark:save` | Time staging an MP3 save on a synthetic 64 MiB file (builds Rust in release mode) |
 | `npm run test:rust` | Run Rust tests |
 | `npm run format:rust` | Verify Rust formatting without rewriting files |
 | `npm run lint:rust` | Run clippy with warnings denied |
@@ -47,8 +48,11 @@ changes to complete workflows, native integration, packaging, or file safety.
 During iteration, `VAUTA_E2E_FILTER="[FLAC]" npm run test:e2e` runs only journeys
 whose displayed name contains the case-insensitive filter. Always run the
 unfiltered command before handoff. A filter matching no journeys exits with an error.
-The performance benchmark is also separate because elapsed time and heap deltas
-are machine-dependent diagnostics; correctness tests must not assert timings.
+The performance and save benchmarks are also separate because elapsed time and heap
+deltas are machine-dependent diagnostics; correctness tests must not assert timings.
+The save benchmark is an ignored Rust test in `src-tauri/src/save_benchmark.rs`. It
+creates fixtures in a temporary directory, runs the real `prepare_save`, checks the
+audio payload hash, and deletes the fixtures. Compare runs on the same machine.
 
 ## Development loop
 
