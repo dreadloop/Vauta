@@ -131,7 +131,10 @@ conflict reasons are in `filename_rules.rs`. Tests of each protocol's rollback a
 recovery stay beside that protocol. Parsed-tag cache tests (lookup, eviction, byte
 bounds, invalidation, and stale-read races) are in `tag_cache.rs`. Artwork tests
 (size and pixel limits, JPEG normalization, temporary-cover ownership, thumbnails and
-their cache, clipboard images, and export) are in `artwork.rs`.
+their cache, clipboard images, and export) are in `artwork.rs`. Import tests for the
+queue and its bounds, issue-detail bounds, folder scanning, picker path reporting,
+and `track_info` metadata mapping are in `import.rs`. Tests that combine imports
+with the session registry or the mutation coordinator stay in `lib.rs`.
 Filename-only saves must preserve all file bytes and the original tag version,
 including hard-link and copy fallbacks. Formatter tests also cover single-use plans,
 portable names, bounded error retention, and linear conflict propagation. Source

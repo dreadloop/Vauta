@@ -8,7 +8,8 @@ import { sourceSection } from "./helpers/source-section.js";
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
-const backend = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+const root = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+const backend = await readFile(new URL("../src-tauri/src/import.rs", import.meta.url), "utf8");
 const cargo = await readFile(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
 
 test("macOS Open uses one native picker for supported audio files and folders", () => {
@@ -17,6 +18,7 @@ test("macOS Open uses one native picker for supported audio files and folders", 
   assert.match(source, /if \(key === "o"\) \{ event\.preventDefault\(\); void openMusic\(\); \}/);
 
   assert.match(backend, /fn select_music_paths_on_macos\(\)[\s\S]+?setCanChooseFiles\(true\)[\s\S]+?setCanChooseDirectories\(true\)[\s\S]+?setAllowsMultipleSelection\(true\)/);
+  assert.doesNotMatch(root, /setAllowedFileTypes|setAllowedContentTypes/);
   assert.doesNotMatch(backend, /setAllowedFileTypes|setAllowedContentTypes/);
   assert.match(backend, /fn select_music_paths\(\) -> Result<Option<Vec<String>>, String>/);
   assert.match(cargo, /features = \[[^\]]*"NSOpenPanel"/);

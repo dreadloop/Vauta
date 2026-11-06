@@ -6,6 +6,7 @@ const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const theme = await readFile(new URL("../theme-init.js", import.meta.url), "utf8");
 const rust = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+const importer = await readFile(new URL("../src-tauri/src/import.rs", import.meta.url), "utf8");
 const formatter = await readFile(new URL("../src-tauri/src/filename_formatter.rs", import.meta.url), "utf8");
 
 test("startup recovery chooses the visible surface before revealing the window", () => {
@@ -32,14 +33,14 @@ test("queued launch paths drain once only after recovery unlocks", () => {
 });
 
 test("native import and mutation entry points enforce startup recovery", () => {
-  for (const signature of [
-    "fn load_tracks_incrementally(",
-    "async fn save_tracks(",
-    "async fn open_filename_formatter(",
+  for (const [file, signature] of [
+    [importer, "fn load_tracks_incrementally("],
+    [rust, "async fn save_tracks("],
+    [rust, "async fn open_filename_formatter("],
   ]) {
-    const start = rust.indexOf(signature);
+    const start = file.indexOf(signature);
     assert.notEqual(start, -1, `${signature} was not found`);
-    assert.match(rust.slice(start, start + 700), /recovery\.ensure_ready\(\)\?/);
+    assert.match(file.slice(start, start + 700), /recovery\.ensure_ready\(\)\?/);
   }
   for (const signature of ["async fn plan_filename_renames(", "async fn apply_filename_rename_plan("]) {
     const start = formatter.indexOf(signature);

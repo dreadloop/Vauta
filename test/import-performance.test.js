@@ -9,18 +9,19 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 test("large imports use bounded background work and lazy artwork", async () => {
   const backend = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const importer = await readFile(path.join(projectRoot, "src-tauri", "src", "import.rs"), "utf8");
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
 
-  assert.match(backend, /available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
-  assert.match(backend, /sync_channel\(worker_count \* 4\)/);
+  assert.match(importer, /available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
+  assert.match(importer, /sync_channel\(worker_count \* 4\)/);
   assert.match(backend, /const MAX_IMPORTED_TRACKS: usize = 50_000/);
-  assert.match(backend, /const MAX_PENDING_IMPORT_REQUESTS: usize = 32/);
-  assert.match(backend, /const BATCH_SIZE: usize = 512/);
-  assert.match(backend, /const EMIT_INTERVAL: Duration = Duration::from_millis\(100\)/);
-  assert.match(backend, /struct ImportQueueState[\s\S]+?VecDeque<ImportRequest>/);
-  assert.match(backend, /struct ImportCoordinator/);
+  assert.match(importer, /const MAX_PENDING_IMPORT_REQUESTS: usize = 32/);
+  assert.match(importer, /const BATCH_SIZE: usize = 512/);
+  assert.match(importer, /const EMIT_INTERVAL: Duration = Duration::from_millis\(100\)/);
+  assert.match(importer, /struct ImportQueueState[\s\S]+?VecDeque<ImportRequest>/);
+  assert.match(importer, /struct ImportCoordinator/);
   assert.match(backend, /\.manage\(ImportCoordinator::default\(\)\)/);
-  assert.match(backend, /cover_path: None,[\s\S]+?has_artwork/);
+  assert.match(importer, /cover_path: None,[\s\S]+?has_artwork/);
   assert.match(frontend, /const MAX_CONCURRENT_COVER_LOADS = 4/);
   assert.match(frontend, /const MAX_PENDING_COVER_LOADS = 128/);
   assert.match(frontend, /queueCoverLoad\("load_track_cover_preview", track\.path, \{ trackId: track\.id \}\)/);
