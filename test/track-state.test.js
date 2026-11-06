@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange } from "../track-state.js";
+import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -1263,4 +1263,44 @@ test("filename pattern errors say how to fix each pattern", () => {
     [`{Title}${"x".repeat(250)}`, "Shorten the pattern to 256 characters or fewer."],
   ]) assert.equal(filenameSchemeError(scheme), message);
   assert.equal(filenameSchemeError(null), "Enter a filename pattern.");
+});
+
+test("horizontal reveal leaves a fully visible column alone and scrolls the minimum otherwise", () => {
+  assert.equal(horizontalRevealScrollLeft(200, 100, 100, 400), 100);
+  assert.equal(horizontalRevealScrollLeft(100, 100, 100, 400), 100);
+  assert.equal(horizontalRevealScrollLeft(400, 100, 100, 400), 100);
+  assert.equal(horizontalRevealScrollLeft(450, 100, 100, 400), 150);
+  assert.equal(horizontalRevealScrollLeft(50, 100, 100, 400), 50);
+  assert.equal(horizontalRevealScrollLeft(0, 100, 30, 400), 0);
+});
+
+test("horizontal reveal aligns a column wider than the viewport to its left edge", () => {
+  assert.equal(horizontalRevealScrollLeft(300, 600, 0, 400), 300);
+  assert.equal(horizontalRevealScrollLeft(300, 600, 300, 400), 300);
+  assert.equal(horizontalRevealScrollLeft(300, 600, 800, 400), 300);
+});
+
+test("horizontal reveal keeps the target clear of a frozen leading column", () => {
+  assert.equal(horizontalRevealScrollLeft(150, 100, 100, 400, 120), 30);
+  assert.equal(horizontalRevealScrollLeft(300, 100, 100, 400, 120), 100);
+  assert.equal(horizontalRevealScrollLeft(480, 100, 100, 400, 120), 180);
+  assert.equal(horizontalRevealScrollLeft(100, 450, 100, 400, 120), 0);
+});
+
+test("horizontal reveal ignores non-finite measurements", () => {
+  assert.equal(horizontalRevealScrollLeft(Number.NaN, 100, 40, 400), 40);
+  assert.equal(horizontalRevealScrollLeft(10, 100, Number.NaN, 400), 0);
+});
+
+test("menu focus wraps with the arrow keys and jumps with Home and End", () => {
+  assert.equal(menuFocusIndex("ArrowDown", 0, 3), 1);
+  assert.equal(menuFocusIndex("ArrowDown", 2, 3), 0);
+  assert.equal(menuFocusIndex("ArrowUp", 0, 3), 2);
+  assert.equal(menuFocusIndex("ArrowUp", 2, 3), 1);
+  assert.equal(menuFocusIndex("ArrowDown", -1, 3), 0);
+  assert.equal(menuFocusIndex("ArrowUp", -1, 3), 2);
+  assert.equal(menuFocusIndex("Home", 2, 3), 0);
+  assert.equal(menuFocusIndex("End", 0, 3), 2);
+  assert.equal(menuFocusIndex("a", 0, 3), null);
+  assert.equal(menuFocusIndex("ArrowDown", 0, 0), null);
 });

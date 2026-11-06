@@ -194,6 +194,20 @@ export async function runSelectionDrag(browser) {
   await browser.pressEscape();
   assert.deepEqual(await selectionSnapshot(), { count: "0 cells", highlighted: 0, accessible: 0, clearDisabled: true });
 
+  const entry = await browser.executeSync(`
+    const grid = document.querySelector("#grid-wrap");
+    grid.focus();
+    grid.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
+    return {
+      selected: [...document.querySelectorAll("td.cell.selected")].map(cell => cell.dataset.row + ":" + cell.dataset.key),
+      cellTabIndexes: [...new Set([...document.querySelectorAll("td.cell")].map(cell => cell.tabIndex))],
+    };
+  `);
+  assert.deepEqual(entry.cellTabIndexes, [-1], "cells must not be tab stops");
+  assert.equal(entry.selected.length, 1, "the first Arrow key selects one cell when nothing is selected");
+  await browser.pressEscape();
+  assert.equal((await selectionSnapshot()).count, "0 cells", "Escape clears the keyboard-entry selection");
+
   await browser.pressShortcut("a");
   await browser.waitForText("#selection-count", "200 cells");
   await browser.click("#find-action");

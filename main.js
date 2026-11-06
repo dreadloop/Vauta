@@ -1,7 +1,7 @@
 import { installZoomControls } from "./zoom.js";
 import { createWindowChrome } from "./window-chrome.js";
 import { createArtworkDropPreview } from "./artwork-drop.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -964,7 +964,7 @@ function updateTrackCell(cell, track, row, key) {
   cell.className = "cell";
   cell.dataset.row = row;
   cell.dataset.key = key;
-  cell.tabIndex = 0;
+  cell.tabIndex = -1;
   setCellSelected(cell, state.selected.size > 0 && state.selected.hasCell(track.id, key));
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
   if (findState.open) {
@@ -1145,6 +1145,14 @@ function revealRow(row) {
   grid.scrollTop = nextScrollTop;
   return true;
 }
+function revealColumn(column) {
+  const header = table.tHead.rows[0].cells[column + 1];
+  if (!header) return false;
+  const nextScrollLeft = horizontalRevealScrollLeft(header.offsetLeft, header.offsetWidth, grid.scrollLeft, grid.clientWidth);
+  if (nextScrollLeft === grid.scrollLeft) return false;
+  grid.scrollLeft = nextScrollLeft;
+  return true;
+}
 function centerRow(row) {
   const contentHeight = Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT);
   const nextScrollTop = centeredRowScrollTop(state.tracks.length, row, contentHeight, ROW_HEIGHT);
@@ -1259,6 +1267,8 @@ function moveFindMatch(offset) {
   setCurrentFindMatch(nextIndex);
   updateFindControls();
   revealCurrentFindMatch();
+  const match = currentFindMatch();
+  if (match) revealColumn(editable.indexOf(match.key));
 }
 function setReplaceOpen(open, { focus = false } = {}) {
   findState.replaceOpen = open;
@@ -1312,6 +1322,32 @@ function closeFind() {
   else if (state.tracks.length) grid.focus();
   else $("#find-action").focus();
 }
+// Wires Arrow, Home, End, and Escape for a menu. With a trigger, ArrowDown and
+// ArrowUp on it open the menu and focus the first or last item. With
+// closeOnTab, Tab closes the menu instead of moving focus to the next control.
+function installMenuKeyboard(menu, { items, close, trigger = null, open = null, closeOnTab = false }) {
+  menu.addEventListener("keydown", event => {
+    if (event.key === "Escape" || (closeOnTab && event.key === "Tab")) {
+      event.preventDefault();
+      close();
+      return;
+    }
+    const list = items();
+    const next = menuFocusIndex(event.key, list.indexOf(document.activeElement), list.length);
+    if (next === null) return;
+    event.preventDefault();
+    list[next].focus();
+  });
+  if (!trigger) return;
+  trigger.addEventListener("keydown", event => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    open();
+    const list = items();
+    (event.key === "ArrowDown" ? list[0] : list.at(-1))?.focus();
+  });
+}
+const enabledMenuItems = menu => () => [...menu.querySelectorAll('[role="menuitem"]:not(.hidden):not([disabled])')];
 function closeFindMenu({ returnFocus = false } = {}) {
   if (findMenu.classList.contains("hidden")) return;
   findMenu.classList.add("hidden");
@@ -1338,24 +1374,11 @@ findMenuAction.onclick = event => {
   event.stopPropagation();
   toggleFindMenu();
 };
-findMenuAction.addEventListener("keydown", event => {
-  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-  event.preventDefault();
-  openFindMenu();
-  const items = [...findMenu.querySelectorAll('[role="menuitem"]')];
-  (event.key === "ArrowDown" ? items[0] : items.at(-1))?.focus();
-});
-findMenu.addEventListener("keydown", event => {
-  const items = [...findMenu.querySelectorAll('[role="menuitem"]')];
-  const index = items.indexOf(document.activeElement);
-  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-    event.preventDefault();
-    const offset = event.key === "ArrowDown" ? 1 : -1;
-    items[(index + offset + items.length) % items.length]?.focus();
-  } else if (event.key === "Escape") {
-    event.preventDefault();
-    closeFindMenu({ returnFocus: true });
-  }
+installMenuKeyboard(findMenu, {
+  items: enabledMenuItems(findMenu),
+  close: () => closeFindMenu({ returnFocus: true }),
+  trigger: findMenuAction,
+  open: openFindMenu,
 });
 findMenu.addEventListener("focusout", () => {
   requestAnimationFrame(() => {
@@ -1388,16 +1411,11 @@ toolsMenuAction.onclick = event => {
   if (toolsMenu.classList.contains("hidden")) openToolsMenu();
   else closeToolsMenu({ returnFocus: true });
 };
-toolsMenuAction.addEventListener("keydown", event => {
-  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-  event.preventDefault();
-  openToolsMenu();
-  toolsMenu.querySelector('[role="menuitem"]')?.focus();
-});
-toolsMenu.addEventListener("keydown", event => {
-  if (event.key !== "Escape") return;
-  event.preventDefault();
-  closeToolsMenu({ returnFocus: true });
+installMenuKeyboard(toolsMenu, {
+  items: enabledMenuItems(toolsMenu),
+  close: () => closeToolsMenu({ returnFocus: true }),
+  trigger: toolsMenuAction,
+  open: openToolsMenu,
 });
 toolsMenu.addEventListener("focusout", () => {
   requestAnimationFrame(() => {
@@ -1743,7 +1761,7 @@ function selectRange(anchor, target, additive = false, reset = false, deferContr
   if (deferControls) scheduleSelectionControlsRefresh();
   else updateSelectionControls();
 }
-function selectCell(row, key, additive = false) {
+function selectCell(row, key, additive = false, { revealHorizontally = false } = {}) {
   selectionRect = null;
   if (!additive) { state.selected.clear(); clearSelectionClasses(); }
   state.selected.addCell(state.tracks[row].id, key);
@@ -1751,6 +1769,7 @@ function selectCell(row, key, additive = false) {
   selectionAnchor = { row, key };
   activeCell = { row, key };
   if (revealRow(row)) render();
+  if (revealHorizontally) revealColumn(editable.indexOf(key));
   setCellSelected(cellAt(row, editable.indexOf(key)), true);
   updateSelectionControls();
   $("#grid-wrap").focus();
@@ -1904,7 +1923,7 @@ function editCell(row, key, preserveSelection = false) {
         ? (e.shiftKey ? previousCellInRowOrder(current.row, editable.indexOf(key)) : nextCellInRowOrder(current.row, editable.indexOf(key)))
         : null;
       if (!commitEdit(input.value, false)) return;
-      if (next) selectCell(next.row, next.key); else $("#grid-wrap").focus();
+      if (next) selectCell(next.row, next.key, false, { revealHorizontally: true }); else $("#grid-wrap").focus();
     } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stopEditing(); render(); $("#grid-wrap").focus(); }
   }); input.addEventListener("blur", () => commitInputBlur(input.value));
 }
@@ -2351,28 +2370,37 @@ body.addEventListener("contextmenu", e => {
   const td = e.target.closest("td.cell");
   if (!td || savingChanges || revertingSelection) return;
   e.preventDefault();
-  const target = { row: +td.dataset.row, key: td.dataset.key };
+  openCellContextMenu({ row: +td.dataset.row, key: td.dataset.key }, e.clientX, e.clientY);
+});
+function openCellContextMenu(target, x, y) {
   const targetTrack = state.tracks[target.row];
+  if (!targetTrack) return;
   if (state.editing) {
     const input = body.querySelector("td.cell input");
     const editing = editingTarget();
     commitEdit(input?.value ?? (editing ? displayValue(state.tracks[editing.row], editing.key) : ""), false);
   }
   if (!state.selected.hasCell(targetTrack.id, target.key)) selectCell(target.row, target.key);
-  contextCell = targetTrack ? { trackId: targetTrack.id, key: target.key } : null;
+  contextCell = { trackId: targetTrack.id, key: target.key };
   contextMenuReturnFocus = grid;
   previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
   extractCoverContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
   updateSelectionControls();
   updateContextMenuActions();
-  contextMenu.style.left = `${Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
-  contextMenu.style.top = `${Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
+  contextMenu.style.left = `${Math.min(x, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
+  contextMenu.style.top = `${Math.min(y, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
   contextMenu.classList.remove("hidden");
   // Measure after it becomes visible so a menu near an edge stays on-screen.
-  contextMenu.style.left = `${Math.max(6, Math.min(e.clientX, window.innerWidth - contextMenu.offsetWidth - 6))}px`;
-  contextMenu.style.top = `${Math.max(6, Math.min(e.clientY, window.innerHeight - contextMenu.offsetHeight - 6))}px`;
-  requestAnimationFrame(() => contextMenu.querySelector("button:not(.hidden):not([disabled])")?.focus());
-});
+  contextMenu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - contextMenu.offsetWidth - 6))}px`;
+  contextMenu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - contextMenu.offsetHeight - 6))}px`;
+  requestAnimationFrame(() => contextMenu.querySelector('[role="menuitem"]:not(.hidden):not([disabled])')?.focus());
+}
+function openContextMenuForActiveCell(target) {
+  if (revealRow(target.row)) render();
+  revealColumn(editable.indexOf(target.key));
+  const rect = (cellAt(target.row, editable.indexOf(target.key)) ?? grid).getBoundingClientRect();
+  openCellContextMenu(target, rect.left, rect.bottom);
+}
 // Tauri's WebView otherwise exposes its built-in Reload menu outside a cell.
 document.addEventListener("contextmenu", e => {
   if (e.target.closest("input, textarea, [contenteditable=true]")) return;
@@ -2381,7 +2409,8 @@ document.addEventListener("contextmenu", e => {
 contextMenu.addEventListener("click", e => {
   const action = e.target.closest("button")?.dataset.action;
   const target = contextCell ? targetForTrackId(contextCell.trackId, contextCell.key) : null;
-  closeContextMenu();
+  // Return focus to the grid first; actions that open an editor or dialog move it on.
+  closeContextMenu(true);
   if (!action || !target || savingChanges || revertingSelection) return;
   if (action === "edit") editCell(target.row, target.key);
   else if (action === "revert") void revertSelection();
@@ -2407,20 +2436,16 @@ contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutM
 contextMenu.querySelector('[data-shortcut="clear"]').textContent = shortcutModifier === "⌘" ? "⌫" : "Backspace";
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
 window.addEventListener("blur", closeContextMenu);
-contextMenu.addEventListener("keydown", event => {
-  const actions = [...contextMenu.querySelectorAll("button:not(.hidden):not([disabled])")];
-  const index = actions.indexOf(document.activeElement);
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeContextMenu(true);
-  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    event.preventDefault();
-    const offset = event.key === "ArrowDown" ? 1 : -1;
-    actions[(index + offset + actions.length) % actions.length]?.focus();
-  } else if (event.key === "Home" || event.key === "End") {
-    event.preventDefault();
-    actions[event.key === "Home" ? 0 : actions.length - 1]?.focus();
-  }
+installMenuKeyboard(contextMenu, {
+  items: enabledMenuItems(contextMenu),
+  close: () => closeContextMenu(true),
+  closeOnTab: true,
+});
+// WebKit clears focus on mousedown over a button, so only a move to another
+// element closes the menu. Closing on any focus loss would hide the menu before
+// a mouse click on one of its items lands.
+contextMenu.addEventListener("focusout", event => {
+  if (event.relatedTarget && !contextMenu.contains(event.relatedTarget)) closeContextMenu();
 });
 const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewImage = $("#cover-preview-image");
@@ -2731,8 +2756,26 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
   }
 }
 saveButton.onclick = () => { void saveAll(); };
+function firstVisibleCell() {
+  const row = Math.min(state.tracks.length - 1, Math.ceil(grid.scrollTop / ROW_HEIGHT));
+  const headers = table.tHead.rows[0].cells;
+  let column = editable.findIndex((_, index) => {
+    const header = headers[index + 1];
+    return header && header.offsetLeft + header.offsetWidth > grid.scrollLeft;
+  });
+  if (column < 0) column = 0;
+  return { row, key: editable[column] };
+}
 $("#grid-wrap").addEventListener("keydown", e => {
-  if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
+  if (state.editing || savingChanges || revertingSelection) return;
+  if (!state.selected.size) {
+    if (state.tracks.length && (e.key === "Enter" || e.key.startsWith("Arrow")) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const first = firstVisibleCell();
+      selectCell(first.row, first.key, false, { revealHorizontally: true });
+      e.preventDefault();
+    }
+    return;
+  }
   const activeTrack = activeCell ? state.tracks[activeCell.row] : null;
   const focused = activeCell && activeTrack && state.selected.hasCell(activeTrack.id, activeCell.key)
     ? activeCell
@@ -2749,7 +2792,12 @@ $("#grid-wrap").addEventListener("keydown", e => {
     e.preventDefault();
   } else if (e.key === "Tab") {
     const next = e.shiftKey ? previousCellInRowOrder(r, col) : nextCellInRowOrder(r, col);
-    if (next) selectCell(next.row, next.key);
+    // At the first or last cell, Tab moves focus out of the grid.
+    if (!next) return;
+    selectCell(next.row, next.key, false, { revealHorizontally: true });
+    e.preventDefault();
+  } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    openContextMenuForActiveCell(focused);
     e.preventDefault();
   } else if (e.key.startsWith("Arrow")) {
     const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0)));
@@ -2759,7 +2807,8 @@ $("#grid-wrap").addEventListener("keydown", e => {
       selectRange(selectionAnchor || { row: r, key }, target, false, true);
       activeCell = target;
       if (revealRow(nextRow)) render();
-    } else selectCell(nextRow, target.key);
+      revealColumn(nextCol);
+    } else selectCell(nextRow, target.key, false, { revealHorizontally: true });
     e.preventDefault();
   } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) {
     editCell(r, key, preserveSelection);

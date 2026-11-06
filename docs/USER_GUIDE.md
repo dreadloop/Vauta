@@ -103,8 +103,13 @@ orders Artwork, Title, Artist, Album Artist, Album, Genre, Track #, and Filename
 Use:
 
 - **Enter**, double-click, typing, or the context menu to edit a text cell;
-- arrow keys to move between cells, or **Shift+Arrow** to extend the selection;
-- **Tab** and **Shift+Tab** to move to the next or previous cell;
+- arrow keys to move between cells, or **Shift+Arrow** to extend the selection.
+  With nothing selected, the first arrow key or **Enter** selects the first
+  visible cell once the grid has focus;
+- **Tab** and **Shift+Tab** to move to the next or previous cell. At the last cell,
+  **Tab** moves focus to the next control, and **Shift+Tab** at the first cell moves
+  it to the previous control;
+- the **Menu** key or **Shift+F10** to open the context menu for the active cell;
 - **Delete** or **Backspace** to clear selected editable cells;
 - **Escape** to clear selection from the grid or toolbar;
 - **Ctrl/Cmd+F** to find track values;
@@ -245,7 +250,8 @@ kept for reopening; **Ctrl/Cmd+F** opens or refocuses Find. The result counter, 
 of the search field, shows the current match and total. Finding highlights matching cells in yellow, marks
 the current one with a stronger yellow and a ring, and reveals it without
 replacing an existing multi-cell selection. On a long list, the current result is
-centered vertically so it is not obscured by the status bar. Results follow edits,
+centered vertically so it is not obscured by the status bar, and **Enter** or
+**Shift+Enter** also scrolls sideways to a match in a column that is off-screen. Results follow edits,
 sorting, incremental imports, undo/redo, and removal using each track's stable
 session identity.
 
@@ -323,7 +329,8 @@ release receives the first supported image in the drop. The highlight marks the
 destination; Vauta still validates the image before replacing artwork.
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 
-Right-click a cover cell and choose **Preview** or **Save cover art…**.
+Right-click a cover cell, or press the **Menu** key or **Shift+F10** on it, and choose
+**Preview** or **Save cover art…**.
 The preview's download button also opens a native Save dialog for the current
 full-quality artwork. Select
 exactly one cover cell and use Copy or **Ctrl/Cmd+C** to copy its image to the

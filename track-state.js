@@ -424,6 +424,34 @@ export function centeredRowScrollTop(totalRows, row, viewportHeight, rowHeight) 
   return Math.max(0, Math.min(centered, Math.max(0, (totalRows * rowHeight) - visibleHeight)));
 }
 
+// Returns the scrollLeft that makes a column fully visible to the right of any
+// frozen leading columns. It returns the current scrollLeft when the column is
+// already fully visible, and aligns the column's left edge when it is wider than
+// the space available.
+export function horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth = 0) {
+  if (![columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth].every(Number.isFinite)) {
+    return Number.isFinite(viewportLeft) ? viewportLeft : 0;
+  }
+  const visibleLeft = viewportLeft + Math.max(0, frozenWidth);
+  const visibleRight = viewportLeft + viewportWidth;
+  const columnRight = columnLeft + columnWidth;
+  let next = viewportLeft;
+  if (columnLeft < visibleLeft || columnRight - columnLeft > visibleRight - visibleLeft) next = columnLeft - Math.max(0, frozenWidth);
+  else if (columnRight > visibleRight) next = columnRight - viewportWidth;
+  return Math.max(0, next);
+}
+
+// Maps a menu navigation key to the index that should receive focus, or null
+// when the key does not navigate. Arrow keys wrap around.
+export function menuFocusIndex(key, currentIndex, itemCount) {
+  if (itemCount <= 0) return null;
+  if (key === "Home") return 0;
+  if (key === "End") return itemCount - 1;
+  if (key === "ArrowDown") return currentIndex < 0 ? 0 : (currentIndex + 1) % itemCount;
+  if (key === "ArrowUp") return currentIndex < 0 ? itemCount - 1 : (currentIndex - 1 + itemCount) % itemCount;
+  return null;
+}
+
 function normalizedFindText(value, caseSensitive = false) {
   const normalized = String(value ?? "").normalize("NFKC");
   return caseSensitive ? normalized : normalized.toLocaleLowerCase();

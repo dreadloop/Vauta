@@ -8,6 +8,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 ### Added
 
 - Album Artist, Genre, and Track # fields in Automatic Filename Formatter patterns.
+- The ContextMenu key and Shift+F10 open the cell menu for the selected cell.
+- Arrow keys, Home, and End move through the Tools menu, and Home and End work in
+  the Find menu.
 
 ### Changed
 
@@ -24,6 +27,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Refreshed editor and formatter visuals: consistent buttons, one outline per selected
   range, yellow Find matches, and Lucide icons in artwork placeholders and dialogs.
 - Clearer user-facing copy and more concise error summaries with bounded details.
+- The track grid is a single Tab stop. With nothing selected, an arrow key or
+  **Enter** selects the first visible cell, and Tab past the last cell leaves the grid.
+- Keyboard moves and Find navigation scroll sideways to show the target column.
 
 ### Fixed
 

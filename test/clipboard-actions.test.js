@@ -36,10 +36,13 @@ test("toolbar exposes state-aware undo and redo commands", async () => {
 test("right-click preserves a selected range and stores a stable context target", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
   const handler = source.match(/body\.addEventListener\("contextmenu",[\s\S]+?\n\}\);/)?.[0];
+  const opener = source.match(/function openCellContextMenu\([\s\S]+?\n\}\n/)?.[0];
 
   assert(handler, "cell context-menu handler was not found");
-  assert.match(handler, /if \(!state\.selected\.hasCell\(targetTrack\.id, target\.key\)\) selectCell/);
-  assert.match(handler, /contextCell = targetTrack \? \{ trackId: targetTrack\.id, key: target\.key \}/);
+  assert(opener, "shared cell context-menu opener was not found");
+  assert.match(handler, /openCellContextMenu\(\{ row: \+td\.dataset\.row, key: td\.dataset\.key \}, e\.clientX, e\.clientY\)/);
+  assert.match(opener, /if \(!state\.selected\.hasCell\(targetTrack\.id, target\.key\)\) selectCell/);
+  assert.match(opener, /contextCell = \{ trackId: targetTrack\.id, key: target\.key \}/);
 });
 
 test("text editors retain their native context menu while cells keep Vauta actions", async () => {

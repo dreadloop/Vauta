@@ -95,6 +95,15 @@ individually oversized action is not retained. Artwork from every evicted action
 cleanup. Sorting and sorted imports remap keyboard focus and the selection anchor by track ID
 and invalidate cached row rectangles.
 
+`#grid-wrap` is the grid's only tab stop; cells use `tabindex="-1"`. With nothing
+selected, the first Arrow key or Enter selects the first visible cell. Arrow and
+Tab moves, and Shift+Arrow range extension, scroll the grid vertically with
+`revealRow` and sideways with `horizontalRevealScrollLeft` in `track-state.js`.
+Mouse clicks do not scroll sideways. Tab at the last cell and Shift+Tab at the first
+cell leave the grid. The ContextMenu key and Shift+F10 open the cell context menu
+at the active cell. The Find menu, Tools menu, and cell context menu share
+`installMenuKeyboard`, which handles Arrow, Home, End, and Escape.
+
 The main editor reserves Escape for editing cancellation, surface dismissal, and
 selection clearing. A document handler clears selection only after existing
 handlers have had the opportunity to consume the event; a separate window handler
@@ -185,7 +194,9 @@ navigation anchor while no remaining match is marked current. The next or previo
 command resumes after or before that anchor and only then scrolls to another
 result. Query changes and explicit navigation center the current row within the
 available grid height when the list is tall enough; normal editing continues to
-use the minimum scroll needed to reveal a cell.
+use the minimum scroll needed to reveal a cell. Next and previous navigation,
+including Replace and next, also scrolls sideways with `horizontalRevealScrollLeft` so the current match's column is
+fully visible; typing a query and mutation-driven refreshes never scroll sideways.
 
 Find and replace plans complete stable-ID patches in `track-state.js` before
 mutating the session. It uses the same Unicode normalization as Find, replaces

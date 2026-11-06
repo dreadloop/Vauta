@@ -1101,6 +1101,11 @@ main {
   background: var(--surface-strong);
 }
 
+/* The parent clips overflow, so an outside ring would be invisible. */
+.grid-wrap:focus-visible {
+  outline-offset: -2px;
+}
+
 table {
   width: 100%;
   min-width: 100%;
