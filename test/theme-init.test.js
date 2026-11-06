@@ -20,10 +20,7 @@ test("the saved theme is applied before the stylesheet can paint", async () => {
     assert(page.indexOf('src="/theme-init.js"') < page.indexOf('href="/tokens.css"'));
     assert(page.indexOf('href="/tokens.css"') < page.indexOf(`href="/${stylesheet}"`));
   }
-  assert.match(initializer, /localStorage\.getItem\("vauta-theme"\)/);
-  assert.match(initializer, /localStorage\.getItem\("vauta-dark-mode"\)/);
-  assert.match(initializer, /matchMedia\("\(prefers-color-scheme: dark\)"\)/);
-  assert.match(initializer, /document\.documentElement\.classList\.toggle\("dark", darkModeEnabled\)/);
+  // The storage keys, system query, and class toggle are exercised by the bootstrap tests below.
   // Must remain a blocking plain script before CSS so the class is present before first paint.
   assert.doesNotMatch(initializer, /^\s*import/m);
   assert.doesNotMatch(initializer, /export/);
@@ -45,7 +42,10 @@ async function bootstrapDarkEnabled({ stored, legacy, prefersDark, throwsOnStora
       },
     },
     window: {
-      matchMedia() { return { matches: prefersDark }; },
+      matchMedia(query) {
+        assert.equal(query, "(prefers-color-scheme: dark)");
+        return { matches: prefersDark };
+      },
       addEventListener() {},
       dispatchEvent() {},
       __TAURI__: { core: { invoke: async () => {} } },

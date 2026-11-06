@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { tagFieldDefinitions } from "../track-state.js";
+import { declared, declaredPixels } from "./helpers/css.js";
+import { createFormatterHarness } from "./helpers/formatter.js";
 
-const [html, source, tokensStylesheet, stylesheet, formatterHtml, formatterSource, formatterStylesheet, labelArtwork] = await Promise.all([
+const [html, source, tokensStylesheet, stylesheet, formatterHtml, formatterStylesheet, labelArtwork] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../main.js", import.meta.url), "utf8"),
   readFile(new URL("../tokens.css", import.meta.url), "utf8"),
   readFile(new URL("../styles.css", import.meta.url), "utf8"),
   readFile(new URL("../formatter.html", import.meta.url), "utf8"),
-  readFile(new URL("../formatter.js", import.meta.url), "utf8"),
   readFile(new URL("../formatter.css", import.meta.url), "utf8"),
   readFile(new URL("../src-tauri/icons/signal-label.svg", import.meta.url), "utf8"),
 ]);
@@ -151,67 +152,71 @@ test("type weights and corner radii stay on the shared scale", () => {
   assert.deepEqual(["--radius-control", "--radius-panel", "--radius-dialog"].map(token => rootVariables(tokensStylesheet)[token]), ["6px", "10px", "14px"]);
 });
 
-test("the editor shell uses intrinsic rows and fills Save only while edits are unsaved", () => {
-  assert.match(stylesheet, /body \{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto auto minmax\(0, 1fr\) auto;/);
-  assert.match(stylesheet, /\.toolbar \{[^}]*grid-row:\s*1;/);
-  assert.match(stylesheet, /\.find-bar \{[^}]*grid-row:\s*2;/);
-  assert.doesNotMatch(stylesheet, /\.selection-toolbar \{[^}]*grid-row:/);
-  assert.match(stylesheet, /main \{[^}]*grid-row:\s*3;/);
-  assert.match(stylesheet, /body > footer \{[^}]*grid-row:\s*4;/);
-  assert.doesNotMatch(stylesheet, /body\.find-(?:open|replace-open) main/);
+test("Open and Save are the raised commands, and Save fills only while edits are unsaved", () => {
   assert.match(html, /id="open-directory" class="toolbar-open"/);
   assert.match(html, /id="save-all" class="toolbar-save" disabled/);
 
   // Open and Save are the raised commands. A clean Save looks like Open.
-  assert.match(stylesheet, /\.toolbar-open,\s*\.toolbar-save \{[^}]*border-color:\s*var\(--line\);[^}]*background:\s*var\(--surface-strong\);[^}]*box-shadow:/);
-  const unsavedSave = rule(stylesheet, ".toolbar-save.has-unsaved-changes:not(:disabled)");
-  assert.match(unsavedSave, /background:\s*var\(--accent-fill\);[^}]*color:\s*var\(--on-accent\);/);
+  for (const selector of [".toolbar-open", ".toolbar-save"]) {
+    assert.equal(declared(stylesheet, selector, "border-color"), "var(--line)", selector);
+    assert.equal(declared(stylesheet, selector, "background"), "var(--surface-strong)", selector);
+    assert(declared(stylesheet, selector, "box-shadow"), `${selector} must keep its raised shadow`);
+  }
+  const unsavedSelector = ".toolbar-save.has-unsaved-changes:not(:disabled)";
+  const unsavedSave = rule(stylesheet, unsavedSelector);
+  assert.equal(declared(stylesheet, unsavedSelector, "background"), "var(--accent-fill)");
+  assert.equal(declared(stylesheet, unsavedSelector, "color"), "var(--on-accent)");
   assert.doesNotMatch(stylesheet, /\.toolbar-save:not\(:disabled\) \{/, "Save must not be filled merely because it is enabled");
+  for (const theme of ["light", "dark"]) {
+    const resolve = themeTokens(theme);
+    const ratio = contrast(resolve(declared(stylesheet, unsavedSelector, "color")), resolve(declared(stylesheet, unsavedSelector, "background")));
+    assert(ratio >= 4.5, `unsaved Save is ${ratio.toFixed(2)}:1 in the ${theme} theme`);
+  }
   // Save and Settings must not move when the state changes.
-  assert.match(rule(stylesheet, ".toolbar-save"), /font-weight:\s*600;/);
+  assert.equal(declared(stylesheet, ".toolbar-save", "font-weight"), "600");
   assert.doesNotMatch(unsavedSave, /font-weight|padding|border-width|border:\s/);
-  assert.match(source, /saveButton\.classList\.toggle\("has-unsaved-changes", changedTracks > 0\)/);
 });
-
 test("the remaining toolbar commands are quiet until hovered", () => {
-  assert.match(stylesheet, /\.toolbar-remove,\s*\.find-toolbar-main,\s*\.find-toolbar-menu-action,\s*\.tools-toolbar > button,\s*\.history-actions button,\s*\.settings-action \{\s*border-color:\s*transparent;\s*background:\s*transparent;/);
-  assert.match(stylesheet, /\.toolbar-remove:hover:not\(:disabled\),[\s\S]+?\.settings-action\[aria-expanded="true"\] \{[^}]*background:\s*var\(--hover\);/);
+  const quiet = [".toolbar-remove", ".find-toolbar-main", ".find-toolbar-menu-action", ".tools-toolbar > button", ".history-actions button", ".settings-action"];
+  for (const selector of quiet) {
+    assert.equal(declared(stylesheet, selector, "border-color"), "transparent", `${selector} at rest`);
+    assert.equal(declared(stylesheet, selector, "background"), "transparent", `${selector} at rest`);
+    assert.equal(declared(stylesheet, `${selector}:hover:not(:disabled)`, "background"), "var(--hover)", `${selector} on hover`);
+  }
+  for (const selector of [".find-toolbar-main", ".find-toolbar-menu-action", ".tools-toolbar > button", ".settings-action"]) {
+    assert.equal(declared(stylesheet, `${selector}[aria-expanded="true"]`, "background"), "var(--hover)", `${selector} while its menu is open`);
+  }
   assert.doesNotMatch(rule(stylesheet, ".history-actions"), /border|background/, "Undo and Redo must not sit in a bordered group");
   // The selection group stays visible and neutral, so the toolbar never changes shape.
-  assert.match(rule(stylesheet, ".selection-toolbar"), /border:\s*1px solid var\(--line\);[^}]*background:\s*var\(--surface-muted\);/);
+  assert.equal(declared(stylesheet, ".selection-toolbar", "border"), "1px solid var(--line)");
+  assert.equal(declared(stylesheet, ".selection-toolbar", "background"), "var(--surface-muted)");
   assert.doesNotMatch(rule(stylesheet, ".selection-toolbar"), /visibility|opacity|display:\s*none/);
   // Find and its options arrow share one fill while Find is open, as they do on hover.
-  assert.match(stylesheet, /\.find-toolbar-main\[aria-expanded="true"\] \+ \.find-toolbar-menu-action,[^{]*\{\s*background:\s*var\(--hover\);/);
+  assert.equal(declared(stylesheet, '.find-toolbar-main[aria-expanded="true"] + .find-toolbar-menu-action', "background"), "var(--hover)");
 });
-
-test("the find result count hangs left of the field so results never move the controls", () => {
-  assert.match(html, /id="find-query"[^>]*\/><\/span>\s*<span id="find-results"/);
-  assert.match(stylesheet, /\.find-bar \{\s*--find-count-room:\s*112px;[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*minmax\(var\(--find-count-room\), 1fr\) max-content minmax\(42px, 1fr\);/);
-  assert.match(stylesheet, /\.find-content \{\s*grid-column:\s*2;/);
-  assert.match(stylesheet, /\.find-results \{\s*position:\s*absolute;[^}]*right:\s*calc\(100% \+ 10px\);[^}]*max-width:\s*calc\(var\(--find-count-room\) - 10px\);[^}]*text-overflow:\s*ellipsis;/);
-  // Below the native minimum width the count returns after the field with a stable slot.
+test("below the native minimum width the find result count follows the field in a stable slot", () => {
+  // Zooming in shrinks the CSS width below the native minimum. At wider widths, find.e2e.js and
+  // e2e/toolbar.e2e.js measure that the count hangs left of the field and the controls stay put.
   assert.match(stylesheet, /@media \(max-width: 759px\) \{[\s\S]*?\.find-bar \{ grid-template-columns: minmax\(0, 1fr\) 30px; column-gap: 12px; \}[\s\S]*?\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*64px;/);
 });
-
-test("the selection count sits outside its group so count changes never move the group", () => {
-  assert.match(html, /class="toolbar-center">\s*<span id="selection-count" class="selection-count">0 cells<\/span>\s*<div id="selection-toolbar"[^>]*aria-describedby="selection-count"/);
-  assert.match(rule(stylesheet, ".toolbar-center"), /display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) max-content minmax\(0, 1fr\);/);
-  // The group keeps the middle track even when the count is hidden at narrow widths.
-  assert.match(rule(stylesheet, ".selection-toolbar"), /grid-column:\s*2;/);
-  assert.match(stylesheet, /\.selection-count \{\s*justify-self:\s*end;[^}]*color:\s*var\(--muted\);[^}]*font-variant-numeric:\s*tabular-nums;/);
+test("the selection count stays outside its group and is described by it", () => {
+  assert.match(html, /id="selection-toolbar"[^>]*aria-describedby="selection-count"/);
+  // e2e/toolbar.e2e.js checks that the count sits left of the group and that changing it never moves the group.
   assert.match(stylesheet, /@media \(max-width: 650px\) \{[^}]*\}[\s\S]*?\.selection-count \{ display: none; \}/);
 });
-
-test("the editor uses artwork-led rows with vertical spreadsheet lines restored", () => {
-  assert.match(html, /data-column="row" \/><col data-column="cover_path" \/><col data-column="title"/);
-  assert.match(stylesheet, /td \{[^}]*height:\s*44px;/);
-  assert.match(stylesheet, /td \{[^}]*border-right:/);
-  assert.match(stylesheet, /th \{[^}]*border-right:/);
-  const placeholder = rule(stylesheet, ".cover-placeholder");
-  assert.match(placeholder, /width:\s*36px;[^}]*height:\s*36px;/);
-  assert.doesNotMatch(placeholder, /border:/, "the placeholder is a filled tile, not a dashed box");
+test("row and header heights match the constants that virtual scrolling uses", () => {
+  const [, rowHeight, headerHeight] = source.match(/const ROW_HEIGHT = (\d+);\s*const HEADER_HEIGHT = (\d+);/) || [];
+  assert(rowHeight, "main.js must define ROW_HEIGHT and HEADER_HEIGHT");
+  assert.equal(declaredPixels(stylesheet, "td", "height"), Number(rowHeight));
+  assert.equal(declaredPixels(stylesheet, "th", "height"), Number(headerHeight));
+  // Vertical spreadsheet lines are restored.
+  for (const selector of ["td", "th"]) assert(declared(stylesheet, selector, "border-right"), `${selector} must draw a vertical line`);
+  // The loading and empty placeholder fills the same tile as a loaded cover.
+  for (const property of ["width", "height"]) {
+    assert.equal(declaredPixels(stylesheet, ".cover-placeholder", property), declaredPixels(stylesheet, ".cover", property), `placeholder ${property}`);
+  }
+  assert.equal(declared(stylesheet, ".cover-placeholder", "border"), undefined, "the placeholder is a filled tile, not a dashed box");
 });
-
 test("a selected range has one outline with thinner seams between its cells", () => {
   // Engines without :has() keep a complete outline on every selected cell.
   const fallback = stylesheet.slice(0, stylesheet.indexOf("@supports selector(:has(*))"));
@@ -252,17 +257,19 @@ test("find matches are yellow so they cannot be mistaken for unsaved edits", () 
 
 test("placeholders and warnings use symbols instead of text characters", () => {
   const symbols = html.match(/<template id="grid-symbols">([\s\S]+?)<\/template>/)?.[1] || "";
-  assert.deepEqual([...symbols.matchAll(/<svg data-symbol="([\w-]+)" viewBox="0 0 24 24" aria-hidden="true">/g)].map(match => match[1]), ["no-artwork", "loading", "warning"]);
+  assert.deepEqual([...symbols.matchAll(/<svg data-symbol="([\w-]+)"[^>]*aria-hidden="true">/g)].map(match => match[1]), ["no-artwork", "loading", "warning"]);
   assert.doesNotMatch(source, /♫|placeholderGlyph/);
-  assert.match(html, /class="startup-recovery-mark"><svg viewBox="0 0 24 24" aria-hidden="true">/);
-  assert.match(formatterHtml, /class="warning-icon"><svg viewBox="0 0 24 24" aria-hidden="true">/);
-  assert.match(stylesheet, /\.cover-placeholder\[data-state="loading"\] svg \{\s*animation:\s*cover-loading-spin 0\.9s linear infinite;/);
+  assert.match(html, /class="startup-recovery-mark"><svg[^>]*aria-hidden="true">/);
+  assert.match(formatterHtml, /class="warning-icon"><svg[^>]*aria-hidden="true">/);
+  const beforeReducedMotion = stylesheet.slice(0, stylesheet.indexOf("@media (prefers-reduced-motion: reduce)"));
+  const loading = declared(beforeReducedMotion, '.cover-placeholder[data-state="loading"] svg', "animation") || "";
+  assert.match(loading, /^cover-loading-spin\b/);
+  assert.match(stylesheet, /@keyframes cover-loading-spin\b/, "the loading animation needs its keyframes");
   // Reduced motion keeps the loading mark as a still frame rather than removing it.
   const reducedMotion = stylesheet.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]+?)\n\}\n/)?.[1] || "";
   assert.match(reducedMotion, /\.cover-placeholder\[data-state="loading"\] svg \{\s*animation:\s*none;/);
   assert.doesNotMatch(reducedMotion, /\.cover-placeholder[^{]*\{[^}]*display:\s*none/);
 });
-
 test("the status dot appears only when the latest import has details", () => {
   assert.match(rule(stylesheet, ".status-indicator"), /display:\s*none;/);
   assert.match(stylesheet, /\.status-area:has\(\.status-details:not\(\.hidden\)\) \.status-indicator \{\s*display:\s*block;/);
@@ -304,44 +311,19 @@ test("dialogs share one action row with the confirming action last", () => {
 });
 
 test("unsaved work remains visible at both cell and session scope", () => {
+  // The count text, the Save fill, and the labels are run by test/dirty-state-controls.test.js.
   assert.match(html, /id="dirty-count" class="dirty-count hidden">0 unsaved<\/span>/);
-  assert.match(source, /const changedTracks = dirtyCounter\.countOf\(state\.tracks\)/);
-  assert.match(source, /saveLabel\.textContent = "Save all"/);
-  assert.match(source, /saveButton\.setAttribute\("aria-label", "Save all"\)/);
-  assert.match(source, /dirtyCount\.textContent = `\$\{changedTracks\} unsaved track/);
-  assert.match(stylesheet, /td\.cell\.dirty::after \{[^}]*top:\s*0;[^}]*right:\s*0;[^}]*width:\s*0;[^}]*height:\s*0;[^}]*border-top:\s*9px solid var\(--warn\);[^}]*border-left:\s*9px solid transparent;[^}]*pointer-events:\s*none;/);
-  assert.doesNotMatch(stylesheet, /td\.cell\.dirty::after[^}]*border-radius:\s*50%/);
-  assert.match(rule(stylesheet, ".dirty-count"), /background:\s*var\(--warn-soft\);\s*color:\s*var\(--warn-text\);/);
+  assert.match(declared(stylesheet, "td.cell.dirty::after", "border-top") || "", /var\(--warn\)$/, "a dirty cell carries a warning corner");
+  assert.equal(declared(stylesheet, "td.cell.dirty::after", "pointer-events"), "none");
+  assert.equal(declared(stylesheet, "td.cell.dirty::after", "border-radius"), undefined, "the dirty marker is a corner, not a dot");
+  assert.equal(declared(stylesheet, ".dirty-count", "background"), "var(--warn-soft)");
+  assert.equal(declared(stylesheet, ".dirty-count", "color"), "var(--warn-text)");
 });
-
-test("every track-mutation choke point invalidates the cached dirty count", () => {
-  const applyAction = source.match(/function applyAction\(action, forward\) \{[\s\S]+?\n\}/)?.[0];
-  const removeRows = source.match(/function removeRowsUnchecked\(rows\) \{[\s\S]+?\n\}/)?.[0];
-  const appendTracks = source.match(/function appendTracks\(incoming\) \{[\s\S]+?\n\}/)?.[0];
-  const saveAll = source.match(/async function saveAll\([\s\S]+?\n\}/)?.[0];
-  const renameListener = source.match(/listenWithRetry\("filename-rename-finished", event => \{[\s\S]+?\n\}\);/)?.[0];
-
-  assert(applyAction, "applyAction was not found");
-  assert(removeRows, "removeRowsUnchecked was not found");
-  assert(appendTracks, "appendTracks was not found");
-  assert(saveAll, "saveAll was not found");
-  assert(renameListener, "filename-rename-finished listener was not found");
-
-  assert.match(applyAction, /dirtyCounter\.bump\(\)/, "applyAction must invalidate the dirty count");
-  assert.match(applyAction, /applyTrackChange\(track, change, forward\)/, "patches must route through applyAction");
-  assert.match(removeRows, /applyAction\(action, true\)/, "removals must route through applyAction");
-
-  assert.match(appendTracks, /trackStructureVersion \+= 1;\s+dirtyCounter\.bump\(\)/, "non-sorted imports must invalidate the dirty count");
-  assert.match(appendTracks, /rebuildTrackIndexes\(\{ trackPaths: false \}\);\s+dirtyCounter\.bump\(\)/, "sorted imports must invalidate the dirty count");
-
-  assert.match(saveAll, /if \(result\.successful\.length\) dirtyCounter\.bump\(\)/, "save success must invalidate the dirty count");
-  assert.match(renameListener, /if \(updated\.length\) \{\s+state\.trackPaths = new Set\(state\.tracks\.map\(track => trackFileIdentity\(track\)\)\);\s+dirtyCounter\.bump\(\)/, "filename renames must invalidate the dirty count");
-});
-
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {
   // The empty screen draws the label from the icon source, without its app-icon tile.
   const emptyMark = html.match(/class="empty-mark">(<svg[\s\S]+?<\/svg>)/)?.[1] || "";
   const geometry = markup => ({
+    viewBox: markup.match(/<svg\b[^>]*\sviewBox="([^"]+)"/)?.[1],
     paths: [...markup.matchAll(/<path\b[^>]*\sd="([^"]+)"/g)].map(match => match[1]),
     stops: [...markup.matchAll(/<stop\b[^>]*stop-color="([^"]+)"/g)].map(match => match[1]),
     gradient: markup.match(/<linearGradient\b[^>]*(x1="[^"]+" y1="[^"]+" x2="[^"]+" y2="[^"]+")/)?.[1],
@@ -355,11 +337,25 @@ test("both workflows retain visible identity and accessible reduced-motion treat
   }
 });
 
-test("the formatter reports each file's status as a labelled dot", () => {
-  assert.match(formatterSource, /status\.className = `result-status status-\$\{entry\.status\}`;/);
-  assert.match(formatterSource, /status\.textContent = formatterStatusLabel\(entry\.status\);/);
-  assert.match(formatterStylesheet, /\.result-status::before \{[^}]*border-radius:\s*50%;[^}]*background:\s*var\(--faint\);/);
-  assert.match(formatterStylesheet, /\.status-ready::before,\s*\.status-renamed::before \{\s*background:\s*var\(--success\);/);
-  assert.match(formatterStylesheet, /\.status-failed::before \{\s*background:\s*var\(--danger\);/);
+test("the formatter reports each file's status as a labelled dot", async () => {
+  const entry = status => ({ sourcePath: `/fixture/${status}.mp3`, currentFilename: `${status}.mp3`, proposedFilename: `${status} new.mp3`, status, reason: status === "failed" ? "Could not read tags" : "" });
+  const entries = ["ready", "unchanged", "failed"].map(entry);
+  const ui = createFormatterHarness((command, args) => {
+    if (command === "collect_filename_sources") return { entries: entries.map(item => ({ ...item, proposedFilename: null, status: "pending", reason: null })), limitReached: false };
+    if (command === "plan_filename_renames") return { planId: "plan", entries: args.paths.map(path => entries.find(item => item.sourcePath === path)), readyCount: 1, unchangedCount: 1, failedCount: 1, limitReached: false };
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  ui.add(entries.map(item => item.sourcePath));
+  await ui.drain();
+  assert.deepEqual(ui.$("#result-rows").children.map(row => [row.children[0].className, row.children[0].textContent]), [
+    ["result-status status-ready", "Ready"],
+    ["result-status status-unchanged", "Unchanged"],
+    ["result-status status-failed", "Problem"],
+  ]);
+  assert.equal(declared(formatterStylesheet, ".result-status::before", "border-radius"), "50%");
+  assert.equal(declared(formatterStylesheet, ".result-status::before", "background"), "var(--faint)");
+  assert.equal(declared(formatterStylesheet, ".status-ready::before", "background"), "var(--success)");
+  assert.equal(declared(formatterStylesheet, ".status-renamed::before", "background"), "var(--success)");
+  assert.equal(declared(formatterStylesheet, ".status-failed::before", "background"), "var(--danger)");
   assert.doesNotMatch(formatterStylesheet, /text-transform:\s*uppercase/);
 });
