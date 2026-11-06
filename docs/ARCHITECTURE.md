@@ -311,7 +311,7 @@ Within a request:
 6. Rust emits at most every 100 ms or after a 512-track batch; JavaScript coalesces
    events again in a microtask.
 
-An absent ID3 tag or FLAC Vorbis Comment block becomes empty editable metadata (an ID3v1-only MP3 is read and normalized into ID3v2 fields). Any other ID3,
+An absent ID3 tag or FLAC Vorbis Comment block becomes empty editable metadata (an ID3v1-only MP3 is read and normalized into ID3v2 fields). FLAC metadata is read once: each block is bounded and validated, then parsed from those same bytes before the next block is read. Each parsed block also counts its in-memory size against the 128 MiB metadata limit, so a file of many empty blocks is refused. Any other ID3,
 M4A, or FLAC metadata read error is
 attached to the row, blocks saving it, and appears as a loaded-with-warning import
 issue. Directory traversal continues after access errors. The final frontend

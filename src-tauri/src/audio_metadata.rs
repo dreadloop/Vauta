@@ -267,15 +267,10 @@ impl AudioMetadata {
                     .map(Self::M4a)
                     .map_err(|error| format!("Could not read M4A metadata: {error}"))
             }
-            Some(AudioFormat::Flac) => {
-                let comments = validate_flac_metadata(path)?;
-                std::panic::catch_unwind(|| FlacTag::read_from_path(path))
-                    .map_err(|_| {
-                        "Could not read FLAC metadata: malformed metadata block".to_string()
-                    })?
-                    .map(|tag| Self::Flac(FlacMetadata::new(tag, comments)))
-                    .map_err(|error| format!("Could not read FLAC metadata: {error}"))
-            }
+            Some(AudioFormat::Flac) => File::open(path)
+                .map_err(|error| format!("Could not read FLAC metadata: {error}"))
+                .and_then(|mut file| read_flac_metadata(&mut file))
+                .map(Self::Flac),
             None => Err("Unsupported audio file type".to_string()),
         }?;
         let retained = crate::retained_audio_metadata_bytes(&metadata)
@@ -993,21 +988,25 @@ fn validate_flac_block(block_type: u8, data: &[u8]) -> Result<(), String> {
     }
 }
 
-fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, String> {
-    let mut file =
-        File::open(path).map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
+/// Reads the metadata blocks in one pass and builds the tag from the exact bytes
+/// that passed validation. The reader is never rewound or reopened, so the
+/// dependency cannot see bytes that skipped validation.
+fn read_flac_metadata(reader: &mut dyn Read) -> Result<FlacMetadata, String> {
     let mut marker = [0_u8; 4];
-    file.read_exact(&mut marker)
+    reader
+        .read_exact(&mut marker)
         .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
     if &marker != b"fLaC" {
         return Err("Could not read FLAC metadata: the file header is invalid.".to_string());
     }
     let mut first = true;
     let mut comments = None;
+    let mut tag = FlacTag::new();
     let mut retained_bytes = 0usize;
     loop {
         let mut header = [0_u8; 4];
-        file.read_exact(&mut header)
+        reader
+            .read_exact(&mut header)
             .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
         let block_type = header[0] & 0x7f;
         if first && block_type != 0 {
@@ -1018,12 +1017,18 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
         }
         first = false;
         let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize;
-        retained_bytes = retained_bytes.saturating_add(length).saturating_add(4);
+        // Charge each parsed block too, so a file of many empty blocks cannot
+        // build an unbounded number of them.
+        retained_bytes = retained_bytes
+            .saturating_add(length)
+            .saturating_add(4)
+            .saturating_add(std::mem::size_of::<FlacBlock>());
         if retained_bytes > MAX_PARSED_TAG_CACHE_BYTES {
             return Err("FLAC metadata exceeds the 128 MiB limit.".to_string());
         }
         let mut data = vec![0_u8; length];
-        file.read_exact(&mut data)
+        reader
+            .read_exact(&mut data)
             .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
         validate_flac_block(block_type, &data)?;
         if block_type == 4 {
@@ -1035,8 +1040,13 @@ fn validate_flac_metadata(path: &Path) -> Result<Option<RawVorbisComment>, Strin
             }
             comments = Some(parse_raw_vorbis_comment(&data)?);
         }
+        let (_, _, block) =
+            std::panic::catch_unwind(|| FlacBlock::read_from(&mut header.chain(&data[..])))
+                .map_err(|_| "Could not read FLAC metadata: malformed metadata block".to_string())?
+                .map_err(|error| format!("Could not read FLAC metadata: {error}"))?;
+        tag.push_block(block);
         if header[0] & 0x80 != 0 {
-            return Ok(comments);
+            return Ok(FlacMetadata::new(tag, comments));
         }
     }
 }
@@ -1616,5 +1626,278 @@ mod tests {
         }
         fs::write(&file.0, bytes).unwrap();
         assert!(validate_m4a_metadata_allocations(&file.0).is_err());
+    }
+
+    fn flac_streaminfo(seed: u8) -> Vec<u8> {
+        (0..34).map(|index| seed.wrapping_add(index)).collect()
+    }
+
+    fn flac_comments(vendor: &str, entries: &[(&str, &str)]) -> Vec<u8> {
+        super::encode_raw_vorbis_comment(&super::RawVorbisComment {
+            vendor_string: vendor.to_string(),
+            entries: entries
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        })
+    }
+
+    fn flac_picture(picture_type: u32, mime: &str, description: &str, image: &[u8]) -> Vec<u8> {
+        let mut bytes = picture_type.to_be_bytes().to_vec();
+        bytes.extend((mime.len() as u32).to_be_bytes());
+        bytes.extend(mime.as_bytes());
+        bytes.extend((description.len() as u32).to_be_bytes());
+        bytes.extend(description.as_bytes());
+        bytes.extend([0_u8; 16]);
+        bytes.extend((image.len() as u32).to_be_bytes());
+        bytes.extend(image);
+        bytes
+    }
+
+    fn flac_cuesheet() -> Vec<u8> {
+        let mut bytes = vec![0_u8; 128];
+        bytes.extend(88_200_u64.to_be_bytes());
+        bytes.push(0x80);
+        bytes.extend([0_u8; 258]);
+        bytes.push(1);
+        bytes.extend(44_100_u64.to_be_bytes());
+        bytes.push(1);
+        bytes.extend([0_u8; 12]);
+        bytes.push(0x40);
+        bytes.extend([0_u8; 13]);
+        bytes.push(1);
+        bytes.extend(0_u64.to_be_bytes());
+        bytes.push(1);
+        bytes.extend([0_u8; 3]);
+        bytes
+    }
+
+    /// A FLAC file with the given metadata blocks followed by fake audio frames.
+    fn flac_file(blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        let mut bytes = b"fLaC".to_vec();
+        for (index, (kind, data)) in blocks.iter().enumerate() {
+            let last = if index + 1 == blocks.len() { 0x80 } else { 0 };
+            bytes.push(kind | last);
+            bytes.extend(&(data.len() as u32).to_be_bytes()[1..]);
+            bytes.extend(data);
+        }
+        bytes.extend([0xff, 0xf8, 1, 2, 3, 4, 5, 6, 7, 8]);
+        bytes
+    }
+
+    fn flac_metadata_length(bytes: &[u8]) -> usize {
+        let mut offset = 4;
+        loop {
+            let last = bytes[offset] & 0x80 != 0;
+            let length =
+                u32::from_be_bytes([0, bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+                    as usize;
+            offset += 4 + length;
+            if last {
+                return offset;
+            }
+        }
+    }
+
+    fn flac_comment_block(bytes: &[u8]) -> Option<&[u8]> {
+        let mut offset = 4;
+        loop {
+            let last = bytes[offset] & 0x80 != 0;
+            let length =
+                u32::from_be_bytes([0, bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+                    as usize;
+            if bytes[offset] & 0x7f == 4 {
+                return Some(&bytes[offset + 4..offset + 4 + length]);
+            }
+            offset += 4 + length;
+            if last {
+                return None;
+            }
+        }
+    }
+
+    fn assert_flac_reads_match_the_dependency_reader(bytes: &[u8]) {
+        let file = TestFile::new("flac");
+        fs::write(&file.0, bytes).unwrap();
+        let comments =
+            flac_comment_block(bytes).map(|data| super::parse_raw_vorbis_comment(data).unwrap());
+        let expected =
+            super::FlacMetadata::new(super::FlacTag::read_from_path(&file.0).unwrap(), comments);
+        let actual = super::read_flac_metadata(&mut File::open(&file.0).unwrap()).unwrap();
+
+        let describe = |metadata: &super::FlacMetadata| -> Vec<String> {
+            metadata
+                .tag
+                .blocks()
+                .map(|block| format!("{block:?}"))
+                .collect()
+        };
+        assert_eq!(describe(&actual), describe(&expected));
+        let encode = |metadata: &super::FlacMetadata| {
+            let mut output = Vec::new();
+            metadata.tag.clone().write_to(&mut output).unwrap();
+            output
+        };
+        assert_eq!(encode(&actual), encode(&expected));
+        assert_eq!(
+            actual
+                .comments
+                .as_ref()
+                .map(|c| (&c.vendor_string, &c.entries)),
+            expected
+                .comments
+                .as_ref()
+                .map(|c| (&c.vendor_string, &c.entries)),
+        );
+    }
+
+    #[test]
+    fn flac_single_pass_read_matches_the_dependency_reader() {
+        let image = vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4];
+        let tagged = decode_hex(include_str!("../test-fixtures/flac/tagged.flac.hex"));
+        let fixtures = [
+            flac_file(&[(0, flac_streaminfo(1))]),
+            flac_file(&[(0, flac_streaminfo(1)), (4, flac_comments("vendor", &[]))]),
+            flac_file(&[
+                (0, flac_streaminfo(2)),
+                (
+                    4,
+                    flac_comments(
+                        "vendor",
+                        &[
+                            ("ARTIST", "One"),
+                            ("artist", "Two"),
+                            ("Title", "Song"),
+                            ("X", ""),
+                        ],
+                    ),
+                ),
+            ]),
+            flac_file(&[
+                (0, flac_streaminfo(3)),
+                (6, flac_picture(3, "image/png", "front", &image)),
+                (4, flac_comments("v", &[("TITLE", "T")])),
+                (6, flac_picture(4, "image/png", "", &[])),
+                (6, flac_picture(0, "", "other", &image)),
+            ]),
+            flac_file(&[
+                (0, flac_streaminfo(4)),
+                (1, vec![0; 300]),
+                (3, vec![7; 36]),
+                (2, [b"abcd".as_slice(), b"payload"].concat()),
+                (5, flac_cuesheet()),
+                (4, flac_comments("v", &[("TITLE", "T")])),
+                (127, vec![1, 2, 3]),
+                (1, vec![]),
+                (6, flac_picture(3, "image/png", "front", &image)),
+            ]),
+            // A second stream information block is invalid FLAC, but the read
+            // path has always accepted it; both readers must keep the last one.
+            flac_file(&[
+                (0, flac_streaminfo(5)),
+                (4, flac_comments("v", &[])),
+                (0, flac_streaminfo(9)),
+            ]),
+            tagged,
+        ];
+        for bytes in &fixtures {
+            assert_flac_reads_match_the_dependency_reader(bytes);
+        }
+    }
+
+    fn decode_hex(contents: &str) -> Vec<u8> {
+        let digits: Vec<u8> = contents
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        digits
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
+
+    struct CountingReader<R> {
+        inner: R,
+        consumed: usize,
+    }
+
+    impl<R: std::io::Read> std::io::Read for CountingReader<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.inner.read(buffer)?;
+            self.consumed += count;
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn flac_metadata_is_read_once_and_stops_after_the_last_block() {
+        let bytes = flac_file(&[
+            (0, flac_streaminfo(1)),
+            (4, flac_comments("v", &[("TITLE", "T")])),
+            (6, flac_picture(3, "image/png", "", &[9; 4096])),
+        ]);
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes.clone()),
+            consumed: 0,
+        };
+        super::read_flac_metadata(&mut reader).unwrap();
+        assert_eq!(reader.consumed, flac_metadata_length(&bytes));
+        assert!(reader.consumed < bytes.len(), "audio frames stay unread");
+    }
+
+    #[test]
+    fn flac_metadata_with_too_many_empty_blocks_is_rejected() {
+        let per_block = 4 + std::mem::size_of::<super::FlacBlock>();
+        let count = MAX_PARSED_TAG_CACHE_BYTES / per_block + 1;
+        let mut bytes = flac_file(&[(0, flac_streaminfo(1))]);
+        // Clear the last-block flag on stream information, then append empty
+        // padding blocks, the final one flagged as last.
+        let audio = bytes.split_off(flac_metadata_length(&bytes));
+        bytes[4] &= 0x7f;
+        for index in 0..count {
+            bytes.extend([if index + 1 == count { 0x81 } else { 0x01 }, 0, 0, 0]);
+        }
+        bytes.extend(audio);
+        let error = super::read_flac_metadata(&mut std::io::Cursor::new(bytes))
+            .map(|_| ())
+            .expect_err("an unbounded number of blocks must be refused");
+        assert_eq!(error, "FLAC metadata exceeds the 128 MiB limit.");
+    }
+
+    #[test]
+    fn flac_read_rejects_invalid_blocks_without_panicking() {
+        let image = [1_u8, 2, 3];
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            // The validator rejects an application block without its four-byte ID.
+            (
+                "short application",
+                flac_file(&[(0, flac_streaminfo(1)), (2, vec![1, 2])]),
+            ),
+            ("truncated picture", {
+                let mut picture = flac_picture(3, "image/png", "", &image);
+                picture.truncate(picture.len() - 1);
+                flac_file(&[(0, flac_streaminfo(1)), (6, picture)])
+            }),
+            (
+                "duplicate comments",
+                flac_file(&[
+                    (0, flac_streaminfo(1)),
+                    (4, flac_comments("v", &[])),
+                    (4, flac_comments("v", &[])),
+                ]),
+            ),
+            (
+                "no stream info first",
+                flac_file(&[(1, vec![0; 4]), (0, flac_streaminfo(1))]),
+            ),
+        ];
+        for (name, bytes) in cases {
+            let error =
+                super::read_flac_metadata(&mut std::io::Cursor::new(bytes)).expect_err(name);
+            assert!(
+                error.contains("Could not read FLAC metadata"),
+                "{name}: {error}"
+            );
+        }
     }
 }

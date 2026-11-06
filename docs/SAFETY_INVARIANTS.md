@@ -98,7 +98,9 @@ when appropriate, and this document together.
     budget; declared expanded sizes are untrusted. Limit nesting and frame counts
     before invoking the dependency. Reject oversized decoded retention on every
     audio-format read. Native import output and save staging enforce the editable
-    field-length limit independently of the frontend.
+    field-length limit independently of the frontend. FLAC follows the same rule:
+    one pass over the file validates each metadata block, and the tag is built from
+    those validated bytes without reopening the file.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers, and their Rust tests as one unit.
