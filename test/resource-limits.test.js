@@ -120,7 +120,7 @@ test("rejected cover paste preserves its error and releases uninstalled artwork"
     updateTracks() { message = "Safety limit rejected artwork"; return null; },
     render() { assert.fail("Rejected artwork must not render"); }, status: value => { message = value; } };
   vm.createContext(context);
-  vm.runInContext(section("async function installPastedCover(", "function pasteText("), context);
+  vm.runInContext(section("async function installCoverImage(", "function pasteText("), context);
   await context.installPastedCover("/tmp/test-art.jpg", { tracks: [current], targets: [{ row: 0, key: "coverPath" }] });
   assert.equal(message, "Safety limit rejected artwork");
   assert.deepEqual(released, [["/tmp/test-art.jpg", true]]);

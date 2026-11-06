@@ -12,7 +12,7 @@ test("every artwork paste entry point uses the native clipboard pipeline", async
 
   assert(pasteCommand, "paste command was not found");
   assert.match(pasteCommand, /const path = await invoke\("paste_cover_art_from_clipboard"\)/);
-  assert.match(source, /await prepareCoverChange\(coverTracks, "replace"\)/);
+  assert.match(source, /await prepareCoverChange\(coverTracks, "replace"/);
   assert.match(pasteCommand, /Processing pasted artwork/);
   assert.doesNotMatch(source, /clipboardImage|Clipboard artwork is larger than 32 MB|save_temp_image_from_bytes/);
   assert.match(source, /const text = clipboardData[\s\S]+?clipboardData\.getData\("text\/plain"\)[\s\S]+?read_text_from_clipboard/);

@@ -843,7 +843,7 @@ function settleCoverConfirmation(confirmed) {
 }
 // Resolves to null when the user cancels. Above the undo limit, the whole
 // action runs without undo and no original cover is extracted.
-async function prepareCoverChange(coverTracks, kind) {
+async function prepareCoverChange(coverTracks, kind, { reportProgress = true } = {}) {
   const plan = planOriginalCoverPreservation(coverTracks);
   if (plan.requiresConfirmation) {
     if (pendingCoverConfirmation) {
@@ -856,7 +856,7 @@ async function prepareCoverChange(coverTracks, kind) {
     }
     return { undoable: false, reportedProgress: false };
   }
-  await preserveOriginalCovers(coverTracks, { onProgress: coverPreparationProgress() });
+  await preserveOriginalCovers(coverTracks, { onProgress: reportProgress ? coverPreparationProgress() : null });
   return { undoable: true, reportedProgress: plan.originals.length > 0 };
 }
 async function loadSavedCoverPaths(tracks) {
@@ -2008,20 +2008,22 @@ async function pickCoverImpl(row) {
   if (savingChanges || revertingSelection) return;
   const targetId = state.tracks[row]?.id;
   if (targetId === undefined) return;
+  // Snapshot the selection before the native dialog so later selection changes
+  // cannot redirect the chosen image. Re-resolve by stable track id afterwards.
+  const coverTrackIds = [...new Set([targetId, ...selectedCells()
+    .filter(({ key }) => key === "coverPath")
+    .map(({ trackId }) => trackId)])];
   let path = null;
-  let installed = false;
   try {
-    path = registerActiveTempCoverPath(await invoke("select_cover_art"));
-    const track = state.tracksById.get(targetId);
-    if (path && track) {
-      await preserveOriginalCovers([track]);
-      installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
-      render();
-    }
+    path = await invoke("select_cover_art");
+    if (!path) return;
+    const coverTracks = coverTrackIds.map(id => state.tracksById.get(id)).filter(Boolean);
+    await installCoverImage(path, coverTracks, {
+      reportProgress: coverTracks.length > 1,
+      successStatus: coverTracks.length > 1 ? `Changed cover art on ${coverTracks.length} tracks.` : "",
+    });
   } catch (error) {
     statusError("Could not select cover art.", error);
-  } finally {
-    releaseActiveTempCoverPath(path, !installed);
   }
 }
 function appendTracks(incoming) {
@@ -3017,24 +3019,27 @@ window.addEventListener("copy", e => {
   e.preventDefault();
   void copySelection(e.clipboardData);
 }, true);
-async function installPastedCover(path, snapshot) {
+async function installCoverImage(path, coverTracks, { reportProgress = true, successStatus = "" } = {}) {
   let installed = false;
   path = registerActiveTempCoverPath(path);
   try {
-    const coverTracks = [...new Set(snapshot.targets
-      .filter(({ key }) => key === "coverPath")
-      .map(({ row }) => snapshot.tracks[row])
-      .filter(track => track && state.tracksById.get(track.id) === track))];
-    if (!coverTracks.length) return;
-    const change = await prepareCoverChange(coverTracks, "replace");
+    if (!path || !coverTracks.length) return;
+    const change = await prepareCoverChange(coverTracks, "replace", { reportProgress });
     if (!change) return;
     installed = updateTracks(coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })), { undoable: change.undoable });
     if (installed === null) return;
     render();
-    status("Pasted cover art.");
+    if (successStatus) status(successStatus);
   } finally {
     releaseActiveTempCoverPath(path, !installed);
   }
+}
+async function installPastedCover(path, snapshot) {
+  const coverTracks = [...new Set(snapshot.targets
+    .filter(({ key }) => key === "coverPath")
+    .map(({ row }) => snapshot.tracks[row])
+    .filter(track => track && state.tracksById.get(track.id) === track))];
+  await installCoverImage(path, coverTracks, { successStatus: "Pasted cover art." });
 }
 function pasteText(text, snapshot) {
   const matrix = parseClipboardText(text);

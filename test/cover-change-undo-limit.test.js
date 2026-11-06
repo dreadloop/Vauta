@@ -40,7 +40,7 @@ test("the undoable cover limit counts only originals that need extraction", () =
 // Runs the shipped cover-change orchestration with a recording model of the
 // parts that need the webview. Real record/clearHistory/updateTracks run on a
 // plain history, so tests observe what Undo could later replay.
-function harness(tracks, { loadDelay = 0 } = {}) {
+function harness(tracks, { loadDelay = 0, selection = [], selectCoverArt = async () => null } = {}) {
   const elements = new Map();
   const element = selector => {
     if (!elements.has(selector)) elements.set(selector, { textContent: "", onclick: null });
@@ -68,6 +68,12 @@ function harness(tracks, { loadDelay = 0 } = {}) {
       return track.coverPath;
     },
     targetForTrackId: (id) => state.tracksById.has(id) ? { row: 0 } : null,
+    selectedCells: () => selection,
+    invoke: command => {
+      if (command === "select_cover_art") return selectCoverArt();
+      throw new Error(`Unexpected command: ${command}`);
+    },
+    runPendingEdit: operation => operation(),
     // applyAction touches the DOM, Find index, and byte budget; the cover
     // behavior under test only needs the track patch itself.
     applyAction: (action, forward) => {
@@ -78,6 +84,8 @@ function harness(tracks, { loadDelay = 0 } = {}) {
     updateHistoryControls() {},
     render() {},
     startupRecoveryBlocked: false,
+    savingChanges: false,
+    revertingSelection: false,
   };
   vm.createContext(context);
   vm.runInContext(section("async function preserveOriginalCovers(", "async function loadSavedCoverPaths("), context);
@@ -85,7 +93,8 @@ function harness(tracks, { loadDelay = 0 } = {}) {
   vm.runInContext(section("function clearHistory()", "function applyAction("), context);
   vm.runInContext(section("function updateTracks(", "function cancelQueuedCoverLoad("), context);
   vm.runInContext(section("async function clearCellsImpl(", "function toggleCell("), context);
-  vm.runInContext(section("async function installPastedCover(", "function pasteText("), context);
+  vm.runInContext(section("async function installCoverImage(", "function pasteText("), context);
+  vm.runInContext(section("function pickCover(row)", "function appendTracks("), context);
   context.registerActiveTempCoverPath = path => path;
   const released = [];
   context.releaseActiveTempCoverPath = (...args) => released.push(args);
@@ -246,6 +255,131 @@ test("Paste at the cover limit keeps undo and reports progress", async () => {
   assert.equal(h.state.undo.length, 1);
   assert.ok(h.statuses.includes("Preparing original cover art (200 of 200)…"));
   assert.equal(h.statuses.at(-1), "Pasted cover art.");
+});
+
+test("the picker applies the chosen image to every selected cover track as one action", async () => {
+  const tracks = [embeddedTrack(1), embeddedTrack(2), embeddedTrack(3)];
+  const h = harness(tracks, { selection: coverTargets(tracks), selectCoverArt: async () => "/tmp/picked.jpg" });
+  await withinTimeout(h.context.pickCover(0));
+
+  assert.deepEqual(h.extracted, [1, 2, 3]);
+  assert.equal(h.state.undo.length, 1);
+  assert.equal(h.state.undo[0].changes.length, 3);
+  for (const track of tracks) {
+    assert.equal(track.coverPath, "/tmp/picked.jpg");
+    assert.equal(track.coverChanged, true);
+    assert.equal(track.dirty, true);
+    const change = h.state.undo[0].changes.find(({ id }) => id === track.id);
+    assert.equal(change.before.coverPath, `/tmp/original-${track.id}.jpg`);
+  }
+  assert.deepEqual(h.released, [["/tmp/picked.jpg", false]], "installed artwork stays owned by the tracks");
+  assert.equal(h.statuses.at(-1), "Changed cover art on 3 tracks.");
+});
+
+test("the picker with one cover cell selected leaves other tracks untouched", async () => {
+  const tracks = [embeddedTrack(1), embeddedTrack(2)];
+  const h = harness(tracks, {
+    selection: [{ trackId: tracks[0].id, key: "coverPath" }],
+    selectCoverArt: async () => "/tmp/picked.jpg",
+  });
+  await h.context.pickCover(0);
+
+  assert.equal(tracks[0].coverPath, "/tmp/picked.jpg");
+  assert.equal(tracks[1].coverPath, "");
+  assert.deepEqual(h.extracted, [1]);
+  assert.equal(h.state.undo.length, 1);
+  assert.equal(h.state.undo[0].changes.length, 1);
+  assert.deepEqual(h.statuses, [], "a single-cell picker keeps its existing status behavior");
+});
+
+test("cancelling the cover picker changes nothing", async () => {
+  const tracks = [embeddedTrack(1), embeddedTrack(2)];
+  const h = harness(tracks, { selection: coverTargets(tracks), selectCoverArt: async () => null });
+  await h.context.pickCover(0);
+
+  assert.deepEqual(h.extracted, []);
+  assert.equal(h.state.undo.length, 0);
+  assert.deepEqual(h.statuses, []);
+  assert.deepEqual(h.released, []);
+  for (const track of tracks) {
+    assert.equal(track.coverPath, "");
+    assert.notEqual(track.dirty, true);
+  }
+});
+
+test("the picker snapshots selected cover tracks before the dialog opens", async () => {
+  const tracks = [embeddedTrack(1), embeddedTrack(2), embeddedTrack(3)];
+  const selection = coverTargets(tracks);
+  let resolvePick;
+  const pick = new Promise(resolve => { resolvePick = resolve; });
+  const h = harness(tracks, { selection, selectCoverArt: () => pick });
+  const picking = h.context.pickCover(0);
+  await h.nextTurn();
+  selection.length = 0;
+  resolvePick("/tmp/picked.jpg");
+  await picking;
+
+  for (const track of tracks) assert.equal(track.coverPath, "/tmp/picked.jpg");
+  assert.deepEqual(h.extracted, [1, 2, 3]);
+});
+
+test("the picker above the cover limit asks before extracting and Cancel changes nothing", async () => {
+  const tracks = Array.from({ length: 201 }, (_, i) => embeddedTrack(i + 1));
+  const h = harness(tracks, { selection: coverTargets(tracks), selectCoverArt: async () => "/tmp/picked.jpg" });
+  const picking = h.context.pickCover(0);
+  await h.nextTurn();
+
+  assert.equal(h.modalOpen(), true);
+  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace artwork on 201 tracks without undo?");
+  assert.deepEqual(h.extracted, [], "originals must not be extracted before the user answers");
+  h.context.settleCoverConfirmation(false);
+  await picking;
+
+  assert.deepEqual(h.extracted, []);
+  assert.equal(h.state.undo.length, 0);
+  assert.equal(h.statuses.at(-1), "Nothing was changed.");
+  assert.equal(tracks[0].coverPath, "");
+  assert.deepEqual(h.released, [["/tmp/picked.jpg", true]], "uninstalled artwork is released for cleanup");
+});
+
+test("confirmed picker above the cover limit applies to all without undo", async () => {
+  const tracks = Array.from({ length: 201 }, (_, i) => embeddedTrack(i + 1));
+  const h = harness(tracks, { selection: coverTargets(tracks), selectCoverArt: async () => "/tmp/picked.jpg" });
+  const picking = h.context.pickCover(0);
+  await h.nextTurn();
+  h.context.settleCoverConfirmation(true);
+  await picking;
+
+  assert.deepEqual(h.extracted, []);
+  assert.equal(h.state.undo.length, 0);
+  assert.equal(h.state.redo.length, 0);
+  for (const track of tracks) {
+    assert.equal(track.coverPath, "/tmp/picked.jpg");
+    assert.equal(track.coverChanged, true);
+    assert.equal(track.dirty, true);
+  }
+  assert.equal(h.statuses.at(-1), "Changed cover art on 201 tracks.");
+});
+
+test("the picker skips a selected track removed while it is open", async () => {
+  const tracks = [embeddedTrack(1), embeddedTrack(2), embeddedTrack(3)];
+  const removed = tracks[1];
+  const kept = tracks[2];
+  let resolvePick;
+  const pick = new Promise(resolve => { resolvePick = resolve; });
+  const h = harness(tracks, { selection: coverTargets(tracks), selectCoverArt: () => pick });
+  const picking = h.context.pickCover(0);
+  await h.nextTurn();
+  h.state.tracks.splice(1, 1);
+  h.state.tracksById.delete(removed.id);
+  resolvePick("/tmp/picked.jpg");
+  await picking;
+
+  assert.equal(tracks[0].coverPath, "/tmp/picked.jpg");
+  assert.equal(removed.coverPath, "");
+  assert.equal(kept.coverPath, "/tmp/picked.jpg");
+  assert.deepEqual(h.extracted, [1, 3]);
+  assert.deepEqual([...h.state.undo[0].changes.map(({ id }) => id)], [1, 3]);
 });
 
 test("the confirmation counts every track whose artwork the action changes", async () => {

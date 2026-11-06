@@ -460,13 +460,15 @@ JPEG is preserved, otherwise the image is re-encoded at quality 88 and
 resized to fit within 3000×3000. GIF decoding is not compiled in; a safe embedded
 GIF may be exposed unchanged to the webview.
 
-Clear and image Paste preserve each original cover so Undo can restore it. Up to
+Clear, image Paste, and the cover picker preserve each original cover so Undo can
+restore it. The picker snapshots the selected cover tracks by stable ID before its
+dialog opens, then re-resolves them and skips tracks removed in the meantime. Up to
 200 originals (`maxUndoableCoverChanges` in `track-state.js`) are extracted, with
 progress in the status bar. A larger change asks for confirmation before any
 extraction and, once confirmed, applies without an undo entry and clears both
 history stacks, like an over-budget Replace all. `planOriginalCoverPreservation`
 decides this; `prepareCoverChange` in `main.js` runs the confirmation or the
-extraction for both paths. See
+extraction for Clear, Paste, and the picker. See
 [Safety invariants](SAFETY_INVARIANTS.md#artwork) for the full contract.
 
 Temporary full-quality images live under the current session's child of

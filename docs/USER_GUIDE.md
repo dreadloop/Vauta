@@ -292,14 +292,14 @@ context menu, this action is called **Clear value**, **Clear selected values**, 
 **Remove cover art**, according to the selection. Filename cells cannot be
 cleared.
 
-Clearing or pasting artwork on cells that already have embedded artwork keeps the
-originals so Undo can restore them. For up to 200 tracks, the status bar shows
-**Preparing original cover art (n of N)…** while Vauta saves them. For more than
-200 tracks, Vauta asks **Clear artwork on N tracks without undo?** or **Replace
-artwork on N tracks without undo?** before changing anything. Cancel changes
-nothing. Continuing applies the whole action, including any text cells you
-selected with it, and clears the undo and redo history. Files are still unchanged
-until **Save all** is used.
+Clearing, pasting, or choosing artwork on cells that already have embedded artwork
+keeps the originals so Undo can restore them. Clear, Paste, and multi-track picker
+changes show **Preparing original cover art (n of N)…** in the status bar while
+Vauta saves the originals. For more than 200 tracks, Vauta asks **Clear artwork on
+N tracks without undo?** or **Replace artwork on N tracks without undo?** before
+changing anything. Cancel changes nothing. Continuing applies the whole action,
+including any text cells you selected with it, and clears the undo and redo
+history. Files are still unchanged until **Save all** is used.
 
 Text copy uses tab-separated columns. Copy is intentionally limited to a selection
 within one row. Copy and Paste are available from the toolbar, the cell context
@@ -336,8 +336,10 @@ temporary artwork file still being available.
 ## Cover artwork
 
 Double-click a cover cell, or select it and press **Enter**, to choose BMP, PNG, JPEG,
-or WebP artwork. You can also drop an image onto a cover cell or paste an image into
-one or more selected cover cells.
+or WebP artwork. When several cover cells are selected, the chosen image applies to
+all of them. The cell context menu's **Edit** action opens the same picker. You can
+also drop an image onto a cover cell or paste an image into one or more selected
+cover cells.
 While you drag a local BMP, PNG, JPEG, or WebP file over the grid, a green ring and
 soft glow mark the cover cell that would receive it. This differs from the blue
 selection box and leaves your selection unchanged. The cell under the pointer at
