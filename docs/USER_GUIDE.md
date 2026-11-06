@@ -115,7 +115,8 @@ Use:
 - a column-heading button to cycle ascending, descending, and original import
   order. Hovering over or focusing a sortable heading reveals its upward arrow.
   The active heading is highlighted and shows the current direction; focus the
-  button and press **Enter** or **Space** to sort without a mouse.
+  button and press **Enter** or **Space** to sort without a mouse. Sorting clears
+  the current selection.
 
 Escape first cancels an active cell edit or dismisses an open menu, panel, Find
 bar, or dialog, preserving the selection. Press it again to clear selection.
@@ -312,8 +313,9 @@ temporary artwork file still being available.
 
 ## Cover artwork
 
-Click or edit a cover cell to choose BMP, PNG, JPEG, or WebP artwork. You can also drop
-an image onto a cover cell or paste an image into one or more selected cover cells.
+Double-click a cover cell, or select it and press **Enter**, to choose BMP, PNG, JPEG,
+or WebP artwork. You can also drop an image onto a cover cell or paste an image into
+one or more selected cover cells.
 While you drag a local BMP, PNG, JPEG, or WebP file over the grid, a green ring and
 soft glow mark the cover cell that would receive it. This differs from the blue
 selection box and leaves your selection unchanged. The cell under the pointer at

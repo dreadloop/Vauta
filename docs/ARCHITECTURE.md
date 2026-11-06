@@ -532,9 +532,11 @@ artwork is untouched), the `.staged` file is instead a hard link to the original
 in the same directory: no bytes are copied or rewritten, so a filename-only rename
 is near-instant and preserves the existing metadata bytes and embedded artwork. The
 recoverable transaction below then installs it exactly like a rewritten staged
-file. The hard-link optimization applies only to regular files; symlinked sources
-and filesystems without hard links (for example FAT or exFAT) fall back to a
-byte-identical copy without rewriting metadata.
+file. The hard-link optimization applies to regular files; filesystems without hard
+links (for example FAT or exFAT) fall back to a byte-identical copy without
+rewriting metadata. Import admission resolves each source with `canonicalize`, so
+an opened symlink is edited and displayed as its target. A Filename edit renames
+that target and leaves the symlink dangling.
 
 Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`; M4A
 `aART`, genre, and `trkn` atoms; or FLAC `ALBUMARTIST`, `GENRE`, and `TRACKNUMBER`

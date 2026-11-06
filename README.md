@@ -34,6 +34,7 @@ These are field layouts; Vauta does not connect to either service.
 | If you want to… | Read |
 | --- | --- |
 | Use the app | [User guide](docs/USER_GUIDE.md) |
+| See what changed | [Changelog](CHANGELOG.md) |
 | Run or change the project | [Development guide](docs/DEVELOPMENT.md) |
 | Understand the implementation | [Architecture](docs/ARCHITECTURE.md) |
 | Change save, import, artwork, or editing behavior | [Safety invariants](docs/SAFETY_INVARIANTS.md) |

@@ -139,6 +139,7 @@ Documentation is organized by audience:
 - `TESTING.md`: test strategy, commands, and coverage map;
 - `CONTRIBUTING.md`: contribution expectations;
 - `docs/RELEASING.md`: release preparation, signing, downloads, and draft automation;
+- `CHANGELOG.md`: user-visible changes per release;
 - `docs/ASSETS.md`: artwork and fixture provenance;
 - `SECURITY.md`: security reporting; and
 - `AGENTS.md`: repository instructions for coding agents.

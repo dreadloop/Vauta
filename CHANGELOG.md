@@ -1,0 +1,35 @@
+# Changelog
+
+Notable user-visible changes to Vauta. Entries for a release move here from
+`Unreleased` when the version is prepared.
+
+## Unreleased
+
+### Added
+
+- Album Artist, Genre, and Track # fields in Automatic Filename Formatter patterns.
+
+### Changed
+
+- Automatic Filename Formatter previews renames automatically, marks which files join
+  the plan, allows removing rows, and confirms immediately before renaming.
+- The Find toolbar button toggles the whole Find interface, and Close sits at the
+  right edge.
+- Find and Replace controls have borderless option fills, a field-independent
+  placeholder, and replacement action icons.
+- Toolbar and Find counts sit beside their controls, so neither shifts when a value
+  changes.
+- macOS window controls align with the toolbar and leave the left edge free in
+  fullscreen.
+- Refreshed editor and formatter visuals: consistent buttons, one outline per selected
+  range, yellow Find matches, and Lucide icons in artwork placeholders and dialogs.
+- Clearer user-facing copy and more concise error summaries with bounded details.
+
+### Fixed
+
+- macOS window controls stay aligned after the unsaved marker changes.
+- Save and recovery outcomes stay accurate when part of a batch fails.
+
+## 1.0.0
+
+First release. See [Vauta 1.0.0](docs/releases/1.0.0.md) for details.

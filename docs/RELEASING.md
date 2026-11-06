@@ -12,7 +12,9 @@ versions still need release verification. The application identifier remains
 Update the version in `package.json`, `src-tauri/Cargo.toml`, and
 `src-tauri/tauri.conf.json`. Synchronize the root entries in `package-lock.json`
 and `src-tauri/Cargo.lock`. Add `docs/releases/<version>.md` with the changes,
-download instructions, and relevant limits. The release tag must be `v<version>`.
+download instructions, and relevant limits, and move the `Unreleased` entries in
+`CHANGELOG.md` into a section named for the version. The release tag must be
+`v<version>`.
 
 ## Generate dependency notices
 
