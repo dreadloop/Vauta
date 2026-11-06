@@ -1,15 +1,17 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    block_on_unresolved_transactions, describe_filename_problem, inspect_destination,
-    is_ignored_discovered_entry,
+    block_on_unresolved_transactions, is_ignored_discovered_entry,
     journal::{
         create_journal, create_transaction_marker, finish_journal, record_recovery_error,
         recover_journals, revoke_transaction_commit, sync_original_directories,
         transaction_marker_path,
     },
-    portable_path_key, replace_registered_files_after_commit, transaction_data_dir,
-    FileMutationCoordinator, FileMutationGuard, FileMutationKind, ImportCoordinator,
-    SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    replace_registered_files_after_commit, transaction_data_dir, FileMutationCoordinator,
+    FileMutationGuard, FileMutationKind, ImportCoordinator, SessionFileRegistry,
+    StartupRecoveryState, MAX_IMPORTED_TRACKS,
+};
+use crate::filename_rules::{
+    describe_filename_problem, filename_conflict_reasons, inspect_destination, portable_path_key,
 };
 use crate::fs_durable::{rename_without_replace, sync_directory, transaction_path};
 use serde::{Deserialize, Serialize};
@@ -645,7 +647,7 @@ fn conflict_reasons(
             )
         })
         .collect();
-    super::filename_conflict_reasons(&changes, inspect)
+    filename_conflict_reasons(&changes, inspect)
 }
 
 fn mark_conflicts(candidates: &mut [RenameCandidate]) {

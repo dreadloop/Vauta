@@ -104,7 +104,9 @@ when appropriate, and this document together.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
 and recovery helpers (including `journal.rs` and `fs_durable.rs`, which the
-filename rename transaction also uses), and their Rust tests as one unit.
+filename rename transaction also uses), and their Rust tests as one unit. Filename
+validation and destination conflict rules are in `filename_rules.rs`, which the
+Automatic Filename Formatter also calls.
 
 ## Automatic Filename Formatter
 

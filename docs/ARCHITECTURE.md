@@ -53,6 +53,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
 | `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal |
+| `src-tauri/src/filename_rules.rs` | Filename rules shared by saves and the formatter: portable path identity keys, filename problem reasons, extension preservation, destination inspection, and the destination conflict queue |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
@@ -640,6 +641,7 @@ Unicode NFKC normalization plus full case folding. Duplicate targets and occupie
 non-source paths are excluded; legal filename swaps remain eligible. Save and formatter use
 the same dependency queue: each destination is inspected once without following
 symlinks, and rejecting one source propagates only to changes that need it to vacate its path.
+`filename_rules.rs` holds that queue and the filename validation both paths call.
 
 ### Atomic prepared batch
 
