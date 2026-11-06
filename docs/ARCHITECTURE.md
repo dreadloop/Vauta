@@ -331,6 +331,9 @@ not visited after the stop cannot be classified.
 
 Every accepted audio path must resolve to a regular file and have a lossless
 Unicode representation, then is canonicalized into a native session registry.
+If the import queue then rejects the path, Rust revokes only a registration that
+this admission added, by its canonical path, so an already open track keeps its
+save authority and the revocation does not depend on the file still existing.
 Explicit FIFOs/devices and non-Unicode paths are rejected before metadata reads.
 Recursive folder walks do not follow symlink entries; they count each as
 unsupported and retain a bounded explanation. Explicitly chosen symlinks to

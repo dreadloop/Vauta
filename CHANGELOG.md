@@ -46,6 +46,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- An import rejected at the 50,000-track limit no longer removes save permission
+  from a track that is already open.
 - Saving an MP3 whose tag has an extended header or footer no longer leaves part of
   the old tag before the audio.
 - Vauta no longer opens an MP3 whose ID3v2.3 tag has an extended header as if it

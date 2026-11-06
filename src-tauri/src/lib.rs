@@ -438,13 +438,22 @@ pub(crate) struct SessionFileRegistry {
 }
 
 impl SessionFileRegistry {
+    #[cfg(test)]
     fn register(&self, path: &Path) -> Result<PathBuf, String> {
+        self.register_tracking_new(path)
+            .map(|(canonical, _)| canonical)
+    }
+
+    /// Registers `path` and reports whether this call added it, so a caller
+    /// that must undo the registration never revokes one it did not create.
+    fn register_tracking_new(&self, path: &Path) -> Result<(PathBuf, bool), String> {
         let canonical = validate_audio_source(path)?;
-        self.paths
+        let added = self
+            .paths
             .lock()
             .map_err(|_| "Vauta cannot access its list of open files.".to_string())?
             .insert(canonical.clone());
-        Ok(canonical)
+        Ok((canonical, added))
     }
 
     fn authorize(&self, path: &Path) -> Result<PathBuf, String> {
@@ -463,15 +472,14 @@ impl SessionFileRegistry {
         }
     }
 
-    fn unregister(&self, path: &Path) -> Result<(), String> {
-        let canonical = path
-            .canonicalize()
-            .map_err(|error| format!("Could not inspect imported file: {error}"))?;
+    /// Removes an exact canonical path without touching the filesystem, so the
+    /// revocation still happens if the file moved or vanished after it was
+    /// registered.
+    fn revoke(&self, canonical: &Path) {
         self.paths
             .lock()
-            .map_err(|_| "Vauta cannot access its list of open files.".to_string())?
-            .remove(&canonical);
-        Ok(())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(canonical);
     }
 }
 
@@ -634,18 +642,23 @@ fn reserve_import_candidate(
     coordinator: &ImportCoordinator,
     candidate: &Path,
 ) -> Result<bool, String> {
-    let canonical = registry.register(candidate)?;
+    let (canonical, added) = registry.register_tracking_new(candidate)?;
+    // Registration and queue admission form one ownership step. If the queue
+    // does not accept the track, revoke the authority this call granted. Keep
+    // a registration that existed before, such as an already open track.
+    let revoke = || {
+        if added {
+            registry.revoke(&canonical);
+        }
+    };
     match coordinator.reserve_track(portable_path_key(&canonical)) {
         Ok(true) => Ok(true),
         Ok(false) => {
-            let _ = registry.unregister(candidate);
+            revoke();
             Ok(false)
         }
         Err(error) => {
-            // Registration and queue admission form one ownership step. If the
-            // coordinator is unavailable, do not retain authority for a track
-            // that the import queue never accepted.
-            let _ = registry.unregister(candidate);
+            revoke();
             Err(error)
         }
     }
@@ -8584,6 +8597,49 @@ mod tests {
 
         assert!(reserve_import_candidate(&registry, &coordinator, &path).is_err());
         assert!(registry.authorize(&path).is_err());
+    }
+
+    #[test]
+    fn rejected_import_keeps_authority_for_an_already_open_track() {
+        let root = TestDirectory::new();
+        let open = root.0.join("open.mp3");
+        let fresh = root.0.join("fresh.mp3");
+        fs::write(&open, b"audio").unwrap();
+        fs::write(&fresh, b"audio").unwrap();
+        let registry = SessionFileRegistry::default();
+        registry.register(&open).unwrap();
+        let coordinator = ImportCoordinator::default();
+        // A full queue rejects every path it has not already counted.
+        coordinator.inner.lock().unwrap().counted_paths = (0..MAX_IMPORTED_TRACKS)
+            .map(|i| format!("other-{i}"))
+            .collect();
+
+        assert!(!reserve_import_candidate(&registry, &coordinator, &open).unwrap());
+        assert!(!reserve_import_candidate(&registry, &coordinator, &fresh).unwrap());
+
+        assert!(
+            registry.authorize(&open).is_ok(),
+            "existing authority is kept"
+        );
+        assert!(
+            registry.authorize(&fresh).is_err(),
+            "new authority is revoked"
+        );
+    }
+
+    #[test]
+    fn registry_revocation_does_not_depend_on_the_file_still_existing() {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        fs::write(&path, b"audio").unwrap();
+        let registry = SessionFileRegistry::default();
+        let (canonical, added) = registry.register_tracking_new(&path).unwrap();
+        assert!(added);
+        fs::remove_file(&path).unwrap();
+
+        registry.revoke(&canonical);
+
+        assert!(registry.paths.lock().unwrap().is_empty());
     }
 
     #[test]
