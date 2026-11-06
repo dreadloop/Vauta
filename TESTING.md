@@ -38,6 +38,9 @@ handoff. No test should read or write a personal music library.
 | Undo/Redo byte or action budgets, replacement admission, or removal-history mapping | `test/history-budget.test.js` |
 | The 200-cover limit, its no-undo confirmation, or original-cover progress | `test/cover-change-undo-limit.test.js` |
 | Rejected or offscreen cell edits, or modal focus return | `test/cell-editing.test.js` and `test/focus-management.test.js` |
+| Copy, paste, and selective revert | `test/clipboard-copy.test.js`, `test/artwork-paste.test.js`, and `test/revert-actions.test.js` |
+| Toolbar enablement, dirty-state controls, or the cached viewport | `test/toolbar-controls.test.js`, `test/dirty-state-controls.test.js`, and `test/virtual-viewport.test.js` |
+| Close during save or rename, and the formatter close route | `test/close-during-save.test.js` and `test/filename-formatter.test.js` |
 | UI orchestration or configuration | A focused `test/*.test.js` file |
 | Metadata, paths, filesystem operations, or recovery | A Rust test with isolated files |
 | A complete user or native workflow | A desktop journey plus a focused lower-layer test |
@@ -101,6 +104,27 @@ the patch with `applyTrackChange` and refreshes Find the way `main.js` does, and
 Nothing in these tests waits; animation frames run only when a test steps them. The
 `main.js` wiring of the installer, `applyAction`'s Find refresh, and the cell highlight in
 `updateTrackCell` remain source and slice checks.
+
+Code that stays in `main.js` (selection, editing, render, save, close, import progress) runs
+as named slices in a `vm` context with fakes:
+- `test/helpers/main-slices.js` takes `[start, end]` boundary strings, declares only the
+  functions in each range, and keeps state on the context object.
+- `grid-keys.js` and `shortcuts.js` run the real grid keydown and global shortcut handlers.
+- `close-flow.js` runs the close, queued-close, and rename-finished listeners.
+- `import-progress.js` runs the progress listener, `appendTracks`, and the Import details dialog.
+- `theme-init.js` runs the startup reveal in `theme-init.js`.
+- `formatter-close.js` runs the formatter's close route.
+
+`sourceSection` fails if a boundary string is missing or ambiguous. It does not notice code
+that is reordered inside a region.
+
+`test/helpers/css.js` reads a declaration by selector: the last matching rule wins, and
+specificity is ignored. Use it instead of matching the text around a rule.
+
+`toolbar-responsive.test.js` and `visual-system.test.js` keep only static contracts
+(tokens, contrast, ARIA, state CSS). `e2e/toolbar.e2e.js` and `e2e/find.e2e.js` own the
+toolbar and Find geometry. No desktop journey covers the cover preview dialog or cover
+extraction, so `cover-preview.test.js` runs those `main.js` paths as slices.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
 The source-section helper rejects
@@ -171,7 +195,9 @@ and `track_info` metadata mapping are in `import.rs`. Tests for the session
 registry, the mutation coordinator and its deferred exit, and the OS-open path queue
 and launch-argument parsing are in `session.rs`. Tests that combine the registry with
 import reservations stay in `lib.rs`, with the tests of startup wiring, text clipboard
-bounds, and the shared metadata limits. Tests of the startup recovery state and
+bounds, and the shared metadata limits. The documented runtime limits are pinned by
+`*_match_the_documented_runtime_limit(s)` tests in `import.rs`, `artwork.rs`,
+`tag_cache.rs`, and `lib.rs`, not by Node regexes. Tests of the startup recovery state and
 routine (fail-closed status, unlock only after a clean retry, a missing live record,
 and a corrupt preparation manifest) are in `recovery.rs`. Save protocol tests are in
 `save_transaction.rs`: preparation in every format, source revisions, admission,
