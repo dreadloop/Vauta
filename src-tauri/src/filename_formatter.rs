@@ -1,16 +1,17 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    block_on_unresolved_transactions, is_ignored_discovered_entry,
+    is_ignored_discovered_entry,
     journal::{
         create_journal, create_transaction_marker, finish_journal, record_recovery_error,
         recover_journals, revoke_transaction_commit, sync_original_directories,
         transaction_marker_path,
     },
+    recovery::{block_on_unresolved_transactions, StartupRecoveryState},
     session::{
         replace_registered_files_after_commit, FileMutationCoordinator, FileMutationGuard,
         FileMutationKind, SessionFileRegistry,
     },
-    transaction_data_dir, ImportCoordinator, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    transaction_data_dir, ImportCoordinator, MAX_IMPORTED_TRACKS,
 };
 use crate::filename_rules::{
     describe_filename_problem, filename_conflict_reasons, inspect_destination, portable_path_key,
@@ -1081,8 +1082,10 @@ fn apply_plan_blocking(plan: StoredRenamePlan, app: &tauri::AppHandle) -> Filena
         }
     };
 
-    let runtime_rollback =
-        crate::RuntimeRollbackGuard::new(&app.state::<StartupRecoveryState>(), &journal_path);
+    let runtime_rollback = crate::recovery::RuntimeRollbackGuard::new(
+        &app.state::<StartupRecoveryState>(),
+        &journal_path,
+    );
     for rename in &prepared {
         if let Err(error) = rename_without_replace(&rename.planned.source, &rename.temporary) {
             let root_error = abort_rename_transaction(

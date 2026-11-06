@@ -5,6 +5,7 @@ import test from "node:test";
 const root = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 const backend = readFileSync(new URL("../src-tauri/src/import.rs", import.meta.url), "utf8");
 const session = readFileSync(new URL("../src-tauri/src/session.rs", import.meta.url), "utf8");
+const recovery = readFileSync(new URL("../src-tauri/src/recovery.rs", import.meta.url), "utf8");
 const frontend = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
@@ -12,6 +13,7 @@ test("folder scans classify unsupported, duplicate, and inaccessible items", () 
   assert.doesNotMatch(root, /\.filter_map\(Result::ok\)/);
   assert.doesNotMatch(backend, /\.filter_map\(Result::ok\)/);
   assert.doesNotMatch(session, /\.filter_map\(Result::ok\)/);
+  assert.doesNotMatch(recovery, /\.filter_map\(Result::ok\)/);
   assert.match(backend, /const MAX_IMPORT_ISSUE_DETAILS: usize = 100/);
   assert.match(backend, /Err\(error\) => Some\(Err\(error\)\)/);
   assert.match(backend, /issue_counts\.unsupported \+= 1/);

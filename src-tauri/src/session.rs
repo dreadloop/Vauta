@@ -5,8 +5,6 @@
 //! Deliberate choices about what stayed in `lib.rs`:
 //! - `MAX_IMPORTED_TRACKS` is a shared count bound. Drop admission, the formatter,
 //!   recovery records, and the OS-open queue here all use it.
-//! - `StartupRecoveryState::ensure_ready`, the startup gate. It reads recovery
-//!   state, so it stays with recovery, and saves and the formatter call it there.
 //! - `run()` and the window commands, which register this state and wire the
 //!   single-instance and open-file hooks to `forward_open_paths`.
 //! - Tests that combine the registry or the coordinator with import reservations,

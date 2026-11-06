@@ -9,10 +9,9 @@ use std::{
     fs::{self, OpenOptions},
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Mutex,
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -31,6 +30,7 @@ mod fs_durable;
 mod id3_limits;
 mod import;
 mod journal;
+mod recovery;
 #[cfg(test)]
 mod save_benchmark;
 mod session;
@@ -87,6 +87,11 @@ use session::{
     forward_open_paths, launch_open_paths, replace_registered_files_after_commit, ExitApproval,
     FileMutationCoordinator, FileMutationGuard, FileMutationKind, OpenPathState,
     SessionFileRegistry,
+};
+
+use recovery::{
+    block_on_unresolved_transactions, recover_startup_transactions, RuntimeRollbackGuard,
+    StartupRecoveryState,
 };
 
 use tag_cache::ParsedTagCacheInvalidator;
@@ -148,110 +153,6 @@ static E2E_COMMIT_FAILURE: AtomicU64 = AtomicU64::new(0);
 
 const MAX_IMPORTED_TRACKS: usize = 50_000;
 const MAX_STARTUP_RECOVERY_MESSAGE_BYTES: usize = 16 * 1024;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StartupRecoveryIssue {
-    workflow: &'static str,
-    message: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StartupRecoveryStatus {
-    blocked: bool,
-    issues: Vec<StartupRecoveryIssue>,
-    omitted_issue_count: usize,
-    recovery_directory: String,
-}
-
-#[derive(Clone, Default)]
-struct StartupRecoveryState {
-    inner: Arc<Mutex<Option<(PathBuf, StartupRecoveryStatus)>>>,
-    // Failed operations in this live session must resolve as rollbacks. A fresh
-    // process has no retained editing identities and uses the durable markers.
-    pending_rollbacks: Arc<Mutex<HashSet<PathBuf>>>,
-}
-
-impl StartupRecoveryState {
-    fn initialize(&self, directory: PathBuf, status: StartupRecoveryStatus) -> Result<(), String> {
-        *self
-            .inner
-            .lock()
-            .map_err(|_| "Vauta cannot read its recovery state.".to_string())? =
-            Some((directory, status));
-        Ok(())
-    }
-
-    fn status(&self) -> Result<StartupRecoveryStatus, String> {
-        self.inner
-            .lock()
-            .map_err(|_| "Vauta cannot read its recovery state.".to_string())?
-            .as_ref()
-            .map(|(_, status)| status.clone())
-            .ok_or_else(|| "Vauta has not finished setting up recovery.".to_string())
-    }
-
-    fn directory(&self) -> Result<PathBuf, String> {
-        self.inner
-            .lock()
-            .map_err(|_| "Vauta cannot read its recovery state.".to_string())?
-            .as_ref()
-            .map(|(directory, _)| directory.clone())
-            .ok_or_else(|| "Vauta has not finished setting up recovery.".to_string())
-    }
-
-    fn replace_status(&self, status: StartupRecoveryStatus) -> Result<(), String> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| "Vauta cannot read its recovery state.".to_string())?;
-        let (_, current) = inner
-            .as_mut()
-            .ok_or_else(|| "Vauta has not finished setting up recovery.".to_string())?;
-        *current = status;
-        Ok(())
-    }
-
-    pub(crate) fn ensure_ready(&self) -> Result<(), String> {
-        if self.status()?.blocked {
-            Err("Resolve the interrupted file operation before using Vauta.".to_string())
-        } else {
-            Ok(())
-        }
-    }
-}
-
-struct RuntimeRollbackGuard {
-    pending: Arc<Mutex<HashSet<PathBuf>>>,
-    journal: PathBuf,
-}
-impl RuntimeRollbackGuard {
-    fn new(recovery: &StartupRecoveryState, journal: &Path) -> Self {
-        let pending = recovery.pending_rollbacks.clone();
-        pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(journal.to_path_buf());
-        Self {
-            pending,
-            journal: journal.to_path_buf(),
-        }
-    }
-    fn committed(&self) {
-        self.pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.journal);
-    }
-}
-impl Drop for RuntimeRollbackGuard {
-    fn drop(&mut self) {
-        if !self.journal.exists() {
-            self.committed();
-        }
-    }
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1005,49 +906,6 @@ fn bounded_recovery_message(message: String) -> String {
     format!("{}…", &message[..end])
 }
 
-fn recover_startup_transactions(app_data_dir: &Path) -> StartupRecoveryStatus {
-    recover_startup_transactions_with_decisions(app_data_dir, &mut HashSet::new())
-}
-
-fn recover_startup_transactions_with_decisions(
-    app_data_dir: &Path,
-    pending: &mut HashSet<PathBuf>,
-) -> StartupRecoveryStatus {
-    let mut issues = Vec::new();
-    if pending.iter().any(|path| !path.exists()) {
-        issues.push(StartupRecoveryIssue { workflow: "save", message: "The recovery record for an unfinished file operation is missing. Vauta cannot determine the result.".to_string() });
-    }
-    let save_recovery = recover_save_transactions_with_decisions(app_data_dir, pending);
-    if let Err(error) = &save_recovery {
-        issues.push(StartupRecoveryIssue {
-            workflow: "save",
-            message: bounded_recovery_message(error.clone()),
-        });
-    } else if let Err(error) = recover_save_preparations(app_data_dir) {
-        issues.push(StartupRecoveryIssue {
-            workflow: "savePreparation",
-            message: bounded_recovery_message(error),
-        });
-    }
-    if let Err(error) = filename_formatter::recover_filename_rename_transactions_with_decisions(
-        app_data_dir,
-        pending,
-    ) {
-        issues.push(StartupRecoveryIssue {
-            workflow: "filenameRename",
-            message: bounded_recovery_message(error),
-        });
-    }
-    let omitted_issue_count = issues.len().saturating_sub(MAX_STARTUP_RECOVERY_ISSUES);
-    issues.truncate(MAX_STARTUP_RECOVERY_ISSUES);
-    StartupRecoveryStatus {
-        blocked: !issues.is_empty() || omitted_issue_count > 0,
-        issues,
-        omitted_issue_count,
-        recovery_directory: app_data_dir.to_string_lossy().to_string(),
-    }
-}
-
 fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(feature = "e2e")]
     if let Some(path) = std::env::var_os("VAUTA_E2E_APP_DATA_DIR") {
@@ -1056,60 +914,6 @@ fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|error| format!("Could not locate Vauta's data folder: {error}"))
-}
-
-#[tauri::command]
-fn startup_recovery_status(
-    recovery: tauri::State<'_, StartupRecoveryState>,
-) -> Result<StartupRecoveryStatus, String> {
-    recovery.status()
-}
-
-#[tauri::command]
-async fn retry_startup_recovery(
-    recovery: tauri::State<'_, StartupRecoveryState>,
-    mutations: tauri::State<'_, FileMutationCoordinator>,
-) -> Result<StartupRecoveryStatus, String> {
-    let recovery = recovery.inner().clone();
-    let mutations = mutations.inner.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = mutations
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let directory = recovery.directory()?;
-        let mut pending = recovery.pending_rollbacks.lock().map_err(|_| {
-            "Vauta cannot read the recovery decisions for this session.".to_string()
-        })?;
-        let status = recover_startup_transactions_with_decisions(&directory, &mut pending);
-        recovery.replace_status(status.clone())?;
-        Ok(status)
-    })
-    .await
-    .map_err(|error| format!("Recovery stopped unexpectedly: {error}"))?
-}
-
-fn open_directory_in_file_manager(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let mut command = Command::new("open");
-    #[cfg(target_os = "windows")]
-    let mut command = Command::new("explorer");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = Command::new("xdg-open");
-    command
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("Could not show the recovery folder: {error}"))
-}
-
-#[tauri::command]
-fn show_startup_recovery_files(
-    recovery: tauri::State<'_, StartupRecoveryState>,
-) -> Result<(), String> {
-    let directory = recovery.directory()?;
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create the recovery folder: {error}"))?;
-    open_directory_in_file_manager(&directory)
 }
 
 fn abort_save_transaction(journal_path: &Path, journal: &SaveJournal, error: String) -> String {
@@ -1748,44 +1552,6 @@ fn save_tracks_blocking(
     committed_save_result(&prepared, failed)
 }
 
-fn has_unresolved_transactions(directory: &Path) -> bool {
-    [
-        "save-transactions",
-        "filename-rename-transactions",
-        "save-preparations",
-    ]
-    .iter()
-    .any(|name| match fs::read_dir(directory.join(name)) {
-        Ok(entries) => entries.into_iter().any(|entry| match entry {
-            Ok(entry) => entry
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "journal" || extension == "preparation"),
-            Err(_) => true,
-        }),
-        Err(error) => error.kind() != ErrorKind::NotFound,
-    })
-}
-
-fn block_on_unresolved_transactions(app: &tauri::AppHandle) {
-    let recovery = app.state::<StartupRecoveryState>();
-    let Ok(directory) = recovery.directory() else {
-        return;
-    };
-    let unresolved = has_unresolved_transactions(&directory);
-    if unresolved {
-        let status = StartupRecoveryStatus {
-            blocked: true,
-            issues: vec![StartupRecoveryIssue { workflow: "save", message: "An interrupted file operation needs recovery. Your unsaved edits are retained in this window.".to_string() }],
-            omitted_issue_count: 0,
-            recovery_directory: directory.to_string_lossy().to_string(),
-        };
-        if recovery.replace_status(status.clone()).is_ok() {
-            let _ = app.emit("recovery-required", status);
-        }
-    }
-}
-
 struct SaveAdmission {
     tracks: Vec<TrackSaveInfo>,
     indexes: Vec<usize>,
@@ -2141,9 +1907,9 @@ pub fn run() {
             read_text_from_clipboard,
             artwork::paste_cover_art_from_clipboard,
             session::take_pending_open_paths,
-            startup_recovery_status,
-            retry_startup_recovery,
-            show_startup_recovery_files,
+            recovery::startup_recovery_status,
+            recovery::retry_startup_recovery,
+            recovery::show_startup_recovery_files,
             reveal_window,
             zoom::get_zoom,
             zoom::set_zoom,
@@ -2236,8 +2002,7 @@ pub(crate) mod tests {
         validate_clipboard_text, FileMutationCoordinator, ImportCoordinator, PreparedSave,
         SaveFailure, SaveFailureKind, SaveJournal, SaveJournalEntry, SavePreparationGuard,
         SessionFileRegistry, StartupRecoveryState, TrackSaveInfo, MAX_CLIPBOARD_TEXT_BYTES,
-        MAX_IMPORTED_TRACKS, MAX_STARTUP_RECOVERY_MESSAGE_BYTES, SAVE_PREPARATION_DIR,
-        SAVE_TRANSACTION_DIR, TEMP_FILE_COUNTER,
+        MAX_IMPORTED_TRACKS, MAX_STARTUP_RECOVERY_MESSAGE_BYTES, TEMP_FILE_COUNTER,
     };
     use id3::{
         frame::{Chapter, Content, ExtendedText, Lyrics, Picture, PictureType, Private, Unknown},
@@ -4300,58 +4065,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn startup_recovery_fails_closed_after_attempting_each_transaction_protocol() {
-        let root = TestDirectory::new();
-        let app_data = root.0.join("app-data");
-        let save_directory = app_data.join(SAVE_TRANSACTION_DIR);
-        let rename_directory = app_data.join("filename-rename-transactions");
-        fs::create_dir_all(&save_directory).unwrap();
-        fs::create_dir_all(&rename_directory).unwrap();
-        fs::write(save_directory.join("broken.journal"), b"{broken save").unwrap();
-        fs::write(rename_directory.join("broken.journal"), b"{broken rename").unwrap();
-
-        let status = recover_startup_transactions(&app_data);
-
-        assert!(status.blocked);
-        assert_eq!(status.issues.len(), 2);
-        assert_eq!(status.issues[0].workflow, "save");
-        assert!(status.issues[0]
-            .message
-            .contains("Could not read the contents of save recovery record"));
-        assert_eq!(status.issues[1].workflow, "filenameRename");
-        assert!(status.issues[1]
-            .message
-            .contains("Could not read the contents of filename recovery record"));
-        assert!(save_directory.join("broken.journal").exists());
-        assert!(rename_directory.join("broken.journal").exists());
-    }
-
-    #[test]
-    fn startup_recovery_state_unlocks_only_after_a_clean_retry() {
-        let root = TestDirectory::new();
-        let app_data = root.0.join("app-data");
-        let save_directory = app_data.join(SAVE_TRANSACTION_DIR);
-        fs::create_dir_all(&save_directory).unwrap();
-        let journal_path = save_directory.join("broken.journal");
-        fs::write(&journal_path, b"{broken save").unwrap();
-        let recovery = StartupRecoveryState::default();
-        recovery
-            .initialize(app_data.clone(), recover_startup_transactions(&app_data))
-            .unwrap();
-
-        assert!(recovery.ensure_ready().is_err());
-        let still_blocked = recover_startup_transactions(&app_data);
-        recovery.replace_status(still_blocked).unwrap();
-        assert!(recovery.ensure_ready().is_err());
-
-        fs::remove_file(journal_path).unwrap();
-        let recovered = recover_startup_transactions(&app_data);
-        assert!(!recovered.blocked);
-        recovery.replace_status(recovered).unwrap();
-        recovery.ensure_ready().unwrap();
-    }
-
-    #[test]
     fn startup_recovery_messages_are_utf8_safe_and_bounded() {
         let message = "é".repeat(MAX_STARTUP_RECOVERY_MESSAGE_BYTES);
 
@@ -4395,19 +4108,6 @@ pub(crate) mod tests {
         });
 
         assert!(manifest.exists());
-    }
-
-    #[test]
-    fn corrupt_preparation_manifest_blocks_startup_recovery() {
-        let root = TestDirectory::new();
-        let directory = root.0.join("app-data").join(SAVE_PREPARATION_DIR);
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("broken.preparation"), b"{broken").unwrap();
-
-        let status = recover_startup_transactions(&root.0.join("app-data"));
-
-        assert!(status.blocked);
-        assert_eq!(status.issues[0].workflow, "savePreparation");
     }
 
     #[test]
@@ -4654,11 +4354,17 @@ pub(crate) mod tests {
         fs::create_dir(&marker).unwrap();
         drop(guard);
         let mut pending = recovery.pending_rollbacks.lock().unwrap();
-        assert!(super::recover_startup_transactions_with_decisions(&data, &mut pending).blocked);
+        assert!(
+            super::recovery::recover_startup_transactions_with_decisions(&data, &mut pending)
+                .blocked
+        );
         assert!(pending.contains(&path));
         fs::remove_dir(&marker).unwrap();
         create_transaction_marker(&path, "commit").unwrap();
-        assert!(!super::recover_startup_transactions_with_decisions(&data, &mut pending).blocked);
+        assert!(
+            !super::recovery::recover_startup_transactions_with_decisions(&data, &mut pending)
+                .blocked
+        );
         assert!(pending.is_empty());
         for (i, entry) in journal.entries.iter().enumerate() {
             assert_eq!(
@@ -4666,18 +4372,10 @@ pub(crate) mod tests {
                 format!("original {i}")
             );
         }
-        assert!(!super::recover_startup_transactions_with_decisions(&data, &mut pending).blocked);
-    }
-
-    #[test]
-    fn live_recovery_cannot_unlock_after_its_journal_disappears() {
-        let root = TestDirectory::new();
-        let mut pending = std::collections::HashSet::from([root.0.join("missing.json")]);
-        let status = super::recover_startup_transactions_with_decisions(&root.0, &mut pending);
-        assert!(status.blocked);
-        assert!(status.issues[0]
-            .message
-            .contains("recovery record for an unfinished file operation is missing"));
+        assert!(
+            !super::recovery::recover_startup_transactions_with_decisions(&data, &mut pending)
+                .blocked
+        );
     }
 
     #[test]
@@ -5072,11 +4770,11 @@ pub(crate) mod tests {
     #[test]
     fn retained_preparations_and_uncertain_commits_block_new_mutations() {
         let root = TestDirectory::new();
-        assert!(!super::has_unresolved_transactions(&root.0));
+        assert!(!super::recovery::has_unresolved_transactions(&root.0));
         let manifest = create_save_preparation_manifest(&root.0, Vec::new()).unwrap();
-        assert!(super::has_unresolved_transactions(&root.0));
+        assert!(super::recovery::has_unresolved_transactions(&root.0));
         super::finish_save_preparation_manifest(&manifest).unwrap();
-        assert!(!super::has_unresolved_transactions(&root.0));
+        assert!(!super::recovery::has_unresolved_transactions(&root.0));
         let path = create_save_journal(
             &root.0,
             &SaveJournal {
@@ -5085,7 +4783,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         create_transaction_marker(&path, "commit").unwrap();
-        assert!(super::has_unresolved_transactions(&root.0));
+        assert!(super::recovery::has_unresolved_transactions(&root.0));
     }
 
     #[test]
@@ -5123,7 +4821,7 @@ pub(crate) mod tests {
             panic!("injected save panic");
         });
         assert!(result.is_err());
-        assert!(super::has_unresolved_transactions(&root.0));
+        assert!(super::recovery::has_unresolved_transactions(&root.0));
         drop(guard);
         assert!(coordinator.inner.lock().is_ok());
         assert!(!recover_startup_transactions(&root.0).blocked);

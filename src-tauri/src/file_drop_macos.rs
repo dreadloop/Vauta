@@ -413,7 +413,7 @@ pub(crate) fn set_e2e_artwork_drag_hint(
 #[tauri::command]
 pub(crate) fn read_macos_drop_paths(
     window: tauri::WebviewWindow,
-    recovery: tauri::State<'_, crate::StartupRecoveryState>,
+    recovery: tauri::State<'_, crate::recovery::StartupRecoveryState>,
     file_names: Vec<String>,
 ) -> Result<Vec<String>, String> {
     if window.label() != "main" {

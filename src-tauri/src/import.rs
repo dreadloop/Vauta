@@ -22,8 +22,9 @@ use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
     filename_rules::portable_path_key,
     is_ignored_discovered_entry,
+    recovery::StartupRecoveryState,
     session::{FileMutationCoordinator, SessionFileRegistry},
-    validate_request_strings, SaveSourceFingerprint, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    validate_request_strings, SaveSourceFingerprint, MAX_IMPORTED_TRACKS,
 };
 use rfd::FileDialog;
 use serde::Serialize;

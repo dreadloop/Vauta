@@ -141,7 +141,11 @@ queue and its bounds, issue-detail bounds, folder scanning, picker path reportin
 and `track_info` metadata mapping are in `import.rs`. Tests for the session
 registry, the mutation coordinator and its deferred exit, and the OS-open path queue
 and launch-argument parsing are in `session.rs`. Tests that combine the registry or
-coordinator with import reservations, saves, or recovery stay in `lib.rs`.
+coordinator with import reservations, saves, or recovery stay in `lib.rs`. Tests of
+the startup recovery state and routine (fail-closed status, unlock only after a
+clean retry, a missing live record, and a corrupt preparation manifest) are in
+`recovery.rs`; tests that run recovery against save-journal fixtures stay in
+`lib.rs`.
 Filename-only saves must preserve all file bytes and the original tag version,
 including hard-link and copy fallbacks. Formatter tests also cover single-use plans,
 portable names, bounded error retention, and linear conflict propagation. Source
