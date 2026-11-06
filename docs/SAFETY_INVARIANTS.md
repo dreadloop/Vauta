@@ -103,8 +103,8 @@ when appropriate, and this document together.
     those validated bytes without reopening the file.
 
 Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
-and recovery helpers (including `journal.rs`, which the filename rename
-transaction also uses), and their Rust tests as one unit.
+and recovery helpers (including `journal.rs` and `fs_durable.rs`, which the
+filename rename transaction also uses), and their Rust tests as one unit.
 
 ## Automatic Filename Formatter
 

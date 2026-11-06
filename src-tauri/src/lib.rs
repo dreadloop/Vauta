@@ -32,6 +32,7 @@ mod clipboard_artwork_macos;
 #[cfg(target_os = "macos")]
 mod file_drop_macos;
 mod filename_formatter;
+mod fs_durable;
 mod id3_limits;
 mod journal;
 #[cfg(test)]
@@ -63,6 +64,8 @@ mod pasteboard_test_lock {
 }
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
+
+use fs_durable::{remove_file_if_exists, rename_without_replace, sync_directory, transaction_path};
 
 use journal::{
     create_durable_file, create_journal, create_transaction_marker, deserialize_recovery_entries,
@@ -134,7 +137,6 @@ fn copy_cover_to_system_clipboard(app: &tauri::AppHandle, path: &str) -> Result<
 
 static COVER_RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
-static PROCESS_START_STAMP: OnceLock<u128> = OnceLock::new();
 static THUMBNAIL_CACHE: OnceLock<Mutex<ThumbnailCache>> = OnceLock::new();
 static PARSED_TAG_CACHE: OnceLock<Mutex<ParsedTagCache>> = OnceLock::new();
 #[cfg(feature = "e2e")]
@@ -1169,171 +1171,6 @@ fn temp_image_path(extension: &str) -> Result<PathBuf, String> {
         .as_nanos();
     let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     Ok(covers_dir()?.join(format!("cover-{stamp}-{count}.{extension}")))
-}
-
-fn transaction_path(parent: &Path, suffix: &str) -> Result<PathBuf, String> {
-    let current_stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?
-        .as_nanos();
-    let process_stamp = *PROCESS_START_STAMP.get_or_init(|| current_stamp);
-    let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    Ok(parent.join(format!(
-        ".vauta-{}-{process_stamp}-{count}{suffix}",
-        std::process::id()
-    )))
-}
-
-fn sync_directory(path: &Path) -> Result<(), String> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        fs::File::open(path)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|error| {
-                format!(
-                    "Could not confirm file changes in folder '{}': {error}",
-                    path.display()
-                )
-            })
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::{
-            ffi::OsStrExt,
-            io::{AsRawHandle, FromRawHandle},
-        };
-        use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::Storage::FileSystem::{
-            CreateFileW, FlushFileBuffers, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-        };
-
-        let wide = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect::<Vec<_>>();
-        let handle = unsafe {
-            CreateFileW(
-                wide.as_ptr(),
-                GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
-                std::ptr::null_mut(),
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(format!(
-                "Could not open folder '{}' to confirm file changes: {}",
-                path.display(),
-                std::io::Error::last_os_error()
-            ));
-        }
-        let directory = unsafe { fs::File::from_raw_handle(handle) };
-        if unsafe { FlushFileBuffers(directory.as_raw_handle()) } == 0 {
-            return Err(format!(
-                "Could not confirm file changes in folder '{}': {}",
-                path.display(),
-                std::io::Error::last_os_error()
-            ));
-        }
-        Ok(())
-    }
-}
-
-fn remove_file_if_exists(path: &Path) -> Result<(), String> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Could not remove '{}': {error}", path.display())),
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    let source = CString::new(source.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
-    let target = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
-        std::io::Error::new(
-            ErrorKind::InvalidInput,
-            "The destination path contains an invalid null character.",
-        )
-    })?;
-    if unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) } == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    let source = CString::new(source.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
-    let target = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
-        std::io::Error::new(
-            ErrorKind::InvalidInput,
-            "The destination path contains an invalid null character.",
-        )
-    })?;
-    if unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            source.as_ptr(),
-            libc::AT_FDCWD,
-            target.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    } == 0
-    {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
-
-    let source = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let target = target
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } != 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(any(
-    target_vendor = "apple",
-    target_os = "linux",
-    target_os = "android",
-    target_os = "windows"
-)))]
-fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    fs::hard_link(source, target)?;
-    if let Err(error) = fs::remove_file(source) {
-        let _ = fs::remove_file(target);
-        return Err(error);
-    }
-    Ok(())
 }
 
 pub(crate) const MAX_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
@@ -4726,7 +4563,7 @@ pub(crate) mod tests {
         remove_temp_cover_images, rename_without_replace, replace_registered_file_after_commit,
         reserve_import_candidate, retained_audio_metadata_bytes, retained_tag_bytes,
         stage_rename_only_with, sync_transaction_directories, temp_image_path, temp_jpeg_path,
-        track_info, transaction_failure_result, transaction_path, unsupported_file_reason,
+        track_info, transaction_failure_result, unsupported_file_reason,
         validate_artwork_byte_length, validate_clipboard_text, validated_dropped_image_path,
         FileMutationCoordinator, FileMutationKind, ImportCoordinator, ImportRequest, OpenPathState,
         ParsedTagCache, PreparedSave, SaveFailure, SaveFailureKind, SaveJournal, SaveJournalEntry,
@@ -5681,21 +5518,6 @@ pub(crate) mod tests {
                 "{left} and {right} should have the same portable identity"
             );
         }
-    }
-
-    #[test]
-    fn no_replace_rename_preserves_an_existing_destination() {
-        let root = TestDirectory::new();
-        let staged = root.0.join(".track.staged");
-        let target = root.0.join("Track.mp3");
-        write(&staged, "replacement");
-        write(&target, "existing");
-
-        let error = rename_without_replace(&staged, &target).unwrap_err();
-
-        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read_to_string(&staged).unwrap(), "replacement");
-        assert_eq!(fs::read_to_string(&target).unwrap(), "existing");
     }
 
     #[test]
@@ -7207,23 +7029,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn transaction_candidates_are_process_scoped_and_do_not_probe_occupancy() {
-        let root = TestDirectory::new();
-        let first = transaction_path(&root.0, ".staged").unwrap();
-        fs::write(&first, b"occupied").unwrap();
-        let second = transaction_path(&root.0, ".staged").unwrap();
-
-        assert_ne!(first, second);
-        assert!(first
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with(&format!(".vauta-{}-", std::process::id())));
-        assert_eq!(fs::read(first).unwrap(), b"occupied");
-        assert!(!second.exists());
-    }
-
-    #[test]
     fn cover_directory_staleness_requires_the_full_minimum_age() {
         let now = UNIX_EPOCH + Duration::from_secs(200_000);
         let minimum_age = Duration::from_secs(24 * 60 * 60);
@@ -7239,22 +7044,6 @@ pub(crate) mod tests {
             now,
             minimum_age
         ));
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn windows_directory_sync_flushes_an_openable_directory() {
-        let root = TestDirectory::new();
-        super::sync_directory(&root.0).unwrap();
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn windows_directory_sync_reports_a_missing_directory() {
-        let root = TestDirectory::new();
-        let missing = root.0.join("missing");
-        let error = super::sync_directory(&missing).unwrap_err();
-        assert!(error.contains("Could not open folder"), "{error}");
     }
 
     #[test]

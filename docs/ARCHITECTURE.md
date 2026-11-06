@@ -51,7 +51,8 @@ controls do not depend on duplicated height calculations.
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
-| `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, directory sync, the recovery scan, and their ordering rules |
+| `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
+| `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
@@ -643,9 +644,10 @@ symlinks, and rejecting one source propagates only to changes that need it to va
 ### Atomic prepared batch
 
 The remaining prepared tracks form one recoverable transaction. `journal.rs` holds
-the journal file, phase marker, directory sync, and recovery-scan code that this
-transaction shares with the filename rename transaction. The save-specific record,
-rollback, committed cleanup, and preparation manifest stay in `lib.rs`.
+the journal file, phase marker, and recovery-scan code that this transaction shares
+with the filename rename transaction, and `fs_durable.rs` holds the directory sync,
+no-overwrite rename, and transaction-name primitives under both. The save-specific
+record, rollback, committed cleanup, and preparation manifest stay in `lib.rs`.
 
 1. A durable JSON transaction journal is written.
 2. Excluded staging files are deleted and their directories flushed; accepted

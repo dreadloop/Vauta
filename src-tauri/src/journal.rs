@@ -22,10 +22,8 @@
 //! What each protocol records, how it rolls back, and how it cleans up after a
 //! commit stays in its own module, because those steps differ.
 
-use super::{
-    bounded_recovery_message, remove_file_if_exists, sync_directory, transaction_path,
-    MAX_IMPORTED_TRACKS,
-};
+use super::{bounded_recovery_message, MAX_IMPORTED_TRACKS};
+use crate::fs_durable::{remove_file_if_exists, sync_directory, transaction_path};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::HashSet,

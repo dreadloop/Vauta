@@ -1,5 +1,5 @@
 #[cfg(not(target_os = "windows"))]
-use crate::sync_directory;
+use crate::fs_durable::sync_directory;
 use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},

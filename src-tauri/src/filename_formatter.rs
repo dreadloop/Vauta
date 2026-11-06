@@ -7,11 +7,11 @@ use super::{
         recover_journals, revoke_transaction_commit, sync_original_directories,
         transaction_marker_path,
     },
-    portable_path_key, rename_without_replace, replace_registered_files_after_commit,
-    sync_directory, transaction_data_dir, transaction_path, FileMutationCoordinator,
-    FileMutationGuard, FileMutationKind, ImportCoordinator, SessionFileRegistry,
-    StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    portable_path_key, replace_registered_files_after_commit, transaction_data_dir,
+    FileMutationCoordinator, FileMutationGuard, FileMutationKind, ImportCoordinator,
+    SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
+use crate::fs_durable::{rename_without_replace, sync_directory, transaction_path};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,

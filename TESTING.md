@@ -124,8 +124,9 @@ Filesystem and recovery tests cover preparation manifests, no-overwrite
 installation, filename swaps, dangling symlinks, external source revisions, partial
 admission, failed commit persistence and revocation, repeated rollback, missing or
 ambiguous recovery records, startup cleanup, and canonical authorization mappings.
-Tests for the journal helpers shared by both protocols are in `journal.rs`; tests
-of each protocol's rollback and recovery stay beside that protocol.
+Tests for the journal helpers shared by both protocols are in `journal.rs`, and tests
+for the no-overwrite rename, transaction names, and Windows directory flush are in
+`fs_durable.rs`. Tests of each protocol's rollback and recovery stay beside that protocol.
 Filename-only saves must preserve all file bytes and the original tag version,
 including hard-link and copy fallbacks. Formatter tests also cover single-use plans,
 portable names, bounded error retention, and linear conflict propagation. Source
