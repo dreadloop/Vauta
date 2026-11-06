@@ -1,5 +1,5 @@
 import { installZoomControls } from "./zoom.js";
-import { errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField } from "./track-state.js";
+import { errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, isDarkTheme, resolveTheme } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Automatic Filename Formatter must run inside Vauta.");
@@ -604,6 +604,20 @@ document.addEventListener("keydown", event => {
     else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.preventDefault(); $("#remove-context-track").focus(); }
   }
 });
+
+// The Theme setting lives in localStorage, which this window shares with the main window.
+const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
+function applyStoredTheme() {
+  let theme = "auto";
+  try {
+    theme = resolveTheme(localStorage.getItem("vauta-theme"), localStorage.getItem("vauta-dark-mode"));
+  } catch {
+    // Keep the automatic theme when storage is unavailable.
+  }
+  document.documentElement.classList.toggle("dark", isDarkTheme(theme, systemDarkTheme.matches));
+}
+systemDarkTheme.addEventListener("change", applyStoredTheme);
+window.addEventListener("storage", applyStoredTheme);
 
 updateSchemeFeedback(true);
 updateControls();

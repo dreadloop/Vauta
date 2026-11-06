@@ -846,10 +846,11 @@ fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
 theme selector uses the pre-paint `vauta-theme` storage contract, falls back to
 the legacy boolean `vauta-dark-mode` key when `vauta-theme` is absent or
 unrecognized (cleaning the legacy key on the next explicit choice), and tracks
-the operating system's appearance live while Auto is selected. The canonical
-resolution (`resolveTheme` / `isDarkTheme`) lives in `track-state.js`;
-`theme-init.js` keeps a minimal synchronous copy to guarantee the theme class is
-applied before `styles.css` paints.
+the operating system's appearance live while Auto is selected. The Automatic
+Filename Formatter window follows the stored theme and appearance changes while
+it is open. The canonical resolution (`resolveTheme` / `isDarkTheme`) lives in
+`track-state.js`; `theme-init.js` keeps a minimal synchronous copy to guarantee
+the theme class is applied before `styles.css` paints.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

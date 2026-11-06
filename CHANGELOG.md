@@ -35,6 +35,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - macOS window controls stay aligned after the unsaved marker changes.
 - Save and recovery outcomes stay accurate when part of a batch fails.
+- An open Automatic Filename Formatter window follows Theme and system appearance
+  changes.
 
 ## 1.0.0
 

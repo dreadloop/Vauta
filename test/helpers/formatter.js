@@ -9,6 +9,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 export function createFormatterHarness(invoke) {
   const nodes = new Map(), documentListeners = new Map(), nativeListeners = new Map();
   const timers = new Map(), calls = [];
+  const storage = new Map(), windowListeners = new Map(), systemTheme = { matches: false, listeners: [] };
+  let storageReadsFail = false;
   let now = 0, sequence = 0, document;
   const visit = element => [element, ...element.children.flatMap(visit)];
   const connect = (element, connected) => visit(element).forEach(child => { child.isConnected = connected; });
@@ -63,7 +65,7 @@ export function createFormatterHarness(invoke) {
       if (selector.startsWith(".")) return mounted.filter(element => element.classList.contains(selector.slice(1)));
       throw new Error(`Unsupported test selector: ${selector}`);
     },
-    createElement: createNode, body: createNode(), activeElement: null,
+    createElement: createNode, body: createNode(), documentElement: createNode(), activeElement: null,
     addEventListener(name, handler) { if (!documentListeners.has(name)) documentListeners.set(name, []); documentListeners.get(name).push(handler); },
   };
   for (const selector of ["#warning-modal", "#error-details-modal", "#row-context-menu"]) $(selector).classList.add("hidden");
@@ -78,7 +80,18 @@ export function createFormatterHarness(invoke) {
       core: { invoke(command, args) { calls.push({ command, args: structuredClone(args) }); return Promise.resolve().then(() => invoke(command, args)); } },
       event: { listen(name, handler) { nativeListeners.set(name, handler); } },
       window: { getCurrentWindow: () => appWindow },
-    } },
+    },
+      addEventListener(name, handler) { if (!windowListeners.has(name)) windowListeners.set(name, []); windowListeners.get(name).push(handler); },
+      matchMedia: () => ({
+        get matches() { return systemTheme.matches; },
+        addEventListener(name, handler) { if (name === "change") systemTheme.listeners.push(handler); },
+      }),
+    },
+    localStorage: {
+      getItem(key) { if (storageReadsFail) throw new Error("storage unavailable"); return storage.get(key) ?? null; },
+      setItem(key, value) { storage.set(key, String(value)); },
+      removeItem(key) { storage.delete(key); },
+    },
     navigator: { platform: "MacIntel" }, crypto: { randomUUID: () => `job-${++sequence}` },
     ResizeObserver: class { observe() {} }, requestAnimationFrame: callback => fakeTimeout(callback),
     setTimeout: fakeTimeout, clearTimeout,
@@ -101,6 +114,19 @@ export function createFormatterHarness(invoke) {
     await flush();
   }
   return { $, document, calls, fields, state: context.api.state,
+    theme: {
+      documentElement: document.documentElement,
+      failStorageReads(value) { storageReadsFail = value; },
+      setSystemDark(matches) {
+        systemTheme.matches = matches;
+        for (const handler of systemTheme.listeners) handler({ matches });
+      },
+      // Stands in for the main window writing localStorage, which fires a storage event in this window.
+      writeStorage(key, value) {
+        if (value === null) storage.delete(key); else storage.set(key, value);
+        for (const handler of windowListeners.get("storage") || []) handler({ key, newValue: value });
+      },
+    },
     publishStatus: context.api.setStatus, add: context.api.addSources, remove: context.api.removeSource,
     filter: context.api.applyFilter, render: context.api.renderRows, zoomError: zoomOptions.onError,
     advance, flush,

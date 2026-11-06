@@ -76,7 +76,9 @@ Node coverage reports only code imported by those tests, principally
 stub to check error diagnostics, result statuses, inline pattern errors, Refresh
 preview, and problem-file retry admission. `track-state.test.js` and a native test
 check the frontend and Rust pattern parsers against the shared
-`src-tauri/test-fixtures/filename-schemes.json` cases.
+`src-tauri/test-fixtures/filename-schemes.json` cases. `formatter-theme.test.js`
+runs the formatter with stubbed theme storage and system appearance to check that
+it follows theme changes.
 Formatter regressions must protect explicit file membership across pattern edits,
 serialized discovery/planning, stale result rejection, and disabled apply while
 preview changes are pending. Check removal through both row and context-menu
