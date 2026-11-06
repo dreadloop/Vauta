@@ -1,9 +1,9 @@
 import { installZoomControls } from "./zoom.js";
 import { createWindowChrome } from "./window-chrome.js";
-import { createArtworkDropPreview } from "./artwork-drop.js";
+import { artworkDropTarget, createArtworkDropPreview, installArtworkDrop, resolveArtworkDragCoordinates } from "./artwork-drop.js";
 import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, isSupportedZoomPercent, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -140,8 +140,8 @@ const artworkDropPreview = createArtworkDropPreview({
   schedule: scheduleUiCallback,
   cancel: cancelUiCallback,
   blocked: artworkDropBlocked,
-  targetAtPoint: position => document.querySelector(".modal:not(.hidden)") ? null : artworkDropTarget(position),
-  resolvePosition: position => resolveArtworkDragCoordinates(position),
+  targetAtPoint: position => document.querySelector(".modal:not(.hidden)") ? null : artworkDropTarget(document, position),
+  resolvePosition: position => resolveArtworkDragCoordinates({ document, navigator, window }, position),
 });
 const contextMenu = $("#cell-context-menu");
 const gridSymbols = new Map([...$("#grid-symbols").content.children].map(symbol => [symbol.dataset.symbol, symbol]));
@@ -2868,148 +2868,15 @@ function releaseEditorPrompts() {
   closePromptOpen = false;
   modalReturnFocus = null;
 }
-function artworkDropBlocked() {
-  return startupRecoveryBlocked || savingChanges || saveWaiting || revertingSelection || filenameRenameInProgress;
+function artworkDropBlocked({ ignoreSaveWaiting = false } = {}) {
+  return startupRecoveryBlocked || savingChanges || saveWaiting && !ignoreSaveWaiting || revertingSelection || filenameRenameInProgress;
 }
-function artworkDropTarget(position) {
-  if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return null;
-  const cell = document.elementFromPoint(position.x, position.y)?.closest("td.cell");
-  return cell?.dataset.key === "coverPath" ? cell : null;
-}
-async function applyDroppedPaths(paths, targetId) {
-  const image = paths.find(artworkImagePath);
-  if (targetId !== undefined && image) {
-    const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
-    let installed = false;
-    try {
-      const track = state.tracksById.get(targetId);
-      if (track) {
-        await preserveOriginalCovers([track]);
-        installed = updateTracks([{ track, values: { coverPath: path, coverChanged: true, dirty: true } }]);
-        render();
-      }
-    } finally {
-      releaseActiveTempCoverPath(path, !installed);
-    }
-  } else {
-    // An unresolved image destination must never turn into an audio import.
-    const audioPaths = paths.filter(path => !artworkImagePath(path));
-    if (audioPaths.length) addPaths(audioPaths);
-    else if (image) status("Drop the image onto an artwork cell.");
-  }
-}
-async function handleArtworkDrag(event, updateDragState = true, admitted = false) {
-  const blocked = artworkDropBlocked();
-  const { type, position, paths } = event.payload;
-  if (updateDragState) {
-    document.body.classList.toggle("drop-active", (type === "enter" || type === "over") && !blocked);
-    if (type === "enter" || type === "over") artworkDropPreview.nativeHover(event.payload);
-    else artworkDropPreview.end();
-  }
-  if (type !== "drop" || startupRecoveryBlocked || savingChanges || revertingSelection || filenameRenameInProgress || saveWaiting && !admitted) return;
-  try {
-    const target = artworkDropTarget(position);
-    const targetId = target ? state.tracks[+target.dataset.row]?.id : undefined;
-    await applyDroppedPaths(paths, targetId);
-  } catch (error) { statusError("Could not use the dropped files.", error); }
-}
-function resolveArtworkDragCoordinates(position) {
-  if (!position) return null;
-  const { x, y } = position;
-  const percent = Number(document.documentElement.dataset.zoomPercent);
-  const revision = Number(document.documentElement.dataset.zoomRevision);
-  if (!isSupportedZoomPercent(percent) || !Number.isSafeInteger(revision) || revision < 0) {
-    throw new Error("Zoom is not ready. Wait, then drop the image again.");
-  }
-  const scale = artworkDropScale(navigator.platform, window.devicePixelRatio, percent);
-  return { x: x / scale, y: y / scale };
-}
-async function resolveArtworkDragPosition(event) {
-  return { payload: { ...event.payload, position: resolveArtworkDragCoordinates(event.payload.position) } };
-}
-const artworkDragListener = async event => {
-  const { type } = event.payload;
-  if (type === "enter" || type === "over") return handleArtworkDrag(event);
-  void handleArtworkDrag({ payload: { type: "leave" } });
-  if (type !== "drop" || artworkDropBlocked()) return;
-  const structureVersion = trackStructureVersion;
-  const zoomRevision = document.documentElement?.dataset.zoomRevision;
-  return runPendingEdit(async () => {
-    try {
-      const resolved = await resolveArtworkDragPosition(event);
-      if (structureVersion !== trackStructureVersion) throw new Error("The track list changed during the drop. Drop the image again.");
-      if (zoomRevision !== document.documentElement?.dataset.zoomRevision) throw new Error("Zoom changed during the drop. Drop the image again.");
-      await handleArtworkDrag(resolved, false, true);
-    } catch (error) { statusError("Could not determine the artwork destination.", error); }
-  });
-};
-function handleMacosFileDrop(event) {
-  event.preventDefault();
-  artworkDropPreview.end();
-  document.body.classList.toggle("drop-active", false);
-  const files = event.dataTransfer?.files;
-  if (!files?.length || files.length > 50_000) {
-    if (files?.length) void invoke("read_macos_drop_paths", {fileNames: []}).catch(() => {});
-    if (!artworkDropBlocked()) status("Drop between 1 and 50,000 local files or folders.");
-    return Promise.resolve();
-  }
-  // The browser supplies the exact drop target in its own coordinate space.
-  // Snapshot identity before any native IPC; :hover can disappear at release.
-  const cell = event.target?.closest?.("td.cell");
-  const target = cell?.dataset.key === "coverPath" ? cell : null;
-  const targetId = target ? state.tracks[+target.dataset.row]?.id : undefined;
-  const fileNames = Array.from(files, file => file.name);
-  if (artworkDropBlocked()) {
-    return invoke("read_macos_drop_paths", {fileNames}).catch(() => {});
-  }
-  const pathsPromise = invoke("read_macos_drop_paths", {fileNames});
-  // Always consume the native snapshot, including when the edit queue is full.
-  void pathsPromise.catch(() => {});
-  return runPendingEdit(async () => {
-    try {
-      const paths = await pathsPromise;
-      await applyDroppedPaths(paths, targetId);
-    } catch (error) { statusError("Could not use the dropped files.", error); }
-  });
-}
-if (navigator.platform.startsWith("Mac")) {
-  void listenWithRetry("artwork-drag-hint", event => {
-    if (artworkDropPreview.nativeHint(event.payload) && event.payload.phase !== "enter") {
-      document.body.classList.toggle("drop-active", false);
-    }
-  })
-    .catch(error => console.error("Artwork drag preview is unavailable", error));
-  const updateMacosDragPreview = event => {
-    event.preventDefault();
-    document.body.classList.toggle("drop-active", !artworkDropBlocked());
-    artworkDropPreview.domHover({ x: event.clientX, y: event.clientY });
-  };
-  document.addEventListener("dragenter", updateMacosDragPreview);
-  document.addEventListener("dragover", updateMacosDragPreview);
-  document.addEventListener("dragleave", event => {
-    // WebKit child transitions can report null relatedTarget and edge coordinates.
-    // Clear the pointer here; only the native exit ends image classification.
-    if (event.relatedTarget || event.clientX > 0 && event.clientX < window.innerWidth
-      && event.clientY > 0 && event.clientY < window.innerHeight) return;
-    artworkDropPreview.invalidatePosition();
-    document.body.classList.toggle("drop-active", false);
-  });
-  document.addEventListener("drop", handleMacosFileDrop);
-} else {
-  getCurrentWindow().onDragDropEvent(artworkDragListener);
-  document.addEventListener("drop", event => event.preventDefault());
-}
-document.addEventListener("dragover", event => event.preventDefault());
-grid.addEventListener("scroll", () => artworkDropPreview.scheduleRefresh(), { passive: true });
-window.addEventListener("resize", () => artworkDropPreview.invalidatePosition());
-function cancelArtworkDragPreview() {
-  artworkDropPreview.cancelDrag();
-  document.body.classList.toggle("drop-active", false);
-}
-window.addEventListener("blur", cancelArtworkDragPreview);
-document.addEventListener("visibilitychange", () => { if (document.hidden) cancelArtworkDragPreview(); });
-document.addEventListener("dragend", () => { artworkDropPreview.end(); document.body.classList.toggle("drop-active", false); });
-document.addEventListener("keydown", event => { if (event.key === "Escape") cancelArtworkDragPreview(); }, true);
+installArtworkDrop({
+  preview: artworkDropPreview, document, window, navigator, grid, getCurrentWindow, invoke, listenWithRetry,
+  status, statusError, addPaths, runPendingEdit, isBlocked: artworkDropBlocked, getSession: () => state,
+  getTrackStructureVersion: () => trackStructureVersion,
+  registerActiveTempCoverPath, releaseActiveTempCoverPath, preserveOriginalCovers, updateTracks, render,
+});
 let closePromptOpen = false;
 const closeModal = $("#close-modal");
 async function quitApplication() {

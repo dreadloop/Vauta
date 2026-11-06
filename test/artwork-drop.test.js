@@ -3,8 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { createArtworkDropPreview } from "../artwork-drop.js";
-import * as state from "../track-state.js";
-import { artworkDropScale } from "../track-state.js";
+import { DROP_FLAGS, deferred, dropHarness, dropTrack, settle, within } from "./helpers/artwork-drop.js";
 import { sourceSection } from "./helpers/source-section.js";
 
 function harness() {
@@ -169,210 +168,489 @@ test("scroll refreshes coalesce with hover and blocked hover schedules no painti
   h.block(false); h.preview.refresh(); assert.deepEqual(h.highlighted(), []);
 });
 
-const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
-function functionSource(start, end) { return sourceSection(source, start, end); }
 
-function track(values = {}) {
-  const track = { id: 1, path: "/music/A.mp3", canonicalPath: "/music/A.mp3", filename: "A.mp3", title: "Original", artist: "Artist", coverPath: "", coverKey: "", ...values };
-  track.savedValues = state.savedValues(track);
-  return track;
+// The tests below install the real routing module with fakes, as main.js does.
+
+const IMAGE_ARGS = path => ["save_temp_image_from_path", { path }];
+const NO_DROP_PATHS = "Drop between 1 and 50,000 local files or folders.";
+
+// Each macOS drop gets its own native snapshot, which the test resolves when it chooses.
+function macSnapshots(h) {
+  const calls = [];
+  h.env.commands.set("read_macos_drop_paths", args => {
+    const snapshot = deferred();
+    calls.push({ fileNames: args.fileNames, ...snapshot });
+    return snapshot.promise;
+  });
+  return calls;
 }
+function normalizeTo(h, path = "/tmp/normalized.jpg") { h.env.commands.set("save_temp_image_from_path", () => path); }
+const nativeDrop = (h, paths, position = { x: 10, y: 20 }) => h.native({ type: "drop", paths, position });
 
 test("native artwork drops use platform-scaled view coordinates on Windows and GTK", async () => {
   for (const [platform, ratio, zoom, x, y] of [
     ["Linux x86_64", 2, 100, 10, 20], ["Linux x86_64", 2, 150, 15, 30], ["Win32", 2, 100, 20, 40], ["Win32", 3, 150, 30, 60], ["Win32", 1.5, 100, 15, 30],
   ]) {
-    const item = track();
-    let handler, normalized = null, imported = false;
-    const context = { startupRecoveryBlocked: false, savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
-      saveWaiting: false, trackStructureVersion: 0,
-      state: { tracks: [item], tracksById: new Map([[item.id, item]]) },
-      getCurrentWindow: () => ({ onDragDropEvent(callback) { handler = callback; } }),
-      artworkDropScale, isSupportedZoomPercent:state.isSupportedZoomPercent, navigator: { platform }, window: { devicePixelRatio: ratio },
-      document: { documentElement: {dataset: {zoomPercent: String(zoom), zoomRevision:"0"}}, querySelector: () => null, body: { classList: { toggle() {} } }, elementFromPoint: (actualX, actualY) => {
-        assert.equal(actualX, 10, platform); assert.equal(actualY, 20, platform);
-        return { closest: () => ({ dataset: { row: "0", key: "coverPath" } }) };
-      } },
-      runPendingEdit: operation => operation(), registerActiveTempCoverPath: path => path,
-      invoke: async (command, args) => { assert.equal(command, "save_temp_image_from_path"); normalized = args.path; return "/tmp/cover.jpg"; },
-      preserveOriginalCovers: async () => {}, updateTracks: () => true, render() {}, releaseActiveTempCoverPath() {},
-      addPaths() { imported = true; }, status(message) { assert.fail(message); },
-    };
-    context.artworkDropPreview = { nativeHover() {}, end() {} };
-    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-    context.artworkImagePath = state.artworkImagePath;
-    vm.runInContext(functionSource("function artworkDropBlocked()", "function handleMacosFileDrop("), context);
-    handler = vm.runInContext("artworkDragListener", context);
-    await handler({ payload: { type: "drop", paths: ["/tmp/art.BMP"], position: { x, y } } });
-    assert.equal(normalized, "/tmp/art.BMP");
-    assert.equal(imported, false);
+    const h = dropHarness({ platform, devicePixelRatio: ratio, dataset: { zoomPercent: String(zoom), zoomRevision: "0" }, tracks: [dropTrack(1)] });
+    h.env.hit = h.cells[0];
+    normalizeTo(h, "/tmp/cover.jpg");
+    await within(nativeDrop(h, ["/tmp/art.BMP"], { x, y }));
+    assert.deepEqual(h.hits, [[10, 20]], platform);
+    assert.deepEqual(h.log.invokes, [IMAGE_ARGS("/tmp/art.BMP")], platform);
+    assert.deepEqual(h.log.updates, [[[1, { coverPath: "/tmp/cover.jpg", coverChanged: true, dirty: true }]]], platform);
+    assert.deepEqual(h.log.imports, [], platform);
+    assert.deepEqual(h.log.statuses, [], platform);
   }
 });
 
 test("macOS DOM drop snapshots the browser target when hover is absent and never imports an image", async () => {
   for (const percent of [80, 100, 150]) {
-    const intended = {...track(), id: 10}, neighbor = {...track(), id: 20};
-    let finishPaths, installedId, imports = [], message;
-    const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
-      state: {tracks: [intended, neighbor], tracksById: new Map([[10, intended], [20, neighbor]])},
-      artworkDropScale() {assert.fail("Browser drop targets must bypass native zoom conversion");},
-      navigator: {platform: "MacIntel"}, runPendingEdit: operation => operation(),
-      document: {documentElement: {dataset: {zoomPercent: String(percent)}}, body: {classList: {toggle(name, enabled) {assert.equal(name, "drop-active"); assert.equal(enabled, false);}}},
-        querySelector() {assert.fail("Drop must not depend on :hover");}, elementFromPoint() {assert.fail("Drop must not reinterpret native coordinates");}},
-      invoke: (command, args) => {
-        if (command === "read_macos_drop_paths") {assert.deepEqual([...args.fileNames], ["cover.png"]); return new Promise(resolve => {finishPaths = resolve;});}
-        assert.equal(command, "save_temp_image_from_path"); return Promise.resolve("/tmp/normalized.jpg");
-      }, registerActiveTempCoverPath: value => value,
-      preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
-      render() {}, releaseActiveTempCoverPath() {}, addPaths: paths => imports.push([...paths]), status: value => {message = value;}};
-    context.artworkDropPreview = { nativeHover() {}, end() {} };
-    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-    context.artworkImagePath = state.artworkImagePath;
-    vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
-    const event = cell => ({preventDefault() {}, target: {closest: () => cell}, dataTransfer: {files: [{name: "cover.png"}]}});
-    const pending = context.handleMacosFileDrop(event({dataset: {row: "0", key: "coverPath"}}));
-    context.state.tracks.reverse(); finishPaths(["/tmp/cover.png"]); await pending;
-    assert.equal(installedId, 10, "Native path lookup and sorting cannot redirect the browser's release target");
-    assert.deepEqual(imports, []);
-    const outside = context.handleMacosFileDrop(event({dataset: {row: "0", key: "title"}}));
-    finishPaths(["/tmp/cover.png"]); await outside;
-    assert.deepEqual(imports, [], "An image dropped outside art must never enter audio import");
-    assert.match(message, /artwork cell/);
-    const mixed = context.handleMacosFileDrop(event(null));
-    finishPaths(["/tmp/cover.png", "/tmp/track.mp3"]); await mixed;
-    assert.deepEqual(imports, [["/tmp/track.mp3"]], "Mixed imports exclude images");
-    context.saveWaiting = true; finishPaths = undefined;
-    const blocked = context.handleMacosFileDrop(event(null));
-    assert.equal(typeof finishPaths, "function", "Blocked drops still consume their native snapshot");
-    finishPaths(["/tmp/cover.png"]); await blocked;
-    assert.deepEqual(imports, [["/tmp/track.mp3"]]);
-    assert.equal(installedId, 10, "A blocked drop cannot edit artwork");
-    context.saveWaiting = false; context.runPendingEdit = () => null;
-    finishPaths = undefined; context.handleMacosFileDrop(event(null));
-    assert.equal(typeof finishPaths, "function", "Full edit queues still consume native snapshots");
-    finishPaths(["/tmp/cover.png"]); await Promise.resolve();
-    assert.equal(installedId, 10);
+    const h = dropHarness({ dataset: { zoomPercent: String(percent), zoomRevision: "0" }, tracks: [dropTrack(10), dropTrack(20)] });
+    normalizeTo(h);
+    const snapshots = macSnapshots(h);
+    const drop = target => { const dropped = h.macDrop({ target }); return within(dropped.results[0]); };
+
+    const pending = drop(h.cells[0]);
+    h.session.tracks.reverse();
+    snapshots[0].resolve(["/tmp/cover.png"]);
+    await pending;
+    assert.deepEqual(snapshots[0].fileNames, ["cover.png"]);
+    assert.deepEqual(h.log.updates.map(([[id]]) => id), [10], "Native path lookup and sorting cannot redirect the browser's release target");
+    assert.deepEqual(h.log.imports, []);
+    assert.deepEqual(h.hits, [], "Browser drop targets bypass native coordinate hit testing");
+
+    const outside = drop(h.fakeCell(0, "title"));
+    snapshots[1].resolve(["/tmp/cover.png"]);
+    await outside;
+    assert.deepEqual(h.log.imports, [], "An image dropped outside art must never enter audio import");
+    assert.deepEqual(h.log.statuses, ["Drop the image onto an artwork cell."]);
+
+    const mixed = drop(null);
+    snapshots[2].resolve(["/tmp/cover.png", "/tmp/track.mp3"]);
+    await mixed;
+    assert.deepEqual(h.log.imports, [["/tmp/track.mp3"]], "Mixed imports exclude images");
+    assert.equal(h.log.updates.length, 1);
+
+    h.flags.saveWaiting = true;
+    const blocked = drop(null);
+    assert.equal(snapshots.length, 4, "Blocked drops still consume their native snapshot");
+    snapshots[3].resolve(["/tmp/cover.png"]);
+    await blocked;
+    assert.deepEqual(h.log.imports, [["/tmp/track.mp3"]]);
+    assert.equal(h.log.updates.length, 1, "A blocked drop cannot edit artwork");
+
+    h.flags.saveWaiting = false;
+    h.env.pending = () => null;
+    h.macDrop({ target: null });
+    assert.equal(snapshots.length, 5, "Full edit queues still consume native snapshots");
+    snapshots[4].reject(new Error("snapshot expired"));
+    await settle();
+    assert.equal(h.log.updates.length, 1);
+    assert.deepEqual(h.log.imports, [["/tmp/track.mp3"]]);
   }
 });
 
-test("artwork drops retain the release target through asynchronous normalization and reject blocked edits", async () => {
-  const first = {...track(), id: 10}, second = {...track(), id: 20};
-  const cells = [0, 1].map(row => ({dataset: {row: String(row), key: "coverPath"},
-    classList: {add() {}, remove() {}}}));
-  let hit = cells[0], installedId, resolveImage;
-  const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
-    state: {tracks: [first, second], tracksById: new Map([[10, first], [20, second]])},
-    navigator: {platform: "MacIntel"},
-    document: {querySelector: () => null, body: {classList: {toggle() {}}}, elementFromPoint: () => hit ? {closest: () => hit} : null},
-    registerActiveTempCoverPath: path => path,
-    invoke: () => new Promise(resolve => {resolveImage = resolve;}),
-    preserveOriginalCovers: async () => {}, updateTracks: updates => {installedId = updates[0].track.id; return true;},
-    render() {}, releaseActiveTempCoverPath() {}, addPaths() {assert.fail("Image drop should not import audio");}, status: message => assert.fail(message),
+test("dropped audio goes to import and an image goes to the cell under it, never both", async () => {
+  for (const platform of ["Linux x86_64", "MacIntel"]) {
+    const h = dropHarness({ platform, tracks: [dropTrack(1)] });
+    normalizeTo(h);
+    const snapshots = platform === "MacIntel" ? macSnapshots(h) : null;
+    const drop = async (paths, cell) => {
+      h.env.hit = cell;
+      if (!snapshots) return within(nativeDrop(h, paths));
+      const dropped = h.macDrop({ target: cell });
+      snapshots.at(-1).resolve(paths);
+      return within(dropped.results[0]);
+    };
+    await drop(["/tmp/a.mp3", "/tmp/b.flac"], h.cells[0]);
+    assert.deepEqual(h.log.imports, [["/tmp/a.mp3", "/tmp/b.flac"]], `${platform}: audio on an artwork cell imports`);
+    assert.deepEqual(h.log.updates, []);
+
+    await drop(["/tmp/a.mp3", "/tmp/cover.png"], h.cells[0]);
+    assert.equal(h.log.updates.length, 1, `${platform}: an image on an artwork cell becomes its cover`);
+    assert.equal(h.log.imports.length, 1, `${platform}: the audio beside it is not imported`);
+
+    await drop(["/tmp/cover.png"], h.fakeCell(0, "title"));
+    await drop(["/tmp/cover.png"], null);
+    assert.deepEqual(h.log.statuses, ["Drop the image onto an artwork cell.", "Drop the image onto an artwork cell."], platform);
+    assert.equal(h.log.updates.length, 1);
+    assert.equal(h.log.imports.length, 1, `${platform}: an unresolved image never becomes an audio import`);
+
+    await drop(["/tmp/cover.png", "/tmp/c.m4a"], null);
+    assert.deepEqual(h.log.imports.at(-1), ["/tmp/c.m4a"], `${platform}: mixed drops outside art import only the audio`);
+  }
+});
+
+test("a dropped image's temporary file is released as kept or discarded", async () => {
+  const run = async mutate => {
+    const h = dropHarness({ platform: "Linux x86_64", tracks: [dropTrack(1)] });
+    h.env.hit = h.cells[0];
+    normalizeTo(h, "/tmp/n.jpg");
+    mutate(h);
+    await within(nativeDrop(h, ["/tmp/cover.png"]));
+    return h;
   };
-  context.artworkDropPreview = { nativeHover() {}, end() {} };
-  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-  context.artworkImagePath = state.artworkImagePath;
-  vm.runInContext(functionSource("function artworkDropBlocked()", "async function resolveArtworkDragPosition("), context);
-  const event = type => context.handleArtworkDrag({payload: {type, paths: ["/tmp/cover.png"], position: {x: 10, y: 20}}});
-  await event("enter"); hit = cells[1]; await event("over"); await event("leave");
-  context.saveWaiting = true; await event("drop"); assert.equal(resolveImage, undefined);
-  context.saveWaiting = false;
+  let h = await run(() => {});
+  assert.deepEqual(h.log.registered, ["/tmp/n.jpg"]);
+  assert.deepEqual(h.log.released, [["/tmp/n.jpg", false]], "an installed cover is kept");
+  assert.deepEqual(h.log.preserved, [[1]]);
+  assert.equal(h.log.renders, 1);
+
+  h = await run(drop => { drop.env.updateResult = false; });
+  assert.deepEqual(h.log.released, [["/tmp/n.jpg", true]], "a rejected update discards the file");
+
+  h = await run(drop => { drop.env.commands.set("save_temp_image_from_path", () => { drop.session.tracksById.clear(); return "/tmp/n.jpg"; }); });
+  assert.deepEqual(h.log.released, [["/tmp/n.jpg", true]], "a track removed during normalization discards the file");
+  assert.deepEqual(h.log.updates, []);
+  assert.equal(h.log.renders, 0);
+
+  h = await run(drop => { drop.env.commands.set("save_temp_image_from_path", () => { throw new Error("unreadable"); }); });
+  assert.deepEqual(h.log.registered, [], "a failed normalization registers nothing");
+  assert.match(h.log.statuses[0], /Could not use the dropped files/);
+});
+
+test("artwork drops retain the release target through asynchronous normalization and reject blocked edits", async () => {
+  const [first, second] = [dropTrack(10), dropTrack(20)];
+  const h = dropHarness({ platform: "Linux x86_64", tracks: [first, second] });
+  const image = deferred();
+  h.env.commands.set("save_temp_image_from_path", () => image.promise);
+  const event = type => h.native({ type, paths: ["/tmp/cover.png"], position: { x: 10, y: 20 } });
+  await event("enter"); h.env.hit = h.cells[1]; await event("over"); await event("leave");
+  h.flags.saveWaiting = true;
+  await within(event("drop"));
+  assert.deepEqual(h.log.invokes, [], "a blocked drop does not normalize the image");
+  assert.equal(h.log.admitted, 0);
+  h.flags.saveWaiting = false;
   const pending = event("drop");
-  context.state.tracks.reverse(); hit = cells[0]; resolveImage("/tmp/normalized.jpg"); await pending;
-  assert.equal(installedId, second.id, "An async drop must retain the identity hit at release even after reorder");
+  await settle();
+  assert.equal(h.log.invokes.length, 1);
+  h.session.tracks.reverse(); h.env.hit = h.cells[0];
+  image.resolve("/tmp/normalized.jpg");
+  await within(pending);
+  assert.deepEqual(h.log.updates.map(([[id]]) => id), [second.id], "An async drop must retain the identity hit at release even after reorder");
 });
 
 test("native artwork hover converts coordinates and decorates without IPC or pending edits", async () => {
   for (const platform of ["Win32", "Linux x86_64"]) {
-    const classes = new Set();
-    let hitTests = 0;
-    const scheduled = new Set();
-    const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
-      navigator: {platform}, window: {devicePixelRatio: 2}, artworkDropScale, isSupportedZoomPercent: state.isSupportedZoomPercent,
-      document: {documentElement: {dataset: {zoomPercent: "100", zoomRevision: "0"}}, body: {classList: {toggle() {}}},
-        elementFromPoint(x, y) {hitTests++; assert.equal(x, 10); assert.equal(y, 20); return {closest: () => ({dataset: {key: "coverPath"}, classList: {add: name => classes.add(name), remove: name => classes.delete(name)}})};}},
-      invoke() {assert.fail("Hover cannot invoke IPC");}, runPendingEdit() {assert.fail("Hover cannot join the edit queue");}, status: message => assert.fail(message),
-    };
-    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-    context.artworkImagePath = state.artworkImagePath;
-    vm.runInContext(functionSource("function artworkDropBlocked()", "function handleMacosFileDrop("), context);
-    context.artworkDropPreview = createArtworkDropPreview({
-      blocked: context.artworkDropBlocked, targetAtPoint: context.artworkDropTarget,
-      resolvePosition: context.resolveArtworkDragCoordinates,
-      schedule: callback => {scheduled.add(callback); return callback;}, cancel: callback => scheduled.delete(callback),
-    });
-    const handler = vm.runInContext("artworkDragListener", context);
-    const position = platform === "Win32" ? {x:20,y:40} : {x:10,y:20};
-    await handler({payload: {type: "enter", paths: ["/tmp/a.png"], position}});
-    for (let i = 0; i < 100; i++) await handler({payload: {type: "over", position}});
-    assert.equal(scheduled.size, 1);
-    for (const callback of [...scheduled]) {scheduled.delete(callback); callback();}
-    assert.equal(hitTests, 1); assert(classes.has("artwork-drop-target"));
-    await handler({payload: {type: "leave"}});
-    assert.equal(classes.size, 0); assert.equal(scheduled.size, 0);
+    const h = dropHarness({ platform, devicePixelRatio: 2 });
+    h.env.hit = h.cells[0];
+    const position = platform === "Win32" ? { x: 20, y: 40 } : { x: 10, y: 20 };
+    await h.native({ type: "enter", paths: ["/tmp/a.png"], position });
+    for (let i = 0; i < 100; i++) await h.native({ type: "over", position });
+    assert.equal(h.scheduled.size, 1);
+    h.flushPreview();
+    assert.deepEqual(h.hits, [[10, 20]]);
+    assert(h.cells[0].classes.has("artwork-drop-target"));
+    await h.native({ type: "leave" });
+    assert.equal(h.cells[0].classes.size, 0);
+    assert.equal(h.scheduled.size, 0);
+    assert.deepEqual(h.log.invokes, []);
+    assert.equal(h.log.admitted, 0);
+    assert.deepEqual(h.log.statuses, []);
   }
 });
 
 test("a macOS drop is admitted before native path lookup so Save and Quit await it", async () => {
-  const item = {...track(), id: 42};
-  let finishPaths, pendingRegistered = false, installedId;
-  const context = {startupRecoveryBlocked: false, savingChanges: false, saveWaiting: false, revertingSelection: false, filenameRenameInProgress: false,
-    state: {tracks: [item], tracksById: new Map([[42, item]])}, navigator: {platform: "MacIntel"},
-    document: {body: {classList: {toggle() {}}}},
-    invoke: command => command === "read_macos_drop_paths" ? new Promise(resolve => {finishPaths = resolve;}) : Promise.resolve("/tmp/normalized.jpg"),
-    registerActiveTempCoverPath: path => path, preserveOriginalCovers: async () => {},
-    updateTracks: updates => {installedId = updates[0].track.id; return true;}, render() {}, releaseActiveTempCoverPath() {},
-    addPaths() {assert.fail("Image must not be imported as audio");}, status: message => assert.fail(message),
-    runPendingEdit: operation => {pendingRegistered = true; return operation();},
-  };
-  context.artworkDropPreview = { end() {} };
-  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-  context.artworkImagePath = state.artworkImagePath;
-  vm.runInContext(functionSource("function artworkDropBlocked()", 'if (navigator.platform.startsWith("Mac")) {'), context);
-  const pending = context.handleMacosFileDrop({preventDefault() {}, target: {closest: () => ({dataset: {row: "0", key: "coverPath"}})}, dataTransfer: {files: [{name: "cover.png"}]}});
-  assert.equal(pendingRegistered, true);
-  assert.equal(installedId, undefined);
-  context.saveWaiting = true; finishPaths(["/tmp/cover.png"]); await pending;
-  assert.equal(installedId, 42, "Save waiting after admission must not discard the pending drop");
+  const h = dropHarness({ tracks: [dropTrack(42)] });
+  normalizeTo(h);
+  const snapshots = macSnapshots(h);
+  const { results: [pending] } = h.macDrop({ target: h.cells[0] });
+  assert.equal(h.log.admitted, 1);
+  assert.deepEqual(h.log.updates, []);
+  h.flags.saveWaiting = true;
+  snapshots[0].resolve(["/tmp/cover.png"]);
+  await within(pending);
+  assert.deepEqual(h.log.updates.map(([[id]]) => id), [42], "Save waiting after admission must not discard the pending drop");
+});
+
+test("a native drop admitted before Save waits keeps going, but another blocker discards it", async () => {
+  for (const [flag, installed] of [["saveWaiting", true], ["saving", false], ["recovery", false], ["reverting", false], ["renaming", false]]) {
+    const h = dropHarness({ platform: "Linux x86_64", tracks: [dropTrack(1)] });
+    h.env.hit = h.cells[0];
+    normalizeTo(h);
+    h.env.pending = operation => { h.flags[flag] = true; return operation(); };
+    await within(nativeDrop(h, ["/tmp/cover.png"]));
+    assert.equal(h.log.updates.length, installed ? 1 : 0, flag);
+    assert.deepEqual(h.log.invokes.map(([command]) => command), installed ? ["save_temp_image_from_path"] : [], flag);
+  }
 });
 
 test("a native artwork drop rejects a zoom transition before hit testing", async () => {
-  let message;
-  const context = {startupRecoveryBlocked: false, savingChanges: false, revertingSelection: false, filenameRenameInProgress: false, saveWaiting: false, trackStructureVersion: 0,
-    document: {documentElement: {dataset: {zoomRevision: "1"}}, body: {classList: {toggle() {}}}},
-    artworkDropBlocked: () => false, runPendingEdit: operation => operation(),
-    handleArtworkDrag: async () => {}, status: text => {message = text;},
-    resolveArtworkDragPosition: async event => {context.document.documentElement.dataset.zoomRevision = "2"; return event;},
-  };
-  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-  vm.runInContext(functionSource("const artworkDragListener =", "function handleMacosFileDrop(") + ";globalThis.handler = artworkDragListener;", context);
-  let applied = false;
-  context.handleArtworkDrag = async event => {if (event.payload.type === "drop") applied = true;};
-  await context.handler({payload: {type: "drop", paths: ["/tmp/cover.png"], position: {x:10,y:20}}});
-  assert.equal(applied, false);
-  assert.match(message, /Zoom changed during the drop/);
+  const h = dropHarness({ platform: "Linux x86_64" });
+  h.env.hit = h.cells[0];
+  h.env.pending = operation => { h.document.documentElement.dataset.zoomRevision = "1"; return operation(); };
+  await within(nativeDrop(h, ["/tmp/cover.png"]));
+  assert.match(h.log.statuses[0], /Zoom changed during the drop/);
+  assert.deepEqual(h.hits, []);
+  assert.deepEqual(h.log.invokes, []);
+  assert.deepEqual(h.log.updates, []);
+});
+
+test("a native artwork drop rejects a track list change before hit testing", async () => {
+  const h = dropHarness({ platform: "Linux x86_64" });
+  h.env.hit = h.cells[0];
+  h.env.pending = operation => { h.env.structureVersion += 1; return operation(); };
+  await within(nativeDrop(h, ["/tmp/cover.png", "/tmp/audio.mp3"]));
+  assert.match(h.log.statuses[0], /The track list changed during the drop/);
+  assert.deepEqual(h.hits, []);
+  assert.deepEqual(h.log.invokes, []);
+  assert.deepEqual(h.log.imports, []);
 });
 
 test("native artwork drops reject unknown zoom before hit testing or importing paths", async () => {
-  for (const platform of ["Linux x86_64", "Win32"]) for (const dataset of [{}, {zoomPercent:"130"}, {zoomPercent:"115", zoomRevision:"0"}]) {
-    let message;
-    const context = {startupRecoveryBlocked:false, savingChanges:false, revertingSelection:false, filenameRenameInProgress:false, saveWaiting:false, trackStructureVersion:0,
-      document: {documentElement:{dataset}, body:{classList:{toggle(){}}}, elementFromPoint(){assert.fail("Unknown zoom cannot target a row");}},
-      navigator:{platform}, window:{devicePixelRatio:1.3}, artworkDropScale, isSupportedZoomPercent:state.isSupportedZoomPercent,
-      artworkDropBlocked:()=>false, runPendingEdit:operation=>operation(),
-      handleArtworkDrag:async event=>{if(event.payload.type === "drop") assert.fail("Unknown zoom cannot install artwork or import audio");},
-      status:text=>{message=text;},
-    };
-    context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
-  vm.createContext(context);
-    vm.runInContext(functionSource("function resolveArtworkDragCoordinates(", "function handleMacosFileDrop(")+";globalThis.handler=artworkDragListener;",context);
-    await context.handler({payload:{type:"drop", paths:["/tmp/art.png", "/tmp/audio.mp3"], position:{x:130,y:260}}});
-    assert.match(message,/Zoom is not ready/);
+  for (const platform of ["Linux x86_64", "Win32"]) for (const dataset of [{}, { zoomPercent: "130" }, { zoomPercent: "115", zoomRevision: "0" }]) {
+    const h = dropHarness({ platform, devicePixelRatio: 1.3, dataset });
+    h.env.hit = h.cells[0];
+    await within(nativeDrop(h, ["/tmp/art.png", "/tmp/audio.mp3"], { x: 130, y: 260 }));
+    assert.match(h.log.statuses[0], /Zoom is not ready/);
+    assert.deepEqual(h.hits, [], "Unknown zoom cannot target a row");
+    assert.deepEqual(h.log.invokes, []);
+    assert.deepEqual(h.log.imports, []);
+    assert.deepEqual(h.log.updates, []);
   }
+});
+
+test("a macOS drop of 1 to 50,000 items reads native paths and anything else is refused", async () => {
+  const names = count => Array.from({ length: count }, (_, i) => `file-${i}.mp3`);
+  const h = dropHarness();
+  const snapshots = macSnapshots(h);
+  const preview = { ended: 0 };
+  const originalEnd = h.preview.end;
+  h.preview.end = () => { preview.ended += 1; return originalEnd(); };
+
+  const zero = h.macDrop({ names: [] });
+  assert.equal(zero.event.prevented, 1);
+  await within(zero.results[0]);
+  assert.deepEqual(h.log.statuses, [NO_DROP_PATHS]);
+  assert.deepEqual(h.log.invokes, [], "An empty drop has no native snapshot to consume");
+  assert.equal(h.log.admitted, 0);
+
+  const missing = { preventDefault() {}, target: null };
+  await within(h.dispatchDocument("drop", missing)[0]);
+  assert.deepEqual(h.log.statuses, [NO_DROP_PATHS, NO_DROP_PATHS]);
+
+  const tooMany = h.macDrop({ names: names(50_001) });
+  await within(tooMany.results[0]);
+  assert.deepEqual(h.log.invokes, [["read_macos_drop_paths", { fileNames: [] }]], "An oversized drop consumes its snapshot without names");
+  assert.equal(h.log.statuses.length, 3);
+  assert.equal(h.log.statuses[2], NO_DROP_PATHS);
+  assert.equal(h.log.admitted, 0);
+  assert.equal(h.log.imports.length, 0);
+
+  const limit = h.macDrop({ names: names(50_000) });
+  assert.equal(h.log.invokes.at(-1)[1].fileNames.length, 50_000);
+  assert.equal(h.log.admitted, 1);
+  snapshots.at(-1).resolve(["/tmp/a.mp3"]);
+  await within(limit.results[0]);
+  assert.deepEqual(h.log.imports, [["/tmp/a.mp3"]]);
+  assert.equal(h.log.statuses.length, 3, "The limit itself is accepted");
+  assert.equal(preview.ended, 4, "every drop ends the drag preview");
+});
+
+test("a blocked macOS drop that is out of bounds consumes the snapshot without a status", async () => {
+  const h = dropHarness();
+  h.flags.recovery = true;
+  await within(h.macDrop({ names: Array.from({ length: 50_001 }, (_, i) => `f${i}.mp3`) }).results[0]);
+  await within(h.macDrop({ names: [] }).results[0]);
+  assert.deepEqual(h.log.invokes, [["read_macos_drop_paths", { fileNames: [] }]]);
+  assert.deepEqual(h.log.statuses, []);
+});
+
+test("every editor blocker stops drops and drag highlighting", async () => {
+  for (const flag of DROP_FLAGS) {
+    const mac = dropHarness({ tracks: [dropTrack(1)] });
+    normalizeTo(mac);
+    const snapshots = macSnapshots(mac);
+    mac.flags[flag] = true;
+    const { results: [pending] } = mac.macDrop({ target: mac.cells[0], names: ["cover.png"] });
+    assert.equal(snapshots.length, 1, `${flag}: the native snapshot is consumed`);
+    assert.deepEqual(snapshots[0].fileNames, ["cover.png"], flag);
+    snapshots[0].resolve(["/tmp/cover.png", "/tmp/a.mp3"]);
+    await within(pending);
+    assert.equal(mac.log.admitted, 0, flag);
+    assert.deepEqual([mac.log.updates, mac.log.imports, mac.log.statuses], [[], [], []], flag);
+    mac.dispatchDocument("dragover", { preventDefault() {}, clientX: 5, clientY: 6 });
+    assert.equal(mac.bodyClasses.has("drop-active"), false, `${flag}: no drop highlight`);
+
+    const native = dropHarness({ platform: "Linux x86_64", tracks: [dropTrack(1)] });
+    native.env.hit = native.cells[0];
+    normalizeTo(native);
+    native.flags[flag] = true;
+    await native.native({ type: "enter", paths: ["/tmp/cover.png"], position: { x: 10, y: 20 } });
+    assert.equal(native.bodyClasses.has("drop-active"), false, `${flag}: no native highlight`);
+    await within(nativeDrop(native, ["/tmp/cover.png", "/tmp/a.mp3"]));
+    assert.equal(native.log.admitted, 0, flag);
+    assert.deepEqual([native.log.invokes, native.log.updates, native.log.imports, native.log.statuses], [[], [], [], []], flag);
+  }
+});
+
+test("main.js blocks drops while recovery, saving, Save waiting, reverting, or a filename rename is active", () => {
+  const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+  const context = vm.createContext({});
+  const names = ["startupRecoveryBlocked", "savingChanges", "saveWaiting", "revertingSelection", "filenameRenameInProgress"];
+  vm.runInContext(`let ${names.join(" = false, ")} = false;\n${sourceSection(source, "function artworkDropBlocked(", "installArtworkDrop({")}`, context);
+  const blockedWith = (name, options) => {
+    for (const other of names) vm.runInContext(`${other} = ${other === name}`, context);
+    return context.artworkDropBlocked(options);
+  };
+  assert.equal(blockedWith(null), false);
+  for (const name of names) {
+    assert.equal(blockedWith(name), true, name);
+    assert.equal(blockedWith(name, { ignoreSaveWaiting: true }), name !== "saveWaiting", `${name} with an admitted drop`);
+  }
+  assert.match(source, /blocked: artworkDropBlocked,/);
+  assert.match(source, /isBlocked: artworkDropBlocked,/);
+});
+
+test("the drop highlight follows native drags and clears when they end or are blocked", async () => {
+  const h = dropHarness({ platform: "Linux x86_64" });
+  h.env.hit = h.cells[0];
+  const position = { x: 10, y: 20 };
+  await h.native({ type: "enter", paths: ["/tmp/a.mp3"], position });
+  assert.equal(h.bodyClasses.has("drop-active"), true, "enter highlights the window");
+  await h.native({ type: "over", position });
+  assert.equal(h.bodyClasses.has("drop-active"), true);
+  await h.native({ type: "leave" });
+  assert.equal(h.bodyClasses.has("drop-active"), false);
+  await h.native({ type: "over", position });
+  h.flags.saveWaiting = true;
+  await h.native({ type: "over", position });
+  assert.equal(h.bodyClasses.has("drop-active"), false, "a blocked editor is not a drop target");
+  await within(nativeDrop(h, ["/tmp/a.mp3"]));
+  assert.equal(h.bodyClasses.has("drop-active"), false);
+});
+
+test("macOS drag events paint the preview from DOM coordinates and the native hint", async () => {
+  const h = dropHarness();
+  h.env.hit = h.cells[0];
+  const hint = payload => h.listeners.get("artwork-drag-hint")({ payload });
+  const over = (name, extra = {}) => {
+    const event = { prevented: 0, preventDefault() { this.prevented += 1; }, clientX: 5, clientY: 6, ...extra };
+    h.dispatchDocument(name, event);
+    return event;
+  };
+  hint({ sessionId: 1, phase: "enter", hasImageFile: true });
+  assert.equal(h.bodyClasses.has("drop-active"), false, "an enter hint alone does not highlight the window");
+  assert.equal(over("dragenter").prevented, 1);
+  assert.equal(over("dragover").prevented, 2, "the shared dragover handler also allows the drop");
+  assert.equal(h.bodyClasses.has("drop-active"), true);
+  h.flushPreview();
+  assert.deepEqual(h.hits, [[5, 6]], "macOS uses browser coordinates without native conversion");
+  assert(h.cells[0].classes.has("artwork-drop-target"));
+
+  over("dragleave", { relatedTarget: {} });
+  over("dragleave", { relatedTarget: null, clientX: 100, clientY: 100 });
+  assert.equal(h.bodyClasses.has("drop-active"), true, "child transitions keep the drag alive");
+  assert(h.cells[0].classes.has("artwork-drop-target"));
+  for (const [clientX, clientY] of [[0, 100], [100, 0], [940, 100], [100, 680]]) {
+    over("dragover"); h.flushPreview();
+    assert(h.cells[0].classes.has("artwork-drop-target"));
+    over("dragleave", { relatedTarget: null, clientX, clientY });
+    assert.equal(h.bodyClasses.has("drop-active"), false, `leaving at ${clientX},${clientY} clears the highlight`);
+    assert.equal(h.cells[0].classes.size, 0);
+  }
+
+  over("dragover"); h.flushPreview();
+  hint({ sessionId: 1, phase: "leave", hasImageFile: false });
+  assert.equal(h.bodyClasses.has("drop-active"), false, "a leave hint clears the highlight");
+  over("dragover");
+  hint({ sessionId: 2, phase: "enter", hasImageFile: true });
+  assert.equal(h.bodyClasses.has("drop-active"), true, "an enter hint leaves the highlight alone");
+  hint({}); hint({ sessionId: 2, phase: "bogus", hasImageFile: true });
+  assert.equal(h.bodyClasses.has("drop-active"), true, "a malformed hint changes nothing");
+
+  h.flushPreview();
+  assert(h.cells[0].classes.has("artwork-drop-target"));
+  const dropped = h.macDrop({ names: [] });
+  assert.equal(dropped.event.prevented, 1);
+  assert.equal(h.bodyClasses.has("drop-active"), false, "a drop clears the highlight");
+  assert.equal(h.cells[0].classes.size, 0);
+});
+
+test("a drag-hint listener that cannot start is logged and the drop handlers still work", async t => {
+  const errors = t.mock.method(console, "error", () => {});
+  const h = dropHarness({ listenFails: true });
+  await settle();
+  assert.equal(errors.mock.callCount(), 1);
+  assert.equal(errors.mock.calls[0].arguments[0], "Artwork drag preview is unavailable");
+  assert.equal(h.handlers(h.documentListeners, "drop").length, 1);
+  await within(h.macDrop({ names: [] }).results[0]);
+  assert.deepEqual(h.log.statuses, [NO_DROP_PATHS]);
+});
+
+test("macOS routes browser drag events and Windows or GTK route native ones", () => {
+  const mac = dropHarness({ platform: "MacIntel" });
+  assert.equal(mac.hasNativeHandler(), false, "macOS disables Tauri's native drag interception");
+  assert.deepEqual([...mac.listeners.keys()], ["artwork-drag-hint"]);
+  for (const name of ["dragenter", "dragover", "dragleave", "drop"]) assert(mac.documentListeners.has(name), name);
+
+  for (const platform of ["Win32", "Linux x86_64"]) {
+    const other = dropHarness({ platform });
+    assert.equal(other.hasNativeHandler(), true, platform);
+    assert.deepEqual([...other.listeners.keys()], [], "the native drag hint exists only on macOS");
+    for (const name of ["dragenter", "dragleave"]) assert.equal(other.documentListeners.has(name), false, `${platform} ${name}`);
+    const dropEvent = { prevented: 0, preventDefault() { this.prevented += 1; } };
+    other.dispatchDocument("drop", dropEvent);
+    assert.equal(dropEvent.prevented, 1, "the webview never navigates to a dropped file");
+    assert.equal(other.log.admitted, 0);
+    assert.deepEqual(other.log.invokes, []);
+    const dragover = { prevented: 0, preventDefault() { this.prevented += 1; } };
+    other.dispatchDocument("dragover", dragover);
+    assert.equal(dragover.prevented, 1);
+  }
+});
+
+test("scrolling, resizing, and drag cancellation keep the preview in step with the grid", () => {
+  const h = dropHarness();
+  h.env.hit = h.cells[0];
+  let sessionId = 0;
+  const hint = payload => h.listeners.get("artwork-drag-hint")({ payload });
+  const hover = () => {
+    hint({ sessionId: ++sessionId, phase: "enter", hasImageFile: true });
+    h.dispatchDocument("dragover", { preventDefault() {}, clientX: 5, clientY: 6 });
+    h.flushPreview();
+  };
+  hover();
+  assert(h.cells[0].classes.has("artwork-drop-target"));
+  const [scroll] = h.gridListeners.get("scroll");
+  assert.equal(scroll.options.passive, true);
+  h.env.hit = h.cells[1];
+  for (let i = 0; i < 100; i++) scroll.handler();
+  assert.equal(h.scheduled.size, 1, "scroll refreshes coalesce");
+  h.flushPreview();
+  assert.equal(h.cells[1].classes.has("artwork-drop-target"), true);
+  assert.equal(h.cells[0].classes.has("artwork-drop-target"), false);
+
+  h.dispatch(h.windowListeners, "resize", {});
+  assert.equal(h.cells[1].classes.size, 0, "resizing invalidates the pointer");
+  h.flushPreview();
+  assert.equal(h.cells[1].classes.size, 0);
+
+  for (const [name, cancel] of [
+    ["blur", () => h.dispatch(h.windowListeners, "blur", {})],
+    ["hidden page", () => { h.document.hidden = true; h.dispatchDocument("visibilitychange", {}); h.document.hidden = false; }],
+    ["Escape", () => h.dispatchDocument("keydown", { key: "Escape" })],
+  ]) {
+    h.env.hit = h.cells[0];
+    hover();
+    assert.equal(h.bodyClasses.has("drop-active"), true, name);
+    cancel();
+    assert.equal(h.bodyClasses.has("drop-active"), false, name);
+    assert.equal(h.cells[0].classes.size, 0, name);
+    h.dispatchDocument("dragover", { preventDefault() {}, clientX: 5, clientY: 6 });
+    h.flushPreview();
+    assert.equal(h.cells[0].classes.size, 0, `${name} suppresses the same drag until its native exit`);
+    hint({ sessionId, phase: "leave", hasImageFile: false });
+  }
+
+  h.env.hit = h.cells[0];
+  hover();
+  h.dispatchDocument("visibilitychange", {});
+  h.dispatchDocument("keydown", { key: "a" });
+  assert.equal(h.bodyClasses.has("drop-active"), true, "a visible page and other keys keep the drag");
+  assert(h.cells[0].classes.has("artwork-drop-target"));
+  assert.equal(h.documentListeners.get("keydown")[0].options, true, "Escape is handled before focused controls");
+  h.dispatchDocument("dragend", {});
+  assert.equal(h.bodyClasses.has("drop-active"), false);
+  assert.equal(h.cells[0].classes.size, 0);
 });

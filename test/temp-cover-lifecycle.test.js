@@ -15,7 +15,7 @@ test("every full-quality artwork source enters the managed lifecycle", () => {
   assert.match(source, /path = await invoke\("select_cover_art"\)[\s\S]+?installCoverImage\(path, coverTracks/);
   assert.match(source, /async function installCoverImage\(path, coverTracks[\s\S]+?path = registerActiveTempCoverPath\(path\)/);
   assert.match(source, /const path = await invoke\("paste_cover_art_from_clipboard"\)/);
-  assert.match(source, /registerActiveTempCoverPath\(await invoke\("save_temp_image_from_path"/);
+  // Dropped images register and release their file in artwork-drop.test.js.
 });
 
 test("copy and full preview retain artwork while asynchronous use is active", () => {

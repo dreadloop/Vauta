@@ -43,7 +43,7 @@ controls do not depend on duplicated height calculations.
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
-| `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
+| `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation, plus the drop wiring: native and macOS browser drop listeners, the 50,000-item drop bound, routing of image drops to artwork and other drops to import, and the drag-state hooks |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
@@ -491,6 +491,17 @@ a track-structure or zoom-revision change. Native coordinate drops also reject a
 unknown percentage or revision before hit testing, including while zoom controls
 are initializing or after initialization failed. Normalization retains the
 destination's stable track ID.
+`artwork-drop.js` owns the drop wiring through `installArtworkDrop`. `main.js` creates the
+preview and keeps `artworkDropBlocked`, which reads the five editor flags (startup recovery,
+saving, Save waiting, reverting, and filename rename); `{ ignoreSaveWaiting: true }` is for a
+drop the pending-edit queue already admitted. It passes the installer the preview,
+`getSession()`, a track-structure version reader, `runPendingEdit`, `addPaths`, the status
+functions, the cover store's register and release functions, `preserveOriginalCovers`,
+`updateTracks`, and `render`. A dropped image reaches the track through `updateTracks` in
+`applyDroppedPaths`, which holds the temporary file active until the update succeeds or fails.
+The cover change confirmation and `installCoverImage` serve the picker, paste, and clear paths
+and stay in `main.js`. The installer registers its document, window, and grid listeners together,
+when `main.js` calls it during startup.
 Synthetic desktop tests dispatch macOS browser drops with isolated native path
 snapshots at 80%, 100%, 125%, and 150% page zoom and after resizing. They validate DOM
 routing and save behavior; actual Finder drags independently exercise native

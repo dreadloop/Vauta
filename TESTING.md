@@ -45,6 +45,7 @@ handoff. No test should read or write a personal music library.
 | Test artwork dimensions, format consistency, or embedded FLAC fixture preservation | `test/artwork-fixtures.test.js` |
 | Session text admission, search-cache eviction, or deferred open path bounds | `test/resource-limits.test.js` and native `resource_` tests |
 | Startup recovery screen, recovery actions, OS-open queue draining, or startup readiness | `test/startup-recovery.test.js`, `test/open-flow.test.js`, and `test/recovery-copy.test.js`, which import `startup-open.js` |
+| Artwork drop routing, the 50,000-item drop bound, drop blockers, or the drag highlight | `test/artwork-drop.test.js`, which imports `artwork-drop.js` |
 | Cover load queue bounds, embedded and preview cover loads, original-cover preservation, or saved-cover restore | `test/cover-load-queue.test.js`, which imports `cover-store.js` |
 | Temporary cover ownership, cleanup batching, retry limits, or Undo and Redo while a cover is being deleted | `test/temp-cover-lifecycle.test.js`, which imports `cover-store.js` |
 | Native capability, CSP, or asset-scope changes | `test/capabilities.test.js` |
@@ -78,6 +79,12 @@ flag, so they run the shipped code instead of slices of `main.js`.
 fake session, `invoke`, and render hooks. Cleanup tests mock only `setTimeout` to step the
 100 ms cleanup delay. `cover-change-undo-limit.test.js` runs the real store beneath the
 `main.js` cover change slices.
+`artwork-drop.js` tests use `test/helpers/artwork-drop.js`, which installs the real module with a
+fake document, window, `invoke`, and editor flags, captures its listeners, and bounds every
+wait so a regression fails instead of hanging. They cover image versus audio routing, the
+blocked states, the drop count bound, zoom and track-list changes during a drop, temporary
+file release, and the highlight and cancellation hooks. Only `artworkDropBlocked`, which
+reads `main.js` state, runs as a `main.js` slice.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
 The source-section helper rejects
