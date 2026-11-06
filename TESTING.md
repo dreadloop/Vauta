@@ -78,6 +78,8 @@ explicit save retries. Desktop save journeys also inspect `NSWindow.isDocumentEd
 
 A source assertion proves a structural contract. It does not prove the complete
 webview behavior. Prefer an executable state or desktop regression when practical.
+Prefer importing a module over regex-matching source text. Use source-text assertions
+only for static contracts such as HTML attributes, CSP, asset lists, and design tokens.
 Node coverage reports only code imported by those tests, principally
 `track-state.js`; it is not whole-application coverage.
 `formatter-copy.test.js` executes the formatter with an isolated DOM and native-call
