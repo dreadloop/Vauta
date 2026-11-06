@@ -6743,6 +6743,126 @@ mod tests {
         );
     }
 
+    /// Writes an MP3 whose ID3v2 tag has an extended header and/or a v2.4
+    /// footer, followed by `padding` zero bytes inside the declared body.
+    fn write_mp3_with_framing(
+        path: &Path,
+        version: Version,
+        extended_header: bool,
+        footer: bool,
+        padding: usize,
+    ) -> Vec<u8> {
+        let audio = test_audio_payload();
+        let mut tag = Tag::new();
+        tag.set_title("Original title");
+        tag.set_artist("Original artist");
+        tag.set_album("Original album");
+        let mut plain = Vec::new();
+        Encoder::new()
+            .version(version)
+            .encode(&tag, &mut plain)
+            .unwrap();
+        let mut body = Vec::new();
+        if extended_header {
+            body.extend([0, 0, 0, 6, 1, 0]);
+        }
+        body.extend(&plain[10..]);
+        body.extend(std::iter::repeat_n(0u8, padding));
+        let mut bytes = plain[..6].to_vec();
+        if extended_header {
+            bytes[5] |= 0x40;
+        }
+        if footer {
+            bytes[5] |= 0x10;
+        }
+        bytes.extend(
+            (0..4)
+                .rev()
+                .map(|index| ((body.len() >> (7 * index)) & 0x7f) as u8),
+        );
+        bytes.extend(body);
+        if footer {
+            let header = bytes[3..10].to_vec();
+            bytes.extend(b"3DI");
+            bytes.extend(header);
+        }
+        bytes.extend(&audio);
+        fs::write(path, bytes).unwrap();
+        audio
+    }
+
+    /// Saves a new title into an MP3 from `write_mp3_with_framing` and checks
+    /// that the new tag replaces the whole old tag region and nothing else.
+    fn assert_framed_mp3_save(
+        version: Version,
+        extended_header: bool,
+        footer: bool,
+        padding: usize,
+        title: &str,
+        fits_old_region: bool,
+    ) {
+        let root = TestDirectory::new();
+        let path = root.0.join("track.mp3");
+        let audio = write_mp3_with_framing(&path, version, extended_header, footer, padding);
+        let mut with_v1 = fs::read(&path).unwrap();
+        with_v1.extend_from_slice(&id3v1_tag_bytes("Old", "Old", "Old", "", "", None, 17));
+        fs::write(&path, &with_v1).unwrap();
+        let old_region = with_v1.len() - 128 - audio.len();
+        let mut track = track_to_save(&root.0, "track.mp3");
+        track.title = title.to_string();
+        track.artist = "Original artist".to_string();
+        track.album = "Original album".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        let staged = fs::read(&prepared.staged).unwrap();
+        let region = id3v2_region_length(&prepared.staged);
+        let context = format!(
+            "{version:?} extended={extended_header} footer={footer} padding={padding} title={}",
+            title.len()
+        );
+        assert_eq!(staged[3], 4, "{context}: written as ID3v2.4");
+        assert_eq!(
+            staged[5] & 0x50,
+            0,
+            "{context}: no extended header or footer"
+        );
+        assert_eq!(&staged[region..], &audio[..], "{context}: audio payload");
+        if fits_old_region {
+            assert_eq!(region, old_region, "{context}: audio stays in place");
+        } else {
+            assert_eq!(
+                region,
+                unpadded_tag_length(&prepared.staged) + 2048,
+                "{context}: headroom padding"
+            );
+        }
+        let saved = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(saved.title(), Some(title), "{context}");
+        assert_eq!(saved.artist(), Some("Original artist"), "{context}");
+        assert_eq!(fs::read(&path).unwrap(), with_v1, "{context}: original");
+    }
+
+    #[test]
+    fn saving_an_mp3_with_an_extended_header_replaces_the_whole_old_tag() {
+        let long_title = "A much longer title than the original one".repeat(4);
+        for version in [Version::Id3v23, Version::Id3v24] {
+            for padding in [0, 4096] {
+                assert_framed_mp3_save(version, true, false, padding, "Short", true);
+                assert_framed_mp3_save(version, true, false, padding, &long_title, padding == 4096);
+            }
+        }
+    }
+
+    #[test]
+    fn saving_an_mp3_with_an_id3v24_footer_replaces_the_whole_old_tag() {
+        let long_title = "A much longer title than the original one".repeat(4);
+        assert_framed_mp3_save(Version::Id3v24, false, true, 0, "Short", true);
+        assert_framed_mp3_save(Version::Id3v24, false, true, 0, &long_title, false);
+        assert_framed_mp3_save(Version::Id3v24, true, true, 0, "Short", true);
+        assert_framed_mp3_save(Version::Id3v24, true, true, 0, &long_title, false);
+    }
+
     #[test]
     fn preparing_save_replaces_all_embedded_pictures_with_one_front_cover() {
         let root = TestDirectory::new();

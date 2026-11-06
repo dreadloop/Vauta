@@ -45,6 +45,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- Saving an MP3 whose tag has an extended header or footer no longer leaves part of
+  the old tag before the audio.
 - macOS window controls stay aligned after the unsaved marker changes.
 - Save and recovery outcomes stay accurate when part of a batch fails.
 - An open Automatic Filename Formatter window follows Theme and system appearance

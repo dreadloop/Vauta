@@ -34,7 +34,13 @@ when appropriate, and this document together.
    for MP3 canonicalize to ID3v2.4 and strip any legacy ID3v1 trailer, preserving
    pure audio payload bytes. The tag may carry zero padding: it fills the existing
    tag region when the new tag fits, and otherwise adds 2 KiB. Padding stays in the
-   tag region and never touches the payload.
+   tag region and never touches the payload. The replaced region is the 10-byte
+   header, the declared body (which includes any extended header), a v2.4 footer
+   when its `3DI` marker is present, and the zero bytes after it. Vauta computes
+   this region itself, because the pinned `id3` crate subtracts the extended
+   header from the body and ignores the footer, which would leave old-tag bytes in
+   front of the audio. Vauta declares the whole region in the header of the staged
+   copy before the crate writes, and never on the original file.
 8. Audio payload bytes must survive tag and artwork changes.
 9. A partial preparation failure may coexist with a successful transaction for the
    remaining files. Frontend saved baselines must update only for reported

@@ -558,13 +558,19 @@ For every submitted track with metadata changes, Rust:
 The `id3` crate writes no padding by default, and when a rewritten tag changes size
 it moves every byte after the tag. Rust therefore sizes the new MP3 tag before
 writing it (`write_mp3_tag` in `audio_metadata.rs`). The leading ID3v2 region is
-the 10-byte header, the declared body (which includes padding), and any zero bytes
-after it. A new tag that fits that region gets zero padding that fills it exactly,
+the 10-byte header, the declared body (which includes an extended header and
+padding), the footer of a v2.4 tag that has one, and any zero bytes after it. Rust
+computes this itself because the pinned `id3` crate subtracts the extended header
+from the body and ignores the footer, so it would leave the end of the old tag or
+the footer before the audio. Before writing, Rust rewrites the header of the
+staged copy (never the original) to clear the extended header and footer flags and
+to declare the footer as part of the body, so the crate replaces exactly that
+region. A new tag that fits that region gets zero padding that fills it exactly,
 so the file length and the audio offsets stay the same and only the tag bytes
 change. Any other tag gets 2 KiB of zero padding, so later small edits fit. Padding
 kept from an existing region is capped at 1 MiB, which also bounds the zero bytes
-scanned and buffered. A file with an ID3v2 footer or extended header, a tag declared
-past the end of the file, or no leading tag takes the 2 KiB path. `npm run
+scanned and buffered. A file with a tag declared past the end of the file, or no
+leading tag, takes the 2 KiB path. `npm run
 benchmark:save` measures this on a 64 MiB fixture. Fitting the region avoids
 the extra pass that moves the audio after the tag; the copy into `.staged` still
 happens.

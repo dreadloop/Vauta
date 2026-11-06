@@ -40,11 +40,62 @@ impl Write for ByteCounter {
     }
 }
 
-/// Returns the size of the leading ID3v2 region that `id3` replaces on a write:
-/// the 10-byte header, the declared tag body, and any zero bytes after it.
-/// Returns `None` when the file has no plain leading tag this code can size
-/// exactly (no tag, a footer or extended header, or a tag declared past the
-/// end of the file).
+const ID3V2_HEADER_BYTES: u64 = 10;
+const ID3V2_EXTENDED_HEADER_FLAG: u8 = 0x40;
+const ID3V2_FOOTER_FLAG: u8 = 0x10;
+/// Largest value a 4-byte synchsafe tag size can hold.
+const MAX_SYNCHSAFE_SIZE: u64 = (1 << 28) - 1;
+
+/// How the leading ID3v2 tag frames its body, as declared by its header.
+struct Id3v2Framing {
+    version: u8,
+    declared: u64,
+    extended_header: bool,
+    footer: bool,
+}
+
+impl Id3v2Framing {
+    /// Offset just past the tag: header, declared body, and the 10-byte footer.
+    fn end(&self) -> u64 {
+        ID3V2_HEADER_BYTES + self.declared + if self.footer { 10 } else { 0 }
+    }
+}
+
+/// Reads the leading ID3v2 header. Returns `None` for no tag or an
+/// unsupported version. A footer counts only when its flag is set on a
+/// v2.4 tag and the `3DI` marker follows the declared body.
+fn read_id3v2_framing(file: &mut File, length: u64) -> io::Result<Option<Id3v2Framing>> {
+    let mut header = [0u8; 10];
+    file.seek(SeekFrom::Start(0))?;
+    if length < 12 || file.read_exact(&mut header).is_err() || &header[..3] != b"ID3" {
+        return Ok(None);
+    }
+    let version = header[3];
+    if !(2..=4).contains(&version) {
+        return Ok(None);
+    }
+    let declared = header[6..10]
+        .iter()
+        .fold(0u64, |size, byte| (size << 7) | u64::from(byte & 0x7f));
+    let mut footer = false;
+    if version == 4 && header[5] & ID3V2_FOOTER_FLAG != 0 {
+        let mut marker = [0u8; 3];
+        file.seek(SeekFrom::Start(ID3V2_HEADER_BYTES + declared))?;
+        footer = file.read_exact(&mut marker).is_ok() && &marker == b"3DI";
+    }
+    Ok(Some(Id3v2Framing {
+        version,
+        declared,
+        extended_header: version >= 3 && header[5] & ID3V2_EXTENDED_HEADER_FLAG != 0,
+        footer,
+    }))
+}
+
+/// Returns the size of the leading ID3v2 region that a write replaces: the
+/// 10-byte header, the declared tag body (which includes any extended header
+/// and padding), the footer if present, and any zero bytes after it.
+/// Returns `None` when the file has no leading tag this code can size exactly
+/// (no tag, or a tag declared past the end of the file).
 fn existing_id3v2_region(file: &mut File) -> io::Result<Option<u64>> {
     let region = scan_id3v2_region(file);
     // `id3` probes the file format from the current position, so the cursor
@@ -55,19 +106,10 @@ fn existing_id3v2_region(file: &mut File) -> io::Result<Option<u64>> {
 
 fn scan_id3v2_region(file: &mut File) -> io::Result<Option<u64>> {
     let length = file.metadata()?.len();
-    let mut header = [0u8; 10];
-    file.seek(SeekFrom::Start(0))?;
-    if length < 12 || file.read_exact(&mut header).is_err() || &header[..3] != b"ID3" {
+    let Some(framing) = read_id3v2_framing(file, length)? else {
         return Ok(None);
-    }
-    // Extended header (0x40) and footer (0x10) change where the tag ends.
-    if !(2..=4).contains(&header[3]) || header[5] & 0x50 != 0 {
-        return Ok(None);
-    }
-    let declared = header[6..10]
-        .iter()
-        .fold(0u64, |size, byte| (size << 7) | u64::from(byte & 0x7f));
-    let tag_end = 10 + declared;
+    };
+    let tag_end = framing.end();
     if tag_end >= length {
         return Ok(None);
     }
@@ -87,6 +129,52 @@ fn scan_id3v2_region(file: &mut File) -> io::Result<Option<u64>> {
         }
     }
     Ok(Some(tag_end + zeros))
+}
+
+/// Rewrites the header of the staged copy so the `id3` crate replaces the whole
+/// old tag. The crate sizes the region it replaces as the declared body minus
+/// the extended header, and it ignores the footer, so it would leave the last
+/// bytes of the old tag, or the footer, in front of the audio. Clearing the
+/// extended header and footer flags and declaring the footer as part of the body
+/// makes the crate's region equal `existing_id3v2_region`. The new tag
+/// replaces the header anyway, and the old extended header is never parsed.
+/// Call this only on a staged copy, never on the user's original file.
+fn declare_whole_id3v2_region(file: &mut File) -> io::Result<()> {
+    let result = rewrite_id3v2_framing(file);
+    // `id3` probes the file format from the current position.
+    file.seek(SeekFrom::Start(0))?;
+    result
+}
+
+fn rewrite_id3v2_framing(file: &mut File) -> io::Result<()> {
+    let length = file.metadata()?.len();
+    let Some(framing) = read_id3v2_framing(file, length)? else {
+        return Ok(());
+    };
+    if !framing.extended_header && !framing.footer {
+        return Ok(());
+    }
+    let declared = framing.end() - ID3V2_HEADER_BYTES;
+    if declared > MAX_SYNCHSAFE_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ID3v2 tag is too large to rewrite",
+        ));
+    }
+    let mut header = [0u8; 10];
+    file.seek(SeekFrom::Start(0))?;
+    file.read_exact(&mut header)?;
+    if framing.extended_header {
+        header[5] &= !ID3V2_EXTENDED_HEADER_FLAG;
+    }
+    if framing.version == 4 {
+        header[5] &= !ID3V2_FOOTER_FLAG;
+    }
+    for (index, byte) in header[6..10].iter_mut().enumerate() {
+        *byte = ((declared >> (7 * (3 - index))) & 0x7f) as u8;
+    }
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&header)
 }
 
 /// Chooses the padding that keeps the audio payload in place. A new tag that
@@ -111,6 +199,7 @@ fn write_mp3_tag(path: &Path, tag: &Id3Tag) -> Result<(), String> {
         .open(path)
         .map_err(|e| error(&e))?;
     let region = existing_id3v2_region(&mut file).map_err(|e| error(&e))?;
+    declare_whole_id3v2_region(&mut file).map_err(|e| error(&e))?;
     let mut encoded = ByteCounter(0);
     Id3Encoder::new()
         .version(Version::Id3v24)
@@ -1215,12 +1304,12 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     use super::replace_flac_rewrite_with;
     use super::{
-        existing_id3v2_region, mp3_tag_padding, parse_raw_vorbis_comment, replace_flac_rewrite,
-        validate_m4a_metadata_allocations,
+        declare_whole_id3v2_region, existing_id3v2_region, mp3_tag_padding,
+        parse_raw_vorbis_comment, replace_flac_rewrite, validate_m4a_metadata_allocations,
     };
     use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
     use std::{
-        fs::{self, File},
+        fs::{self, File, OpenOptions},
         io::{Seek, SeekFrom, Write},
         path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
@@ -1251,10 +1340,23 @@ mod tests {
     }
 
     #[test]
-    fn mp3_tag_region_is_unknown_for_layouts_it_cannot_size() {
+    fn mp3_tag_region_includes_extended_header_and_footer() {
         let audio = [0xff, 0xfb, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-        assert_eq!(region_of(&id3v2_file(0x40, 20, &audio)), None);
-        assert_eq!(region_of(&id3v2_file(0x10, 20, &audio)), None);
+        // The declared size already covers an extended header.
+        assert_eq!(region_of(&id3v2_file(0x40, 20, &audio)), Some(10 + 20));
+        let mut with_footer = b"3DI\x04\0\x10\0\0\0\x14".to_vec();
+        with_footer.extend_from_slice(&audio);
+        assert_eq!(
+            region_of(&id3v2_file(0x50, 20, &with_footer)),
+            Some(10 + 20 + 10)
+        );
+        // A footer flag without the footer marker is not trusted.
+        assert_eq!(region_of(&id3v2_file(0x10, 20, &audio)), Some(10 + 20));
+    }
+
+    #[test]
+    fn mp3_tag_region_is_unknown_when_there_is_no_sizeable_tag() {
+        let audio = [0xff, 0xfb, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
         let untagged = TestFile::new("mp3");
         fs::write(&untagged.0, audio).unwrap();
         assert_eq!(region_of(&untagged), None);
@@ -1263,6 +1365,38 @@ mod tests {
         bytes.extend_from_slice(&[b'x'; 40]);
         fs::write(&truncated.0, bytes).unwrap();
         assert_eq!(region_of(&truncated), None);
+    }
+
+    #[test]
+    fn declaring_the_whole_region_clears_extended_header_and_footer_flags() {
+        let audio = [0xff, 0xfb, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        let mut with_footer = b"3DI\x04\0\x10\0\0\0\x14".to_vec();
+        with_footer.extend_from_slice(&audio);
+        let file = id3v2_file(0x50, 20, &with_footer);
+        let before = fs::read(&file.0).unwrap();
+        let mut handle = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&file.0)
+            .unwrap();
+        declare_whole_id3v2_region(&mut handle).unwrap();
+        assert_eq!(handle.stream_position().unwrap(), 0, "cursor must reset");
+        let after = fs::read(&file.0).unwrap();
+        assert_eq!(&after[..5], &before[..5]);
+        assert_eq!(after[5], 0, "flags cleared");
+        assert_eq!(&after[6..10], &[0, 0, 0, 30], "footer joins the body");
+        assert_eq!(&after[10..], &before[10..], "body and audio untouched");
+        assert_eq!(region_of(&file), Some(10 + 30));
+
+        let plain = id3v2_file(0, 20, &audio);
+        let before = fs::read(&plain.0).unwrap();
+        let mut handle = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&plain.0)
+            .unwrap();
+        declare_whole_id3v2_region(&mut handle).unwrap();
+        assert_eq!(fs::read(&plain.0).unwrap(), before, "plain tag unchanged");
     }
 
     #[test]
