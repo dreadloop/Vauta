@@ -33,6 +33,8 @@ mod clipboard_artwork_macos;
 mod file_drop_macos;
 mod filename_formatter;
 mod id3_limits;
+#[cfg(test)]
+mod save_benchmark;
 #[cfg(target_os = "macos")]
 mod window_chrome_macos;
 mod zoom;
