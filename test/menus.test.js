@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { enabledMenuItems, installMenuKeyboard } from "../menus.js";
 import { createFakeDom, fakeElement, keyEvent, menuItem, targetWithin } from "./helpers/fake-dom.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 import { contextMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
-
-const [source, findSource] = await Promise.all([
-  readFile(new URL("../main.js", import.meta.url), "utf8"),
-  readFile(new URL("../find-replace.js", import.meta.url), "utf8"),
-]);
 
 function keyboardHarness({ withTrigger = true, closeOnTab = false, labels = ["a", "b", "c"] } = {}) {
   const dom = createFakeDom();
@@ -28,11 +23,35 @@ function keyboardHarness({ withTrigger = true, closeOnTab = false, labels = ["a"
   return { dom, items, menu, trigger, log, press, focused: () => dom.document.activeElement };
 }
 
-test("main.js and find-replace.js install the shared menu helpers for the Find menu and the extracted menus", () => {
-  assert.match(findSource, /import \{[^}]*\binstallMenuKeyboard\b[^}]*\} from "\.\/menus\.js"/);
-  assert.match(findSource, /installMenuKeyboard\(findMenu, \{\s+items: enabledMenuItems\(findMenu\),/);
-  assert.match(source, /installToolsMenu\(\{\s+document, window, trigger: toolsMenuAction, menu: toolsMenu, closeFindMenu: find\.closeMenu, invoke, statusError,/);
-  assert.match(source, /installCellContextMenu\(\{\s+document, window, menu: contextMenu, grid, targetForTrackId, runAction: runContextMenuAction,/);
+test("main.js hands the Tools menu its trigger, menu, native call, and the Find menu closer", () => {
+  const elements = { toolsMenuAction: {}, toolsMenu: {} };
+  const environment = { document: {}, window: {}, invoke() {}, statusError() {}, find: { closeMenu() {} } };
+  let options;
+  const context = {
+    ...elements, ...environment,
+    installToolsMenu: received => { options = received; return { close() {} }; },
+  };
+  runMainSlices(context, ["const { close: closeToolsMenu } = installToolsMenu(", "function applyTagLayout("]);
+  assert.equal(options.document, environment.document);
+  assert.equal(options.window, environment.window);
+  assert.equal(options.trigger, elements.toolsMenuAction);
+  assert.equal(options.menu, elements.toolsMenu);
+  assert.equal(options.closeFindMenu, environment.find.closeMenu);
+  assert.equal(options.invoke, environment.invoke);
+  assert.equal(options.statusError, environment.statusError);
+});
+
+test("main.js hands the cell context menu its menu, grid, target lookup, and action runner", () => {
+  const environment = { document: {}, window: {}, contextMenu: {}, grid: {}, targetForTrackId() {}, runContextMenuAction() {} };
+  let options;
+  const context = { ...environment, installCellContextMenu: received => { options = received; return {}; } };
+  runMainSlices(context, ["const cellContextMenu = installCellContextMenu(", "function runContextMenuAction("]);
+  assert.equal(options.document, environment.document);
+  assert.equal(options.window, environment.window);
+  assert.equal(options.menu, environment.contextMenu);
+  assert.equal(options.grid, environment.grid);
+  assert.equal(options.targetForTrackId, environment.targetForTrackId);
+  assert.equal(options.runAction, environment.runContextMenuAction);
 });
 
 test("menu keyboard: Arrow, Home, and End move focus through the enabled items and wrap", () => {

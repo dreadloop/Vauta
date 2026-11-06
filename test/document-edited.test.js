@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { createDirtyCounter } from "../track-state.js";
+import { sourceSection } from "./helpers/source-section.js";
 
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const syncSource = source.slice(source.indexOf("let desiredDocumentEdited"), source.indexOf("const undoAction"));
@@ -81,6 +83,40 @@ test("other platforms do not send native indicator updates", async () => {
   }
 });
 
-test("indicator uses the same cached dirty count as the Save controls", () => {
-  assert.match(source, /const changedTracks = dirtyCounter.countOf\(state.tracks\);\s+void syncDocumentEdited\(changedTracks > 0\);/);
+test("the indicator and the Save controls read the same cached dirty count", () => {
+  const syncs = [];
+  const classes = new Set();
+  const element = () => ({ disabled: null, textContent: "", classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) }, setAttribute() {}, querySelectorAll: () => [] });
+  const tracks = [{ dirty: true }, { dirty: false }, { dirty: true }];
+  const dirtyCounter = createDirtyCounter();
+  const dirtyCount = element();
+  const context = {
+    artworkDropPreview: { refresh() {} }, state: { tracks }, saveWaiting: false, savingChanges: false, revertingSelection: false,
+    filenameRenameInProgress: false, startupRecoveryBlocked: false,
+    saveButton: element(), saveErrorModal: element(), cleanList: element(), openDirectory: element(), openMusicEmpty: element(),
+    pickFilesEmpty: element(), pickFoldersEmpty: element(), saveLabel: element(), dirtyCount, trackCount: element(),
+    updateHistoryControls() {}, updateSelectionControls() {}, find: { updateControls() {} }, dirtyCounter,
+    syncDocumentEdited: edited => syncs.push(edited),
+  };
+  vm.createContext(context);
+  vm.runInContext(sourceSection(source, "function updateControls()", "function createSpacerRow()"), context);
+
+  context.updateControls();
+  assert.deepEqual(syncs, [true]);
+  assert.equal(dirtyCount.textContent, "2 unsaved tracks");
+  assert.equal(context.saveButton.disabled, false);
+
+  tracks.forEach(track => { track.dirty = false; });
+  context.updateControls();
+  assert.deepEqual(syncs, [true, true], "the cached count is reused until the counter is bumped");
+  dirtyCounter.bump();
+  context.updateControls();
+  assert.deepEqual(syncs, [true, true, false]);
+  assert.equal(dirtyCount.textContent, "0 unsaved tracks");
+
+  tracks[0].dirty = true;
+  dirtyCounter.bump();
+  context.updateControls();
+  assert.deepEqual(syncs, [true, true, false, true]);
+  assert.equal(dirtyCount.textContent, "1 unsaved track");
 });

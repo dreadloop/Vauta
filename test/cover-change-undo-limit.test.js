@@ -5,6 +5,7 @@ import vm from "node:vm";
 import * as model from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
 import { coverStoreHarness } from "./helpers/cover-store.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 
 const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -438,8 +439,46 @@ test("the cover confirmation is an accessible dialog that Cancel focuses first",
   assert(modal, "cover confirmation dialog is missing");
   assert.match(modal, /class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cover-undo-title" aria-describedby="cover-undo-warning"/);
   assert.match(modal, /<button id="cancel-cover-without-undo" class="primary" type="button" data-initial-focus>Cancel<\/button>/);
-  assert.match(source, /\$\("#confirm-cover-without-undo"\)\.onclick = \(\) => settleCoverConfirmation\(true\)/);
-  assert.match(source, /\$\("#cancel-cover-without-undo"\)\.onclick = \(\) => settleCoverConfirmation\(false\)/);
-  assert.match(source, /event\.target === coverUndoModal\) settleCoverConfirmation\(false\)/);
-  assert.match(source, /coverUndoModal\.classList\.contains\("hidden"\)\) return;\n  event\.preventDefault\(\);\n  settleCoverConfirmation\(false\)/);
+});
+
+test("the cover confirmation settles from Confirm, Cancel, the backdrop, or Escape", () => {
+  const settled = [];
+  const buttons = new Map();
+  let backdropListener;
+  let keydownListener;
+  const hidden = { value: false };
+  const context = {
+    $: selector => { if (!buttons.has(selector)) buttons.set(selector, {}); return buttons.get(selector); },
+    settleCoverConfirmation: confirmed => settled.push(confirmed),
+    coverUndoModal: {
+      classList: { contains: name => name === "hidden" && hidden.value },
+      addEventListener: (type, callback) => { assert.equal(type, "pointerdown"); backdropListener = callback; },
+    },
+    document: { addEventListener: (type, callback) => { assert.equal(type, "keydown"); keydownListener = callback; } },
+  };
+  runMainSlices(context, ['$("#confirm-cover-without-undo").onclick =', "const UI_WATCHDOG_MS ="]);
+
+  buttons.get("#confirm-cover-without-undo").onclick();
+  buttons.get("#cancel-cover-without-undo").onclick();
+  assert.deepEqual(settled, [true, false]);
+
+  settled.length = 0;
+  backdropListener({ target: {} });
+  assert.deepEqual(settled, [], "a press inside the dialog does not settle it");
+  backdropListener({ target: context.coverUndoModal });
+  assert.deepEqual(settled, [false], "a press on the backdrop cancels");
+
+  settled.length = 0;
+  const press = key => {
+    const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
+    keydownListener(event);
+    return event;
+  };
+  assert.equal(press("a").prevented, false);
+  const escape = press("Escape");
+  assert.equal(escape.prevented, true);
+  assert.deepEqual(settled, [false]);
+  hidden.value = true;
+  assert.equal(press("Escape").prevented, false, "Escape is left to other handlers when the dialog is closed");
+  assert.deepEqual(settled, [false]);
 });

@@ -1,5 +1,6 @@
 import vm from "node:vm";
 import { sourceSection } from "./helpers/source-section.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -39,19 +40,124 @@ test("scheduled UI work races rAF against a watchdog so starved frames still com
   }
 });
 
-test("virtual renders, selection controls, and drag painting use the hidden-aware scheduler", () => {
-  assert.match(source, /function scheduleVirtualRender\(\) \{\s+if \(virtualRenderFrame !== null\) return;\s+virtualRenderFrame = scheduleUiCallback\(\(\) => \{\s+virtualRenderFrame = null;\s+render\(\);\s+\}\);/);
-  assert.match(source, /function render\(\) \{\s+cancelUiCallback\(virtualRenderFrame\);/);
-  assert.match(source, /if \(virtualRenderFrame !== null\) cancelUiCallback\(virtualRenderFrame\);/);
-  assert.match(source, /selectionControlsFrame = scheduleUiCallback\(\(\) => \{/);
-  assert.match(source, /selectionPaintFrame = scheduleUiCallback\(paintDragSelectionFrame\)/);
-  assert.match(source, /if \(selectionPaintFrame !== null\) cancelUiCallback\(selectionPaintFrame\);/);
-  assert.match(source, /if \(selectionControlsFrame !== null\) cancelUiCallback\(selectionControlsFrame\);/);
-  assert.doesNotMatch(source, /selectionPaintFrame = requestAnimationFrame|selectionControlsFrame = requestAnimationFrame|virtualRenderFrame = requestAnimationFrame/);
+// A hidden document starves animation frames, so work scheduled through the
+// hidden-aware scheduler must run from the zero-delay timer and never ask for a frame.
+function hiddenScheduler(extra = {}) {
+  const timers = [];
+  const log = { frameRequests: 0, cancelledTimers: 0 };
+  const context = {
+    document: { hidden: true },
+    requestAnimationFrame: () => { log.frameRequests += 1; return log.frameRequests; },
+    cancelAnimationFrame() {},
+    setTimeout: (callback, delay) => { timers.push({ callback, delay, cancelled: false }); return timers.length - 1; },
+    clearTimeout: id => { if (timers[id]) { timers[id].cancelled = true; log.cancelledTimers += 1; } },
+    ...extra,
+  };
+  const runTimers = () => timers.splice(0).forEach(timer => { if (!timer.cancelled) timer.callback(); });
+  return { context, log, timers, runTimers };
+}
+
+test("virtual renders use the hidden-aware scheduler and coalesce into one render", () => {
+  const renders = [];
+  const { context, log, timers, runTimers } = hiddenScheduler({ virtualRenderFrame: null, render: () => renders.push("render") });
+  runMainSlices(context, ["const UI_WATCHDOG_MS =", "function handleVirtualScroll()"]);
+  context.scheduleVirtualRender();
+  context.scheduleVirtualRender();
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 0);
+  assert.equal(log.frameRequests, 0);
+  runTimers();
+  assert.deepEqual(renders, ["render"]);
+  assert.equal(context.virtualRenderFrame, null);
 });
 
-test("save progress keeps plain rAF scheduling", () => {
-  assert.match(source, /saveProgressFrame === null\) saveProgressFrame = requestAnimationFrame\(flushSaveProgress\);/);
+test("a render cancels the render that was scheduled for later", () => {
+  const cancelled = [];
+  const token = { frame: null, timeout: 4 };
+  const context = {
+    virtualRenderFrame: token, cancelUiCallback: scheduled => cancelled.push(scheduled), updateControls() { throw new Error("stop after the cancellation"); },
+  };
+  runMainSlices(context, ["function render()", "function refreshSelection()"]);
+  assert.throws(() => context.render(), /stop after the cancellation/);
+  assert.deepEqual(cancelled, [token]);
+  assert.equal(context.virtualRenderFrame, null);
+});
+
+test("an unmounted scroll renders at once and drops the pending render", () => {
+  const log = [];
+  const token = { frame: null, timeout: 7 };
+  const context = {
+    virtualRenderFrame: token, renderedStructureVersion: 1, trackStructureVersion: 2, renderedRange: { start: 0, end: 10 },
+    currentVisibleRange: () => ({ start: 40, end: 50 }), cancelStaleCoverPreviewLoads() {}, targetVisibleRange: () => ({ range: {} }),
+    cancelUiCallback: scheduled => log.push(["cancel", scheduled]), render: () => log.push(["render"]),
+  };
+  runMainSlices(context, ["function handleVirtualScroll()", 'grid.addEventListener("scroll"']);
+  context.handleVirtualScroll();
+  assert.deepEqual(log, [["cancel", token], ["render"]]);
+  assert.equal(context.virtualRenderFrame, null);
+});
+
+test("selection controls refresh through the hidden-aware scheduler once per burst", () => {
+  const refreshes = [];
+  const { context, log, timers, runTimers } = hiddenScheduler({ selectionControlsFrame: null, updateSelectionControls: () => refreshes.push("controls") });
+  runMainSlices(context, ["const UI_WATCHDOG_MS =", "function handleVirtualScroll()"], ["function scheduleSelectionControlsRefresh()", "function selectRange("]);
+  context.scheduleSelectionControlsRefresh();
+  context.scheduleSelectionControlsRefresh();
+  assert.equal(timers.length, 1);
+  assert.equal(log.frameRequests, 0);
+  runTimers();
+  assert.deepEqual(refreshes, ["controls"]);
+  assert.equal(context.selectionControlsFrame, null);
+});
+
+test("drag painting uses the hidden-aware scheduler and cancelling a drag cancels the paint and refresh", () => {
+  const painted = [];
+  const { context, log, timers, runTimers } = hiddenScheduler({
+    selectionPaintFrame: null, selectionControlsFrame: null, selectionDrag: true, selectionPointer: { x: 1, y: 1 },
+    paintDragSelectionFrame: () => painted.push("paint"),
+  });
+  runMainSlices(context,
+    ["const UI_WATCHDOG_MS =", "function handleVirtualScroll()"],
+    ["function cancelSelectionDrag()", "function undo()"],
+    ["function scheduleSelectionPaint()", "function flushSelectionPaint()"]);
+  context.scheduleSelectionPaint();
+  context.scheduleSelectionPaint();
+  assert.equal(timers.length, 1);
+  assert.equal(log.frameRequests, 0);
+  runTimers();
+  assert.deepEqual(painted, ["paint"]);
+
+  context.selectionPaintFrame = context.scheduleUiCallback(() => painted.push("late"));
+  context.selectionControlsFrame = context.scheduleUiCallback(() => painted.push("late"));
+  context.cancelSelectionDrag();
+  runTimers();
+  assert.deepEqual(painted, ["paint"], "a cancelled drag never paints or refreshes afterwards");
+  assert.equal(context.selectionPaintFrame, null);
+  assert.equal(context.selectionControlsFrame, null);
+});
+
+test("save progress keeps plain rAF scheduling and draws the latest count once per frame", () => {
+  const frames = [];
+  let listener;
+  const context = {
+    activeSaveJob: 7, pendingSaveProgress: { jobId: null, completed: 0, total: 0 },
+    progressBar: { style: {} }, progressText: { textContent: "" },
+    listenWithRetry: (name, callback) => { assert.equal(name, "track-save-progress"); listener = callback; return Promise.resolve(); },
+    requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
+    setTimeout: () => { throw new Error("save progress must not use the watchdog timer"); },
+    statusError() {},
+  };
+  runMainSlices(context, ["let saveProgressFrame = null;", "async function saveAll("]);
+  listener({ payload: { jobId: 7, completed: 1, total: 4 } });
+  listener({ payload: { jobId: 7, completed: 3, total: 4 } });
+  listener({ payload: { jobId: 6, completed: 4, total: 4 } });
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(context.progressText.textContent, "Saving 3 of 4 tracks…");
+  assert.equal(context.progressBar.style.width, "75%");
+
+  listener({ payload: { jobId: 7, completed: 4, total: 4 } });
+  assert.equal(frames.length, 1, "a later event schedules a fresh frame");
 });
 
 test("the e2e harness activates the native window before every sequential journey", () => {

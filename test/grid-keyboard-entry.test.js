@@ -1,66 +1,31 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import vm from "node:vm";
-
-import { sourceSection } from "./helpers/source-section.js";
+import { gridHarness } from "./helpers/grid-keys.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 
 const [html, source] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../main.js", import.meta.url), "utf8"),
 ]);
-const { isImeKey } = await import("../track-state.js");
-
-const rowOrderHelpers = sourceSection(source, "function nextCellInRowOrder(", "function commitInputBlur(");
-const gridKeyHandler = sourceSection(source, "function firstVisibleCell()", "async function copyCoverToSystemClipboard(");
-
-function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, rows = 10, editing = null } = {}) {
-  const editable = ["coverPath", "title", "artist", "album", "filename"];
-  const calls = [];
-  // Clone into this realm so deepEqual does not compare vm-realm prototypes.
-  const record = (...args) => calls.push(JSON.parse(JSON.stringify(args)));
-  let handler;
-  const headers = editable.map((_, index) => ({ offsetLeft: index * 100, offsetWidth: 100 }));
-  const context = {
-    editable,
-    isImeKey,
-    ROW_HEIGHT: 44,
-    activeCell: selected,
-    selectionAnchor: selected,
-    savingChanges: false,
-    revertingSelection: false,
-    state: {
-      editing,
-      tracks: Array.from({ length: rows }, (_, id) => ({ id })),
-      selected: { size: selected ? 1 : 0, hasCell: () => Boolean(selected) },
-    },
-    grid: { scrollTop, scrollLeft },
-    table: { tHead: { rows: [{ cells: [{}, ...headers] }] } },
-    $: () => ({ addEventListener: (_type, callback) => { handler = callback; } }),
-    selectedTargets: () => (selected ? [selected] : []),
-    selectedCells: () => [],
-    selectCell: (...args) => record("selectCell", ...args),
-    selectRange: (...args) => record("selectRange", ...args),
-    revealRow: () => false,
-    revealColumn: column => record("revealColumn", column),
-    render() {},
-    editCell: () => record("editCell"),
-    clearCells: () => record("clearCells"),
-    openContextMenuForActiveCell: target => record("contextMenu", target),
-    body: { querySelector: () => null },
-  };
-  vm.createContext(context);
-  vm.runInContext(`${rowOrderHelpers}${gridKeyHandler}`, context);
-  const press = (key, init = {}) => {
-    const event = { key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, prevented: false, preventDefault() { this.prevented = true; }, ...init };
-    handler(event);
-    return event;
-  };
-  return { calls, press };
-}
 
 test("grid cells are not tab stops and the grid container is the single tab stop", () => {
-  assert.match(source, /function updateTrackCell[\s\S]+?cell\.tabIndex = -1;/);
+  const classes = new Set();
+  const cell = {
+    dataset: {}, tabIndex: 0, firstElementChild: null, textContent: "",
+    classList: { add: name => classes.add(name) }, removeAttribute() {}, setAttribute() {},
+  };
+  const context = {
+    state: { selected: { size: 0, hasCell: () => false }, editing: null },
+    find: { state: { open: false } }, searchable: [], setCellSelected() {},
+    currentCoverKey: () => "", embeddedArtworkKey: "embedded-artwork",
+    shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key],
+  };
+  runMainSlices(context, ["function updateTrackCell(", "function updateTrackRow("]);
+  context.updateTrackCell(cell, { id: 1, title: "Song" }, 0, "title");
+  assert.equal(cell.tabIndex, -1);
+  assert.equal(cell.textContent, "Song");
+
   assert.doesNotMatch(source, /cell\.tabIndex = 0/);
   assert.match(html, /<section id="grid-wrap"[^>]*tabindex="0"[^>]*aria-label="Tracks"/);
 });

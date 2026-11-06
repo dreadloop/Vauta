@@ -3,28 +3,57 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { runMainSlices } from "./helpers/main-slices.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+function labelHarness(targets) {
+  const labels = {};
+  const hiddenState = {};
+  const action = name => ({
+    classList: { toggle: (_class, hidden) => { hiddenState[name] = hidden; } },
+    querySelector: () => ({ set textContent(value) { labels[name] = value; } }),
+  });
+  const context = {
+    selectedTargets: () => targets,
+    revertContextAction: action("revert"), clearContextAction: action("clear"),
+    clearContextSeparator: action("separator"), removeContextAction: action("remove"),
+  };
+  runMainSlices(context, ["function updateContextMenuActions()", "function clipboardSelectionSnapshot()"]);
+  context.updateContextMenuActions();
+  return { labels, hiddenState };
+}
+
 test("context actions clearly distinguish field and list scope", async () => {
   const html = await readFile(path.join(projectRoot, "index.html"), "utf8");
-  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
 
   assert.doesNotMatch(html, /data-action="remove"[^>]*class="danger"/);
   assert.match(html, /data-action="clear"[\s\S]+?data-shortcut="clear"/);
   assert.match(html, /data-action="remove"[\s\S]+?Remove track from list/);
-  assert.match(source, /allCovers \? "Remove cover art" : "Clear value"/);
-  assert.match(source, /allCovers \? "Remove selected cover art" : "Clear selected values"/);
-  assert.match(source, /`Remove \$\{rows\} tracks from list`/);
+
+  const title = { row: 0, key: "title" };
+  const cover = { row: 0, key: "coverPath" };
+  const cases = [
+    [[title], "Clear value", "Remove track from list"],
+    [[cover], "Remove cover art", "Remove track from list"],
+    [[title, { row: 0, key: "artist" }], "Clear selected values", "Remove track from list"],
+    [[cover, { row: 1, key: "coverPath" }], "Remove selected cover art", "Remove 2 tracks from list"],
+    [[cover, { row: 2, key: "title" }, { row: 3, key: "title" }], "Clear selected values", "Remove 3 tracks from list"],
+    [[title, { row: 0, key: "artist" }, { row: 1, key: "title" }, { row: 1, key: "artist" }], "Clear selected values", "Remove 2 tracks from list"],
+  ];
+  for (const [targets, clearLabel, removeLabel] of cases) {
+    const { labels, hiddenState } = labelHarness(targets);
+    assert.equal(labels.clear, clearLabel, JSON.stringify(targets));
+    assert.equal(labels.remove, removeLabel, JSON.stringify(targets));
+    assert.equal(labels.revert, "Revert to saved");
+    assert.deepEqual([hiddenState.clear, hiddenState.separator], [false, false]);
+  }
 });
 
-test("context clearing and removal act on the preserved selection", async () => {
-  const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const handler = source.match(/function runContextMenuAction\([\s\S]+?\n\}\n/)?.[0];
-
-  assert(handler, "context-menu action runner was not found");
-  assert.match(handler, /action === "clear"\) void clearCells\(selectedCells\(\)\)/);
-  assert.match(handler, /action === "remove"\) requestTrackRemoval\(selectedRows\(\)/);
+test("filename cells offer Remove from list but no Clear item", () => {
+  const { hiddenState, labels } = labelHarness([{ row: 0, key: "filename" }, { row: 1, key: "filename" }]);
+  assert.deepEqual([hiddenState.clear, hiddenState.separator], [true, true]);
+  assert.equal(labels.remove, "Remove 2 tracks from list");
 });
 
 test("toolbar labels explain metadata clearing and non-file removal", async () => {

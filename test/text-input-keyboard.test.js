@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { isImeKey } from "../track-state.js";
-
-const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+import { gridHarness } from "./helpers/grid-keys.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 
 test("IME composition keys are distinguished from committed text input", () => {
   assert.equal(isImeKey({ isComposing: true }), true);
@@ -12,11 +11,57 @@ test("IME composition keys are distinguished from committed text input", () => {
   assert.ok(!isImeKey({}));
 });
 
-test("IME composition keys do not trigger inline edit or grid actions", () => {
-  assert.match(source, /input\.addEventListener\("keydown", e => \{\s*if \(isImeKey\(e\)\) return;/);
-  assert.match(source, /\$\("#grid-wrap"\)\.addEventListener\("keydown", e => \{\s*if \(isImeKey\(e\)\) return;/);
+function editorHarness() {
+  const calls = [];
+  const listeners = {};
+  const input = { value: "", focus() {}, select() {}, addEventListener: (type, callback) => { listeners[type] = callback; } };
+  const context = {
+    editable: ["coverPath", "title"], savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
+    state: { tracks: [{ id: 1, title: "" }], editing: null, selected: { clear() {}, addCell() {} } },
+    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, render() {}, cellAt: () => ({ replaceChildren() {} }),
+    setCellSelected() {}, displayValue: () => "", document: { createElement: () => input }, isImeKey,
+    editingTarget: () => ({ row: 0, key: "title" }),
+    commitEdit: value => { calls.push(["commitEdit", value]); return true; },
+    stopEditing: () => calls.push(["stopEditing"]),
+    selectCell: (...args) => calls.push(["selectCell", ...args]),
+    $: () => ({ focus: () => calls.push(["focusGrid"]) }),
+  };
+  runMainSlices(context, ["function nextCellInRowOrder(", "function pickCover("]);
+  context.editCell(0, "title");
+  const press = (key, init = {}) => {
+    const event = { key, shiftKey: false, prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, ...init };
+    listeners.keydown(event);
+    return event;
+  };
+  return { calls, press };
+}
+
+test("IME composition keys do not trigger inline edit actions", () => {
+  const { calls, press } = editorHarness();
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ["Enter", "Tab", "Escape"]) {
+      const event = press(key, init);
+      assert.equal(event.prevented, false, key);
+      assert.equal(event.stopped, false, key);
+    }
+  }
+  assert.deepEqual(calls, []);
+  press("Enter");
+  assert.deepEqual(calls, [["commitEdit", ""]]);
 });
 
 test("type-to-edit accepts AltGr characters while plain Ctrl shortcuts stay ignored", () => {
-  assert.match(source, /else if \(e\.key\.length === 1 && key !== "coverPath" && !e\.metaKey && \(!e\.ctrlKey \|\| e\.altKey\)\) \{/);
+  const typed = (key, init) => {
+    const { calls, press } = gridHarness({ selected: { row: 2, key: "title" } });
+    const event = press(key, init);
+    return { calls, prevented: event.prevented };
+  };
+  assert.deepEqual(typed("a", {}), { calls: [["editCell", 2, "title", false]], prevented: true });
+  assert.deepEqual(typed("€", { ctrlKey: true, altKey: true }), { calls: [["editCell", 2, "title", false]], prevented: true });
+  assert.deepEqual(typed("a", { ctrlKey: true }), { calls: [], prevented: false });
+  assert.deepEqual(typed("a", { metaKey: true }), { calls: [], prevented: false });
+
+  const cover = gridHarness({ selected: { row: 2, key: "coverPath" } });
+  cover.press("a");
+  assert.deepEqual(cover.calls, [], "typing never starts a text edit in the cover column");
 });

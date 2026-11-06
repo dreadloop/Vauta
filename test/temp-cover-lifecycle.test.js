@@ -1,27 +1,72 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test, { mock } from "node:test";
+import { coverPathsInAction, trimHistory } from "../track-state.js";
 import { coverStoreHarness, coverTrack, settle } from "./helpers/cover-store.js";
+import { plain, runMainSlices } from "./helpers/main-slices.js";
 
-const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+
+function coverAction(id, path) {
+  return { type: "patch", changes: [{ id, before: { coverPath: "" }, after: { coverPath: path, coverKey: path } }] };
+}
+
+function historyHarness({ undo = [], redo = [] } = {}) {
+  const queued = [];
+  const context = {
+    state: { undo, redo }, trimHistory, coverPathsInAction,
+    queueTempCoverCleanup: paths => queued.push([...paths].sort()),
+    updateHistoryControls() {},
+  };
+  runMainSlices(context, ["function record(action)", "function applyAction("]);
+  return { context, queued };
+}
 
 test("history changes queue the covers they release for cleanup", () => {
-  assert.match(source, /expired\.flatMap\(action => \[\.\.\.coverPathsInAction\(action\)\]\)/);
-  assert.match(source, /for \(const discarded of discardedRedo\)/);
-  assert.match(source, /for \(const path of coverPathsInAction\(discarded\)\) cleanupCandidates\.add\(path\)/);
+  const dropped = coverAction(1, "/tmp/redo.jpg");
+  const { context, queued } = historyHarness({ undo: [coverAction(2, "/tmp/undo.jpg")], redo: [dropped] });
+
+  context.record(coverAction(3, "/tmp/new.jpg"));
+  assert.deepEqual(queued, [["/tmp/redo.jpg"]], "a new edit discards the Redo steps and their covers");
+  assert.equal(context.state.redo.length, 0);
+
+  queued.length = 0;
+  context.state.undo = Array.from({ length: 50 }, (_, index) => coverAction(index, `/tmp/old-${index}.jpg`));
+  context.record(coverAction(99, "/tmp/newest.jpg"));
+  assert.deepEqual(queued, [["/tmp/old-0.jpg"]], "the oldest step expires past the history limit");
+  assert.equal(context.state.undo.length, 50);
+
+  queued.length = 0;
+  context.state.undo = Array.from({ length: 51 }, (_, index) => coverAction(index, `/tmp/budget-${index}.jpg`));
+  context.enforceHistoryBudget();
+  assert.deepEqual(queued, [["/tmp/budget-0.jpg"]]);
+
+  queued.length = 0;
+  context.state.redo = [coverAction(7, "/tmp/redo-7.jpg")];
+  context.clearHistory();
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].length, 51, "Clear history queues every cover in both stacks");
+  assert.ok(queued[0].includes("/tmp/redo-7.jpg"));
+  assert.deepEqual(plain([context.state.undo, context.state.redo]), [[], []]);
 });
 
-test("every full-quality artwork source enters the managed lifecycle", () => {
-  assert.match(source, /path = await invoke\("select_cover_art"\)[\s\S]+?installCoverImage\(path, coverTracks/);
-  assert.match(source, /async function installCoverImage\(path, coverTracks[\s\S]+?path = registerActiveTempCoverPath\(path\)/);
-  assert.match(source, /const path = await invoke\("paste_cover_art_from_clipboard"\)/);
-  // Dropped images register and release their file in artwork-drop.test.js.
-});
-
-test("copy and full preview retain artwork while asynchronous use is active", () => {
-  assert.match(source, /if \(retainActiveTempCoverPath\(path\)\) activeCoverPreviewPath = path/);
-  assert.match(source, /if \(retainActiveTempCoverPath\(path\)\) retainedPath = path/);
-  assert.match(source, /finally \{ releaseActiveTempCoverPath\(retainedPath\); \}/);
+test("copying cover art retains the file while the native copy runs and releases it afterwards", async () => {
+  const run = async ({ coverPath = "/tmp/cover.jpg", ensure = async () => "/tmp/loaded.jpg", failure = null } = {}) => {
+    const log = [];
+    const context = {
+      ensureTrackCover: async () => { log.push("ensure"); return ensure(); },
+      retainActiveTempCoverPath: path => { log.push(`retain:${path}`); return true; },
+      releaseActiveTempCoverPath: path => log.push(`release:${path}`),
+      invoke: async (command, args) => { log.push(`invoke:${command}:${args.path}`); if (failure) throw failure; },
+      status: text => log.push(`status:${text}`), statusError: (text, error) => log.push(`error:${text}:${error.message}`),
+      console: { error() {} },
+    };
+    runMainSlices(context, ["async function copyCoverToSystemClipboard(", "function selectedCellBounds()"]);
+    await context.copyCoverToSystemClipboard({ coverPath });
+    return log;
+  };
+  assert.deepEqual(await run(), ["retain:/tmp/cover.jpg", "invoke:copy_cover_art_to_clipboard:/tmp/cover.jpg", "status:Copied cover art.", "release:/tmp/cover.jpg"]);
+  assert.deepEqual((await run({ coverPath: "" })).slice(0, 3), ["ensure", "retain:/tmp/loaded.jpg", "invoke:copy_cover_art_to_clipboard:/tmp/loaded.jpg"]);
+  assert.deepEqual(await run({ failure: new Error("busy") }), ["retain:/tmp/cover.jpg", "invoke:copy_cover_art_to_clipboard:/tmp/cover.jpg", "error:Could not copy cover art.:busy", "release:/tmp/cover.jpg"]);
+  assert.deepEqual(await run({ coverPath: "", ensure: async () => "" }), ["ensure", "status:This cover art could not be loaded.", "release:null"]);
 });
 
 // Mock timers make the 100 ms cleanup delay explicit. Only setTimeout is

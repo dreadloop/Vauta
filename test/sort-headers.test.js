@@ -9,6 +9,8 @@ const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const stylesheet = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 
+function functionSource(start, end) { return sourceSection(source, start, end); }
+
 test("every sortable column uses a keyboard-operable button with a decorative direction indicator", () => {
   const sortableHeaders = [...html.matchAll(/<th data-column="([^"]+)">([\s\S]*?)<\/th>/g)];
 
@@ -19,11 +21,88 @@ test("every sortable column uses a keyboard-operable button with a decorative di
   }
 });
 
-test("sorting is activated by the header button and exposes only the active direction", () => {
-  assert.match(source, /button\.addEventListener\("click"/);
-  assert.match(source, /header\.setAttribute\("aria-sort", state\.sort\.direction === 1 \? "ascending" : "descending"\)/);
-  assert.match(source, /header\.removeAttribute\("aria-sort"\)/);
-  assert.doesNotMatch(source, /header\.addEventListener\("click", \(\) => sortTracks/);
+function fakeNode(tag) {
+  const node = {
+    tag, dataset: {}, className: "", children: [], attributes: new Map(), listeners: new Map(), focusCount: 0,
+    classList: { add() {} },
+    setAttribute: (name, value) => node.attributes.set(name, value),
+    removeAttribute: name => node.attributes.delete(name),
+    addEventListener: (type, callback) => node.listeners.set(type, callback),
+    append: (...children) => node.children.push(...children),
+    replaceChildren: (...children) => { node.children = children; },
+    focus: () => { node.focusCount += 1; },
+  };
+  return node;
+}
+
+function headerHarness({ sort = { column: null, direction: 0 } } = {}) {
+  const sorted = [];
+  const headerRow = fakeNode("tr");
+  const colgroup = fakeNode("colgroup");
+  colgroup.querySelectorAll = () => [];
+  const context = {
+    editable: ["coverPath", "title", "artist"], tagFieldDefinitions: state.tagFieldDefinitions,
+    state: { sort }, document: { createElement: fakeNode, createElementNS: (_namespace, tag) => fakeNode(tag) },
+    table: { querySelector: () => colgroup, tHead: { rows: [headerRow] } },
+    sortTracks: column => sorted.push(column), setupResizableColumns() {}, columnElements: null,
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function rebuildGridColumns()", "rebuildGridColumns();\n\nconst trackCollator"), context);
+  context.rebuildGridColumns();
+  const headers = headerRow.children.slice(1);
+  return { headers, sorted };
+}
+
+test("sorting is activated by the header button", () => {
+  const { headers, sorted } = headerHarness();
+  assert.deepEqual(headers.map(header => header.dataset.column), ["cover_path", "title", "artist"]);
+  for (const header of headers) {
+    const [button] = header.children;
+    assert.equal(button.tag, "button");
+    assert.equal(button.type, "button");
+    assert.equal(header.listeners.has("click"), false, "the header cell itself is not a click target");
+    const event = { currentTarget: button };
+    button.listeners.get("click")(event);
+    assert.equal(button.focusCount, 1, "focus stays on the button after a click");
+  }
+  assert.deepEqual(sorted, ["cover_path", "title", "artist"]);
+});
+
+test("a rebuilt header row exposes only the active direction", () => {
+  const none = headerHarness();
+  assert.deepEqual(none.headers.map(header => header.attributes.get("aria-sort")), [undefined, undefined, undefined]);
+  const ascending = headerHarness({ sort: { column: "title", direction: 1 } });
+  assert.deepEqual(ascending.headers.map(header => header.attributes.get("aria-sort")), [undefined, "ascending", undefined]);
+  const descending = headerHarness({ sort: { column: "artist", direction: -1 } });
+  assert.deepEqual(descending.headers.map(header => header.attributes.get("aria-sort")), [undefined, undefined, "descending"]);
+  const cleared = headerHarness({ sort: { column: "artist", direction: 0 } });
+  assert.deepEqual(cleared.headers.map(header => header.attributes.get("aria-sort")), [undefined, undefined, undefined]);
+});
+
+test("sorting by a column updates aria-sort on exactly that header", () => {
+  const headers = ["title", "artist"].map(column => {
+    const node = fakeNode("th");
+    node.dataset.column = column;
+    return node;
+  });
+  const context = {
+    state: { sort: { column: null, direction: 0 } },
+    nextSortState: state.nextSortState,
+    applyCurrentSort() {}, clearSelection() {}, render() {},
+    document: { querySelectorAll: () => headers },
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function sortTracks(", "// Selection must survive reordering."), context);
+  const sortOf = () => headers.map(header => header.attributes.get("aria-sort"));
+  context.sortTracks("title");
+  assert.deepEqual(sortOf(), ["ascending", undefined]);
+  context.sortTracks("title");
+  assert.deepEqual(sortOf(), ["descending", undefined]);
+  context.sortTracks("artist");
+  assert.deepEqual(sortOf(), [undefined, "ascending"]);
+  context.sortTracks("artist");
+  context.sortTracks("artist");
+  assert.deepEqual(sortOf(), [undefined, undefined], "the third click clears the sort");
 });
 
 test("sort indicators reserve space without appearing on inactive columns", () => {
@@ -35,18 +114,6 @@ test("sort indicators reserve space without appearing on inactive columns", () =
   assert.match(stylesheet, /th\[aria-sort="descending"\] \.sort-indicator \{[^}]*transform:\s*rotate\(180deg\);/);
   assert.match(stylesheet, /\.column-sort:focus-visible \{[^}]*outline:\s*2px solid var\(--accent\);/);
 });
-
-test("track comparison uses one hoisted collator instead of per-call localeCompare", () => {
-  assert.match(source, /const trackCollator = new Intl\.Collator\(undefined, \{ sensitivity: "base", numeric: true \}\)/);
-  assert.match(source, /const trackFieldByColumn = new Map\([\s\S]+?Object\.entries\(tagFieldDefinitions\)[\s\S]+?\[definition\.column, field\]/);
-  const compareTracks = source.slice(source.indexOf("function compareTracks"), source.indexOf("function applyCurrentSort"));
-  assert.match(compareTracks, /const field = trackFieldByColumn\.get\(column\) \|\| column/);
-  assert.match(compareTracks, /trackCollator\.compare\(leftValue, rightValue\)/);
-  assert.doesNotMatch(compareTracks, /localeCompare/);
-  assert.doesNotMatch(compareTracks, /new Intl\.Collator/);
-});
-
-function functionSource(start, end) { return sourceSection(source, start, end); }
 
 function track(values = {}) {
   const track = { id: 1, path: "/music/A.mp3", canonicalPath: "/music/A.mp3", filename: "A.mp3", title: "Original", artist: "Artist", coverPath: "", coverKey: "", ...values };
@@ -106,4 +173,44 @@ test("sort preserves stable anchors and requests a non-navigating Find refresh",
   context.applyCurrentSort();
   assert.equal(context.selectionAnchor.row, 1); assert.equal(context.activeCell.row, 0);
   assert.equal(refresh.preserveViewport, true); assert.equal(refresh.reveal, false);
+});
+
+function compareHarness(sort) {
+  const context = { state: { sort }, tagFieldDefinitions: state.tagFieldDefinitions, constructed: 0, localeCompares: 0 };
+  vm.createContext(context);
+  vm.runInContext(`
+    const RealCollator = Intl.Collator;
+    Intl.Collator = class extends RealCollator { constructor(...args) { super(...args); constructed += 1; } };
+    String.prototype.localeCompare = function () { localeCompares += 1; return 0; };
+    ${functionSource("const trackCollator =", "function applyCurrentSort()")}
+  `, context);
+  return context;
+}
+
+test("track comparison sorts names without regard to case, numbers numerically, and ties by import order", () => {
+  const { compareTracks } = compareHarness({ column: "title", direction: 1 });
+  const tracks = [
+    { originalIndex: 0, title: "track 10" }, { originalIndex: 1, title: "Track 2" },
+    { originalIndex: 2, title: "track 2" }, { originalIndex: 3, title: "Alpha" },
+  ];
+  assert.deepEqual([...tracks].reverse().sort(compareTracks).map(track => track.originalIndex), [3, 1, 2, 0]);
+  const descending = compareHarness({ column: "title", direction: -1 });
+  assert.deepEqual([...tracks].reverse().sort(descending.compareTracks).map(track => track.originalIndex), [0, 1, 2, 3]);
+  const unsorted = compareHarness({ column: null, direction: 0 });
+  assert.deepEqual([...tracks].reverse().sort(unsorted.compareTracks).map(track => track.originalIndex), [0, 1, 2, 3]);
+});
+
+test("track comparison orders the cover column by whether a track has artwork", () => {
+  const { compareTracks } = compareHarness({ column: "cover_path", direction: 1 });
+  const tracks = [{ originalIndex: 0, hasArtwork: true }, { originalIndex: 1, hasArtwork: false }, { originalIndex: 2, hasArtwork: true }];
+  assert.deepEqual([...tracks].sort(compareTracks).map(track => track.originalIndex), [1, 0, 2]);
+});
+
+test("track comparison reuses one collator instead of building one or calling localeCompare per comparison", () => {
+  const context = compareHarness({ column: "title", direction: 1 });
+  assert.equal(context.constructed, 1);
+  const tracks = Array.from({ length: 200 }, (_, index) => ({ originalIndex: index, title: `Song ${(index * 37) % 200}` }));
+  tracks.sort(context.compareTracks);
+  assert.equal(context.constructed, 1);
+  assert.equal(context.localeCompares, 0);
 });

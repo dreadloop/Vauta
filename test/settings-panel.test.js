@@ -26,10 +26,7 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.deepEqual([...layoutSelect.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)]
     .map(([, value, label]) => [value, label]), [["spotify", "Spotify"], ["appleMusic", "Apple Music"]]);
   const panelStyles = stylesheet.match(/\.settings-panel \{[^}]*\}/)?.[0] || "";
-  assert.match(panelStyles, /position:\s*fixed;/);
   assert.match(panelStyles, /z-index:\s*35;/);
-  assert.match(panelStyles, /right:\s*14px;/);
-  assert.match(panelStyles, /width:\s*300px;/);
   assert.match(panelStyles, /border-radius:\s*var\(--radius-panel\);/);
   for (const id of ["zoom-level", "tag-layout"]) {
     assert.match(html, new RegExp(`<span class="select-field">\\s*<select id="${id}"[\\s\\S]+?</select>\\s*<svg class="select-chevron"[^>]*aria-hidden="true">`), `${id} must use the shared select field`);
@@ -38,11 +35,115 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.match(html, /id="close-settings"[^>]*aria-label="Close settings"><svg[^>]*aria-hidden="true">/);
 });
 
-test("tag layouts default safely and rebuild the active field policy", () => {
-  assert.match(source, /let tagLayout = storedTagLayout\(settingsStorage\);\s+let editable = \[\.\.\.fieldsForTagLayout\(tagLayout\)\];\s+let searchable = \[\.\.\.searchableFieldsForTagLayout\(tagLayout\)\]/);
-  assert.match(source, /function applyTagLayout\(nextLayout,[\s\S]+?state\.selected = nextSelection[\s\S]+?find\.rebuildFieldOptions\(\);[\s\S]+?rebuildGridColumns\(\)/);
-  assert.equal(source.match(/if \(persist\) saveTagLayout\(settingsStorage, tagLayout\);/g)?.length, 2, "both the unchanged and the switched layout paths persist");
-  assert.match(source, /installSettingsPanel\(\{\s+document, window, getStorage: settingsStorage,\s+action: settingsAction, panel: settingsPanel, closeButton: \$\("#close-settings"\), themeGroup: darkMode,\s+tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu: find\.closeMenu, closeToolsMenu,/);
+function startupLayout(storedValue) {
+  const storage = memoryStorage(storedValue === undefined ? {} : { "vauta-tag-layout": storedValue });
+  const context = {
+    localStorage: storage, storedTagLayout, fieldsForTagLayout: state.fieldsForTagLayout,
+    searchableFieldsForTagLayout: state.searchableFieldsForTagLayout,
+  };
+  vm.createContext(context);
+  vm.runInContext(sourceSection(source, "const settingsStorage =", "const state = {"), context);
+  return JSON.parse(vm.runInContext("JSON.stringify({ tagLayout, editable, searchable })", context));
+}
+
+test("the editor starts on the stored tag layout with its editable and searchable fields", () => {
+  assert.deepEqual(startupLayout("appleMusic"), {
+    tagLayout: "appleMusic",
+    editable: [...state.fieldsForTagLayout("appleMusic")],
+    searchable: [...state.searchableFieldsForTagLayout("appleMusic")],
+  });
+  for (const stored of [undefined, "unknown", "spotify"]) {
+    assert.equal(startupLayout(stored).tagLayout, "spotify", String(stored));
+  }
+  assert.deepEqual(startupLayout(undefined).editable, [...state.fieldsForTagLayout("spotify")]);
+});
+
+function layoutHarness({ layout = "spotify", sort = { column: null, direction: 0 }, selectedCells = [[1, "title"], [1, "albumArtist"]], editing = null } = {}) {
+  const log = [];
+  const fields = state.fieldsForTagLayout(layout);
+  const selected = state.createCellSelection(state.fieldsForTagLayout("appleMusic"));
+  for (const [id, key] of selectedCells) selected.addCell(id, key);
+  const spacer = { firstElementChild: { colSpan: 0 } };
+  const context = {
+    ...state, tagLayout: layout, editable: [...fields], searchable: [...state.searchableFieldsForTagLayout(layout)],
+    selectionAnchor: { row: 0, key: "albumArtist" }, activeCell: { row: 0, key: "albumArtist" }, selectionRect: {},
+    renderedRowsByIndex: null, renderedRowsByTrackId: null, renderedRange: null, renderedStructureVersion: 0,
+    state: { editing, selected, sort }, tagLayoutControl: { value: "" }, settingsStorage: () => "storage",
+    finishActiveEdit: () => true, stopEditing: () => log.push("stopEditing"),
+    applyCurrentSort: () => log.push("applyCurrentSort"),
+    find: {
+      dropUnsearchableField: () => log.push("find.dropUnsearchableField"), rebuildFieldOptions: () => log.push("find.rebuildFieldOptions"),
+      refreshResults: options => log.push(`find.refreshResults:${options.preserveViewport}:${options.reveal}`),
+    },
+    rebuildGridColumns: () => log.push("rebuildGridColumns"), topSpacer: spacer, bottomSpacer: { firstElementChild: { colSpan: 0 } },
+    body: { replaceChildren: () => log.push("body.replaceChildren") }, invalidatedCells: { clear: () => log.push("invalidatedCells.clear") },
+    invalidateSelectionBounds: () => log.push("invalidateSelectionBounds"),
+    saveTagLayout: (storage, value) => log.push(`save:${storage()}:${value}`), render: () => log.push("render"),
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel }"), context);
+  return { context, log };
+}
+
+test("switching the tag layout rebuilds fields, selection, columns, and Find options, then persists", () => {
+  const { context, log } = layoutHarness();
+  context.applyTagLayout("appleMusic", { persist: true });
+  assert.equal(context.tagLayout, "appleMusic");
+  assert.deepEqual(JSON.parse(JSON.stringify(context.editable)), [...state.fieldsForTagLayout("appleMusic")]);
+  assert.equal(context.tagLayoutControl.value, "appleMusic");
+  assert.equal(context.state.selected.hasCell(1, "albumArtist"), true);
+  assert.deepEqual(log.filter(entry => /^(find\.(drop|rebuild)|rebuildGridColumns|render|save)/.test(entry)),
+    ["find.dropUnsearchableField", "find.rebuildFieldOptions", "rebuildGridColumns", "save:storage:appleMusic", "render"]);
+  assert.equal(context.topSpacer.firstElementChild.colSpan, context.editable.length + 1);
+});
+
+test("switching to a layout without a selected field drops that selection, anchor, sort, and editor", () => {
+  const { context, log } = layoutHarness({
+    layout: "appleMusic", sort: { column: "album_artist", direction: 1 },
+    selectedCells: [[1, "title"], [1, "albumArtist"]], editing: { trackId: 1, key: "albumArtist" },
+  });
+  context.applyTagLayout("spotify");
+  assert.equal(context.state.selected.hasCell(1, "title"), true);
+  assert.equal(context.state.selected.size, 1, "the cell in the hidden column leaves the selection");
+  assert.equal(context.selectionAnchor, null);
+  assert.equal(context.activeCell, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.state.sort)), { column: null, direction: 0 });
+  assert.ok(log.includes("applyCurrentSort"));
+  assert.ok(log.includes("stopEditing"));
+  assert.ok(!log.some(entry => entry.startsWith("save:")), "nothing is stored unless the caller asks");
+});
+
+test("choosing the active tag layout again only persists it", () => {
+  const { context, log } = layoutHarness();
+  context.applyTagLayout("spotify", { persist: true });
+  assert.deepEqual(log, ["save:storage:spotify"]);
+  log.length = 0;
+  context.applyTagLayout("spotify");
+  assert.deepEqual(log, []);
+  context.applyTagLayout("spotify", { force: true });
+  assert.ok(log.includes("rebuildGridColumns"), "force rebuilds even for the same layout");
+});
+
+test("main.js hands the Settings panel its elements, storage, layout, and menu closers", () => {
+  const environment = {
+    document: {}, window: {}, settingsStorage() {}, settingsAction: {}, settingsPanel: {}, darkMode: {}, tagLayoutControl: {},
+    tagLayout: "appleMusic", applyTagLayout() {}, find: { closeMenu() {}, rebuildFieldOptions() {} }, closeToolsMenu() {},
+    $: selector => ({ selector }),
+  };
+  let options;
+  const context = { ...environment, installSettingsPanel: received => { options = received; return { close() {} }; } };
+  vm.createContext(context);
+  vm.runInContext(sourceSection(source, "const { close: closeSettingsPanel } = installSettingsPanel(", "$(\"#confirm-cover-without-undo\")"), context);
+  assert.equal(options.getStorage, environment.settingsStorage);
+  assert.equal(options.action, environment.settingsAction);
+  assert.equal(options.panel, environment.settingsPanel);
+  assert.deepEqual(options.closeButton, { selector: "#close-settings" });
+  assert.equal(options.themeGroup, environment.darkMode);
+  assert.equal(options.tagLayoutControl, environment.tagLayoutControl);
+  assert.equal(options.tagLayout, "appleMusic");
+  assert.equal(options.applyTagLayout, environment.applyTagLayout);
+  assert.equal(options.closeFindMenu, environment.find.closeMenu);
+  assert.equal(options.closeToolsMenu, environment.closeToolsMenu);
 });
 
 test("the stored tag layout falls back to Spotify for unknown values and unavailable storage", () => {

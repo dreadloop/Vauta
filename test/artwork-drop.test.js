@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { createArtworkDropPreview } from "../artwork-drop.js";
 import { DROP_FLAGS, deferred, dropHarness, dropTrack, settle, within } from "./helpers/artwork-drop.js";
 import { sourceSection } from "./helpers/source-section.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 
 function harness() {
   const cells = [0, 1].map(() => {
@@ -498,8 +499,34 @@ test("main.js blocks drops while recovery, saving, Save waiting, reverting, or a
     assert.equal(blockedWith(name), true, name);
     assert.equal(blockedWith(name, { ignoreSaveWaiting: true }), name !== "saveWaiting", `${name} with an admitted drop`);
   }
-  assert.match(source, /blocked: artworkDropBlocked,/);
-  assert.match(source, /isBlocked: artworkDropBlocked,/);
+});
+
+test("main.js gives the drop preview and the drop handler the same blocker", () => {
+  const names = ["startupRecoveryBlocked", "savingChanges", "saveWaiting", "revertingSelection", "filenameRenameInProgress"];
+  let previewOptions;
+  let dropOptions;
+  const context = {
+    ...Object.fromEntries(names.map(name => [name, false])),
+    document: { querySelector: () => null }, navigator: {}, window: {}, grid: {}, state: {},
+    scheduleUiCallback() {}, cancelUiCallback() {}, artworkDropTarget() {}, resolveArtworkDragCoordinates() {},
+    getCurrentWindow() {}, invoke() {}, listenWithRetry() {}, status() {}, statusError() {}, addPaths() {}, runPendingEdit() {},
+    trackStructureVersion: 0, registerActiveTempCoverPath() {}, releaseActiveTempCoverPath() {}, preserveOriginalCovers() {},
+    updateTracks() {}, render() {},
+    createArtworkDropPreview: options => { previewOptions = options; return {}; },
+    installArtworkDrop: options => { dropOptions = options; },
+  };
+  runMainSlices(context,
+    ["const artworkDropPreview = createArtworkDropPreview(", "const contextMenu = $("],
+    ["function artworkDropBlocked(", "let closePromptOpen = false;"]);
+  for (const name of names) {
+    for (const other of names) context[other] = other === name;
+    assert.equal(previewOptions.blocked(), true, `preview: ${name}`);
+    assert.equal(dropOptions.isBlocked(), true, `drop: ${name}`);
+    assert.equal(dropOptions.isBlocked({ ignoreSaveWaiting: true }), name !== "saveWaiting", `drop that was already admitted: ${name}`);
+  }
+  for (const other of names) context[other] = false;
+  assert.equal(previewOptions.blocked(), false);
+  assert.equal(dropOptions.isBlocked(), false);
 });
 
 test("the drop highlight follows native drags and clears when they end or are blocked", async () => {
