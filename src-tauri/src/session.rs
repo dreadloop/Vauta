@@ -7,8 +7,8 @@
 //!   recovery records, and the OS-open queue here all use it.
 //! - `run()` and the window commands, which register this state and wire the
 //!   single-instance and open-file hooks to `forward_open_paths`.
-//! - Tests that combine the registry or the coordinator with import reservations,
-//!   saves, or recovery.
+//! - Tests that combine the registry with import reservations. Tests that combine
+//!   the registry or the coordinator with saves are in `save_transaction.rs`.
 
 use super::{
     audio_metadata::is_supported_audio,
@@ -463,7 +463,7 @@ pub(crate) fn quit_application(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{write, TestDirectory};
+    use crate::test_support::{write, TestDirectory};
 
     #[test]
     fn open_paths_before_frontend_readiness_are_drained_exactly_once() {

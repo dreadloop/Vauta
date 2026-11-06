@@ -6,7 +6,7 @@
 //! real `prepare_save` (read, copy, tag write, fsync, fingerprint), and deletes
 //! the fixtures afterwards.
 
-use super::{prepare_save, SaveSourceFingerprint, TrackSaveInfo};
+use super::save_transaction::{prepare_save, SaveSourceFingerprint, TrackSaveInfo};
 use id3::{Encoder, Tag, TagLike, Version};
 use sha2::{Digest, Sha256};
 use std::{

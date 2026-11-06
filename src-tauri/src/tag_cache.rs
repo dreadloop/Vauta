@@ -12,7 +12,8 @@
 
 use super::{
     add_retained_bytes, artwork::artwork_cache_key, audio_metadata::AudioMetadata,
-    retained_audio_metadata_bytes, SaveSourceFingerprint, MAX_PARSED_TAG_CACHE_BYTES,
+    retained_audio_metadata_bytes, save_transaction::SaveSourceFingerprint,
+    MAX_PARSED_TAG_CACHE_BYTES,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -241,7 +242,9 @@ impl Drop for ParsedTagCacheInvalidator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{audio_payload, front_cover, jpeg_bytes, write_tagged_mp3, TestDirectory};
+    use crate::test_support::{
+        audio_payload, front_cover, jpeg_bytes, write_tagged_mp3, TestDirectory,
+    };
     use id3::{Tag, TagLike, Version};
     use std::{
         fs::{self, OpenOptions},

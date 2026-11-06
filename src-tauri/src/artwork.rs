@@ -13,8 +13,9 @@
 //! - The text clipboard commands and `MAX_CLIPBOARD_TEXT_BYTES` carry no artwork.
 //! - `MAX_PARSED_TAG_CACHE_BYTES` is the metadata size limit, not an artwork
 //!   limit (see `tag_cache.rs`).
-//! - `prepare_save_at` and `admit_save_tracks` stay with the save protocol. They
-//!   call `read_artwork_file`, `cover_mime_type`, and `session_cover_source`.
+//! - `prepare_save_at` and `admit_save_tracks` stay with the save protocol in
+//!   `save_transaction.rs`. They call `read_artwork_file`, `cover_mime_type`, and
+//!   `session_cover_source`.
 
 use super::{
     audio_metadata::AudioMetadata, fs_durable::remove_file_if_exists, session::SessionFileRegistry,
@@ -760,7 +761,7 @@ pub(crate) async fn paste_cover_art_from_clipboard(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{jpeg_bytes, write, TestDirectory};
+    use crate::test_support::{jpeg_bytes, write, TestDirectory};
     use id3::{
         frame::{Picture, PictureType},
         Tag, TagLike,

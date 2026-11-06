@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("disk-heavy saving runs outside the Tauri command thread", async () => {
-  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
-  const command = source.match(/#\[tauri::command\]\nasync fn save_tracks\([\s\S]+?\n\}/)?.[0];
+  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "save_transaction.rs"), "utf8");
+  const command = source.match(/#\[tauri::command\]\n(?:pub\(crate\) )?async fn save_tracks\([\s\S]+?\n\}/)?.[0];
 
   assert(command, "asynchronous save command was not found");
   assert.match(command, /tauri::async_runtime::spawn_blocking/);
@@ -16,7 +16,7 @@ test("disk-heavy saving runs outside the Tauri command thread", async () => {
 });
 
 test("save progress counts only tracks that reached installation", async () => {
-  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "save_transaction.rs"), "utf8");
   const saveWorker = source.match(/fn save_tracks_blocking\([\s\S]+?\n\}/)?.[0];
 
   assert(saveWorker, "blocking save worker was not found");
@@ -27,7 +27,7 @@ test("save progress counts only tracks that reached installation", async () => {
 });
 
 test("save staging runs on bounded worker threads while keeping result order", async () => {
-  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const source = await readFile(path.join(projectRoot, "src-tauri", "src", "save_transaction.rs"), "utf8");
   const saveWorker = source.match(/fn save_tracks_blocking\([\s\S]+?\n\}/)?.[0];
 
   assert(saveWorker, "blocking save worker was not found");

@@ -102,9 +102,10 @@ when appropriate, and this document together.
     one pass over the file validates each metadata block, and the tag is built from
     those validated bytes without reopening the file.
 
-Before changing save code, read `prepare_save`, `save_tracks_blocking`, all journal
-and recovery helpers (including `journal.rs` and `fs_durable.rs`, which the
-filename rename transaction also uses), and their Rust tests as one unit. Filename
+Before changing save code, read `prepare_save`, `save_tracks_blocking`, and all
+journal and recovery helpers in `save_transaction.rs`, plus `journal.rs` and
+`fs_durable.rs`, which the filename rename transaction also uses, and their Rust
+tests as one unit. Filename
 validation and destination conflict rules are in `filename_rules.rs`, which the
 Automatic Filename Formatter also calls.
 

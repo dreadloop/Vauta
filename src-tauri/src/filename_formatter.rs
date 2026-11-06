@@ -937,7 +937,7 @@ fn cleanup_committed_rename(journal_path: &Path, journal: &RenameJournal) -> Res
         .entries
         .iter()
         .filter(|entry| !entry.target.exists())
-        .take(crate::MAX_STARTUP_RECOVERY_ISSUES)
+        .take(crate::journal::MAX_STARTUP_RECOVERY_ISSUES)
         .map(|entry| entry.target.display().to_string())
         .collect::<Vec<_>>();
     if !missing.is_empty() {

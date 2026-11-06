@@ -1,4 +1,4 @@
-//! Filename rules shared by the save transaction (`lib.rs`) and the Automatic
+//! Filename rules shared by the save transaction (`save_transaction.rs`) and the Automatic
 //! Filename Formatter (`filename_formatter.rs`). Both paths must accept and
 //! reject the same names and agree on when two paths are the same file, so the
 //! rules live in one place.
@@ -192,7 +192,7 @@ pub(crate) fn filename_conflict_reasons(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::TestDirectory;
+    use crate::test_support::TestDirectory;
     use crate::{MAX_IMPORTED_TRACKS, MAX_STARTUP_RECOVERY_MESSAGE_BYTES};
 
     #[test]

@@ -134,7 +134,7 @@ audio payload. They cover missing and malformed tags, hidden fields, track total
 zero track numbers, unchanged artwork, explicit replacement/removal, format-specific
 allocation limits, and private file permissions.
 
-MP3 save tests (`saving_an_*mp3*` in `lib.rs`, `mp3_tag_*` in `audio_metadata.rs`) cover a
+MP3 save tests (`saving_an_*mp3*` in `save_transaction.rs`, `mp3_tag_*` in `audio_metadata.rs`) cover a
 title edit that reuses a padded tag region with an unchanged file length, a tag that
 outgrows its region and gets 2 KiB of headroom, and unpadded files that shrink or grow.
 
@@ -153,12 +153,15 @@ their cache, clipboard images, and export) are in `artwork.rs`. Import tests for
 queue and its bounds, issue-detail bounds, folder scanning, picker path reporting,
 and `track_info` metadata mapping are in `import.rs`. Tests for the session
 registry, the mutation coordinator and its deferred exit, and the OS-open path queue
-and launch-argument parsing are in `session.rs`. Tests that combine the registry or
-coordinator with import reservations, saves, or recovery stay in `lib.rs`. Tests of
-the startup recovery state and routine (fail-closed status, unlock only after a
-clean retry, a missing live record, and a corrupt preparation manifest) are in
-`recovery.rs`; tests that run recovery against save-journal fixtures stay in
-`lib.rs`.
+and launch-argument parsing are in `session.rs`. Tests that combine the registry with
+import reservations stay in `lib.rs`, with the tests of startup wiring, text clipboard
+bounds, and the shared metadata limits. Tests of the startup recovery state and
+routine (fail-closed status, unlock only after a clean retry, a missing live record,
+and a corrupt preparation manifest) are in `recovery.rs`. Save protocol tests are in
+`save_transaction.rs`: preparation in every format, source revisions, admission,
+journals, rollback, committed cleanup, both save recovery routines, and the cases that
+run startup recovery or a contained panic against save-journal fixtures. Fixture
+builders that more than one module uses are in `test_support.rs`.
 Filename-only saves must preserve all file bytes and the original tag version,
 including hard-link and copy fallbacks. Formatter tests also cover single-use plans,
 portable names, bounded error retention, and linear conflict propagation. Source

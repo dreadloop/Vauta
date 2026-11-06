@@ -1,4 +1,4 @@
-//! Durable filesystem primitives shared by the save transaction (`lib.rs`), the
+//! Durable filesystem primitives shared by the save transaction (`save_transaction.rs`), the
 //! filename rename transaction (`filename_formatter.rs`), and the audio writers
 //! (`audio_metadata.rs`). They know nothing about journals or tags.
 //!
@@ -191,7 +191,7 @@ pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::TestDirectory;
+    use crate::test_support::TestDirectory;
 
     #[test]
     fn no_replace_rename_preserves_an_existing_destination() {

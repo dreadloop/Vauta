@@ -9,20 +9,21 @@
 //! - `block_on_unresolved_transactions` raises the same block when a live
 //!   operation leaves a record behind.
 //!
+//! The save protocol's half of recovery (the journal and preparation record types,
+//! `recover_save_transactions_with_decisions`, `recover_save_preparations`,
+//! rollback, and committed cleanup) is in `save_transaction.rs`. The filename
+//! formatter's rename recovery stays in `filename_formatter.rs`.
+//!
 //! Deliberate choices about what stayed in `lib.rs`:
-//! - The save protocol's half of recovery: the journal and preparation record
-//!   types and `recover_save_transactions_with_decisions`,
-//!   `recover_save_preparations`, rollback, and committed cleanup. They move
-//!   together with the save transaction. The filename formatter's rename
-//!   recovery stays in `filename_formatter.rs`.
 //! - `bounded_recovery_message` and its byte limit, which journal errors, filename
 //!   reasons, and save failures also use.
 //! - `transaction_data_dir`, which saves and the formatter use to place their
 //!   journals, and `run()`, which registers the state and runs recovery first.
 
 use super::{
-    bounded_recovery_message, filename_formatter, journal::MAX_STARTUP_RECOVERY_ISSUES,
-    recover_save_preparations, recover_save_transactions_with_decisions,
+    bounded_recovery_message, filename_formatter,
+    journal::MAX_STARTUP_RECOVERY_ISSUES,
+    save_transaction::{recover_save_preparations, recover_save_transactions_with_decisions},
     session::FileMutationCoordinator,
 };
 use serde::Serialize;
@@ -282,7 +283,10 @@ pub(crate) fn block_on_unresolved_transactions(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tests::TestDirectory, SAVE_PREPARATION_DIR, SAVE_TRANSACTION_DIR};
+    use crate::{
+        save_transaction::{SAVE_PREPARATION_DIR, SAVE_TRANSACTION_DIR},
+        test_support::TestDirectory,
+    };
 
     #[test]
     fn startup_recovery_fails_closed_after_attempting_each_transaction_protocol() {

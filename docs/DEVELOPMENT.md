@@ -90,7 +90,7 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
 - Do not duplicate filename, artwork, or save safety validation only in JavaScript.
   The native boundary must reject unsafe input independently.
 
-The current `main.js` and `src-tauri/src/lib.rs` are large. Prefer extracting a
+The current `main.js` is large. Prefer extracting a
 cohesive module when a change creates a stable boundary; do not split code solely
 to reduce line counts or move tightly coupled transaction steps apart.
 

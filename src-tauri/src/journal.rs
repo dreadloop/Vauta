@@ -1,4 +1,4 @@
-//! Durable journal mechanics shared by the save transaction (`lib.rs`) and the
+//! Durable journal mechanics shared by the save transaction (`save_transaction.rs`) and the
 //! automatic filename rename transaction (`filename_formatter.rs`).
 //!
 //! A transaction is a JSON journal file plus empty phase marker files beside
@@ -375,7 +375,7 @@ pub(crate) fn recover_journals<J: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::TestDirectory;
+    use crate::test_support::TestDirectory;
 
     #[test]
     fn recovery_reads_have_an_explicit_byte_limit() {

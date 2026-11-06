@@ -11,9 +11,12 @@
 //!   and recovery records also use it.
 //! - `is_ignored_discovered_entry`, which the formatter's discovery shares with
 //!   `scan_folder_entries`.
-//! - `SaveSourceFingerprint`, the retained-byte accounting, and
-//!   `validate_request_strings`, which saves and the metadata readers share.
-//! - Tests that cover imports together with the session registry or saves.
+//! - The retained-byte accounting and `validate_request_strings`, which saves and
+//!   the metadata readers share.
+//! - Tests that cover imports together with the session registry.
+//!
+//! `SaveSourceFingerprint` lives in `save_transaction.rs`; imports read it to
+//! stamp each track's source revision.
 //!
 //! The OS-open queue in `session.rs` forwards launch paths to the frontend and
 //! never enters this queue directly.
@@ -23,8 +26,9 @@ use super::{
     filename_rules::portable_path_key,
     is_ignored_discovered_entry,
     recovery::StartupRecoveryState,
+    save_transaction::SaveSourceFingerprint,
     session::{FileMutationCoordinator, SessionFileRegistry},
-    validate_request_strings, SaveSourceFingerprint, MAX_IMPORTED_TRACKS,
+    validate_request_strings, MAX_IMPORTED_TRACKS,
 };
 use rfd::FileDialog;
 use serde::Serialize;
@@ -855,7 +859,7 @@ pub(crate) fn select_music_paths() -> Result<Option<Vec<String>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{id3v1_tag_bytes, jpeg_bytes, test_audio_payload, TestDirectory};
+    use crate::test_support::{id3v1_tag_bytes, jpeg_bytes, test_audio_payload, TestDirectory};
     use id3::{
         frame::{Picture, PictureType},
         Tag, TagLike, Version,

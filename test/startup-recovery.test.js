@@ -6,6 +6,7 @@ import { settle, startupOpenHarness } from "./helpers/startup-open.js";
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const theme = await readFile(new URL("../theme-init.js", import.meta.url), "utf8");
 const rust = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+const saveTransaction = await readFile(new URL("../src-tauri/src/save_transaction.rs", import.meta.url), "utf8");
 const importer = await readFile(new URL("../src-tauri/src/import.rs", import.meta.url), "utf8");
 const formatter = await readFile(new URL("../src-tauri/src/filename_formatter.rs", import.meta.url), "utf8");
 
@@ -172,7 +173,7 @@ test("the pre-paint recovery status is presented once and later updates are subs
 test("native import and mutation entry points enforce startup recovery", () => {
   for (const [file, signature] of [
     [importer, "fn load_tracks_incrementally("],
-    [rust, "async fn save_tracks("],
+    [saveTransaction, "async fn save_tracks("],
     [rust, "async fn open_filename_formatter("],
   ]) {
     const start = file.indexOf(signature);
@@ -188,6 +189,6 @@ test("native import and mutation entry points enforce startup recovery", () => {
 
 test("desktop journeys use isolated transaction data", () => {
   assert.match(rust, /cfg\(feature = "e2e"\)[\s\S]+?VAUTA_E2E_APP_DATA_DIR/);
-  assert.match(rust, /transaction_data_dir\(&app\)[\s\S]+?create_save_journal/);
+  assert.match(saveTransaction, /transaction_data_dir\(&app\)[\s\S]+?create_save_journal/);
   assert.match(formatter, /transaction_data_dir\(&?app\)[\s\S]+?create_rename_journal/);
 });
