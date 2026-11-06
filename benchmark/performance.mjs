@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 
 import {
+  createBoundedSearchIndex,
   createCellSelection,
   createFilenameContentWidthCache,
   createFieldMaskIndex,
@@ -9,6 +10,7 @@ import {
   mergeSortedTracks,
   rebuildTrackIndexes,
   removeTracksForAction,
+  searchableFieldsForTagLayout,
   selectionBounds,
 } from "../track-state.js";
 
@@ -49,6 +51,12 @@ measure("compact selection bounds", () => selectionBounds(selection, rowsByTrack
 const searchTracks = tracks.map(track => ({ ...track, title: "a", artist: "a", album: "a", filename: "a.mp3" }));
 const matches = measure("maximum Find match scan", () => findTrackMatches(searchTracks, "a"));
 measure("compact Find membership", () => createFieldMaskIndex(matches));
+
+const appleMusicSearchableFields = searchableFieldsForTagLayout("appleMusic");
+measure("cold Find first scan", () => {
+  const index = createBoundedSearchIndex();
+  return findTrackMatches(tracks, "track", { searchableFields: appleMusicSearchableFields }, index);
+});
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 const compare = (left, right) => collator.compare(left.title, right.title) || left.originalIndex - right.originalIndex;

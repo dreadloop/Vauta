@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   applyTrackChange,
   centeredRowScrollTop,
+  createBoundedSearchIndex,
   findMatchIndexFromAnchor,
   findReplaceAction,
   findReplaceUndoBytes,
@@ -105,6 +106,47 @@ test("find search index caches folded text and stays correct across invalidation
   assert.deepEqual(findTrackMatches(tracks, "changed", { field: "artist" }, index), [
     { trackId: 1, key: "artist" },
   ]);
+});
+
+test("find search index batches missing folded fields and preserves byte accounting across mixed cache states", () => {
+  const fields = searchableFieldsForTagLayout("appleMusic");
+  const tracks = [
+    track(1, { title: "Needle One", artist: "Artist A", albumArtist: "Band A", album: "Album A", genre: "Rock", trackNumber: "1", filename: "one.mp3" }),
+    track(2, { title: "Song Two", artist: "Needle Artist", albumArtist: "Band B", album: "Album B", genre: "Pop", trackNumber: "2", filename: "two.mp3" }),
+    track(3, { title: "Song Three", artist: "Artist C", albumArtist: "Band C", album: "Needle Album", genre: "Jazz", trackNumber: "3", filename: "three.mp3" }),
+    track(4, { title: "Song Four", artist: "Artist D", albumArtist: "Needle Band", album: "Album D", genre: "Classical", trackNumber: "4", filename: "four.mp3" }),
+    track(5, { title: "Song Five", artist: "Artist E", albumArtist: "Band E", album: "Album E", genre: "Electronic", trackNumber: "5", filename: "needle-file.mp3" }),
+  ];
+
+  const referenceIndex = createBoundedSearchIndex();
+  const expectedMatches = findTrackMatches(tracks, "needle", { searchableFields: fields }, referenceIndex);
+  const unindexedMatches = findTrackMatches(tracks, "needle", { searchableFields: fields });
+  assert.deepEqual(expectedMatches, unindexedMatches);
+
+  const mixedIndex = createBoundedSearchIndex();
+  findTrackMatches([tracks[0]], "needle", { searchableFields: ["title", "genre"] }, mixedIndex);
+  findTrackMatches([tracks[1]], "needle", { searchableFields: fields }, mixedIndex);
+  findTrackMatches([tracks[3]], "needle", { searchableFields: ["artist", "albumArtist"] }, mixedIndex);
+  findTrackMatches([tracks[4]], "needle", { searchableFields: ["filename"] }, mixedIndex);
+
+  let setCalls = 0;
+  const originalSet = mixedIndex.set.bind(mixedIndex);
+  mixedIndex.set = (id, value) => {
+    setCalls++;
+    return originalSet(id, value);
+  };
+
+  const mixedMatches = findTrackMatches(tracks, "needle", { searchableFields: fields }, mixedIndex);
+
+  assert.deepEqual(mixedMatches, expectedMatches);
+  assert.equal(setCalls, 4);
+
+  for (const t of tracks) {
+    assert.deepEqual(mixedIndex.get(t.id), referenceIndex.get(t.id));
+  }
+
+  assert.equal(mixedIndex.size, referenceIndex.size);
+  assert.equal(mixedIndex.retainedBytes, referenceIndex.retainedBytes);
 });
 
 test("find supports explicit case and field scopes without changing its default", () => {

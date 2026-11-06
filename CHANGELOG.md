@@ -33,6 +33,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Row numbers, column headings, and menu shortcut hints meet WCAG AA contrast.
 - The Track # column is wider by default, so its heading is no longer cut off.
 - Cover thumbnails stay sharp at 150% zoom on high-resolution displays.
+- The first Find search after an import is about three times faster on large
+  libraries.
 
 ### Fixed
 

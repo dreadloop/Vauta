@@ -477,22 +477,24 @@ export function findTrackMatches(tracks, query, { caseSensitive = false, field =
   const useIndex = searchIndex && !caseSensitive;
   const matches = [];
   for (const track of tracks) {
-    let entry = useIndex ? searchIndex.get(track.id) : null;
-    if (useIndex && !entry) {
-      entry = {};
-      searchIndex.set(track.id, entry);
-    }
+    const entry = useIndex ? searchIndex.get(track.id) : null;
+    let nextEntry = null;
     for (const key of fields) {
       let normalized = entry ? entry[key] : undefined;
       if (normalized === undefined) {
         const value = key === "filename" ? filenameStem(track.filename || "") : track[key];
         normalized = normalizedFindText(value, caseSensitive);
-        if (entry) {
-          entry = { ...entry, [key]: normalized };
-          searchIndex.set(track.id, entry);
+        if (useIndex) {
+          if (!nextEntry) {
+            nextEntry = entry ? { ...entry } : {};
+          }
+          nextEntry[key] = normalized;
         }
       }
       if (normalized.includes(normalizedQuery)) matches.push({ trackId: track.id, key });
+    }
+    if (nextEntry) {
+      searchIndex.set(track.id, nextEntry);
     }
   }
   return matches;
