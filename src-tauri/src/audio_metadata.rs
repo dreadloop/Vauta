@@ -1,6 +1,6 @@
 #[cfg(not(target_os = "windows"))]
 use crate::fs_durable::sync_directory;
-use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
+use crate::{artwork::MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
     v1, Encoder as Id3Encoder, Tag as Id3Tag, TagLike, Version,
@@ -1317,7 +1317,7 @@ mod tests {
         declare_whole_id3v2_region, existing_id3v2_region, mp3_tag_padding,
         parse_raw_vorbis_comment, replace_flac_rewrite, validate_m4a_metadata_allocations,
     };
-    use crate::{MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
+    use crate::{artwork::MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
     use std::{
         fs::{self, File, OpenOptions},
         io::{Seek, SeekFrom, Write},

@@ -11,7 +11,7 @@
 //! also use them as the metadata size limit.
 
 use super::{
-    add_retained_bytes, artwork_cache_key, audio_metadata::AudioMetadata,
+    add_retained_bytes, artwork::artwork_cache_key, audio_metadata::AudioMetadata,
     retained_audio_metadata_bytes, SaveSourceFingerprint, MAX_PARSED_TAG_CACHE_BYTES,
 };
 use std::{

@@ -38,8 +38,9 @@ test("the cover preview closes from its button, backdrop, or Escape", async () =
 });
 
 test("cover art extraction shares the current full-quality artwork path", async () => {
-  const [frontend, native] = await Promise.all([
+  const [frontend, native, nativeRoot] = await Promise.all([
     readFile(path.join(projectRoot, "main.js"), "utf8"),
+    readFile(path.join(projectRoot, "src-tauri", "src", "artwork.rs"), "utf8"),
     readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8"),
   ]);
 
@@ -53,5 +54,5 @@ test("cover art extraction shares the current full-quality artwork path", async 
   assert.match(native, /fn extract_cover_art\(source_path: String\)/);
   assert.match(native, /set_file_name\(format!\("cover\.\{extension\}"\)\)/);
   assert.match(native, /add_filter\(filter_name, &\[extension\]\)/);
-  assert.match(native, /select_cover_art,\s*extract_cover_art,/);
+  assert.match(nativeRoot, /artwork::select_cover_art,\s*artwork::extract_cover_art,/);
 });

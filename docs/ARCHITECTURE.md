@@ -50,10 +50,11 @@ controls do not depend on duplicated height calculations.
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
-| `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
+| `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, transactional saves, and tests |
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
 | `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal |
 | `src-tauri/src/filename_rules.rs` | Filename rules shared by saves and the formatter: portable path identity keys, filename problem reasons, extension preservation, destination inspection, and the destination conflict queue |
+| `src-tauri/src/artwork.rs` | Artwork limits and decoding, JPEG normalization, the per-session temporary cover folder and its cleanup, grid thumbnails and their cache, clipboard images, cover export, and the artwork-only IPC commands (registered in `lib.rs` as `artwork::<name>`). Saves call its file reader and session-folder check; the save protocol itself stays in `lib.rs` |
 | `src-tauri/src/tag_cache.rs` | Parsed-tag cache for preview and extraction reads: fingerprint-validated entries, LRU eviction, retained-byte budget, and the save-time invalidation guard. The byte limit and retained-byte accounting stay in `lib.rs` because the metadata readers share them |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |

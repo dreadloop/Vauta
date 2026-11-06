@@ -58,12 +58,14 @@ test("Windows and Linux select their own generated icon families", async () => {
 
 test("clipboard copying uses the cross-platform Tauri plugin", async () => {
   const rust = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const artwork = await readFile(path.join(projectRoot, "src-tauri", "src", "artwork.rs"), "utf8");
   const cargo = await readFile(path.join(projectRoot, "src-tauri", "Cargo.toml"), "utf8");
 
   assert.match(cargo, /tauri-plugin-clipboard-manager = "2"/);
   assert.match(rust, /\.plugin\(tauri_plugin_clipboard_manager::init\(\)\)/);
-  assert.match(rust, /app\.clipboard\(\)[\s\S]+?\.write_image\(&image\)/);
+  assert.match(artwork, /app\.clipboard\(\)[\s\S]+?\.write_image\(&image\)/);
   assert.doesNotMatch(rust, /Copying cover art is only supported on macOS/);
+  assert.doesNotMatch(artwork, /Copying cover art is only supported on macOS/);
 });
 
 test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening", async () => {

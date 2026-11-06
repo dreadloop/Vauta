@@ -56,8 +56,9 @@ pub(crate) fn paste_file_artwork() -> Result<Option<String>, String> {
         let Some(path) = file_source(&NSPasteboard::generalPasteboard())? else {
             return Ok(None);
         };
-        let path = crate::validated_dropped_image_path(path.to_string_lossy().into_owned())?;
-        crate::convert_to_jpeg(&crate::read_artwork_file(path)?).map(Some)
+        let path =
+            crate::artwork::validated_dropped_image_path(path.to_string_lossy().into_owned())?;
+        crate::artwork::convert_to_jpeg(&crate::artwork::read_artwork_file(path)?).map(Some)
     })
 }
 
