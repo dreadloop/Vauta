@@ -4,8 +4,8 @@ use super::{
     describe_filename_problem, inspect_destination, is_ignored_discovered_entry, portable_path_key,
     remove_file_if_exists, rename_without_replace, replace_registered_files_after_commit,
     sync_directory, transaction_data_dir, transaction_marker_path, transaction_path,
-    FileMutationCoordinator, FileMutationGuard, FileMutationKind, SessionFileRegistry,
-    StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    FileMutationCoordinator, FileMutationGuard, FileMutationKind, ImportCoordinator,
+    SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,6 +21,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
+use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 const RENAME_TRANSACTION_DIR: &str = "filename-rename-transactions";
@@ -459,7 +460,10 @@ fn plan_one(path: PathBuf, parts: &[PatternPart], preview_index: usize) -> Renam
         None => return fail("The file has no parent folder".to_string()),
     };
     let target = parent.join(&proposed_filename);
-    if proposed_filename == current_filename {
+    // Compare canonical forms so an NFD name from the disk (HFS+ and some
+    // archives) does not look different from the NFC name built from tags.
+    // Case is deliberately compared as written: a case-only change is a rename.
+    if proposed_filename.nfc().eq(current_filename.nfc()) {
         return RenameCandidate {
             preview: RenamePreviewEntry {
                 source_path: path.to_string_lossy().to_string(),
@@ -1257,23 +1261,26 @@ pub(crate) async fn apply_filename_rename_plan(
     app: tauri::AppHandle,
     store: tauri::State<'_, FilenameRenamePlanStore>,
     mutations: tauri::State<'_, FileMutationCoordinator>,
+    imports: tauri::State<'_, ImportCoordinator>,
     registry: tauri::State<'_, SessionFileRegistry>,
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<FilenameRenameResult, String> {
     recovery.ensure_ready()?;
-    let plan = store.take(&plan_id)?;
     let mutation_coordinator = mutations.inner().clone();
-    mutation_coordinator.begin(FileMutationKind::FilenameRename)?;
+    mutation_coordinator.begin_filename_rename(imports.inner())?;
+    // The guard exists before anything else can fail or the task can be
+    // dropped unstarted, so the claim is always released.
+    let active = FileMutationGuard::new(
+        mutation_coordinator.clone(),
+        FileMutationKind::FilenameRename,
+        app.clone(),
+    );
+    let plan = store.take(&plan_id)?;
     let mutation_lock = mutation_coordinator.inner.clone();
     let registry = registry.inner().clone();
     let recovery = recovery.inner().clone();
-    let guard_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _active = FileMutationGuard::new(
-            mutation_coordinator,
-            FileMutationKind::FilenameRename,
-            guard_app,
-        );
+        let _active = active;
         let guard = mutation_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1763,6 +1770,34 @@ mod tests {
             Some("The generated filename is too long. Shorten the tags or filename pattern.\nLimit: 255 bytes.")
         );
         assert_eq!(fs::read(&source).unwrap(), before);
+    }
+
+    #[test]
+    fn filenames_that_differ_only_by_unicode_normalization_are_already_formatted() {
+        let root = TempDir::new();
+        let parts = parse_scheme("{Title}").unwrap();
+        let nfd = root.0.join("Cafe\u{301}.mp3");
+        tagged_mp3(&nfd, "Artist", "Caf\u{e9}", "Album");
+
+        let candidate = plan_one(nfd, &parts, 0);
+
+        assert_eq!(candidate.preview.status, "unchanged");
+        assert!(candidate.planned.is_none());
+    }
+
+    #[test]
+    fn filenames_that_differ_only_by_case_are_still_renamed() {
+        let root = TempDir::new();
+        let source = root.0.join("song title.mp3");
+        tagged_mp3(&source, "Artist", "Song Title", "Album");
+
+        let candidate = plan_one(source, &parse_scheme("{Title}").unwrap(), 0);
+
+        assert_eq!(candidate.preview.status, "ready");
+        assert_eq!(
+            candidate.planned.unwrap().proposed_filename,
+            "Song Title.mp3"
+        );
     }
 
     #[test]

@@ -203,7 +203,10 @@ an unclosed brace, the reason replaces the example after you pause typing. Files
 show Waiting until the pattern is fixed.
 
 The preview lists **Status**, **Current filename**, and **New filename**, with
-Ready, Unchanged, and Problem statuses. Problem reasons appear separately below
+Ready, Unchanged, and Problem statuses. A file whose name already matches the new
+name is Unchanged, even if the two names differ only in how accented characters
+are encoded; the formatter never renames a file only to change that encoding.
+Problem reasons appear separately below
 the filename; **Details** opens the full diagnostic. Generated filenames remove
 control characters and `/ \ < > : " | ? *`, then trim surrounding whitespace and
 dots. Files remain unchanged when a required tag is empty, the generated name is
@@ -221,7 +224,9 @@ saving tag changes in Vauta or changing files on disk.
 Choose **Rename _n_ files** to open the confirmation **Rename _n_ files?** with
 the warning **This changes filenames on disk. Vauta cannot undo these changes.**
 Cancel has initial focus. **Cancel** or Escape returns to the preview without
-renaming anything. Only confirming starts the rename. Vauta revalidates the
+renaming anything. Only confirming starts the rename. Vauta does not rename while an import is
+still running; it reports "Finish importing before renaming files." Wait for the
+import to finish, then try again. Vauta revalidates the
 previewed files and commits the remaining eligible set as one recoverable
 transaction.
 

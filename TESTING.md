@@ -119,6 +119,10 @@ the existing traversal limits, without modifying files.
 Native clipboard and drag-pasteboard tests require the macOS pasteboard service.
 A sandbox or headless session without that service cannot verify them. Report the
 environmental failure and rerun with service access; do not skip the tests.
+Every test that creates an AppKit pasteboard must hold the crate-level
+`pasteboard_test_lock` in `lib.rs`. Concurrent pasteboard use inside one test
+process fails intermittently, and a lock per module would not cover tests in
+different modules.
 
 Panic containment tests exercise worker helpers. They do not inject every possible
 panic into a complete operation. Simulated handoff errors likewise do not reproduce

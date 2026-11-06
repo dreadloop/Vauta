@@ -483,6 +483,11 @@ pub(crate) fn set_e2e_artwork_zoom(window: tauri::WebviewWindow, zoom: f64) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn prepared(board: &NSPasteboard, paths: &[String]) {
+        put_paths(board, paths).unwrap_or_else(|error| {
+            panic!("{error}; {}", crate::pasteboard_test_lock::describe(board))
+        });
+    }
     fn checked_paths(board: &NSPasteboard, names: &[String]) -> Result<Vec<String>, String> {
         let paths = captured_paths(board)?;
         match_file_names(&paths, names)?;
@@ -490,16 +495,16 @@ mod tests {
     }
     #[test]
     fn artwork_hover_classifies_bounded_local_file_urls_without_creating_drop_snapshots() {
+        let _pasteboard = crate::pasteboard_test_lock::acquire();
         autoreleasepool(|_| {
             let board = NSPasteboard::pasteboardWithUniqueName();
             for extension in ["bmp", "PNG", "JpG", "jpeg", "WebP"] {
-                put_paths(&board, &[format!("/tmp/.{extension}")]).unwrap();
+                prepared(&board, &[format!("/tmp/.{extension}")]);
                 assert!(has_image_file(&board));
-                put_paths(
+                prepared(
                     &board,
                     &["/tmp/audio.mp3".into(), format!("/tmp/Café #%.{extension}")],
-                )
-                .unwrap();
+                );
                 assert!(has_image_file(&board));
             }
             for paths in [
@@ -508,7 +513,7 @@ mod tests {
                 vec!["/tmp/art.gif".into()],
                 vec!["/tmp/art.png.txt".into()],
             ] {
-                put_paths(&board, &paths).unwrap();
+                prepared(&board, &paths);
                 assert!(!has_image_file(&board));
             }
             board.clearContents();
@@ -609,17 +614,19 @@ mod tests {
     }
     #[test]
     fn drop_paths_match_the_browser_file_list_and_preserve_unicode_and_folders() {
+        let _pasteboard = crate::pasteboard_test_lock::acquire();
         autoreleasepool(|_| {
             let board = NSPasteboard::pasteboardWithUniqueName();
             let paths = vec![
                 "/tmp/Cafe\u{301} #%.PNG".to_string(),
                 "/tmp/Music folder".to_string(),
             ];
-            put_paths(&board, &paths).unwrap();
-            assert_eq!(
-                checked_paths(&board, &["Music folder".into(), "Café #%.PNG".into()]).unwrap(),
-                paths
-            );
+            prepared(&board, &paths);
+            let checked = checked_paths(&board, &["Music folder".into(), "Café #%.PNG".into()])
+                .unwrap_or_else(|error| {
+                    panic!("{error}; {}", crate::pasteboard_test_lock::describe(&board))
+                });
+            assert_eq!(checked, paths);
             assert!(checked_paths(&board, &["Wrong.png".into(), "Music folder".into()]).is_err());
             assert!(checked_paths(&board, &["Café #%.PNG".into()]).is_err());
             assert!(checked_paths(&board, &[]).is_err());
@@ -631,6 +638,7 @@ mod tests {
     }
     #[test]
     fn drop_paths_reject_remote_urls_and_oversized_urls() {
+        let _pasteboard = crate::pasteboard_test_lock::acquire();
         use objc2::runtime::ProtocolObject;
         use objc2_app_kit::NSPasteboardItem;
         use objc2_foundation::NSString;
@@ -647,7 +655,9 @@ mod tests {
                 }));
                 board.clearContents();
                 assert!(
-                    board.writeObjects(&NSArray::arrayWithObject(ProtocolObject::from_ref(&*item)))
+                    board.writeObjects(&NSArray::arrayWithObject(ProtocolObject::from_ref(&*item))),
+                    "{}",
+                    crate::pasteboard_test_lock::describe(&board)
                 );
                 assert!(checked_paths(&board, &["a.png".into()]).is_err());
                 assert!(!has_image_file(&board));
@@ -665,10 +675,14 @@ mod tests {
                         NSPasteboardTypeFileURL
                     }));
                 board.clearContents();
-                assert!(board.writeObjects(&NSArray::from_slice(&[
-                    ProtocolObject::from_ref(&*image),
-                    ProtocolObject::from_ref(&*invalid),
-                ])));
+                assert!(
+                    board.writeObjects(&NSArray::from_slice(&[
+                        ProtocolObject::from_ref(&*image),
+                        ProtocolObject::from_ref(&*invalid),
+                    ])),
+                    "{}",
+                    crate::pasteboard_test_lock::describe(&board)
+                );
                 assert!(
                     !has_image_file(&board),
                     "An image cannot bypass validation of later items"

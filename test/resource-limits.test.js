@@ -188,7 +188,7 @@ test("frontend open-path queue limits retained text across events and releases a
   assert.equal(context.bytes(), 0);
   context.enqueue(["/c.mp3"]);
   assert.equal(context.paths.size, 1);
-  assert(messages.some(message => message.includes("exceeded Vauta\'s limits")));
+  assert(messages.some(message => message.includes("file-open requests were not loaded")));
 });
 
 test("OS-open rejections remain a session report and do not contaminate another import", () => {

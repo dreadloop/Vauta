@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{BufWriter, Cursor, ErrorKind, Read, Write},
     path::{Path, PathBuf},
@@ -35,6 +36,28 @@ mod id3_limits;
 #[cfg(target_os = "macos")]
 mod window_chrome_macos;
 mod zoom;
+
+/// AppKit pasteboard tests create boards from parallel test threads, and
+/// concurrent use inside one process makes `writeObjects` and reads fail
+/// intermittently. Every test that touches a pasteboard holds this lock, in
+/// every module.
+#[cfg(all(test, target_os = "macos"))]
+mod pasteboard_test_lock {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static PASTEBOARD_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    pub(crate) fn acquire() -> MutexGuard<'static, ()> {
+        // A failed test must not fail every later one through poisoning.
+        PASTEBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn describe(board: &objc2_app_kit::NSPasteboard) -> String {
+        format!("pasteboard types: {:?}", board.types())
+    }
+}
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
 
@@ -197,8 +220,7 @@ impl ThumbnailCache {
 }
 
 struct ParsedTagCacheEntry {
-    length: u64,
-    modified: SystemTime,
+    fingerprint: SaveSourceFingerprint,
     tag: Arc<AudioMetadata>,
     artwork_key: Option<String>,
     retained_bytes: usize,
@@ -218,13 +240,12 @@ impl ParsedTagCache {
     fn lookup(
         &mut self,
         path: &str,
-        length: u64,
-        modified: SystemTime,
+        fingerprint: &SaveSourceFingerprint,
     ) -> Option<(Arc<AudioMetadata>, Option<String>)> {
         let stale = self
             .entries
             .get(path)
-            .is_some_and(|entry| entry.length != length || entry.modified != modified);
+            .is_some_and(|entry| entry.fingerprint != *fingerprint);
         if stale {
             let old = self
                 .entries
@@ -249,8 +270,7 @@ impl ParsedTagCache {
     fn insert(
         &mut self,
         path: String,
-        length: u64,
-        modified: SystemTime,
+        fingerprint: SaveSourceFingerprint,
         tag: Arc<AudioMetadata>,
         artwork_key: Option<String>,
         retained_bytes: usize,
@@ -267,8 +287,7 @@ impl ParsedTagCache {
         self.entries.insert(
             path.clone(),
             ParsedTagCacheEntry {
-                length,
-                modified,
+                fingerprint,
                 tag,
                 artwork_key,
                 retained_bytes,
@@ -364,6 +383,17 @@ impl OpenPathState {
         handoff.pending_bytes = bytes;
         handoff.pending.extend(admitted);
         None
+    }
+
+    fn reject(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let mut handoff = self
+            .handoff
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        handoff.rejected = handoff.rejected.saturating_add(count);
     }
 
     fn mark_frontend_ready_and_take_pending(&self) -> Vec<String> {
@@ -561,6 +591,14 @@ impl ImportCoordinator {
         Ok(true)
     }
 
+    fn is_busy(&self) -> Result<bool, String> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|_| "Vauta cannot check the current import.".to_string())?;
+        Ok(state.running || !state.pending.is_empty())
+    }
+
     fn reset_running_after_failure(&self) {
         let mut state = self
             .inner
@@ -611,26 +649,48 @@ fn reserve_import_candidate(
     }
 }
 
-fn launch_open_paths(args: &[String], cwd: &Path) -> Vec<String> {
-    args.iter()
-        .skip(1)
-        .filter(|argument| !argument.starts_with('-'))
-        .filter_map(|argument| {
-            let path = PathBuf::from(argument);
-            let path = if path.is_absolute() {
-                path
-            } else {
-                cwd.join(path)
-            };
-            let path = path.canonicalize().ok()?;
-            let supported = path.is_dir() || (path.is_file() && is_supported_audio(&path));
-            supported.then(|| path.to_string_lossy().to_string())
-        })
-        .collect()
+struct LaunchOpenPaths {
+    paths: Vec<String>,
+    /// Arguments that name a path but cannot be passed to the frontend as text.
+    rejected: usize,
 }
 
-fn forward_open_paths(app: &tauri::AppHandle, paths: Vec<String>) {
+fn launch_open_paths<S: AsRef<OsStr>>(args: &[S], cwd: &Path) -> LaunchOpenPaths {
+    let mut launch = LaunchOpenPaths {
+        paths: Vec::new(),
+        rejected: 0,
+    };
+    for argument in args.iter().skip(1).map(AsRef::as_ref) {
+        if argument.as_encoded_bytes().first() == Some(&b'-') {
+            continue;
+        }
+        if argument.to_str().is_none() {
+            launch.rejected += 1;
+            continue;
+        }
+        let path = PathBuf::from(argument);
+        let path = if path.is_absolute() {
+            path
+        } else {
+            cwd.join(path)
+        };
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if !(path.is_dir() || (path.is_file() && is_supported_audio(&path))) {
+            continue;
+        }
+        match path.to_str() {
+            Some(path) => launch.paths.push(path.to_owned()),
+            None => launch.rejected += 1,
+        }
+    }
+    launch
+}
+
+fn forward_open_paths(app: &tauri::AppHandle, paths: Vec<String>, rejected: usize) {
     let state = app.state::<OpenPathState>();
+    state.reject(rejected);
     if let Some(paths) = state.accept(paths) {
         let _ = app.emit("open-paths", paths);
     }
@@ -674,6 +734,45 @@ impl FileMutationCoordinator {
         }
         lifecycle.active = Some(kind);
         Ok(())
+    }
+
+    /// Claims the lifecycle for a formatter rename. The import check shares the
+    /// lifecycle lock so a refusal leaves no claim behind. Rows that arrive
+    /// after a rename would keep paths the rename has already moved.
+    pub(crate) fn begin_filename_rename(&self, imports: &ImportCoordinator) -> Result<(), String> {
+        let mut lifecycle = self
+            .lifecycle
+            .lock()
+            .map_err(|_| "Vauta cannot check the current file operation.".to_string())?;
+        if lifecycle.active.is_some() {
+            return Err("Another file operation is already in progress".to_string());
+        }
+        if imports.is_busy()? {
+            return Err("Finish importing before renaming files.".to_string());
+        }
+        lifecycle.active = Some(FileMutationKind::FilenameRename);
+        Ok(())
+    }
+
+    /// Queues an import unless a filename rename holds the lifecycle. The
+    /// lifecycle lock stays held while enqueueing, in the same lifecycle-then-
+    /// import order as `begin_filename_rename`, so a rename cannot start between
+    /// the check and the enqueue.
+    fn enqueue_import(
+        &self,
+        imports: &ImportCoordinator,
+        request: ImportRequest,
+    ) -> Result<bool, String> {
+        let lifecycle = self
+            .lifecycle
+            .lock()
+            .map_err(|_| "Vauta cannot check the current file operation.".to_string())?;
+        if lifecycle.active == Some(FileMutationKind::FilenameRename) {
+            return Err(
+                "Wait for the filename rename to finish, then open the files again.".to_string(),
+            );
+        }
+        imports.enqueue(request)
     }
 
     pub(crate) fn is_active(&self, kind: FileMutationKind) -> Result<bool, String> {
@@ -1849,12 +1948,8 @@ fn parsed_tag_cache_entry_bytes(
     Some(bytes)
 }
 
-fn file_fingerprint(path: &str) -> Option<(u64, SystemTime)> {
-    let metadata = fs::metadata(path).ok()?;
-    if !metadata.is_file() {
-        return None;
-    }
-    Some((metadata.len(), metadata.modified().ok()?))
+fn file_fingerprint(path: &str) -> Option<SaveSourceFingerprint> {
+    SaveSourceFingerprint::read(Path::new(path)).ok()
 }
 
 fn parsed_tag_from_cache_with<F>(
@@ -1866,11 +1961,12 @@ where
     F: FnOnce(&str) -> Result<AudioMetadata, String>,
 {
     // A path can disappear or change between requests, for example during a
-    // save's rename phase. Only a matching length plus modification-time
-    // fingerprint may reuse a parsed tag, and an unfingerprintable path is
-    // read through instead of cached so a transient state can never poison
-    // later reads.
-    let Some((length, modified)) = file_fingerprint(path) else {
+    // save's rename phase. Only a matching length, modification-time, and (on
+    // Unix) device and inode fingerprint may reuse a parsed tag, and an
+    // unfingerprintable path is read through instead of cached so a transient
+    // state can never poison later reads. The identity matters because a
+    // rename keeps the modification time while swapping which file a path names.
+    let Some(fingerprint) = file_fingerprint(path) else {
         return Ok((Arc::new(read_tag(path)?), None));
     };
     let (cached, generation) = {
@@ -1878,7 +1974,7 @@ where
             .lock()
             .map_err(|_| "Parsed tag cache is unavailable".to_string())?;
         let generation = cache.generation;
-        (cache.lookup(path, length, modified), generation)
+        (cache.lookup(path, &fingerprint), generation)
     };
     if let Some(cached) = cached {
         return Ok(cached);
@@ -1888,15 +1984,14 @@ where
     let artwork_key = cached_tag_artwork_key(&tag);
     let retained_bytes = parsed_tag_cache_entry_bytes(path, &tag, artwork_key.as_deref());
     if let Some(retained_bytes) = retained_bytes {
-        if file_fingerprint(path) == Some((length, modified)) {
+        if file_fingerprint(path).as_ref() == Some(&fingerprint) {
             let mut cache = cache
                 .lock()
                 .map_err(|_| "Parsed tag cache is unavailable".to_string())?;
             if cache.generation == generation {
                 cache.insert(
                     path.to_owned(),
-                    length,
-                    modified,
+                    fingerprint,
                     tag.clone(),
                     artwork_key.clone(),
                     retained_bytes,
@@ -2415,12 +2510,13 @@ fn load_tracks_incrementally(
     job_id: String,
     app: tauri::AppHandle,
     coordinator: tauri::State<'_, ImportCoordinator>,
+    mutations: tauri::State<'_, FileMutationCoordinator>,
     registry: tauri::State<'_, SessionFileRegistry>,
     recovery: tauri::State<'_, StartupRecoveryState>,
 ) -> Result<bool, String> {
     recovery.ensure_ready()?;
     let coordinator = coordinator.inner().clone();
-    let started = coordinator.enqueue(ImportRequest { paths, job_id })?;
+    let started = mutations.enqueue_import(&coordinator, ImportRequest { paths, job_id })?;
     if started {
         let worker_coordinator = coordinator.clone();
         let registry = registry.inner().clone();
@@ -4544,10 +4640,12 @@ async fn save_tracks(
     let mutation_coordinator = mutations.inner().clone();
     mutation_coordinator.begin(FileMutationKind::Save)?;
     let mutation_lock = mutation_coordinator.inner.clone();
-    let guard_app = app.clone();
+    // The guard exists before the spawn so a task that never starts still
+    // releases the claim when its closure is dropped.
+    let lifecycle_guard =
+        FileMutationGuard::new(mutation_coordinator, FileMutationKind::Save, app.clone());
     tauri::async_runtime::spawn_blocking(move || {
-        let _lifecycle_guard =
-            FileMutationGuard::new(mutation_coordinator, FileMutationKind::Save, guard_app);
+        let _lifecycle_guard = lifecycle_guard;
         let _guard = mutation_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -4710,7 +4808,8 @@ pub fn run() {
         // This must be the first plugin. A rejected launch exits during plugin
         // setup, before normal app setup is allowed to clean temporary covers.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            forward_open_paths(app, launch_open_paths(&args, Path::new(&cwd)));
+            let launch = launch_open_paths(&args, Path::new(&cwd));
+            forward_open_paths(app, launch.paths, launch.rejected);
             #[cfg(target_os = "macos")]
             let _ = app.show();
             if let Some(window) = app.get_webview_window("main") {
@@ -4741,24 +4840,32 @@ pub fn run() {
         .setup(|app| {
             cleanup_stale_cover_dirs();
             let app_data_dir = transaction_data_dir(app.handle()).map_err(std::io::Error::other)?;
-            zoom::initialize(app.handle(), &app_data_dir).map_err(std::io::Error::other)?;
+            // Recovery comes first so no cosmetic setup failure can hide it.
+            let recovery_status = recover_startup_transactions(&app_data_dir);
+            app.state::<StartupRecoveryState>()
+                .initialize(app_data_dir.clone(), recovery_status)
+                .map_err(std::io::Error::other)?;
+            if let Err(error) = zoom::initialize(app.handle(), &app_data_dir) {
+                eprintln!("Could not restore saved zoom: {error}");
+            }
             if let Err(error) = zoom::install_menu(app.handle()) {
                 // Zoom menu failures must not withhold file opening or recovery.
                 // get_zoom reports nativeShortcuts=false so macOS can use DOM keys.
                 eprintln!("Could not install zoom menu: {error}");
             }
-            let recovery_status = recover_startup_transactions(&app_data_dir);
-            app.state::<StartupRecoveryState>()
-                .initialize(app_data_dir, recovery_status)
-                .map_err(std::io::Error::other)?;
-            let args = std::env::args().collect::<Vec<_>>();
+            let args = std::env::args_os().collect::<Vec<_>>();
             let cwd = std::env::current_dir().unwrap_or_default();
-            forward_open_paths(app.handle(), launch_open_paths(&args, &cwd));
+            let launch = launch_open_paths(&args, &cwd);
+            forward_open_paths(app.handle(), launch.paths, launch.rejected);
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
                     file_drop_macos::install(&window)?;
-                    window_chrome_macos::update(&window, zoom::current_percent(app.handle())?)?;
+                    let aligned = zoom::current_percent(app.handle())
+                        .and_then(|percent| window_chrome_macos::update(&window, percent));
+                    if let Err(error) = aligned {
+                        eprintln!("Could not align native window controls: {error}");
+                    }
                     let editor = window.clone();
                     window.on_window_event(move |event| {
                         if matches!(
@@ -4778,6 +4885,8 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             {
+                // Unlike the cosmetic steps above, this stays fatal. Without the
+                // replacement, Cmd+Q would skip the unsaved-changes prompt.
                 replace_quit_menu(app.handle())?;
             }
             Ok(())
@@ -4865,7 +4974,7 @@ pub fn run() {
                         .filter_map(|url| url.to_file_path().ok())
                         .filter_map(|path| path.to_str().map(str::to_owned))
                         .collect();
-                    forward_open_paths(app, paths);
+                    forward_open_paths(app, paths, 0);
                 }
             })
         });
@@ -4945,6 +5054,18 @@ mod tests {
 
     fn write(path: &Path, contents: &str) {
         fs::write(path, contents).expect("test file should be written");
+    }
+
+    fn test_fingerprint(
+        length: u64,
+        modified: std::time::SystemTime,
+    ) -> super::SaveSourceFingerprint {
+        super::SaveSourceFingerprint {
+            length,
+            modified,
+            #[cfg(unix)]
+            identity: (0, 0),
+        }
     }
 
     fn empty_cached_metadata() -> Arc<AudioMetadata> {
@@ -5296,6 +5417,61 @@ mod tests {
         }
     }
 
+    /// `setup` needs a running Tauri app, which unit tests cannot create, so
+    /// this pins the startup ordering and fatality choices in the source.
+    #[test]
+    fn startup_runs_recovery_before_cosmetic_setup_and_keeps_only_the_quit_menu_fatal() {
+        let source = include_str!("lib.rs");
+        let setup = &source[source.find(".setup(|app| {").unwrap()..];
+        let setup = &setup[..setup.find(".invoke_handler(").unwrap()];
+        let position = |needle: &str| {
+            setup
+                .find(needle)
+                .unwrap_or_else(|| panic!("setup is missing {needle}"))
+        };
+
+        let recovery = position("recover_startup_transactions(");
+        assert!(recovery < position("zoom::initialize("));
+        assert!(recovery < position("zoom::install_menu("));
+        assert!(recovery < position("window_chrome_macos::update("));
+        assert!(setup.contains("if let Err(error) = zoom::initialize("));
+        assert!(!setup.contains("zoom::current_percent(app.handle())?"));
+        assert!(setup.contains("let aligned = zoom::current_percent("));
+        assert!(setup.contains("replace_quit_menu(app.handle())?;"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launch_arguments_count_non_unicode_paths_as_rejected() {
+        use std::os::unix::ffi::OsStringExt;
+        let root = TestDirectory::new();
+        write(&root.0.join("song.mp3"), "audio");
+        // APFS refuses non-UTF-8 names, so the argument need not exist.
+        let latin1 = std::ffi::OsString::from_vec(b"caf\xe9.mp3".to_vec());
+        let args = vec![
+            std::ffi::OsString::from("vauta"),
+            latin1,
+            std::ffi::OsString::from_vec(b"--flag\xff".to_vec()),
+            std::ffi::OsString::from("song.mp3"),
+        ];
+
+        let launch = launch_open_paths(&args, &root.0);
+
+        assert_eq!(launch.paths.len(), 1);
+        assert!(launch.paths[0].ends_with("song.mp3"));
+        assert_eq!(launch.rejected, 1);
+    }
+
+    #[test]
+    fn open_path_state_reports_launch_rejections_after_readiness() {
+        let state = OpenPathState::default();
+        state.reject(2);
+        assert_eq!(state.take_rejected_count(), 0);
+        state.mark_frontend_ready_and_take_pending();
+        assert_eq!(state.take_rejected_count(), 2);
+        assert_eq!(state.take_rejected_count(), 0);
+    }
+
     #[test]
     fn launch_arguments_accept_supported_audio_files_and_folders() {
         let root = TestDirectory::new();
@@ -5315,7 +5491,7 @@ mod tests {
             "--ignored".to_string(),
         ];
 
-        let paths = launch_open_paths(&args, &root.0);
+        let paths = launch_open_paths(&args, &root.0).paths;
 
         assert_eq!(paths.len(), 4);
         assert!(paths.contains(
@@ -7071,18 +7247,17 @@ mod tests {
         let tag = empty_cached_metadata();
         cache.insert(
             "/music/track.mp3".to_string(),
-            1234,
-            UNIX_EPOCH,
+            test_fingerprint(1234, UNIX_EPOCH),
             tag.clone(),
             None,
             512,
         );
 
         let (first, _) = cache
-            .lookup("/music/track.mp3", 1234, UNIX_EPOCH)
+            .lookup("/music/track.mp3", &test_fingerprint(1234, UNIX_EPOCH))
             .expect("first lookup should hit");
         let (second, _) = cache
-            .lookup("/music/track.mp3", 1234, UNIX_EPOCH)
+            .lookup("/music/track.mp3", &test_fingerprint(1234, UNIX_EPOCH))
             .expect("second lookup should hit");
 
         assert!(Arc::ptr_eq(&first, &second));
@@ -7093,26 +7268,30 @@ mod tests {
         let mut cache = ParsedTagCache::default();
         cache.insert(
             "/music/track.mp3".to_string(),
-            1234,
-            UNIX_EPOCH,
+            test_fingerprint(1234, UNIX_EPOCH),
             empty_cached_metadata(),
             None,
             512,
         );
 
-        assert!(cache.lookup("/music/track.mp3", 1234, UNIX_EPOCH).is_some());
-        assert!(cache.lookup("/music/track.mp3", 1235, UNIX_EPOCH).is_none());
+        assert!(cache
+            .lookup("/music/track.mp3", &test_fingerprint(1234, UNIX_EPOCH))
+            .is_some());
+        assert!(cache
+            .lookup("/music/track.mp3", &test_fingerprint(1235, UNIX_EPOCH))
+            .is_none());
         assert!(
             cache
                 .lookup(
                     "/music/track.mp3",
-                    1234,
-                    UNIX_EPOCH + Duration::from_secs(1)
+                    &test_fingerprint(1234, UNIX_EPOCH + Duration::from_secs(1))
                 )
                 .is_none(),
             "the stale entry must be removed after a fingerprint mismatch"
         );
-        assert!(cache.lookup("/music/track.mp3", 1234, UNIX_EPOCH).is_none());
+        assert!(cache
+            .lookup("/music/track.mp3", &test_fingerprint(1234, UNIX_EPOCH))
+            .is_none());
     }
 
     #[test]
@@ -7121,8 +7300,7 @@ mod tests {
         for index in 0..MAX_PARSED_TAG_CACHE_ENTRIES {
             cache.insert(
                 format!("/music/track-{index}.mp3"),
-                1,
-                UNIX_EPOCH,
+                test_fingerprint(1, UNIX_EPOCH),
                 empty_cached_metadata(),
                 None,
                 512,
@@ -7132,8 +7310,7 @@ mod tests {
 
         cache.insert(
             "/music/one-too-many.mp3".to_string(),
-            1,
-            UNIX_EPOCH,
+            test_fingerprint(1, UNIX_EPOCH),
             empty_cached_metadata(),
             None,
             512,
@@ -7150,16 +7327,14 @@ mod tests {
 
         cache.insert(
             "/music/first.mp3".to_string(),
-            1,
-            UNIX_EPOCH,
+            test_fingerprint(1, UNIX_EPOCH),
             empty_cached_metadata(),
             None,
             entry_bytes,
         );
         cache.insert(
             "/music/second.mp3".to_string(),
-            2,
-            UNIX_EPOCH,
+            test_fingerprint(2, UNIX_EPOCH),
             empty_cached_metadata(),
             None,
             entry_bytes,
@@ -7175,8 +7350,7 @@ mod tests {
 
         cache.insert(
             "/music/oversized.mp3".to_string(),
-            1,
-            UNIX_EPOCH,
+            test_fingerprint(1, UNIX_EPOCH),
             empty_cached_metadata(),
             None,
             MAX_PARSED_TAG_CACHE_BYTES + 1,
@@ -7241,17 +7415,20 @@ mod tests {
         let mut cache = ParsedTagCache::default();
         cache.insert(
             "/music/track.mp3".to_string(),
-            1,
-            UNIX_EPOCH,
+            test_fingerprint(1, UNIX_EPOCH),
             empty_cached_metadata(),
             None,
             512,
         );
-        assert!(cache.lookup("/music/track.mp3", 1, UNIX_EPOCH).is_some());
+        assert!(cache
+            .lookup("/music/track.mp3", &test_fingerprint(1, UNIX_EPOCH))
+            .is_some());
 
         cache.invalidate("/music/track.mp3");
 
-        assert!(cache.lookup("/music/track.mp3", 1, UNIX_EPOCH).is_none());
+        assert!(cache
+            .lookup("/music/track.mp3", &test_fingerprint(1, UNIX_EPOCH))
+            .is_none());
     }
 
     #[test]
@@ -7365,6 +7542,45 @@ mod tests {
         assert_eq!(second.artwork().unwrap(), replacement_cover);
         assert_eq!(second_key, Some(artwork_cache_key(&replacement_cover)));
         assert_eq!(audio_payload(&path), audio);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parsed_tag_cache_misses_when_a_rename_swaps_same_size_files_with_equal_mtimes() {
+        let root = TestDirectory::new();
+        let first = root.0.join("first.mp3");
+        let second = root.0.join("second.mp3");
+        let first_cover = jpeg_bytes(24, 24);
+        let mut second_cover = first_cover.clone();
+        let last = second_cover.len() - 1;
+        second_cover[last] ^= 0xff;
+        write_tagged_mp3(&first, vec![front_cover(first_cover.clone())]);
+        write_tagged_mp3(&second, vec![front_cover(second_cover.clone())]);
+        let modified = fs::metadata(&first).unwrap().modified().unwrap();
+        fs::File::open(&second)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_eq!(
+            fs::metadata(&first).unwrap().len(),
+            fs::metadata(&second).unwrap().len()
+        );
+        let cache = Mutex::new(ParsedTagCache::default());
+        let first_string = first.to_string_lossy().to_string();
+
+        let (before, _) =
+            parsed_tag_from_cache_with(&first_string, &cache, read_parsed_tag).unwrap();
+        assert_eq!(before.artwork().unwrap(), first_cover);
+
+        // rename(2) keeps each file's length and mtime, so only the inode
+        // distinguishes what the path names afterward.
+        let parked = root.0.join("parked.mp3");
+        fs::rename(&first, &parked).unwrap();
+        fs::rename(&second, &first).unwrap();
+
+        let (after, _) =
+            parsed_tag_from_cache_with(&first_string, &cache, read_parsed_tag).unwrap();
+        assert_eq!(after.artwork().unwrap(), second_cover);
     }
 
     #[test]
@@ -7995,6 +8211,65 @@ mod tests {
         assert!(coordinator.request_exit().unwrap());
         assert!(coordinator.finish(FileMutationKind::Save));
         assert!(!coordinator.request_exit().unwrap());
+    }
+
+    #[test]
+    fn filename_rename_is_refused_while_an_import_is_running_or_queued() {
+        let mutations = FileMutationCoordinator::default();
+        let imports = ImportCoordinator::default();
+        let request = |job_id: &str| ImportRequest {
+            paths: Vec::new(),
+            job_id: job_id.to_string(),
+        };
+
+        assert!(imports.enqueue(request("first")).unwrap());
+        let error = mutations.begin_filename_rename(&imports).unwrap_err();
+        assert_eq!(error, "Finish importing before renaming files.");
+        assert!(!mutations
+            .is_active(FileMutationKind::FilenameRename)
+            .unwrap());
+        mutations.begin(FileMutationKind::Save).unwrap();
+        assert!(!mutations.finish(FileMutationKind::Save));
+
+        assert!(imports.next_request().unwrap().is_some());
+        assert!(!imports.enqueue(request("queued")).unwrap());
+        assert!(mutations.begin_filename_rename(&imports).is_err());
+        assert!(imports.next_request().unwrap().is_some());
+        assert!(mutations.begin_filename_rename(&imports).is_err());
+
+        assert!(imports.next_request().unwrap().is_none());
+        mutations.begin_filename_rename(&imports).unwrap();
+        assert!(mutations
+            .is_active(FileMutationKind::FilenameRename)
+            .unwrap());
+        assert!(mutations.begin_filename_rename(&imports).is_err());
+    }
+
+    #[test]
+    fn imports_are_refused_while_a_filename_rename_is_active() {
+        let mutations = FileMutationCoordinator::default();
+        let imports = ImportCoordinator::default();
+        let request = || ImportRequest {
+            paths: Vec::new(),
+            job_id: "late".to_string(),
+        };
+
+        mutations.begin_filename_rename(&imports).unwrap();
+        let error = mutations.enqueue_import(&imports, request()).unwrap_err();
+        assert_eq!(
+            error,
+            "Wait for the filename rename to finish, then open the files again."
+        );
+        assert!(imports.next_request().unwrap().is_none());
+
+        mutations.finish(FileMutationKind::FilenameRename);
+        assert!(mutations.enqueue_import(&imports, request()).unwrap());
+
+        // A save does not move paths, so imports may queue during one.
+        assert!(imports.next_request().unwrap().is_some());
+        assert!(imports.next_request().unwrap().is_none());
+        mutations.begin(FileMutationKind::Save).unwrap();
+        assert!(mutations.enqueue_import(&imports, request()).unwrap());
     }
 
     #[test]

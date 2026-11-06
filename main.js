@@ -3033,7 +3033,8 @@ function enqueueDeferredOpenPaths(paths) {
 function reportRejectedOpenPaths(count) {
   if (!Number.isSafeInteger(count) || count <= 0) return;
   rejectedOpenPathCount += count;
-  status(`${rejectedOpenPathCount} file-open request${rejectedOpenPathCount === 1 ? "" : "s"} exceeded Vauta's limits. After the current import or recovery finishes, reopen the files that were not loaded.`);
+  const single = rejectedOpenPathCount === 1;
+  status(`${rejectedOpenPathCount} file-open request${single ? " was" : "s were"} not loaded. Rename any file whose name has unsupported characters, or reopen the files after the current import or recovery finishes.`);
 }
 async function drainDeferredOpenPaths() {
   if (drainingDeferredOpenPaths || startupRecoveryBlocked || filenameRenameInProgress) return;

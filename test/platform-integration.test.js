@@ -75,8 +75,11 @@ test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening
   }
 
   const rust = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
-  assert.match(rust, /forward_open_paths\(app, launch_open_paths\(&args, Path::new\(&cwd\)\)\)/);
-  assert.match(rust, /forward_open_paths\(app\.handle\(\), launch_open_paths\(&args, &cwd\)\)/);
+  // Both launch paths forward the rejected count of non-Unicode arguments, and the
+  // first launch reads its arguments without the panicking UTF-8 requirement.
+  assert.match(rust, /launch_open_paths\(&args, Path::new\(&cwd\)\);\s*forward_open_paths\(app, launch\.paths, launch\.rejected\)/);
+  assert.match(rust, /std::env::args_os\(\)[\s\S]+?launch_open_paths\(&args, &cwd\);\s*forward_open_paths\(app\.handle\(\), launch\.paths, launch\.rejected\)/);
+  assert.doesNotMatch(rust, /std::env::args\(\)/);
 });
 
 test("startup installs path and import-progress listeners before draining launch paths", async () => {

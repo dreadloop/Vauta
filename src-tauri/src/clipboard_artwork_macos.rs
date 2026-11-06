@@ -112,11 +112,16 @@ mod tests {
             .iter()
             .map(|url| ProtocolObject::from_retained(item(url)))
             .collect::<Vec<_>>();
-        assert!(board.writeObjects(&NSArray::from_retained_slice(&objects)));
+        assert!(
+            board.writeObjects(&NSArray::from_retained_slice(&objects)),
+            "{}",
+            crate::pasteboard_test_lock::describe(board)
+        );
     }
 
     #[test]
     fn clipboard_file_urls_decode_paths_and_reject_ambiguous_or_remote_sources() {
+        let _pasteboard = crate::pasteboard_test_lock::acquire();
         autoreleasepool(|_| {
             let board = NSPasteboard::pasteboardWithUniqueName();
             board.clearContents();

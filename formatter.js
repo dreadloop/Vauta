@@ -2,6 +2,8 @@ import { installZoomControls } from "./zoom.js";
 import { errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, isDarkTheme, resolveTheme } from "./track-state.js";
 
 const tauri = window.__TAURI__;
+// Must match the refusal in begin_filename_rename (src-tauri/src/lib.rs).
+const IMPORT_IN_PROGRESS_ERROR = "Finish importing before renaming files.";
 if (!tauri) throw new Error("Automatic Filename Formatter must run inside Vauta.");
 const { invoke } = tauri.core;
 const appWindow = tauri.window.getCurrentWindow();
@@ -531,6 +533,12 @@ $("#accept-warning").onclick = async () => {
     setStatus(current.failed ? "Some files were not renamed. Check the problems shown." : "Files renamed successfully.");
     applyFilter(current.failed ? "failed" : "all");
   } catch (error) {
+    // Native apply refuses before taking the plan while the main window is
+    // importing, so the same preview can be confirmed again afterward.
+    if (errorDetails(error) === IMPORT_IN_PROGRESS_ERROR) {
+      statusError("Could not rename files.", error);
+      return;
+    }
     state.preview = null;
     // The single-use plan is consumed even when apply fails. Keep the files
     // available for an explicit retry without offering that plan a second time.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import * as trackState from "../track-state.js";
 import { createFormatterHarness as formatter } from "./helpers/formatter.js";
 
@@ -341,6 +342,23 @@ test("rename confirmation supports Cancel, Escape and focus trapping, then appli
   await ui.$("#accept-warning").onclick();
   assert.deepEqual(ui.calls.at(-1), { command: "apply_filename_rename_plan", args: { planId: "plan" } });
   assert.equal(ui.$("#warning-modal").classList.contains("hidden"), true);
+});
+
+test("an apply refused during an import keeps the preview for another confirmation", async () => {
+  const ui = await planned([ready], command => {
+    if (command === "apply_filename_rename_plan") return Promise.reject("Finish importing before renaming files.");
+  });
+  ui.$("#rename-files").onclick();
+  await ui.$("#accept-warning").onclick();
+  assert.equal(ui.state.preview.planId, "plan");
+  assert.equal(ui.state.entries[0].status, "ready");
+  assert.equal(ui.state.completed, false);
+  assert.equal(ui.$("#rename-files").disabled, false);
+  ui.$("#rename-files").onclick();
+  await ui.$("#accept-warning").onclick();
+  assert.equal(commands(ui).filter(command => command === "apply_filename_rename_plan").length, 2);
+  const native = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.match(native, /"Finish importing before renaming files\."/);
 });
 
 test("a failed single-use apply requires a fresh automatic discovery and preview before another confirmation", async () => {

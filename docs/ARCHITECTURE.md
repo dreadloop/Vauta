@@ -355,7 +355,7 @@ most 512 paths per request and recomputes reachability before each batch; native
 count and text validation happens before any deletion.
 
 Parsed format-specific metadata is cached for preview and full-quality extraction by path plus a
-length/modification-time fingerprint, so scrolling and repeated operations do not
+length, modification-time, and (on Unix) device and inode fingerprint, so scrolling and repeated operations do not
 re-read and re-parse the full metadata (including all embedded-art bytes) on every request.
 The parsed-tag cache is bounded in both entries and retained bytes. Its retained
 weight includes every owned frame string, byte buffer, collection, nested frame,
@@ -366,7 +366,9 @@ path a save can rewrite on every exit path of the save transaction. Invalidation
 advances a cache generation, and a miss rechecks both that generation and the file
 fingerprint after parsing before insertion, so an in-flight older read cannot
 repopulate the cache after a save. A later preview or extraction therefore cannot
-read data older than the latest save.
+read data older than the latest save. The inode keeps a rename that swaps two
+same-size, same-mtime files, inside or outside Vauta, from serving the other
+file's artwork. Windows has no inode in the fingerprint.
 
 The frontend allows four concurrent cover loads and 128 pending requests. Visible
 preview work is disposable; full extraction, copy, edit, and preview operations
@@ -744,7 +746,9 @@ new paths. This preserves swaps and cycles without granting authority to unrelat
 formatter sources. `main.js` applies native old/new canonical mappings. Clean filenames
 adopt the new disk name; an unsaved filename edit is preserved and recomputed as
 dirty against the new saved baseline. New main-window import actions and saves
-are blocked while the formatter is applying changes. Native exit authorization
+are blocked while the formatter is applying changes. Native apply claims the
+mutation lifecycle only when the import queue is idle, and otherwise fails with
+"Finish importing before renaming files." without consuming the plan. Native exit authorization
 also defers an edge-case close request that arrives before the frontend receives
 the rename-started event.
 
@@ -784,7 +788,10 @@ links them to Tauri submenus by their current titles, and retains the chosen han
 for later updates. If a candidate's native title differs from Tauri's title, it is
 ignored; when none can be linked, setup adds View with Full Screen and zoom actions.
 Menu installation errors are logged and leave `nativeShortcuts` false rather than
-aborting startup or recovery. With that flag false, macOS handles Cmd−/=/+/0 in
+aborting startup or recovery. Setup runs startup recovery before any cosmetic
+step. A failure restoring saved zoom or aligning the macOS window controls is
+logged and startup continues; replacing the macOS Quit menu remains fatal because
+Cmd+Q would otherwise skip the unsaved-changes prompt. With that flag false, macOS handles Cmd−/=/+/0 in
 the shared frontend handler; Settings and native zoom commands remain usable.
 The frontend reports that the native zoom menu is unavailable.
 Windows/Linux use frontend Ctrl−/=/+/0 without adding native menus.
@@ -796,7 +803,9 @@ authoritative.
 ## Native lifecycle and security
 
 Production builds register a single-instance plugin first. Later launches forward
-supported audio/folder arguments to the active window. Frontend readiness and the
+supported audio/folder arguments to the active window. The first launch reads its
+arguments with `args_os`; a non-Unicode argument, or one whose canonical path is
+non-Unicode, counts into the same rejected report as the native queue limits. Frontend readiness and the
 pending path queue share one mutex-protected transition: paths accepted before the
 transition are returned once by `take_pending_open_paths`, while paths accepted
 after it are emitted through `open-paths`. The frontend does not make that transition

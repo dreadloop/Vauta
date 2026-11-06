@@ -100,7 +100,9 @@ and recovery helpers, and their Rust tests as one unit.
    open editor tracks. They are checked per file; one failure does not hide or invalidate
    unrelated eligible files.
 3. Native filename pattern parsing, sanitization, length/reserved-name validation, and
-   portable conflict comparison are authoritative.
+   portable conflict comparison are authoritative. A name that differs from the
+   proposed one only by Unicode normalization is Unchanged; a case-only difference
+   is still a rename.
 4. A reviewed plan is opaque, bounded, single-use, and revalidates each source and
    destination after acquiring the shared file-mutation lock.
 5. Filename formatting never rewrites ID3/M4A/FLAC metadata or audio bytes.
@@ -111,8 +113,11 @@ and recovery helpers, and their Rust tests as one unit.
    overwritten.
 8. Open editor tracks adopt committed path mappings. A clean filename follows the
    disk rename; an unsaved filename edit remains dirty against the new disk name.
-9. New main-window import actions and saves are blocked during an active rename;
-   file fingerprints and destinations are revalidated after the shared mutation
+9. New main-window import actions and saves are blocked during an active rename.
+   Natively, apply refuses to start while an import is running or queued, and an
+   import request is refused while a rename holds the lifecycle, so late-arriving
+   rows cannot point at paths a rename has moved. File
+   fingerprints and destinations are revalidated after the shared mutation
    lock is acquired. Application exit is deferred natively, and the formatter
    window itself cannot close during apply.
 10. Batch transaction failures retain one UTF-8-safe detail of at most 16 KiB;
@@ -197,8 +202,9 @@ without Tauri or a DOM.
    belong to another active process.
 8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
    growth is bounded.
-9. The parsed-tag cache keys by path plus a length/modification-time fingerprint,
-   serves only preview and full-quality extraction reads, is bounded in entries and
+9. The parsed-tag cache keys by path plus a length, modification-time, and (on
+   Unix) device and inode fingerprint, so a rename that swaps same-size,
+   same-mtime files cannot serve another file's artwork. It serves only preview and full-quality extraction reads, is bounded in entries and
    comprehensive retained-frame bytes, never caches read errors, oversized entries,
    unmeasurable frame variants, or unfingerprintable paths, and is
    invalidated for every path a save can rewrite. An in-flight miss must verify its
@@ -224,6 +230,9 @@ without Tauri or a DOM.
    Session-registry admission requires a regular file and lossless Unicode in
    both the supplied and canonical paths. Non-Unicode picker selections must
    produce an error rather than being silently dropped or lossily retargeted.
+   Non-Unicode launch arguments to the first instance must not crash startup;
+   each is counted into the rejected report. A second launch is parsed by the
+   single-instance plugin, which Vauta does not control.
 5. Import reporting retains exact unsupported, duplicate, access, and tag-read
    totals while the combined path-and-reason details remain bounded. It must not
    invent reasons for paths left unvisited after the session safety limit.
@@ -276,6 +285,10 @@ without Tauri or a DOM.
    state is unknown, native coordinate drops must reject without choosing a row.
    macOS browser drop targets remain in CSS coordinates and bypass that conversion.
    Zoom menu failures must not prevent startup, file opening, or recovery.
+   Startup runs recovery before any cosmetic setup. Restoring saved zoom and
+   aligning the macOS window controls log failures and continue. Replacing the
+   macOS Quit menu stays fatal, because without it Cmd+Q skips the unsaved-changes
+   prompt.
 
 ## Change checklists
 

@@ -48,6 +48,16 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   conversion no longer commits the edit or runs Replace.
 - On Windows, AltGr characters such as @ start typing into a cell.
 - Long status messages show their full text on hover.
+- Automatic Filename Formatter waits for an import to finish before renaming, so
+  tracks still loading are not left pointing at moved files.
+- Startup recovery of an interrupted save runs even if window styling or saved
+  zoom fails to apply.
+- Cover art previews no longer show another file's artwork after two same-size
+  files swap names.
+- Automatic Filename Formatter no longer lists a rename for names that differ only
+  in how accented characters are encoded.
+- On Linux and Windows, opening a file whose name is not valid Unicode reports the
+  file instead of crashing Vauta at launch.
 
 ## 1.0.0
 
