@@ -48,6 +48,17 @@ async function waitForAppExit(app) {
   }
 }
 
+// Discard exits the app, which can close the driver connection before the
+// click's own response arrives. Accept that only when the app then exits.
+async function clickThatExits(browser, app, selector) {
+  try {
+    await browser.click(selector);
+  } catch (error) {
+    if (error?.cause?.code !== "UND_ERR_SOCKET" && error?.code !== "UND_ERR_SOCKET") throw error;
+    await waitForAppExit(app);
+  }
+}
+
 export async function runUnsavedClose(browser, fixture, { app }) {
   await browser.waitForText("#track-count", "1 track");
   await editTitle(browser, "Unsaved title");
@@ -72,7 +83,7 @@ export async function runUnsavedClose(browser, fixture, { app }) {
 
   await requestAppExit(browser);
   await waitForModalState(browser, true);
-  await browser.click("#close-discard");
+  await clickThatExits(browser, app, "#close-discard");
   await waitForAppExit(app);
   assert.equal(app.exitCode, 0);
 
