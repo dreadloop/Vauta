@@ -217,7 +217,7 @@ without Tauri or a DOM.
    belong to another active process.
 8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
    growth is bounded.
-9. The parsed-tag cache keys by path plus a length, modification-time, and (on
+9. The parsed-tag cache (`tag_cache.rs`) keys by path plus a length, modification-time, and (on
    Unix) device and inode fingerprint, so a rename that swaps same-size,
    same-mtime files cannot serve another file's artwork. It serves only preview and full-quality extraction reads, is bounded in entries and
    comprehensive retained-frame bytes, never caches read errors, oversized entries,

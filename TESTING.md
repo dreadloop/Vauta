@@ -128,7 +128,8 @@ Tests for the journal helpers shared by both protocols are in `journal.rs`, and 
 for the no-overwrite rename, transaction names, and Windows directory flush are in
 `fs_durable.rs`. Tests for filename validation, portable path keys, and destination
 conflict reasons are in `filename_rules.rs`. Tests of each protocol's rollback and
-recovery stay beside that protocol.
+recovery stay beside that protocol. Parsed-tag cache tests (lookup, eviction, byte
+bounds, invalidation, and stale-read races) are in `tag_cache.rs`.
 Filename-only saves must preserve all file bytes and the original tag version,
 including hard-link and copy fallbacks. Formatter tests also cover single-use plans,
 portable names, bounded error retention, and linear conflict propagation. Source

@@ -54,6 +54,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
 | `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal |
 | `src-tauri/src/filename_rules.rs` | Filename rules shared by saves and the formatter: portable path identity keys, filename problem reasons, extension preservation, destination inspection, and the destination conflict queue |
+| `src-tauri/src/tag_cache.rs` | Parsed-tag cache for preview and extraction reads: fingerprint-validated entries, LRU eviction, retained-byte budget, and the save-time invalidation guard. The byte limit and retained-byte accounting stay in `lib.rs` because the metadata readers share them |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
@@ -365,7 +366,7 @@ count and text validation happens before any deletion.
 Parsed format-specific metadata is cached for preview and full-quality extraction by path plus a
 length, modification-time, and (on Unix) device and inode fingerprint, so scrolling and repeated operations do not
 re-read and re-parse the full metadata (including all embedded-art bytes) on every request.
-The parsed-tag cache is bounded in both entries and retained bytes. Its retained
+The parsed-tag cache (`tag_cache.rs`) is bounded in both entries and retained bytes. Its retained
 weight includes every owned frame string, byte buffer, collection, nested frame,
 and cache key; an entry that cannot be measured conservatively or exceeds the
 complete cache budget is read through without being cached. The cache never stores

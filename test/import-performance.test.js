@@ -32,12 +32,13 @@ test("large imports use bounded background work and lazy artwork", async () => {
 
 test("cover previews are deduplicated, bounded thumbnails while original artwork stays separate", async () => {
   const backend = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const tagCache = await readFile(path.join(projectRoot, "src-tauri", "src", "tag_cache.rs"), "utf8");
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
 
   assert.match(backend, /Sha256::digest\(data\)/);
   assert.match(backend, /const THUMBNAIL_DIMENSION: u32 = 128/);
   assert.match(backend, /const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512/);
-  assert.match(backend, /const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512/);
+  assert.match(tagCache, /const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512/);
   assert.match(backend, /const MAX_PARSED_TAG_CACHE_BYTES: usize = 128 \* 1024 \* 1024/);
   assert.match(backend, /Arc<OnceLock<ThumbnailResult>>/);
   assert.match(frontend, /coverPreviewPath: ""/);
