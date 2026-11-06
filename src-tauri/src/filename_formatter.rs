@@ -1,11 +1,16 @@
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
-    block_on_unresolved_transactions, create_durable_file, create_transaction_marker,
-    describe_filename_problem, inspect_destination, is_ignored_discovered_entry, portable_path_key,
-    remove_file_if_exists, rename_without_replace, replace_registered_files_after_commit,
-    sync_directory, transaction_data_dir, transaction_marker_path, transaction_path,
-    FileMutationCoordinator, FileMutationGuard, FileMutationKind, ImportCoordinator,
-    SessionFileRegistry, StartupRecoveryState, MAX_IMPORTED_TRACKS,
+    block_on_unresolved_transactions, describe_filename_problem, inspect_destination,
+    is_ignored_discovered_entry,
+    journal::{
+        create_journal, create_transaction_marker, finish_journal, record_recovery_error,
+        recover_journals, revoke_transaction_commit, sync_original_directories,
+        transaction_marker_path,
+    },
+    portable_path_key, rename_without_replace, replace_registered_files_after_commit,
+    sync_directory, transaction_data_dir, transaction_path, FileMutationCoordinator,
+    FileMutationGuard, FileMutationKind, ImportCoordinator, SessionFileRegistry,
+    StartupRecoveryState, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -273,7 +278,7 @@ struct RenameJournalEntry {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct RenameJournal {
-    #[serde(deserialize_with = "crate::deserialize_recovery_entries")]
+    #[serde(deserialize_with = "crate::journal::deserialize_recovery_entries")]
     entries: Vec<RenameJournalEntry>,
 }
 
@@ -802,61 +807,25 @@ pub(crate) async fn plan_filename_renames(
     .map_err(|error| format!("Filename preview stopped unexpectedly: {error}"))?
 }
 
-fn rename_directories(journal: &RenameJournal) -> Vec<PathBuf> {
-    let mut directories = journal
-        .entries
-        .iter()
-        .filter_map(|entry| entry.original.parent().map(Path::to_path_buf))
-        .collect::<Vec<_>>();
-    directories.sort();
-    directories.dedup();
-    directories
-}
-
 fn sync_rename_directories(journal: &RenameJournal) -> Result<(), String> {
-    let mut errors = Vec::new();
-    for directory in rename_directories(journal) {
-        if let Err(error) = sync_directory(&directory) {
-            crate::record_recovery_error(&mut errors, error);
-        }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
-    }
+    sync_original_directories(journal.entries.iter().map(|entry| entry.original.as_path()))
 }
 
 fn create_rename_journal(app_data_dir: &Path, journal: &RenameJournal) -> Result<PathBuf, String> {
-    let directory = app_data_dir.join(RENAME_TRANSACTION_DIR);
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create the filename recovery folder: {error}"))?;
-    sync_directory(app_data_dir)?;
-    let path = transaction_path(&directory, ".journal")?;
-    let contents = crate::serialize_recovery_record(journal)
-        .map_err(|error| format!("Could not encode the filename recovery record: {error}"))?;
-    create_durable_file(&path, &contents)?;
+    let path = create_journal(app_data_dir, RENAME_TRANSACTION_DIR, "filename", journal)?;
     create_transaction_marker(&path, "rollback-v2")?;
     Ok(path)
 }
 
 fn finish_rename_journal(journal_path: &Path) -> Result<(), String> {
-    remove_file_if_exists(journal_path)?;
-    if let Some(parent) = journal_path.parent() {
-        sync_directory(parent)?;
-    }
-    remove_file_if_exists(&transaction_marker_path(journal_path, "installing"))?;
-    remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
-    remove_file_if_exists(&transaction_marker_path(journal_path, "restoring"))?;
-    remove_file_if_exists(&transaction_marker_path(journal_path, "rollback-v2"))?;
-    if let Some(parent) = journal_path.parent() {
-        sync_directory(parent)?;
-    }
-    Ok(())
+    finish_journal(
+        journal_path,
+        &["installing", "commit", "restoring", "rollback-v2"],
+    )
 }
 
 fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> Result<(), String> {
-    crate::revoke_transaction_commit(journal_path)?;
+    revoke_transaction_commit(journal_path)?;
     let installing = transaction_marker_path(journal_path, "installing").exists();
     let restoring = transaction_marker_path(journal_path, "restoring").exists();
     let modern = transaction_marker_path(journal_path, "rollback-v2").exists();
@@ -888,7 +857,7 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
             }
             if entry.target.exists() {
                 if let Err(error) = rename_without_replace(&entry.target, &entry.temporary) {
-                    crate::record_recovery_error(
+                    record_recovery_error(
                         &mut errors,
                         format!(
                             "Could not recover '{}' from '{}': {error}",
@@ -898,7 +867,7 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
                     );
                 }
             } else if !entry.original.exists() {
-                crate::record_recovery_error(&mut errors, format!(
+                record_recovery_error(&mut errors, format!(
                     "Could not recover '{}' because its original, temporary, and target paths are all missing",
                     entry.original.display()
                 ));
@@ -916,7 +885,7 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
         for entry in journal.entries.iter().rev() {
             if !entry.temporary.exists() {
                 if !entry.original.exists() {
-                    crate::record_recovery_error(
+                    record_recovery_error(
                         &mut errors,
                         format!(
                             "Original and temporary file are both missing: '{}'",
@@ -927,7 +896,7 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
                 continue;
             }
             if entry.original.exists() {
-                crate::record_recovery_error(
+                record_recovery_error(
                     &mut errors,
                     format!(
                         "Could not restore '{}' because that path already exists",
@@ -937,7 +906,7 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
                 continue;
             }
             if let Err(error) = rename_without_replace(&entry.temporary, &entry.original) {
-                crate::record_recovery_error(
+                record_recovery_error(
                     &mut errors,
                     format!(
                         "Could not restore '{}' from '{}': {error}",
@@ -949,7 +918,7 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
         }
     }
     if let Err(error) = sync_rename_directories(journal) {
-        crate::record_recovery_error(&mut errors, error);
+        record_recovery_error(&mut errors, error);
     }
     if errors.is_empty() {
         finish_rename_journal(journal_path)
@@ -981,76 +950,15 @@ pub(crate) fn recover_filename_rename_transactions_with_decisions(
     app_data_dir: &Path,
     pending: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
-    let directory = app_data_dir.join(RENAME_TRANSACTION_DIR);
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(format!(
-                "Could not inspect filename recovery records: {error}"
-            ))
-        }
-    };
-    let mut journal_paths = Vec::new();
-    let mut errors = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry)
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|value| value == "journal") =>
-            {
-                crate::push_recovery_record_path(&mut journal_paths, entry.path())?;
-            }
-            Ok(_) => {}
-            Err(error) => crate::record_recovery_error(
-                &mut errors,
-                format!("Could not inspect a filename recovery record: {error}"),
-            ),
-        }
-    }
-    journal_paths.sort();
-    for journal_path in journal_paths {
-        let recovered = crate::read_recovery_record(&journal_path)
-            .map_err(|error| {
-                format!(
-                    "Could not read filename recovery record '{}': {error}",
-                    journal_path.display()
-                )
-            })
-            .and_then(|contents| {
-                serde_json::from_slice::<RenameJournal>(&contents).map_err(|error| {
-                    format!(
-                        "Could not read the contents of filename recovery record '{}': {error}",
-                        journal_path.display()
-                    )
-                })
-            })
-            .and_then(|journal| {
-                if journal.entries.len() > MAX_IMPORTED_TRACKS {
-                    return Err("Too many transaction entries".to_string());
-                }
-                if !pending.contains(&journal_path)
-                    && transaction_marker_path(&journal_path, "commit").exists()
-                {
-                    cleanup_committed_rename(&journal_path, &journal)
-                } else {
-                    rollback_rename_transaction(&journal_path, &journal)
-                }
-            });
-        match recovered {
-            Ok(()) => {
-                pending.remove(&journal_path);
-            }
-            Err(error) => crate::record_recovery_error(&mut errors, error),
-        }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
-    }
+    recover_journals(
+        app_data_dir,
+        RENAME_TRANSACTION_DIR,
+        "filename",
+        pending,
+        |journal: &RenameJournal| journal.entries.len(),
+        cleanup_committed_rename,
+        rollback_rename_transaction,
+    )
 }
 
 fn failure_for(rename: &PlannedRename, error: String) -> FilenameRenameFailure {

@@ -51,11 +51,12 @@ controls do not depend on duplicated height calculations.
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | Native lifecycle, IPC commands, import workers, artwork processing, transactional saves, and tests |
+| `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, directory sync, the recovery scan, and their ordering rules |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
-| `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction, and recovery tests |
+| `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction (rollback and cleanup; journal mechanics are in `journal.rs`), and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
 | `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations |
 | `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
@@ -641,7 +642,10 @@ symlinks, and rejecting one source propagates only to changes that need it to va
 
 ### Atomic prepared batch
 
-The remaining prepared tracks form one recoverable transaction:
+The remaining prepared tracks form one recoverable transaction. `journal.rs` holds
+the journal file, phase marker, directory sync, and recovery-scan code that this
+transaction shares with the filename rename transaction. The save-specific record,
+rollback, committed cleanup, and preparation manifest stay in `lib.rs`.
 
 1. A durable JSON transaction journal is written.
 2. Excluded staging files are deleted and their directories flushed; accepted
@@ -760,7 +764,9 @@ propagate blocked sources through a dependency queue. Legal cycles stay eligible
 Apply consumes that plan once, acquires the same process-wide file-mutation lock
 as `save_tracks`, and rechecks file length, modification time, and all destinations.
 Preflight failures are excluded. The remaining rename set is atomic and
-recoverable:
+recoverable. The journal file, phase markers, directory sync, and recovery scan come
+from `journal.rs`, shared with the save transaction. The rename record, rollback, and
+committed cleanup stay in `filename_formatter.rs`:
 
 1. A durable journal is written under `filename-rename-transactions` in app data.
 2. Every source is moved without overwrite to a unique sibling `.rename` path.

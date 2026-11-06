@@ -33,6 +33,7 @@ mod clipboard_artwork_macos;
 mod file_drop_macos;
 mod filename_formatter;
 mod id3_limits;
+mod journal;
 #[cfg(test)]
 mod save_benchmark;
 #[cfg(target_os = "macos")]
@@ -62,6 +63,13 @@ mod pasteboard_test_lock {
 }
 
 use audio_metadata::{is_supported_audio, AudioMetadata};
+
+use journal::{
+    create_durable_file, create_journal, create_transaction_marker, deserialize_recovery_entries,
+    finish_journal, list_record_paths, read_record, read_recovery_record, record_recovery_error,
+    recover_journals, revoke_transaction_commit, serialize_recovery_record,
+    sync_original_directories, transaction_marker_path, MAX_STARTUP_RECOVERY_ISSUES,
+};
 
 use filename_formatter::{
     apply_filename_rename_plan, collect_filename_sources, plan_filename_renames,
@@ -3122,48 +3130,6 @@ struct PreparedSave {
 
 const SAVE_TRANSACTION_DIR: &str = "save-transactions";
 const SAVE_PREPARATION_DIR: &str = "save-preparations";
-fn deserialize_recovery_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    struct BoundedEntries<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for BoundedEntries<T> {
-        type Value = Vec<T>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            write!(formatter, "at most {MAX_IMPORTED_TRACKS} recovery entries")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut sequence: A,
-        ) -> Result<Vec<T>, A::Error> {
-            let mut entries = Vec::new();
-            while entries.len() < MAX_IMPORTED_TRACKS {
-                match sequence.next_element()? {
-                    Some(entry) => entries.push(entry),
-                    None => return Ok(entries),
-                }
-            }
-            if sequence.next_element::<serde::de::IgnoredAny>()?.is_some() {
-                return Err(serde::de::Error::custom(
-                    "The recovery record contains more than 50,000 files.",
-                ));
-            }
-            Ok(entries)
-        }
-    }
-    deserializer.deserialize_seq(BoundedEntries(std::marker::PhantomData))
-}
-
-fn push_recovery_record_path(paths: &mut Vec<PathBuf>, path: PathBuf) -> Result<(), String> {
-    if paths.len() >= MAX_IMPORTED_TRACKS {
-        return Err("More than 50,000 recovery records need to be checked.".to_string());
-    }
-    paths.push(path);
-    Ok(())
-}
-
-const MAX_RECOVERY_RECORD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_NATIVE_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TRACK_FIELD_CODE_UNITS: usize = 65_536;
 
@@ -3194,27 +3160,6 @@ fn validate_request_strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Re
     }
     Ok(())
 }
-
-fn read_recovery_record(path: &Path) -> std::io::Result<Vec<u8>> {
-    let file = fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    std::io::Read::take(file, MAX_RECOVERY_RECORD_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_RECOVERY_RECORD_BYTES {
-        return Err(std::io::Error::new(
-            ErrorKind::InvalidData,
-            "The recovery record is larger than 64 MiB.",
-        ));
-    }
-    Ok(bytes)
-}
-
-fn record_recovery_error(errors: &mut Vec<String>, error: String) {
-    if errors.len() < MAX_STARTUP_RECOVERY_ISSUES {
-        errors.push(bounded_recovery_message(error));
-    }
-}
-
-const MAX_STARTUP_RECOVERY_ISSUES: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SaveJournalEntry {
@@ -3306,53 +3251,14 @@ impl Drop for SavePreparationGuard {
 }
 
 fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
-    let directory = app_data_dir.join(SAVE_PREPARATION_DIR);
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(format!(
-                "Could not inspect save preparation records: {error}"
-            ))
-        }
-    };
-    let mut paths = Vec::new();
-    let mut errors = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry)
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "preparation") =>
-            {
-                push_recovery_record_path(&mut paths, entry.path())?;
-            }
-            Ok(_) => {}
-            Err(error) => record_recovery_error(
-                &mut errors,
-                format!("Could not inspect a save preparation record: {error}"),
-            ),
-        }
-    }
-    paths.sort();
+    let (paths, mut errors) = list_record_paths(
+        &app_data_dir.join(SAVE_PREPARATION_DIR),
+        "preparation",
+        "save preparation",
+    )?;
     for path in paths {
-        let result = read_recovery_record(&path)
-            .map_err(|error| {
-                format!(
-                    "Could not read save preparation record '{}': {error}",
-                    path.display()
-                )
-            })
-            .and_then(|contents| {
-                serde_json::from_slice::<SavePreparationManifest>(&contents).map_err(|error| {
-                    format!(
-                        "Could not read the contents of save preparation record '{}': {error}",
-                        path.display()
-                    )
-                })
-            })
-            .and_then(|manifest| {
+        let result = read_record::<SavePreparationManifest>(&path, "save preparation").and_then(
+            |manifest| {
                 if manifest.staged.len() > MAX_IMPORTED_TRACKS {
                     return Err("Too many preparation entries".to_string());
                 }
@@ -3375,7 +3281,8 @@ fn recover_save_preparations(app_data_dir: &Path) -> Result<(), String> {
                     }
                 }
                 finish_save_preparation_manifest(&path)
-            });
+            },
+        );
         if let Err(error) = result {
             record_recovery_error(&mut errors, error);
         }
@@ -3403,54 +3310,8 @@ impl SaveJournal {
     }
 }
 
-fn transaction_marker_path(journal_path: &Path, extension: &str) -> PathBuf {
-    journal_path.with_extension(extension)
-}
-
-fn transaction_directories(journal: &SaveJournal) -> Vec<PathBuf> {
-    let mut directories = journal
-        .entries
-        .iter()
-        .filter_map(|entry| entry.original.parent().map(Path::to_path_buf))
-        .collect::<Vec<_>>();
-    directories.sort();
-    directories.dedup();
-    directories
-}
-
 fn sync_transaction_directories(journal: &SaveJournal) -> Result<(), String> {
-    let mut errors = Vec::new();
-    for directory in transaction_directories(journal) {
-        if let Err(error) = sync_directory(&directory) {
-            record_recovery_error(&mut errors, error);
-        }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
-    }
-}
-
-fn serialize_recovery_record(value: &impl Serialize) -> Result<Vec<u8>, String> {
-    struct Bounded(Vec<u8>);
-    impl Write for Bounded {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if bytes.len() > MAX_RECOVERY_RECORD_BYTES.saturating_sub(self.0.len()) {
-                return Err(std::io::Error::other(
-                    "The recovery record is larger than 64 MiB.",
-                ));
-            }
-            self.0.extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut writer = Bounded(Vec::new());
-    serde_json::to_writer(&mut writer, value).map_err(|error| error.to_string())?;
-    Ok(writer.0)
+    sync_original_directories(journal.entries.iter().map(|entry| entry.original.as_path()))
 }
 
 // Keep unwinding inside the serialization lock so cleanup/recovery runs before
@@ -3462,108 +3323,12 @@ fn contain_mutation_panic<T>(operation: impl FnOnce() -> T) -> Result<T, String>
     })
 }
 
-fn create_durable_file(path: &Path, contents: &[u8]) -> Result<(), String> {
-    create_durable_file_with(
-        path,
-        contents,
-        |file, bytes| file.write_all(bytes).and_then(|()| file.sync_all()),
-        sync_directory,
-    )
-}
-
-fn create_durable_file_with(
-    path: &Path,
-    contents: &[u8],
-    persist: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
-    sync_parent: impl Fn(&Path) -> Result<(), String>,
-) -> Result<(), String> {
-    if contents.len() > MAX_RECOVERY_RECORD_BYTES {
-        return Err("The recovery record is larger than 64 MiB.".to_string());
-    }
-    let parent = path
-        .parent()
-        .ok_or("The recovery file has no parent folder.")?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| {
-            format!(
-                "Could not create recovery file '{}': {error}",
-                path.display()
-            )
-        })?;
-    if let Err(error) = persist(&mut file, contents) {
-        drop(file);
-        let cleanup = remove_file_if_exists(path).and_then(|()| sync_parent(parent));
-        return Err(format!(
-            "Could not write recovery file '{}': {error}",
-            path.display()
-        ) + &cleanup
-            .err()
-            .map(|error| format!("; temporary recovery-file cleanup also failed: {error}"))
-            .unwrap_or_default());
-    }
-    sync_parent(parent)
-}
-
 fn create_save_journal(app_data_dir: &Path, journal: &SaveJournal) -> Result<PathBuf, String> {
-    let directory = app_data_dir.join(SAVE_TRANSACTION_DIR);
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create the save recovery folder: {error}"))?;
-    sync_directory(app_data_dir)?;
-    let path = transaction_path(&directory, ".journal")?;
-    let contents = serialize_recovery_record(journal)
-        .map_err(|error| format!("Could not encode the save recovery record: {error}"))?;
-    create_durable_file(&path, &contents)?;
-    Ok(path)
-}
-
-fn create_transaction_marker(journal_path: &Path, extension: &str) -> Result<(), String> {
-    create_durable_file(&transaction_marker_path(journal_path, extension), b"")?;
-    #[cfg(feature = "e2e")]
-    if extension == "commit"
-        && E2E_COMMIT_FAILURE
-            .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    {
-        return Err("Injected commit directory flush failure".to_string());
-    }
-    Ok(())
+    create_journal(app_data_dir, SAVE_TRANSACTION_DIR, "save", journal)
 }
 
 fn finish_save_journal(journal_path: &Path) -> Result<(), String> {
-    // The journal is the recovery authority. Delete it and sync that deletion
-    // before removing phase markers, so a crash can only leave harmless orphans.
-    remove_file_if_exists(journal_path)?;
-    if let Some(parent) = journal_path.parent() {
-        sync_directory(parent)?;
-    }
-    remove_file_if_exists(&transaction_marker_path(journal_path, "installing"))?;
-    remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
-    remove_file_if_exists(&transaction_marker_path(journal_path, "restoring"))?;
-    if let Some(parent) = journal_path.parent() {
-        sync_directory(parent)?;
-    }
-    Ok(())
-}
-
-fn revoke_transaction_commit(journal_path: &Path) -> Result<(), String> {
-    #[cfg(feature = "e2e")]
-    if E2E_COMMIT_FAILURE
-        .compare_exchange(2, 0, Ordering::AcqRel, Ordering::Acquire)
-        .is_ok()
-    {
-        return Err("Injected commit revocation failure".to_string());
-    }
-    // A failed directory flush may leave a visible commit marker. Make its
-    // absence durable before rollback changes any installed file.
-    remove_file_if_exists(&transaction_marker_path(journal_path, "commit"))?;
-    sync_directory(
-        journal_path
-            .parent()
-            .ok_or("The recovery record has no parent folder.")?,
-    )
+    finish_journal(journal_path, &["installing", "commit", "restoring"])
 }
 
 fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Result<(), String> {
@@ -3694,73 +3459,15 @@ fn recover_save_transactions_with_decisions(
     app_data_dir: &Path,
     pending: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
-    let directory = app_data_dir.join(SAVE_TRANSACTION_DIR);
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Could not inspect save recovery records: {error}")),
-    };
-    let mut journal_paths = Vec::new();
-    let mut errors = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) => {
-                let path = entry.path();
-                if path
-                    .extension()
-                    .is_some_and(|extension| extension == "journal")
-                {
-                    push_recovery_record_path(&mut journal_paths, path)?;
-                }
-            }
-            Err(error) => record_recovery_error(
-                &mut errors,
-                format!("Could not inspect a save recovery record: {error}"),
-            ),
-        }
-    }
-    journal_paths.sort();
-
-    for journal_path in journal_paths {
-        let recovered = read_recovery_record(&journal_path)
-            .map_err(|error| {
-                format!(
-                    "Could not read save recovery record '{}': {error}",
-                    journal_path.display()
-                )
-            })
-            .and_then(|contents| {
-                serde_json::from_slice::<SaveJournal>(&contents).map_err(|error| {
-                    format!(
-                        "Could not read the contents of save recovery record '{}': {error}",
-                        journal_path.display()
-                    )
-                })
-            })
-            .and_then(|journal| {
-                if journal.entries.len() > MAX_IMPORTED_TRACKS {
-                    return Err("Too many transaction entries".to_string());
-                }
-                if !pending.contains(&journal_path)
-                    && transaction_marker_path(&journal_path, "commit").exists()
-                {
-                    cleanup_committed_transaction(&journal_path, &journal)
-                } else {
-                    rollback_save_transaction(&journal_path, &journal)
-                }
-            });
-        match recovered {
-            Ok(()) => {
-                pending.remove(&journal_path);
-            }
-            Err(error) => record_recovery_error(&mut errors, error),
-        }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
-    }
+    recover_journals(
+        app_data_dir,
+        SAVE_TRANSACTION_DIR,
+        "save",
+        pending,
+        |journal: &SaveJournal| journal.entries.len(),
+        cleanup_committed_transaction,
+        rollback_save_transaction,
+    )
 }
 
 fn bounded_recovery_message(message: String) -> String {
@@ -5004,7 +4711,7 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::audio_metadata::{is_supported_audio, AudioMetadata};
     use super::{
         artwork_cache_key, artwork_decode_limits, bounded_recovery_message, cached_artwork_preview,
@@ -5051,10 +4758,10 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
 
-    struct TestDirectory(PathBuf);
+    pub(crate) struct TestDirectory(pub(crate) PathBuf);
 
     impl TestDirectory {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
                 "vauta-save-transaction-test-{}-{count}",
@@ -8951,40 +8658,6 @@ mod tests {
     }
 
     #[test]
-    fn recovery_entry_limit_stops_before_materializing_an_extra_entry() {
-        #[derive(serde::Deserialize)]
-        struct Entries {
-            #[serde(deserialize_with = "super::deserialize_recovery_entries")]
-            entries: Vec<u8>,
-        }
-        let accepted = format!(
-            "{{\"entries\":[{}]}}",
-            vec!["0"; MAX_IMPORTED_TRACKS].join(",")
-        );
-        assert_eq!(
-            serde_json::from_str::<Entries>(&accepted)
-                .unwrap()
-                .entries
-                .len(),
-            MAX_IMPORTED_TRACKS
-        );
-        // An object cannot deserialize as u8. The entry-limit error proves the
-        // extra value is skipped rather than materialized as an entry.
-        let oversized = accepted.replace("]}", ",{\"extra\":true}]}");
-        let error = serde_json::from_str::<Entries>(&oversized)
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(
-            error.contains("The recovery record contains more than 50,000 files."),
-            "{error}"
-        );
-        let mut paths = vec![PathBuf::new(); MAX_IMPORTED_TRACKS];
-        assert!(super::push_recovery_record_path(&mut paths, PathBuf::new()).is_err());
-        assert_eq!(paths.len(), MAX_IMPORTED_TRACKS);
-    }
-
-    #[test]
     fn failed_commit_revocation_preserves_installed_files_and_backups() {
         let root = TestDirectory::new();
         let journal = swap_journal(&root.0);
@@ -9385,18 +9058,10 @@ mod tests {
     }
 
     #[test]
-    fn native_text_and_recovery_reads_have_explicit_byte_limits() {
+    fn native_text_has_an_explicit_byte_limit() {
         let value = "x".repeat(super::MAX_NATIVE_REQUEST_BYTES);
         assert!(super::validate_request_strings([value.as_str()]).is_ok());
         assert!(super::validate_request_strings([value.as_str(), "x"]).is_err());
-        let root = TestDirectory::new();
-        let path = root.0.join("large.journal");
-        fs::File::create(&path)
-            .unwrap()
-            .set_len(super::MAX_RECOVERY_RECORD_BYTES as u64 + 1)
-            .unwrap();
-        assert!(super::read_recovery_record(&path).is_err());
-        assert!(path.exists());
     }
     #[test]
     fn retained_preparations_and_uncertain_commits_block_new_mutations() {
@@ -9435,41 +9100,6 @@ mod tests {
         recover_save_transactions(&root.0.join("data")).unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read(&save.original).unwrap(), b"original");
-    }
-    #[test]
-    fn failed_durable_write_flushes_its_deletion() {
-        let root = TestDirectory::new();
-        let path = root.0.join("partial.journal");
-        let calls = std::cell::Cell::new(0);
-        let error = super::create_durable_file_with(
-            &path,
-            b"record",
-            |file, _| {
-                file.write_all(b"{")?;
-                Err(std::io::Error::other("injected write failure"))
-            },
-            |parent| {
-                assert_eq!(parent, root.0);
-                assert!(!path.exists());
-                calls.set(calls.get() + 1);
-                Ok(())
-            },
-        )
-        .unwrap_err();
-        assert!(error.contains("injected write failure"));
-        assert_eq!(calls.get(), 1);
-    }
-
-    #[test]
-    fn recovery_serialization_bounds_escaped_output() {
-        let text = "\u{1}".repeat(super::MAX_RECOVERY_RECORD_BYTES / 6 + 1);
-        assert!(super::serialize_recovery_record(&text)
-            .unwrap_err()
-            .contains("64 MiB"));
-        assert_eq!(
-            super::serialize_recovery_record(&vec!["ordinary"]).unwrap(),
-            br#"["ordinary"]"#
-        );
     }
 
     #[test]
