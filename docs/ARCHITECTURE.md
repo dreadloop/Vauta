@@ -46,10 +46,12 @@ controls do not depend on duplicated height calculations.
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation, plus the drop wiring: native and macOS browser drop listeners, the 50,000-item drop bound, routing of image drops to artwork and other drops to import, and the drag-state hooks |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
+| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, and cell context menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item) and the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`) |
+| `settings-panel.js` | The Settings panel (open, close, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` setting |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
-| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, and `cover-store.js` to the editor |
+| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, and `settings-panel.js` to the editor; it also keeps the Find bar and its menu, and the code that applies a tag layout |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window and text clipboard commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
@@ -116,7 +118,7 @@ Tab moves, and Shift+Arrow range extension, scroll the grid vertically with
 Mouse clicks do not scroll sideways. Tab at the last cell and Shift+Tab at the first
 cell leave the grid. The ContextMenu key and Shift+F10 open the cell context menu
 at the active cell. The Find menu, Tools menu, and cell context menu share
-`installMenuKeyboard`, which handles Arrow, Home, End, and Escape.
+`installMenuKeyboard` from `menus.js`, which handles Arrow, Home, End, and Escape.
 
 The main editor reserves Escape for editing cancellation, surface dismissal, and
 selection clearing. A document handler clears selection only after existing
@@ -249,6 +251,21 @@ because `main.js` replaces the history arrays. The cover change confirmation
 dialog stay in `main.js` because they drive modals, selection, and history. They call
 the store's `registerActiveTempCoverPath`, `retainActiveTempCoverPath`,
 `releaseActiveTempCoverPath`, `queueTempCoverCleanup`, and `preserveOriginalCovers`.
+
+`menus.js` and `settings-panel.js` own the toolbar menus and the Settings panel. Each
+exports an installer that receives `document`, `window`, the elements it controls, and
+callbacks, and returns `open` and `close` (the cell context menu returns `show` and
+`close`). `main.js` keeps the element references that other code reads, such as the
+`hidden` checks in the Escape handler, and wires the menus together: the Tools menu
+receives `closeFindMenu`, and the Settings panel receives `closeFindMenu`,
+`closeToolsMenu`, and `applyTagLayout`. `showModal` calls the panel's `close`.
+`applyTagLayout` stays in `main.js` because it rewrites the grid columns, selection,
+sort, and Find state; the panel only forwards the chosen layout with `persist: true`.
+Opening the cell context menu also stays in `main.js`. It commits an active edit, selects
+the cell, and refreshes the item labels before calling `show`. The menu runs a clicked
+item through `runAction` after it closes and returns focus to the grid, and `main.js`
+dispatches the action. The Find menu stays beside the Find bar in `main.js` until Find and
+Replace move out, and it uses `installMenuKeyboard` from `menus.js`.
 
 ## Native command and event contract
 

@@ -20,9 +20,9 @@ test("context actions clearly distinguish field and list scope", async () => {
 
 test("context clearing and removal act on the preserved selection", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
-  const handler = source.match(/contextMenu\.addEventListener\("click",[\s\S]+?\n\}\);/)?.[0];
+  const handler = source.match(/function runContextMenuAction\([\s\S]+?\n\}\n/)?.[0];
 
-  assert(handler, "context-menu click handler was not found");
+  assert(handler, "context-menu action runner was not found");
   assert.match(handler, /action === "clear"\) void clearCells\(selectedCells\(\)\)/);
   assert.match(handler, /action === "remove"\) requestTrackRemoval\(selectedRows\(\)/);
 });

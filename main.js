@@ -3,7 +3,9 @@ import { createWindowChrome } from "./window-chrome.js";
 import { artworkDropTarget, createArtworkDropPreview, installArtworkDrop, resolveArtworkDragCoordinates } from "./artwork-drop.js";
 import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { enabledMenuItems, installCellContextMenu, installMenuKeyboard, installToolsMenu } from "./menus.js";
+import { installSettingsPanel, saveTagLayout, storedTagLayout } from "./settings-panel.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, maxFindReplaceUndoBytes, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -11,12 +13,8 @@ const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
 
-const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout";
-function storedTagLayout() {
-  try { return sanitizeTagLayout(localStorage.getItem(TAG_LAYOUT_STORAGE_KEY)); }
-  catch { return "spotify"; }
-}
-let tagLayout = storedTagLayout();
+const settingsStorage = () => localStorage;
+let tagLayout = storedTagLayout(settingsStorage);
 let editable = [...fieldsForTagLayout(tagLayout)];
 let searchable = [...searchableFieldsForTagLayout(tagLayout)];
 const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(editable), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
@@ -68,8 +66,6 @@ let virtualRenderFrame = null;
 const invalidatedCells = new Map();
 let lastCellPointerDown = null;
 let pendingCellSelection = null;
-let contextCell = null;
-let contextMenuReturnFocus = null;
 const $ = (selector) => document.querySelector(selector);
 const toolsMenuAction = $("#tools-menu-action");
 const toolsMenu = $("#tools-menu");
@@ -1135,32 +1131,6 @@ function closeFind() {
   else if (state.tracks.length) grid.focus();
   else $("#find-action").focus();
 }
-// Wires Arrow, Home, End, and Escape for a menu. With a trigger, ArrowDown and
-// ArrowUp on it open the menu and focus the first or last item. With
-// closeOnTab, Tab closes the menu instead of moving focus to the next control.
-function installMenuKeyboard(menu, { items, close, trigger = null, open = null, closeOnTab = false }) {
-  menu.addEventListener("keydown", event => {
-    if (event.key === "Escape" || (closeOnTab && event.key === "Tab")) {
-      event.preventDefault();
-      close();
-      return;
-    }
-    const list = items();
-    const next = menuFocusIndex(event.key, list.indexOf(document.activeElement), list.length);
-    if (next === null) return;
-    event.preventDefault();
-    list[next].focus();
-  });
-  if (!trigger) return;
-  trigger.addEventListener("keydown", event => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    open();
-    const list = items();
-    (event.key === "ArrowDown" ? list[0] : list.at(-1))?.focus();
-  });
-}
-const enabledMenuItems = menu => () => [...menu.querySelectorAll('[role="menuitem"]:not(.hidden):not([disabled])')];
 function closeFindMenu({ returnFocus = false } = {}) {
   if (findMenu.classList.contains("hidden")) return;
   findMenu.classList.add("hidden");
@@ -1207,44 +1177,8 @@ findMenu.querySelector('[data-find-mode="replace"]').onclick = () => {
 document.addEventListener("pointerdown", event => {
   if (!event.target.closest(".find-toolbar")) closeFindMenu();
 });
-function closeToolsMenu({ returnFocus = false } = {}) {
-  if (toolsMenu.classList.contains("hidden")) return;
-  toolsMenu.classList.add("hidden");
-  toolsMenuAction.setAttribute("aria-expanded", "false");
-  if (returnFocus) toolsMenuAction.focus();
-}
-function openToolsMenu() {
-  if (document.querySelector(".modal:not(.hidden)")) return;
-  closeFindMenu();
-  toolsMenu.classList.remove("hidden");
-  toolsMenuAction.setAttribute("aria-expanded", "true");
-}
-toolsMenuAction.onclick = event => {
-  event.stopPropagation();
-  if (toolsMenu.classList.contains("hidden")) openToolsMenu();
-  else closeToolsMenu({ returnFocus: true });
-};
-installMenuKeyboard(toolsMenu, {
-  items: enabledMenuItems(toolsMenu),
-  close: () => closeToolsMenu({ returnFocus: true }),
-  trigger: toolsMenuAction,
-  open: openToolsMenu,
-});
-toolsMenu.addEventListener("focusout", () => {
-  requestAnimationFrame(() => {
-    if (!document.activeElement?.closest(".tools-toolbar")) closeToolsMenu();
-  });
-});
-toolsMenu.querySelector('[data-tool="filename-formatter"]').onclick = async () => {
-  closeToolsMenu();
-  try {
-    await invoke("open_filename_formatter");
-  } catch (error) {
-    statusError("Could not open Automatic Filename Formatter.", error);
-  }
-};
-document.addEventListener("pointerdown", event => {
-  if (!event.target.closest(".tools-toolbar")) closeToolsMenu();
+const { close: closeToolsMenu } = installToolsMenu({
+  document, window, trigger: toolsMenuAction, menu: toolsMenu, closeFindMenu, invoke, statusError,
 });
 function rebuildFindFieldOptions() {
   const selected = searchable.includes(findState.field) ? findState.field : "all";
@@ -1265,10 +1199,7 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
     return;
   }
   if (!force && next === tagLayout) {
-    if (persist) {
-      try { localStorage.setItem(TAG_LAYOUT_STORAGE_KEY, tagLayout); }
-      catch (error) { console.warn("Could not save the tag layout setting", error); }
-    }
+    if (persist) saveTagLayout(settingsStorage, tagLayout);
     return;
   }
   const selectedCellsBefore = [...state.selected.cellEntries()];
@@ -1307,51 +1238,15 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
   invalidatedCells.clear();
   invalidateSelectionBounds();
   refreshFindResults({ preserveViewport: true, reveal: false });
-  if (persist) {
-    try { localStorage.setItem(TAG_LAYOUT_STORAGE_KEY, tagLayout); }
-    catch (error) { console.warn("Could not save the tag layout setting", error); }
-  }
+  if (persist) saveTagLayout(settingsStorage, tagLayout);
   render();
 }
-tagLayoutControl.addEventListener("change", event => applyTagLayout(event.target.value, { persist: true }));
-tagLayoutControl.value = tagLayout;
 rebuildFindFieldOptions();
-function closeSettingsPanel({ returnFocus = false } = {}) {
-  if (settingsPanel.classList.contains("hidden")) return;
-  settingsPanel.classList.add("hidden");
-  settingsAction.setAttribute("aria-expanded", "false");
-  if (returnFocus) settingsAction.focus();
-}
-function openSettingsPanel() {
-  if (document.querySelector(".modal:not(.hidden)")) return;
-  closeFindMenu();
-  closeToolsMenu();
-  settingsPanel.classList.remove("hidden");
-  settingsAction.setAttribute("aria-expanded", "true");
-  requestAnimationFrame(() => {
-    const selected = darkMode.querySelector("input:checked") ?? darkMode.querySelector("input");
-    selected?.focus();
-  });
-}
-settingsAction.onclick = event => {
-  event.stopPropagation();
-  if (settingsPanel.classList.contains("hidden")) openSettingsPanel();
-  else closeSettingsPanel({ returnFocus: true });
-};
-$("#close-settings").onclick = () => closeSettingsPanel({ returnFocus: true });
-settingsPanel.addEventListener("focusout", event => {
-  const nextFocus = event.relatedTarget;
-  if (nextFocus && !settingsPanel.contains(nextFocus) && nextFocus !== settingsAction) closeSettingsPanel();
+const { close: closeSettingsPanel } = installSettingsPanel({
+  document, window, getStorage: settingsStorage,
+  action: settingsAction, panel: settingsPanel, closeButton: $("#close-settings"), themeGroup: darkMode,
+  tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu, closeToolsMenu,
 });
-document.addEventListener("pointerdown", event => {
-  if (!event.target.closest("#settings-action") && !settingsPanel.contains(event.target)) closeSettingsPanel();
-});
-document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || settingsPanel.classList.contains("hidden")) return;
-  event.preventDefault();
-  event.stopPropagation();
-  closeSettingsPanel({ returnFocus: true });
-}, true);
 $("#close-find").onclick = closeFind;
 $("#toggle-replace").onclick = () => setReplaceOpen(!findState.replaceOpen, { focus: true });
 findPrevious.onclick = () => moveFindMatch(-1);
@@ -1598,12 +1493,6 @@ function selectCell(row, key, additive = false, { revealHorizontally = false } =
   setCellSelected(cellAt(row, editable.indexOf(key)), true);
   updateSelectionControls();
   $("#grid-wrap").focus();
-}
-function closeContextMenu(returnFocus = false) {
-  contextCell = null;
-  contextMenu.classList.add("hidden");
-  if (returnFocus) contextMenuReturnFocus?.focus?.();
-  contextMenuReturnFocus = null;
 }
 const pendingEditOperations = new Set();
 let saveWaiting = false;
@@ -2029,36 +1918,6 @@ pickFoldersEmpty.onclick = selectFolders;
 $("#close-open-modal").onclick = () => hideModal(openModal);
 $("#pick-files").onclick = () => { hideModal(openModal); void selectFiles(); };
 $("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders(); };
-const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
-function storedTheme() {
-  try {
-    return resolveTheme(localStorage.getItem("vauta-theme"), localStorage.getItem("vauta-dark-mode"));
-  } catch {
-    // Fall through to the automatic theme when storage is unavailable.
-    return "auto";
-  }
-}
-function applyTheme(theme) {
-  document.documentElement.classList.toggle("dark", isDarkTheme(theme, systemDarkTheme.matches));
-}
-darkMode.querySelector(`input[value="${storedTheme()}"]`).checked = true;
-darkMode.addEventListener("change", event => {
-  if (event.target.name !== "theme") return;
-  document.documentElement.classList.add("theme-changing");
-  applyTheme(event.target.value);
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    document.documentElement.classList.remove("theme-changing");
-  }));
-  try {
-    localStorage.setItem("vauta-theme", event.target.value);
-    localStorage.removeItem("vauta-dark-mode");
-  } catch (error) {
-    console.warn("Could not save the appearance setting", error);
-  }
-});
-systemDarkTheme.addEventListener("change", () => {
-  if (darkMode.querySelector('input[value="auto"]:checked')) applyTheme("auto");
-});
 function updateDragSelection(clientX, clientY, clampToGrid = false) {
   if (!clampToGrid) {
     const cell = document.elementFromPoint(clientX, clientY)?.closest("td.cell");
@@ -2212,19 +2071,11 @@ function openCellContextMenu(target, x, y) {
     commitEdit(input?.value ?? (editing ? displayValue(state.tracks[editing.row], editing.key) : ""), false);
   }
   if (!state.selected.hasCell(targetTrack.id, target.key)) selectCell(target.row, target.key);
-  contextCell = { trackId: targetTrack.id, key: target.key };
-  contextMenuReturnFocus = grid;
   previewContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
   extractCoverContextAction.classList.toggle("hidden", target.key !== "coverPath" || !targetTrack?.hasArtwork);
   updateSelectionControls();
   updateContextMenuActions();
-  contextMenu.style.left = `${Math.min(x, window.innerWidth - contextMenu.offsetWidth - 6)}px`;
-  contextMenu.style.top = `${Math.min(y, window.innerHeight - contextMenu.offsetHeight - 6)}px`;
-  contextMenu.classList.remove("hidden");
-  // Measure after it becomes visible so a menu near an edge stays on-screen.
-  contextMenu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - contextMenu.offsetWidth - 6))}px`;
-  contextMenu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - contextMenu.offsetHeight - 6))}px`;
-  requestAnimationFrame(() => contextMenu.querySelector('[role="menuitem"]:not(.hidden):not([disabled])')?.focus());
+  cellContextMenu.show({ trackId: targetTrack.id, key: target.key }, x, y);
 }
 function openContextMenuForActiveCell(target) {
   if (revealRow(target.row)) render();
@@ -2237,12 +2088,11 @@ document.addEventListener("contextmenu", e => {
   if (e.target.closest("input, textarea, [contenteditable=true]")) return;
   e.preventDefault();
 });
-contextMenu.addEventListener("click", e => {
-  const action = e.target.closest("button")?.dataset.action;
-  const target = contextCell ? targetForTrackId(contextCell.trackId, contextCell.key) : null;
-  // Return focus to the grid first; actions that open an editor or dialog move it on.
-  closeContextMenu(true);
-  if (!action || !target || savingChanges || revertingSelection) return;
+const cellContextMenu = installCellContextMenu({
+  document, window, menu: contextMenu, grid, targetForTrackId, runAction: runContextMenuAction,
+});
+function runContextMenuAction(action, target) {
+  if (savingChanges || revertingSelection) return;
   if (action === "edit") editCell(target.row, target.key);
   else if (action === "revert") void revertSelection();
   else if (action === "clear") void clearCells(selectedCells());
@@ -2256,7 +2106,7 @@ contextMenu.addEventListener("click", e => {
     const track = state.tracks[target.row];
     if (track?.hasArtwork) void extractCoverArt(track);
   }
-});
+}
 const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 $("#find-action").title = `Find tracks (${shortcutModifier}F)`;
 findMenu.querySelector('[data-find-mode="find"] kbd').textContent = `${shortcutModifier}F`;
@@ -2265,19 +2115,6 @@ contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutMod
 contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
 contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutModifier}R`;
 contextMenu.querySelector('[data-shortcut="clear"]').textContent = shortcutModifier === "⌘" ? "⌫" : "Backspace";
-document.addEventListener("pointerdown", e => { if (!e.target.closest("#cell-context-menu")) closeContextMenu(); }, true);
-window.addEventListener("blur", closeContextMenu);
-installMenuKeyboard(contextMenu, {
-  items: enabledMenuItems(contextMenu),
-  close: () => closeContextMenu(true),
-  closeOnTab: true,
-});
-// WebKit clears focus on mousedown over a button, so only a move to another
-// element closes the menu. Closing on any focus loss would hide the menu before
-// a mouse click on one of its items lands.
-contextMenu.addEventListener("focusout", event => {
-  if (event.relatedTarget && !contextMenu.contains(event.relatedTarget)) closeContextMenu();
-});
 const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewImage = $("#cover-preview-image");
 const coverPreviewLoading = $("#cover-preview-loading");

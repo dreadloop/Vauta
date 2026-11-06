@@ -7,16 +7,14 @@ import { fileURLToPath } from "node:url";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("the Vauta toolbar Tools menu opens one Automatic Filename Formatter window", async () => {
-  const [html, source, rust] = await Promise.all([
+  const [html, rust] = await Promise.all([
     readFile(path.join(projectRoot, "index.html"), "utf8"),
-    readFile(path.join(projectRoot, "main.js"), "utf8"),
     readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8"),
   ]);
   assert.match(html, /id="tools-menu-action"[^>]*aria-label="Tools"[^>]*aria-haspopup="menu"/);
   assert.match(html, /id="tools-menu"[^>]*role="menu"[\s\S]+?data-tool="filename-formatter"[\s\S]+?Automatic Filename Formatter…/);
   assert.doesNotMatch(html, /experimental-badge/);
   assert.match(html, /id="tools-menu-action"[^>]*aria-label="Tools"[\s\S]+?<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path/);
-  assert.match(source, /data-tool="filename-formatter"[\s\S]+?invoke\("open_filename_formatter"\)/);
   assert.doesNotMatch(rust, /SubmenuBuilder::with_id\(app, "tools", "Tools"\)/);
   assert.match(rust, /get_webview_window\("filename-formatter"\)[\s\S]+?window\.set_focus\(\)/);
   assert.match(rust, /WebviewUrl::App\("formatter\.html"\.into\(\)\)/);

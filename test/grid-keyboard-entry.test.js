@@ -9,7 +9,7 @@ const [html, source] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../main.js", import.meta.url), "utf8"),
 ]);
-const { isImeKey, menuFocusIndex } = await import("../track-state.js");
+const { isImeKey } = await import("../track-state.js");
 
 const rowOrderHelpers = sourceSection(source, "function nextCellInRowOrder(", "function commitInputBlur(");
 const gridKeyHandler = sourceSection(source, "function firstVisibleCell()", "async function copyCoverToSystemClipboard(");
@@ -138,73 +138,4 @@ test("the cell context menu declares menu semantics", () => {
   const buttons = menu[1].match(/<button [^>]*>/g);
   assert.ok(buttons.length > 0);
   for (const button of buttons) assert.match(button, /role="menuitem"/);
-});
-
-test("Find, Tools, and cell menus share one keyboard helper", () => {
-  const helper = sourceSection(source, "function installMenuKeyboard(", "function closeFindMenu(");
-  const makeMenu = (labels) => {
-    const items = labels.map(name => ({ name, focus() { context.document.activeElement = this; } }));
-    let keydown;
-    const trigger = { handlers: {}, addEventListener(_type, callback) { this.handlers.keydown = callback; } };
-    return { items, trigger, menu: { addEventListener: (_type, callback) => { keydown = callback; } }, press: (key) => {
-      const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
-      keydown(event);
-      return event;
-    } };
-  };
-  const context = { document: { activeElement: null }, menuFocusIndex };
-  vm.createContext(context);
-  vm.runInContext(helper, context);
-
-  const { items, trigger, menu, press } = makeMenu(["a", "b", "c"]);
-  let closed = 0, opened = 0;
-  context.installMenuKeyboard(menu, { items: () => items, close: () => { closed += 1; }, trigger, open: () => { opened += 1; } });
-  context.document.activeElement = items[0];
-  press("ArrowUp");
-  assert.equal(context.document.activeElement, items[2]);
-  press("ArrowDown");
-  assert.equal(context.document.activeElement, items[0]);
-  press("End");
-  assert.equal(context.document.activeElement, items[2]);
-  press("Home");
-  assert.equal(context.document.activeElement, items[0]);
-  assert.equal(press("Escape").prevented, true);
-  assert.equal(closed, 1);
-  assert.equal(press("x").prevented, false);
-  assert.equal(press("Tab").prevented, false);
-  assert.equal(closed, 1);
-
-  trigger.handlers.keydown({ key: "ArrowUp", preventDefault() {} });
-  assert.equal(opened, 1);
-  assert.equal(context.document.activeElement, items[2]);
-  trigger.handlers.keydown({ key: "ArrowDown", preventDefault() {} });
-  assert.equal(context.document.activeElement, items[0]);
-
-  for (const menuName of ["findMenu", "toolsMenu", "contextMenu"]) {
-    assert.match(source, new RegExp(`installMenuKeyboard\\(${menuName},`));
-  }
-});
-
-test("the cell menu closes on Tab, keeps mouse clicks, and returns focus after an action", () => {
-  const wiring = sourceSection(source, "installMenuKeyboard(contextMenu, {", "const coverPreviewModal =");
-  assert.match(wiring, /closeOnTab: true/);
-  let focusout;
-  let closed = 0;
-  const context = {
-    contextMenu: { addEventListener: (type, callback) => { if (type === "focusout") focusout = callback; }, contains: node => node === "item" },
-    installMenuKeyboard() {},
-    enabledMenuItems: () => () => [],
-    closeContextMenu: () => { closed += 1; },
-  };
-  vm.createContext(context);
-  vm.runInContext(wiring, context);
-  // WebKit reports a null relatedTarget when a mousedown on a menu button clears focus.
-  focusout({ relatedTarget: null });
-  focusout({ relatedTarget: "item" });
-  assert.equal(closed, 0);
-  focusout({ relatedTarget: "outside" });
-  assert.equal(closed, 1);
-
-  const click = sourceSection(source, 'contextMenu.addEventListener("click", e => {', "const shortcutModifier =");
-  assert.match(click, /closeContextMenu\(true\);\s*if \(!action/);
 });

@@ -48,6 +48,8 @@ handoff. No test should read or write a personal music library.
 | Artwork drop routing, the 50,000-item drop bound, drop blockers, or the drag highlight | `test/artwork-drop.test.js`, which imports `artwork-drop.js` |
 | Cover load queue bounds, embedded and preview cover loads, original-cover preservation, or saved-cover restore | `test/cover-load-queue.test.js`, which imports `cover-store.js` |
 | Temporary cover ownership, cleanup batching, retry limits, or Undo and Redo while a cover is being deleted | `test/temp-cover-lifecycle.test.js`, which imports `cover-store.js` |
+| Menu keyboard navigation, the Tools menu, or the cell context menu's positioning, focus return, and dismissal | `test/menus.test.js`, which imports `menus.js` |
+| The Settings panel, theme choice and storage, system appearance, or the stored tag layout | `test/settings-panel.test.js`, which imports `settings-panel.js` |
 | Native capability, CSP, or asset-scope changes | `test/capabilities.test.js` |
 
 First reproduce the failure. Then implement the fix, run the focused test, run
@@ -85,6 +87,12 @@ wait so a regression fails instead of hanging. They cover image versus audio rou
 blocked states, the drop count bound, zoom and track-list changes during a drop, temporary
 file release, and the highlight and cancellation hooks. Only `artworkDropBlocked`, which
 reads `main.js` state, runs as a `main.js` slice.
+`menus.js` and `settings-panel.js` tests use `test/helpers/fake-dom.js`, a fake document, window, and
+elements that record classes, attributes, focus, and listeners. `test/helpers/menus.js` and
+`test/helpers/settings-panel.js` install the real modules with it. Animation frames run only when a
+test steps them, and `runFrames` fails after ten rounds, so a callback that keeps rescheduling
+cannot hang the run. Source checks remain for the `index.html` ARIA attributes, the panel CSS,
+and the `main.js` wiring of the installers.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
 The source-section helper rejects

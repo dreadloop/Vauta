@@ -42,7 +42,7 @@ test("right-click preserves a selected range and stores a stable context target"
   assert(opener, "shared cell context-menu opener was not found");
   assert.match(handler, /openCellContextMenu\(\{ row: \+td\.dataset\.row, key: td\.dataset\.key \}, e\.clientX, e\.clientY\)/);
   assert.match(opener, /if \(!state\.selected\.hasCell\(targetTrack\.id, target\.key\)\) selectCell/);
-  assert.match(opener, /contextCell = \{ trackId: targetTrack\.id, key: target\.key \}/);
+  assert.match(opener, /cellContextMenu\.show\(\{ trackId: targetTrack\.id, key: target\.key \}, x, y\)/);
 });
 
 test("text editors retain their native context menu while cells keep Vauta actions", async () => {
