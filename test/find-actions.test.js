@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import * as state from "../track-state.js";
 
 const [html, source, styles] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
@@ -164,4 +165,33 @@ test("Find button toggles the interface and respects modal ownership", () => {
   button.onclick();
   assert.equal(findState.open, true);
   assert.deepEqual(calls, ["menu", "open", "menu", "close", "menu", "open"]);
+});
+
+function track(values = {}) {
+  const track = { id: 1, path: "/music/A.mp3", canonicalPath: "/music/A.mp3", filename: "A.mp3", title: "Original", artist: "Artist", coverPath: "", coverKey: "", ...values };
+  track.savedValues = state.savedValues(track);
+  return track;
+}
+function section(start, end, text = source) { const offset = text.indexOf(start); assert(offset >= 0); return text.slice(offset, text.indexOf(end, offset)); }
+
+test("Replace shows confirmation before an oversized action or existing history changes", () => {
+  const action = { type: "patch", changes: Array.from({ length: 50000 }, (_, id) => ({ id, before: { title: "a".repeat(300) }, after: { title: "b".repeat(300) } })) };
+  const plan = { action, fieldCount: 50000, undoBytes: state.findReplaceUndoBytes(action) };
+  let prompted = false;
+  const context = { savingChanges: false, revertingSelection: false, findState: { query: "a", replacement: "b" }, state: { tracks: [] }, searchable: ["title"],
+    findReplaceAction: () => plan, maxFindReplaceUndoBytes: state.maxFindReplaceUndoBytes, pendingReplacement: null,
+    status() {}, $: () => ({}), replaceUndoModal: {}, showModal() { prompted = true; },
+    applyReplacement() { throw new Error("Must not mutate before confirmation"); },
+  };
+  vm.createContext(context);
+  vm.runInContext(section("function requestReplacement(", "replaceCurrent.onclick") + ';requestReplacement([{}], "all")', context);
+  assert(prompted); assert.equal(context.pendingReplacement.plan, plan);
+});
+
+test("filename replacement preserves extension-like text already in the stem", () => {
+  const item = track({ filename: "old.mp3.mp3" });
+  const result = state.findReplaceAction([item], [{ trackId: item.id, key: "filename" }], "old", "new");
+  assert.equal(result.action.changes[0].after.filename, "new.mp3.mp3");
+  const unchanged = state.findReplaceAction([item], [{ trackId: item.id, key: "filename" }], "absent", "new");
+  assert.equal(unchanged.action.changes.length, 0);
 });

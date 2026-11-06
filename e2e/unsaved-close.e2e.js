@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import { waitForDocumentEdited } from "./document-edited.js";
+import { changeExternalArtist, edit, emit } from "./journey-helpers.js";
 
 const titleSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="title"]';
 
@@ -95,4 +99,98 @@ export async function runCloseDuringSave(browser, fixture, { app }) {
   const saved = fixture.read(fixture.fixturePath);
   assert.equal(saved.tags.TIT2, "Saved before close");
   assert.equal(saved.audioHash, fixture.audioHash);
+}
+
+export async function runPendingInput(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Saved while typing", false);
+  await browser.pressShortcut("s");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Saved while typing");
+  await edit(browser, 0, "title", "Quit while typing", false);
+  await emit(browser, "exit-requested", null);
+  await browser.waitUntil(async () => !(await browser.attribute("#close-modal", "class")).includes("hidden"), 5000, "Quit must resolve the active input");
+  await browser.click("#close-cancel");
+  assert.equal(await browser.text('td[data-key="title"]'), "Quit while typing");
+  await emit(browser, "exit-requested", null);
+  await browser.click("#close-save");
+  await browser.waitUntil(async () => app.exitCode !== null, 5000, "Save and close must finish");
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.tags.TIT2, "Quit while typing");
+  assert.equal(saved.audioHash, fixture.audioHash);
+}
+
+export async function runInvalidInput(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "100 tracks");
+  await browser.click("#settings-action");
+  await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'appleMusic'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
+  await browser.click("#close-settings");
+  try {
+    await edit(browser, 0, "trackNumber", "invalid", false);
+    await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'spotify'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
+    assert.equal(await browser.executeSync("return document.querySelector('#tag-layout').value"), "appleMusic");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");
+    await browser.executeSync("const grid = document.querySelector('#grid-wrap'); grid.scrollTop = grid.scrollHeight; grid.dispatchEvent(new Event('scroll'));");
+    await browser.waitUntil(async () => await browser.executeSync("return document.querySelector('#grid-wrap').scrollTop < 100"), 5000, "Invalid edit must return the viewport to its row");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");
+    await browser.pressShortcut("s");
+    await browser.waitForText("#status", "Track # must be blank or a positive whole number. Entering 0 clears it.");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "invalid");
+    await emit(browser, "exit-requested", null);
+    assert.equal(app.exitCode, null);
+    assert.equal(await browser.executeSync("return document.querySelector('#close-modal').classList.contains('hidden')"), true);
+    await browser.pressEscape();
+    await edit(browser, 0, "filename", "", false);
+    await browser.pressShortcut("s");
+    await browser.waitForText("#status", "Filename cannot be empty.");
+    assert.equal(await browser.executeSync("return document.querySelector('td input').value"), "");
+    await browser.pressEscape();
+    assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
+  } finally {
+    await browser.click("#settings-action");
+    await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'spotify'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
+    await browser.click("#close-settings");
+  }
+}
+
+export async function runAuthoritativeClose(browser, fixture, {app}) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Authoritative close");
+  changeExternalArtist(fixture, fixture.fixturePath);
+  await emit(browser, "exit-requested", null);
+  await browser.click("#close-save");
+  await browser.waitUntil(async () => await browser.executeSync('return document.querySelectorAll("#save-error-list button").length') === 1, 5000, "Save and close must expose its external-change failure before retrying");
+  assert.equal(app.exitCode, null);
+  await browser.click("#save-error-list button");
+  await browser.waitUntil(() => app.exitCode !== null, 5000, "Resolving the failed save must complete Save and close");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Authoritative close");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+}
+
+export async function runAuthoritativeCloseDismiss(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "1 track");
+  await edit(browser, 0, "title", "Keep after dismissal");
+  const external = changeExternalArtist(fixture, fixture.fixturePath);
+  await emit(browser, "exit-requested", null);
+  await browser.click("#close-save");
+  await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id') === "close-save-errors", 5000, "The single-failure dialog must receive focus");
+  await browser.pressTab();
+  assert.equal(await browser.executeSync('return Boolean(document.activeElement.closest("#save-error-list"))'), true, "Tab must skip the hidden bulk button");
+  await browser.pressTab({ shift: true });
+  assert.equal(await browser.executeSync('return document.activeElement.id'), "close-save-errors");
+  await browser.click("#close-save-errors");
+  await browser.waitUntil(async () => !(await browser.attribute("#close-modal", "class")).includes("hidden"), 5000, "Dismissal must re-prompt for unsaved edits");
+  assert.equal(app.exitCode, null);
+  assert.deepEqual(readFileSync(fixture.fixturePath), external);
+  await browser.click("#close-cancel");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  assert.equal(await browser.text('td[data-key="title"]'), "Keep after dismissal");
+  await browser.click("#save-all");
+  await browser.waitUntil(async () => await browser.executeSync('return !document.querySelector("#save-error-modal").classList.contains("hidden") && document.querySelectorAll("#save-error-list button").length === 1'), 5000, "A later save must retain external-change protection");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#status", "Saved 1 track.");
+  await waitForDocumentEdited(browser, false);
+  assert.equal(app.exitCode, null, "Continue editing must cancel the old close intent");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Keep after dismissal");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
 }

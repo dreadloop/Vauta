@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { errorDetails, errorPresentation, filenameForTrack, filenameStemError, findReplaceAction, normalizeTrackNumber, recoveryWorkflowLabel, removalWarning, shortcutLabel, zoomMenuUnavailableMessage } from "../track-state.js";
+import * as state from "../track-state.js";
 
 test("error summaries keep the full native diagnostic without exposing Error coercion", () => {
   const native = "Could not read FLAC metadata: a metadata block is incomplete.";
@@ -163,4 +164,23 @@ test("clearing only filename cells reports that they cannot be cleared without c
   await context.clearCellsImpl([{ trackId: 1, key: "filename" }]);
   assert.equal(message, "Filename cells cannot be cleared.");
   assert.equal(track.filename, "Song.mp3");
+});
+
+function track(values = {}) {
+  const track = { id: 1, path: "/music/A.mp3", canonicalPath: "/music/A.mp3", filename: "A.mp3", title: "Original", artist: "Artist", coverPath: "", coverKey: "", ...values };
+  track.savedValues = state.savedValues(track);
+  return track;
+}
+
+test("empty typed or pasted filename is rejected before creating edits", () => {
+  const item = track();
+  for (const text of ["", "   ", ".mp3", " .MP3", ".", "...", " ... ", ". ."]) {
+    const expected = ["", ".mp3"].includes(text) ? "Filename cannot be empty." : "Filename cannot contain only spaces or periods.";
+    assert.throws(() => state.filenameForTrack(item, text), { message: expected });
+    assert.throws(() => state.pasteTrackUpdates([item], [{row: 0, key: "filename"}], ["filename"], {firstRow: 0, firstColumn: 0}, [[text]]), { message: expected });
+  }
+  assert.equal(item.filename, "A.mp3");
+  const replacement = state.findReplaceAction([item], [{trackId: item.id, key: "filename"}], "A", "");
+  assert.equal(replacement.error, "Filename cannot be empty.");
+  assert.equal(replacement.action.changes.length, 0);
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { waitForDocumentEdited } from "./document-edited.js";
+import { emit } from "./journey-helpers.js";
 
 const titleSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="title"]';
 
@@ -91,4 +92,19 @@ export async function runUndoRedoSave(browser, fixture) {
   await reopenTrack(browser, fixture.fixturePath);
   assert.equal(await browser.text(titleSelector), "History title");
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "History title");
+}
+
+export async function runReimportUndo(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  await browser.click('td[data-key="title"]');
+  await browser.click("#remove-rows");
+  await browser.waitForText("#track-count", "0 tracks");
+  await emit(browser, "open-paths", [fixture.fixturePath]);
+  await browser.waitForText("#track-count", "1 track");
+  await browser.click("#undo-action");
+  await browser.waitForText("#status", "Undid removal. Skipped restoring 1 track already open.");
+  assert.equal(await browser.text("#track-count"), "1 track");
+  await browser.click("#redo-action");
+  assert.equal(await browser.text("#track-count"), "1 track");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
 }

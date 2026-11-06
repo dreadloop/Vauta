@@ -34,6 +34,8 @@ handoff. No test should read or write a personal music library.
 | Change | Coverage |
 | --- | --- |
 | Editing, selection, dirty state, history, or filename display | `test/track-state.test.js` |
+| Undo/Redo byte or action budgets, replacement admission, or removal-history mapping | `test/history-budget.test.js` |
+| Rejected or offscreen cell edits, or modal focus return | `test/cell-editing.test.js` and `test/focus-management.test.js` |
 | UI orchestration or configuration | A focused `test/*.test.js` file |
 | Metadata, paths, filesystem operations, or recovery | A Rust test with isolated files |
 | A complete user or native workflow | A desktop journey plus a focused lower-layer test |
@@ -203,7 +205,11 @@ import, edit, save, and reopen.
 
 Separate journeys cover mixed-format folders, duplicate/reimport identity,
 corrupt-journal startup, deferred opens, recovery UI, invalid-input correction,
-responsive controls, drag selection, and zoom. Save journeys check both metadata
+responsive controls, drag selection, and zoom. Save-failure and authoritative retry
+journeys live in `e2e/save-failures.e2e.js`, recovery journeys in
+`e2e/recovery.e2e.js`, and oversized-input protection in
+`e2e/resource-limits.e2e.js`. Shared cell-edit, event, and save-dialog helpers live
+in `e2e/journey-helpers.js`. Save journeys check both metadata
 and audio identity, plus stable Save and Settings geometry across clean, disabled,
 unsaved, and saved states. Recovery journeys verify original bytes and retained edits
 before another save.

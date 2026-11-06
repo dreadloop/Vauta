@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
+import * as state from "../track-state.js";
+import { sourceSection } from "./helpers/source-section.js";
 
 const [html, source, stylesheet] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
@@ -64,4 +67,23 @@ test("Settings exposes a labeled Zoom select with exactly the supported presets"
   const options = [...select.matchAll(/<option value="(\d+)"( selected)?>(\d+)%<\/option>/g)];
   assert.deepEqual(options.map(option=>[Number(option[1]), Number(option[3])]), [80,90,100,110,120,130,140,150].map(value=>[value,value]));
   assert.deepEqual(options.filter(option=>option[2]).map(option=>Number(option[1])),[100]);
+});
+
+function functionSource(start, end) { return sourceSection(source, start, end); }
+
+test("layout switching retains invalid active input and restores the selected layout", () => {
+  let changed = false;
+  const context = { ...state, tagLayout: "appleMusic", selectionAnchor: null, activeCell: null,
+    state: { editing: { trackId: 1, key: "trackNumber" }, selected: state.createCellSelection(state.fieldsForTagLayout("appleMusic")) },
+    finishActiveEdit: () => false, tagLayoutControl: { value: "spotify" },
+    stopEditing() { assert.fail("Layout switch discarded invalid input"); },
+    rebuildGridColumns() { changed = true; } };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
+  vm.runInContext(functionSource("function applyTagLayout(", "tagLayoutControl.addEventListener"), context);
+  context.applyTagLayout("spotify", { persist: true });
+  assert.equal(context.tagLayoutControl.value, "appleMusic");
+  assert.equal(context.tagLayout, "appleMusic");
+  assert.equal(context.state.editing.key, "trackNumber");
+  assert.equal(changed, false);
 });

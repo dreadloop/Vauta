@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import * as trackState from "../track-state.js";
-import { createFormatterHarness as formatter } from "./helpers/formatter.js";
+import { createFormatterHarness, createFormatterHarness as formatter } from "./helpers/formatter.js";
 
 const ready = { sourcePath: "/fixture/song.mp3", currentFilename: "song.mp3",
   proposedFilename: "Artist - Title.mp3", status: "ready", reason: "" };
@@ -571,4 +571,63 @@ test("the row context menu opens from the keyboard and restores focus on Escape"
   await ui.drain();
   assert.equal(ui.state.entries.length, 0);
   assert.equal(commands(ui).includes("apply_filename_rename_plan"), false);
+});
+
+test("formatter invalidates Rename during debounce and native planning", async () => {
+  const entry = { sourcePath: "/fixture/source.mp3", currentFilename: "source.mp3", proposedFilename: "Title.mp3", status: "ready", reason: "" };
+  let finishPlan;
+  const ui = createFormatterHarness(command => {
+    if (command === "collect_filename_sources") return { entries: [{ ...entry, status: "pending" }], limitReached: false };
+    return new Promise(resolve => { finishPlan = resolve; });
+  });
+  ui.add([entry.sourcePath]);
+  await ui.advance(0);
+  finishPlan({ planId: "old", readyCount: 1, entries: [entry] });
+  await ui.flush();
+  assert.equal(ui.$("#rename-files").disabled, false);
+  ui.pattern("{Title}");
+  assert.equal(ui.state.preview, null);
+  assert.equal(ui.$("#rename-files").disabled, true);
+  ui.$("#rename-files").onclick();
+  await ui.$("#accept-warning").onclick();
+  assert.equal(ui.state.confirming, false);
+  await ui.advance(250);
+  assert.equal(ui.state.planning, true);
+  ui.$("#rename-files").onclick();
+  await ui.$("#accept-warning").onclick();
+  assert.equal(ui.calls.filter(call => call.command === "apply_filename_rename_plan").length, 0);
+  finishPlan({ planId: "new", readyCount: 1, entries: [entry] });
+  await ui.drain();
+  assert.equal(ui.$("#rename-files").disabled, false);
+});
+
+test("formatter preview and confirmed apply stay exclusive across asynchronous responses", async () => {
+  const entry = { sourcePath: "/fixture/source.mp3", currentFilename: "source.mp3", proposedFilename: "Title.mp3", status: "ready", reason: "" };
+  let finishPlan, finishApply;
+  const ui = createFormatterHarness(command => {
+    if (command === "collect_filename_sources") return { entries: [{ ...entry, status: "pending" }], limitReached: false };
+    return new Promise(resolve => { if (command === "plan_filename_renames") finishPlan = resolve; else finishApply = resolve; });
+  });
+  ui.add([entry.sourcePath]);
+  await ui.advance(0);
+  ui.$("#rename-files").onclick();
+  assert.deepEqual(ui.calls.map(call => call.command), ["collect_filename_sources", "plan_filename_renames"]);
+  assert.equal(ui.$("#rename-files").disabled, true);
+  finishPlan({ planId: "new", readyCount: 1, entries: [entry] });
+  await ui.flush();
+  ui.$("#rename-files").onclick();
+  assert.equal(ui.state.confirming, true);
+  const applying = ui.$("#accept-warning").onclick();
+  await ui.flush();
+  ui.add(["/fixture/later.mp3"]);
+  ui.$("#rename-files").onclick();
+  assert.deepEqual(ui.calls.map(call => call.command), ["collect_filename_sources", "plan_filename_renames", "apply_filename_rename_plan"]);
+  assert.equal(ui.calls.at(-1).args.planId, "new");
+  assert.equal(ui.state.entries.length, 1);
+  assert.equal(ui.state.pendingInputs.length, 0);
+  finishApply({ renamed: [{ oldPath: entry.sourcePath, newPath: "/fixture/Title.mp3" }], failed: [] });
+  await applying;
+  assert.equal(ui.state.preview, null, "A confirmed plan remains single-use");
+  assert.equal(ui.state.entries[0].status, "renamed");
+  assert.equal(ui.state.entries[0].sourcePath, "/fixture/Title.mp3");
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import * as state from "../track-state.js";
 
 import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex } from "../track-state.js";
 
@@ -1332,4 +1333,22 @@ test("menu focus wraps with the arrow keys and jumps with Home and End", () => {
   assert.equal(menuFocusIndex("End", 0, 3), 2);
   assert.equal(menuFocusIndex("a", 0, 3), null);
   assert.equal(menuFocusIndex("ArrowDown", 0, 0), null);
+});
+
+test("append-only width measurement is linear and invalidation can shrink the maximum", () => {
+  let calls = 0;
+  const cache = state.createFilenameContentWidthCache(value => { calls++; return value.length; });
+  const tracks = [];
+  assert.equal(cache.widthOf(tracks), 0);
+  for (let i = 0; i < 50_000; i += 512) {
+    const incoming = Array.from({ length: Math.min(512, 50_000 - i) }, (_, j) => ({ filename: `Track ${i + j}.mp3` }));
+    tracks.push(...incoming);
+    cache.append(incoming);
+    cache.widthOf(tracks);
+  }
+  assert.equal(calls, 50_000);
+  cache.append([{ filename: "A much longer filename.mp3" }]);
+  assert.equal(cache.widthOf(tracks), 46);
+  cache.invalidate();
+  assert.equal(cache.widthOf([{ filename: "A.mp3" }]), 25);
 });

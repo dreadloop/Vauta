@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
+import * as state from "../track-state.js";
+import { sourceSection } from "./helpers/source-section.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
@@ -41,4 +44,66 @@ test("track comparison uses one hoisted collator instead of per-call localeCompa
   assert.match(compareTracks, /trackCollator\.compare\(leftValue, rightValue\)/);
   assert.doesNotMatch(compareTracks, /localeCompare/);
   assert.doesNotMatch(compareTracks, /new Intl\.Collator/);
+});
+
+function functionSource(start, end) { return sourceSection(source, start, end); }
+
+function track(values = {}) {
+  const track = { id: 1, path: "/music/A.mp3", canonicalPath: "/music/A.mp3", filename: "A.mp3", title: "Original", artist: "Artist", coverPath: "", coverKey: "", ...values };
+  track.savedValues = state.savedValues(track);
+  return track;
+}
+
+test("sorted arrivals remap keyboard focus and selection anchor to stable tracks", () => {
+  const existing = track({ title: "Zebra" });
+  const context = {
+    ...state, state: { tracks: [existing], tracksById: new Map([[1, existing]]), rowsByTrackId: new Map([[1, 0]]),
+      trackPaths: new Set([existing.path]), nextTrackId: 2, nextOriginalIndex: 1, sort: { column: "title", direction: 1 } },
+    MAX_SESSION_TRACKS: 50000, sessionTextBudget: state.createSessionTextBudget(), lastCellPointerDown: null, selectionAnchor: { row: 0, key: "title" }, activeCell: { row: 0, key: "artist" }, selectionRect: {},
+    filenameContentWidthCache: { append() {} }, compareTracks: (a, b) => a.title.localeCompare(b.title),
+    dirtyCounter: { bump() {} }, selectionControlsCacheValid: true,
+    invalidateSelectionBounds() {}, refreshFindResults() {}, applyColumnWidths() {},
+  };
+  context.rebuildTrackIndexes = () => state.rebuildTrackIndexes(context.state.tracks, context.state.tracksById, context.state.rowsByTrackId);
+  context.targetForTrackId = (id, key) => state.trackTarget(context.state.tracks, id, key, context.state.rowsByTrackId);
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
+  vm.runInContext(functionSource("function appendTracks(incoming)", "async function addPaths(") + ";this.append=appendTracks", context);
+  context.append([{ path: "/music/B.mp3", filename: "B.mp3", title: "Alpha" }]);
+  assert.equal(context.activeCell.row, 1); assert.equal(context.selectionAnchor.row, 1);
+  assert.equal(context.state.tracks[context.activeCell.row].id, existing.id);
+  assert.equal(context.selectionRect, null);
+});
+
+test("a drag after sorted arrival replaces the old nonrectangular selection", () => {
+  const selected = new Set([2, 4]);
+  const context = {
+    selectionRectangleDelta: state.selectionRectangleDelta,
+    state: { selected: { clear: () => selected.clear() } }, editable: ["title"],
+    selectionRect: null, invalidateSelectionBounds() {}, clearSelectionClasses() {},
+    updateSelectionControls() {}, scheduleSelectionControlsRefresh() {},
+    paintSelectionRectangles(rectangles, adding) {
+      for (const rectangle of rectangles) for (let row = rectangle.firstRow; row <= rectangle.lastRow; row++) {
+        if (adding) selected.add(row); else selected.delete(row);
+      }
+    },
+  };
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
+  vm.runInContext(functionSource("function selectRange(", "function selectCell(") + ';selectRange({ row: 2, key: "title" }, { row: 2, key: "title" })', context);
+  assert.deepEqual([...selected], [2]);
+});
+
+test("sort preserves stable anchors and requests a non-navigating Find refresh", () => {
+  const tracks = [{id: 1, title: "Z"}, {id: 2, title: "A"}];
+  let refresh;
+  const context = {state: {tracks}, selectionAnchor: {row: 0, key: "title"}, activeCell: {row: 1, key: "artist"},
+    compareTracks: (a,b) => a.title.localeCompare(b.title), rebuildTrackIndexes() {}, invalidateSelectionBounds() {},
+    targetForTrackId: (id,key) => ({row: tracks.findIndex(t => t.id === id), key}), refreshFindResults: options => {refresh = options;}};
+  context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
+  vm.createContext(context);
+  vm.runInContext(functionSource("function applyCurrentSort()", "function sortTracks("), context);
+  context.applyCurrentSort();
+  assert.equal(context.selectionAnchor.row, 1); assert.equal(context.activeCell.row, 0);
+  assert.equal(refresh.preserveViewport, true); assert.equal(refresh.reveal, false);
 });

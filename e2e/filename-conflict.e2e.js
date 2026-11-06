@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { waitForDocumentEdited } from "./document-edited.js";
+import { edit } from "./journey-helpers.js";
 
 const filenameSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="filename"]';
 
@@ -70,4 +71,38 @@ export async function runFilenameConflict(browser, fixture) {
 
   await reopenTrack(browser, resolvedPath);
   assert.equal(await browser.text(filenameSelector), "Available Track");
+}
+
+export async function runSwapThenSave(browser, fixture) {
+  await browser.waitForText("#track-count", "2 tracks");
+  const [a, b] = fixture.fixturePaths;
+  const before = fixture.fixturePaths.map(file => readFileSync(file));
+  await edit(browser, 0, "filename", path.parse(b).name);
+  await edit(browser, 1, "filename", path.parse(a).name);
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 2 tracks.");
+  assert.deepEqual(readFileSync(a), before[1]);
+  assert.deepEqual(readFileSync(b), before[0]);
+  await edit(browser, 0, "title", "Still authorized");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(fixture.read(b).tags.TIT2, "Still authorized");
+  assert.equal(fixture.read(b).audioHash, fixture.audioHash);
+}
+
+export async function runDanglingConflict(browser, fixture) {
+  await browser.waitForText("#track-count", "2 tracks");
+  const destination = path.join(fixture.directory, `Dangling.${fixture.extension}`);
+  symlinkSync(path.join(fixture.directory, "missing"), destination);
+  const original = readFileSync(fixture.fixturePath);
+  await edit(browser, 0, "filename", "Dangling");
+  await edit(browser, 1, "title", "Healthy peer");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track; 1 file remains unsaved.");
+  assert.match(await browser.text("#save-error-list"), /already exists/);
+  assert.deepEqual(readFileSync(fixture.fixturePath), original);
+  assert.equal(fixture.read(fixture.fixturePaths[1]).tags.TIT2, "Healthy peer");
+  fixture.fixturePaths.forEach((file, index) => assert.equal(fixture.read(file).audioHash, fixture.trackFixtures[index].audioHash));
+  await browser.click("#close-save-errors");
+  await browser.waitForText("#dirty-count", "1 unsaved track");
 }

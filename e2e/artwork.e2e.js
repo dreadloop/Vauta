@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { waitForDocumentEdited } from "./document-edited.js";
+import { createFlacFixture } from "./flac-fixture.js";
+import { edit, emit } from "./journey-helpers.js";
+import { createM4aFixture } from "./m4a-fixture.js";
+import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { formatCoverCellDiagnostics } from "./webdriver-client.js";
 
 const coverSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="coverPath"]';
@@ -440,4 +445,101 @@ export async function runMacosFileDropRouting(browser, fixture) {
   await waitForStatus(browser, "Loaded 2 tracks after scanning 2 files.");
   for (const track of fixture.trackFixtures) assert.equal(fixture.read(track.path).audioHash, track.audioHash);
   for (const file of [audio, path.join(folder, "First.mp3"), path.join(folder, "Second.mp3")]) assert.equal(fixture.read(file).audioHash, fixture.audioHash);
+}
+
+export async function runAuthoritativeArtwork(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const selector = 'tr[data-row="0"] td[data-key="coverPath"]';
+  if (fixture.seedArtwork) {
+    await dropArtwork(browser, fixture.originalArtworkPath, selector);
+    await browser.waitForText("#dirty-count", "1 unsaved track");
+    await browser.click("#save-all");
+    await browser.waitForText("#status", "Saved 1 track.");
+    await browser.waitForText("#dirty-count", "0 unsaved tracks");
+  }
+  await browser.waitUntil(async () => await browser.executeSync('const image = document.querySelector(arguments[0] + " img"); return Boolean(image?.complete && image.naturalWidth > 0)', [selector]), 15000, "Original artwork must be visible before the external replacement");
+  const factories = {mp3: createFixture, m4a: createM4aFixture, flac: createFlacFixture};
+  const external = factories[fixture.extension]();
+  try {
+    assert.equal(external.read(external.fixturePath).audioHash, fixture.read(fixture.fixturePath).audioHash);
+    copyFileSync(external.fixturePath, fixture.fixturePath);
+    if (fixture.extension === "flac") {
+      // The base FLAC fixture includes two pictures even without withArtwork.
+      const contents = readFileSync(fixture.fixturePath);
+      const blocks = [];
+      let offset = 4, last = false;
+      while (!last) {
+        const type = contents[offset] & 0x7f;
+        last = Boolean(contents[offset] & 0x80);
+        const length = contents.readUIntBE(offset + 1, 3);
+        if (type !== 6) {
+          const block = Buffer.from(contents.subarray(offset, offset + 4 + length));
+          block[0] = type;
+          blocks.push(block);
+        }
+        offset += 4 + length;
+      }
+      blocks.at(-1)[0] |= 0x80;
+      writeFileSync(fixture.fixturePath, Buffer.concat([contents.subarray(0, 4), ...blocks, contents.subarray(offset)]));
+    }
+  } finally { removeFixtureDirectory(external.directory); }
+  await edit(browser, 0, "title", "Keep Vauta text");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(fixture.read(fixture.fixturePath).artwork.length, 0);
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Keep Vauta text");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
+  await browser.waitUntil(async () => await browser.executeSync('const cell = document.querySelector(arguments[0]); return !cell.querySelector("img") && cell.querySelector(".cover-placeholder")?.getAttribute("aria-label") === "No artwork"', [selector]), 5000, "Vauta must stop displaying externally removed artwork");
+  await waitForDocumentEdited(browser, false);
+}
+
+export async function runAuthoritativeArtworkReplacement(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const selector = 'tr[data-row="0"] td[data-key="coverPath"]';
+  if (fixture.seedArtwork) {
+    await dropArtwork(browser, fixture.originalArtworkPath, selector);
+    await browser.waitForText("#dirty-count", "1 unsaved track");
+    await browser.click("#save-all");
+    await browser.waitForText("#status", "Saved 1 track.");
+    await browser.waitForText("#dirty-count", "0 unsaved tracks");
+    await waitForDocumentEdited(browser, false);
+  }
+  const original = readFileSync(fixture.fixturePath);
+  const originalHashes = fixture.read(fixture.fixturePath).artwork.map(picture => picture.hash);
+  // Prepare a valid replacement with Vauta's writer, then reopen the original.
+  // The later external copy therefore changes artwork without changing audio.
+  await dropArtwork(browser, fixture.replacementArtworkPath, selector);
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  await waitForDocumentEdited(browser, true);
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  await browser.waitForText("#dirty-count", "0 unsaved tracks");
+  await waitForDocumentEdited(browser, false);
+  const replacement = readFileSync(fixture.fixturePath);
+  const replacementHashes = fixture.read(fixture.fixturePath).artwork.map(picture => picture.hash);
+  assert.notDeepEqual(replacementHashes, originalHashes);
+  writeFileSync(fixture.fixturePath, original);
+  await browser.click(selector);
+  await browser.click("#remove-rows");
+  await browser.waitForText("#track-count", "0 tracks");
+  await emit(browser, "open-paths", [fixture.fixturePath]);
+  await browser.waitForText("#track-count", "1 track");
+  await browser.waitUntil(async () => await browser.executeSync('const image = document.querySelector(arguments[0] + " img"); return Boolean(image?.complete && image.naturalWidth > 0)', [selector]), 15000, "The reopened original artwork must be visible");
+  const originalPreview = await browser.attribute(`${selector} img`, "src");
+  writeFileSync(fixture.fixturePath, replacement);
+  const later = new Date(Date.now() + 5000);
+  utimesSync(fixture.fixturePath, later, later);
+  await edit(browser, 0, "title", "Keep text with new disk artwork");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.click("#save-error-list button");
+  await browser.waitForText("#status", "Saved 1 track.");
+  const result = fixture.read(fixture.fixturePath);
+  assert.deepEqual(result.artwork.map(picture => picture.hash), replacementHashes);
+  assert.equal(result.tags.TIT2, "Keep text with new disk artwork");
+  assert.equal(result.audioHash, fixture.audioHash);
+  await browser.waitUntil(async () => await browser.executeSync('const image = document.querySelector(arguments[0] + " img"); return Boolean(image?.complete && image.naturalWidth > 0 && image.getAttribute("src") !== arguments[1])', [selector, originalPreview]), 15000, "Vauta must load the replacement disk artwork into its preview");
+  await waitForDocumentEdited(browser, false);
 }

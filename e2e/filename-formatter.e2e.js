@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { edit, invoke } from "./journey-helpers.js";
 
 const filenameSelector = '#track-grid tbody tr[data-track-id] td.cell[data-key="filename"]';
 
@@ -403,4 +404,25 @@ export async function runFilenameFormatter(browser, fixture) {
   await browser.switchToWindow(mainHandle);
   await browser.waitForText(filenameSelector, extendedStem);
   assert.equal(await browser.text("#status"), "Updated 1 open track after renaming.");
+}
+
+export async function runUncertainFormatterRecovery(browser, fixture) {
+  await browser.waitForText("#track-count", "1 track");
+  const original = readFileSync(fixture.fixturePath);
+  await edit(browser, 0, "artist", "Retained artist");
+  const plan = await invoke(browser, "plan_filename_renames", { paths: fixture.fixturePaths, scheme: "{Title}", jobId: "uncertain-formatter" });
+  assert.equal(plan.readyCount, 1);
+  await invoke(browser, "set_e2e_commit_failure");
+  const result = await invoke(browser, "apply_filename_rename_plan", { planId: plan.planId });
+  assert.equal(result.renamed.length, 0); assert.equal(result.failed.length, 1);
+  await browser.waitForText("#startup-recovery-summary", "1 unresolved recovery problem.");
+  await browser.click("#retry-startup-recovery");
+  await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.startupMode") === "editor", 5000, "Formatter recovery must restore the retained path");
+  assert.deepEqual(readFileSync(fixture.fixturePath), original);
+  await browser.waitForText("#dirty-count", "1 unsaved track");
+  assert.equal(await browser.text('td[data-key="artist"]'), "Retained artist");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "Retained artist");
+  assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
 }
