@@ -19,14 +19,34 @@ function rootVariables(css, selector = ":root") {
   return Object.fromEntries([...rule.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(match => [match[1], match[2].trim()]));
 }
 
-// Dark values override light ones, as the cascade does for `:root.dark`.
+// Dark values override light ones, as the cascade does for `:root.dark`. The resolver takes a
+// token name, a `var()` reference, or `color-mix(in srgb, …)` of two of them, and returns hex.
 function themeTokens(css, theme) {
   const tokens = { ...rootVariables(css, ":root"), ...(theme === "dark" ? rootVariables(css, ":root.dark") : {}) };
-  const resolve = name => {
-    const reference = tokens[name]?.match(/^var\((--[\w-]+)\)$/)?.[1];
-    return reference ? resolve(reference) : tokens[name];
+  const resolve = value => {
+    if (value === undefined) return undefined;
+    if (value.startsWith("--")) return resolve(tokens[value]);
+    const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+    if (reference) return resolve(tokens[reference]);
+    const mix = value.match(/^color-mix\(in srgb, (var\(--[\w-]+\)) (\d+)%, (var\(--[\w-]+\))\)$/);
+    if (mix) return mixSrgb(resolve(mix[1]), resolve(mix[3]), Number(mix[2]) / 100);
+    return value;
   };
   return resolve;
+}
+
+// Matches `color-mix(in srgb, …)` for opaque colors, which mixes the sRGB channel values linearly.
+function mixSrgb(first, second, share) {
+  const channels = color => [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16));
+  const mixed = channels(first).map((value, index) => Math.round(value * share + channels(second)[index] * (1 - share)));
+  return `#${mixed.map(value => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// Reads one property from a rule body, such as `color` from `color: var(--faint);`.
+function declaration(body, property) {
+  const value = body.match(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`))?.[1];
+  assert.ok(value, `Expected a ${property} declaration in: ${body.trim()}`);
+  return value.trim();
 }
 
 function contrast(foreground, background) {
@@ -53,7 +73,7 @@ test("editor and formatter share the authored light and dark visual vocabulary",
   for (const selector of [":root", ":root.dark"]) {
     const editor = rootVariables(stylesheet, selector);
     const formatter = rootVariables(formatterStylesheet, selector);
-    for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--line", "--accent", "--accent-fill", "--accent-fill-hover", "--on-accent", "--selected", "--hover", "--warn", "--warn-text", "--warn-soft", "--danger", "--success"]) {
+    for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--faint", "--line", "--accent", "--accent-fill", "--accent-fill-hover", "--on-accent", "--selected", "--hover", "--warn", "--warn-text", "--warn-soft", "--danger", "--success"]) {
       assert.equal(formatter[token], editor[token], `${token} drifted in ${selector}`);
     }
   }
@@ -78,6 +98,28 @@ test("text and filled controls keep readable contrast in both themes", () => {
     ]) {
       const ratio = contrast(token(foreground), token(background));
       assert(ratio >= 4.5, `${foreground} on ${background} is ${ratio.toFixed(2)}:1 in the ${theme} theme`);
+    }
+  }
+});
+
+test("small labels keep AA contrast on the backgrounds they sit on, including hover and focus", () => {
+  const menuHighlight = rule(stylesheet, ".toolbar-menu button:hover:not(:disabled), .toolbar-menu button:focus-visible, .cell-context-menu button:hover:not(:disabled), .cell-context-menu button:focus-visible");
+  const rowNumber = rule(stylesheet, "td.row-number");
+  const rowHover = rule(stylesheet, "tbody tr:hover td:not(.selected)");
+  const header = rule(stylesheet, "th");
+  const menu = rule(stylesheet, ".toolbar-menu");
+  const shortcut = rule(stylesheet, ".toolbar-menu kbd, .cell-context-menu kbd");
+  for (const theme of ["light", "dark"]) {
+    const resolve = themeTokens(stylesheet, theme);
+    for (const [label, foreground, background] of [
+      ["row number", declaration(rowNumber, "color"), declaration(rowNumber, "background")],
+      ["row number on a hovered row", declaration(rowNumber, "color"), declaration(rowHover, "background")],
+      ["header label", declaration(header, "color"), declaration(header, "background")],
+      ["shortcut hint", declaration(shortcut, "color"), declaration(menu, "background")],
+      ["shortcut hint on a highlighted menu item", declaration(shortcut, "color"), declaration(menuHighlight, "background")],
+    ]) {
+      const ratio = contrast(resolve(foreground), resolve(background));
+      assert(ratio >= 4.5, `${label} is ${ratio.toFixed(2)}:1 in the ${theme} theme`);
     }
   }
 });

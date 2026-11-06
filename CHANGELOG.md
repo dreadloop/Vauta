@@ -30,6 +30,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The track grid is a single Tab stop. With nothing selected, an arrow key or
   **Enter** selects the first visible cell, and Tab past the last cell leaves the grid.
 - Keyboard moves and Find navigation scroll sideways to show the target column.
+- Row numbers, column headings, and menu shortcut hints meet WCAG AA contrast.
 
 ### Fixed
 
