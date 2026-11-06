@@ -701,6 +701,8 @@ pub fn run() {
             save_transaction::set_e2e_save_delay,
             #[cfg(feature = "e2e")]
             set_e2e_commit_failure,
+            #[cfg(feature = "e2e")]
+            artwork::set_e2e_cover_export_path,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             set_e2e_file_clipboard,
             #[cfg(all(feature = "e2e", target_os = "macos"))]

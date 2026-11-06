@@ -16,6 +16,7 @@ export const e2eCommands = Object.freeze([
   "set_e2e_artwork_drag_hint",
   "set_e2e_artwork_zoom",
   "set_e2e_commit_failure",
+  "set_e2e_cover_export_path",
   "set_e2e_drop_paths",
   "set_e2e_file_clipboard",
   "set_e2e_save_delay",

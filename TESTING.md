@@ -123,8 +123,9 @@ specificity is ignored. Use it instead of matching the text around a rule.
 
 `toolbar-responsive.test.js` and `visual-system.test.js` keep only static contracts
 (tokens, contrast, ARIA, state CSS). `e2e/toolbar.e2e.js` and `e2e/find.e2e.js` own the
-toolbar and Find geometry. No desktop journey covers the cover preview dialog or cover
-extraction, so `cover-preview.test.js` runs those `main.js` paths as slices.
+toolbar and Find geometry. `e2e/cover-preview.e2e.js` owns the cover preview dialog and cover
+extraction end to end. `cover-preview.test.js` remains for `main.js` branches that a journey
+cannot time or force, such as a stale preview response or a cover that fails to load.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
 The source-section helper rejects
@@ -285,6 +286,7 @@ the suite's exit status. Local tests still use `npm run test:e2e` directly.
 | --- | --- | --- | --- |
 | Metadata save/reopen and byte-preserving filename rename | Yes | Yes | Yes |
 | Artwork replacement, revert, undo, save, and reopen | Yes | Yes | Yes |
+| Cover preview (full-quality image, unsaved replacement, close paths) and cover extraction | Yes | Yes | Yes |
 | Undo/redo and toolbar/context-menu revert | Yes | Yes | Yes |
 | Filename conflict rejection, correction, and swaps | Yes | Yes | Yes |
 | Formatter rename and open-editor path synchronization | Yes | Yes | Yes |
@@ -314,6 +316,23 @@ layouts, menu fallback, persistence failure, and supported percentage bounds.
 Resize journeys wait for the exact native content dimensions before checking
 layout or drop targets. A resize acknowledgement or rendered frame alone does not
 prove that the asynchronous native resize has finished.
+
+The cover journeys open the preview from the context menu and from the keyboard,
+check that its image is the track's embedded artwork at full size rather than the grid
+thumbnail, and check focus on open and after each of the close button, Escape, and a
+backdrop click. An unsaved replacement previews as the replacement, and Save writes the
+same bytes. The native Save dialog cannot be driven by WebDriver, so
+`set_e2e_cover_export_path` answers it. A directory makes `extract_cover_art` write
+`cover.<extension>` there, the dialog's default name. `null` behaves as a cancelled
+dialog. The journeys check that the exported file has the embedded artwork's bytes and
+extension, that a cancelled export and an unwritable destination write nothing and report
+accordingly, and that the audio file is byte-identical afterward. The WebDriver plugin
+sends only synthetic key events, drops the Shift flag of special keys, and has no
+`pointerdown`, so the journeys dispatch the Shift+F10 keydown and the backdrop
+`pointerdown` themselves and click the focused menu item in place of a native Enter.
+Cancellation is checked by absence after a short wait, because the frontend exposes no
+completion signal for a cancelled export; the direct command call checks its `null` result.
+
 Artwork-drop checks include row edges, resizing, delayed normalization, Unicode
 names, mixed drops, blocked edits, and non-default zoom. The macOS-only 125% case
 is a test bypass of the product's ten-point zoom presets.

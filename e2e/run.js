@@ -9,6 +9,7 @@ import { runAuthoritativeRecovery, runRecoveryPresentation, runUncertainSaveReco
 import { runAuthoritativeRemove, runAuthoritativeSave, runExternalChange, runMissingPeer } from "./save-failures.e2e.js";
 import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runArtworkReplacement, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
+import { runCoverExtraction, runCoverPreview } from "./cover-preview.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runDanglingConflict, runFilenameConflict, runSwapThenSave } from "./filename-conflict.e2e.js";
 import { runFilenameFormatter, runUncertainFormatterRecovery } from "./filename-formatter.e2e.js";
@@ -258,6 +259,15 @@ await runFormatMatrix(
 await runFormatMatrix(
   "Vauta reverted and restored replacement artwork, then saved and reopened it without changing audio.",
   runArtworkReplacement,
+  { withArtwork: true },
+);
+await runFormatMatrix(
+  "Vauta previewed the full-quality cover, including unsaved replacement artwork, and closed it by button, Escape, and backdrop.",
+  runCoverPreview,
+);
+await runFormatMatrix(
+  "Vauta saved the embedded cover unchanged from the context menu and the preview, and reported cancelled and failed exports.",
+  runCoverExtraction,
   { withArtwork: true },
 );
 await runJourney(

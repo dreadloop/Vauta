@@ -15,6 +15,8 @@ test("format-bearing desktop workflows run against MP3, M4A, and FLAC", async ()
   for (const journey of [
     "runGoldenPath",
     "runArtworkReplacement",
+    "runCoverPreview",
+    "runCoverExtraction",
     "runUndoRedoSave",
     "runFilenameConflict",
     "runFilenameFormatter",

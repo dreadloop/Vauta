@@ -338,7 +338,7 @@ export async function runArtworkClipboardPaste(browser, fixture) {
   );
 }
 
-async function reopenTrack(browser, filePath) {
+export async function reopenTrack(browser, filePath) {
   await browser.click("#clean-list");
   await browser.waitForText("#track-count", "0 tracks");
   const reopenError = await browser.executeAsync(`

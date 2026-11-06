@@ -1038,8 +1038,11 @@ The E2E-only `VAUTA_E2E_ZOOM_MENU_CASE` startup faults (`localized`, `missing`,
 title divergence, and nonfatal installation failure. Normal builds never inspect
 this variable.
 `set_e2e_file_clipboard` installs one or two file URLs
-alongside a competing TIFF icon for artwork-paste regressions. These commands are
-absent from normal builds.
+alongside a competing TIFF icon for artwork-paste regressions.
+`set_e2e_cover_export_path` answers the native Save dialog of `extract_cover_art`, which
+WebDriver cannot drive. A directory makes the export write `cover.<extension>` there, and
+`null` simulates a cancelled dialog. Until it is called, the real dialog opens. These
+commands are absent from normal builds.
 
 The `e2e` Cargo feature replaces the single-instance plugin with an embedded
 WebDriver server. It also registers `force_activate_window`, which activates the

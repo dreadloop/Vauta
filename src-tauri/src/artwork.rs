@@ -673,6 +673,45 @@ pub(crate) async fn select_cover_art() -> Result<Option<String>, String> {
     .map_err(|error| format!("Could not select cover art: {error}"))?
 }
 
+/// How the desktop suite answers the native Save dialog, which WebDriver cannot drive.
+#[cfg(feature = "e2e")]
+enum E2eCoverExport {
+    Cancel,
+    Directory(PathBuf),
+}
+
+#[cfg(feature = "e2e")]
+static E2E_COVER_EXPORT: Mutex<Option<E2eCoverExport>> = Mutex::new(None);
+
+/// `Some(directory)` makes the next exports write `cover.<extension>` there, the
+/// dialog's default name. `None` makes them behave as if the dialog were cancelled.
+#[cfg(feature = "e2e")]
+#[tauri::command]
+pub(crate) fn set_e2e_cover_export_path(directory: Option<String>) -> Result<(), String> {
+    let choice = match directory {
+        None => E2eCoverExport::Cancel,
+        Some(directory) if Path::new(&directory).is_absolute() => {
+            E2eCoverExport::Directory(PathBuf::from(directory))
+        }
+        Some(_) => return Err("The end-to-end export directory must be absolute".to_string()),
+    };
+    *E2E_COVER_EXPORT
+        .lock()
+        .map_err(|_| "The end-to-end export choice is unavailable".to_string())? = Some(choice);
+    Ok(())
+}
+
+/// Returns `None` while no choice is set, so the real dialog still opens.
+#[cfg(feature = "e2e")]
+fn e2e_cover_export_destination(extension: &str) -> Option<Option<PathBuf>> {
+    match E2E_COVER_EXPORT.lock().ok()?.as_ref()? {
+        E2eCoverExport::Cancel => Some(None),
+        E2eCoverExport::Directory(directory) => {
+            Some(Some(directory.join(format!("cover.{extension}"))))
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn extract_cover_art(source_path: String) -> Result<Option<String>, String> {
     let (source, filter_name, extension) = tauri::async_runtime::spawn_blocking(move || {
@@ -693,14 +732,22 @@ pub(crate) async fn extract_cover_art(source_path: String) -> Result<Option<Stri
     .await
     .map_err(|error| format!("Could not inspect cover art for export: {error}"))??;
 
+    #[cfg(feature = "e2e")]
+    let e2e_destination = e2e_cover_export_destination(extension);
+    #[cfg(not(feature = "e2e"))]
+    let e2e_destination: Option<Option<PathBuf>> = None;
+
     // Awaiting the async Save dialog keeps the task suspended while the user
     // chooses a destination instead of holding a runtime thread.
-    let destination = AsyncFileDialog::new()
-        .set_file_name(format!("cover.{extension}"))
-        .add_filter(filter_name, &[extension])
-        .save_file()
-        .await
-        .map(|file| file.path().to_path_buf());
+    let destination = match e2e_destination {
+        Some(chosen) => chosen,
+        None => AsyncFileDialog::new()
+            .set_file_name(format!("cover.{extension}"))
+            .add_filter(filter_name, &[extension])
+            .save_file()
+            .await
+            .map(|file| file.path().to_path_buf()),
+    };
 
     let Some(destination) = destination else {
         return Ok(None);
