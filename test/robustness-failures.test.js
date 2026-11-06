@@ -16,12 +16,9 @@ test("startup reveal has frontend retry and native watchdog", () => {
   assert.match(rust, /fn schedule_window_reveal_watchdog[\s\S]+?Duration::from_secs\(2\)[\s\S]+?window\.is_visible\(\)[\s\S]+?window\.show\(\)/);
 });
 
-test("temporary artwork deletion serializes history and bounds failures", () => {
-  assert.match(source, /const inFlightTempCoverCleanup = new Set\(\)/);
-  assert.match(source, /MAX_TEMP_COVER_CLEANUP_ATTEMPTS = 3/);
-  assert.match(source, /MAX_FAILED_TEMP_COVER_CLEANUP = 256/);
-  assert.match(source, /historyActionTouchesDeletingCover[\s\S]+?coverPathsInAction[\s\S]+?inFlightTempCoverCleanup/);
-  assert.match(source, /if \(historyActionTouchesDeletingCover\(action\)\) return status/);
+test("Undo and Redo wait while the cover they restore is being deleted", () => {
+  assert.match(source, /if \(historyActionTouchesDeletingCover\(action\)\) return status\("Artwork cleanup is in progress\. Try Undo again when it finishes\."\)/);
+  assert.match(source, /if \(historyActionTouchesDeletingCover\(action\)\) return status\("Artwork cleanup is in progress\. Try Redo again when it finishes\."\)/);
 });
 
 test("column-width persistence cannot interrupt resize teardown", () => {

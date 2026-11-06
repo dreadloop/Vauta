@@ -22,18 +22,15 @@ test("toolbar and context menu expose one state-aware revert command", async () 
 test("revert snapshots stable targets and restores saved artwork through the bounded cover queue", async () => {
   const source = await readFile(path.join(projectRoot, "main.js"), "utf8");
   const revertFunction = source.match(/async function revertSelection\(\) \{[\s\S]+?\n\}/)?.[0];
-  const coverLoader = source.match(/async function loadSavedCoverPaths\(tracks\) \{[\s\S]+?\n\}/)?.[0];
 
   assert(revertFunction, "revertSelection was not found");
-  assert(coverLoader, "loadSavedCoverPaths was not found");
   assert.match(revertFunction, /const selected = state\.selected\.clone\(\)/);
   assert.match(revertFunction, /selected\.hasCell\(track\.id, "coverPath"\)/);
   assert.match(revertFunction, /state\.tracksById\.get\(id\) === track/);
   assert.match(revertFunction, /revertTrackUpdates\(selected, liveTracksById, savedCoverPaths\)/);
   assert.match(revertFunction, /revertingSelection = false;\s+updateControls\(\)/);
-  assert.match(coverLoader, /Math\.min\(MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS, tracks\.length\)/);
-  assert.match(coverLoader, /queueCoverLoad\("load_track_cover", track\.path, \{ priority: true \}\)/);
-  assert.match(coverLoader, /Promise\.allSettled\(workers\)/);
+  assert.match(revertFunction, /\(\{ paths: savedCoverPaths, activePaths \} = await loadSavedCoverPaths\(savedCoverTracks\)\)/);
+  assert.match(revertFunction, /activePaths\.forEach\(path => releaseActiveTempCoverPath\(path\)\);\s+revertingSelection = false/);
 });
 
 test("Cmd/Ctrl+R is reserved from WebView reload and invokes revert only when safe", async () => {

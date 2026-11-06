@@ -132,28 +132,6 @@ test("modal keyboard navigation skips hidden and disabled controls in both direc
   assert.equal(document.activeElement, close);
 });
 
-test("late artwork responses cannot replace covers from an acknowledged source revision", async () => {
-  const live = track(1, { hasArtwork: true, coverKey: state.embeddedArtworkKey });
-  let finish;
-  const releases = [];
-  const context = { ...state, state: { tracksById: new Map([[1, live]]) },
-    originalCoverLoadPromises: new Map(), cancelQueuedCoverPreviewForTrack() {},
-    queueCoverLoad: () => new Promise(resolve => { finish = resolve; }),
-    registerActiveTempCoverPath: path => path, releaseActiveTempCoverPath: (...args) => releases.push(args),
-    invalidateCells() {}, scheduleVirtualRender() {}, console };
-  vm.createContext(context);
-  vm.runInContext(extract("function ensureTrackCover(track)", "function ensureTrackCoverPreview(") + ";this.load=ensureTrackCover", context);
-  const pending = context.load(live);
-  live.sourceRevision = observed;
-  const newer = Promise.resolve("newer");
-  context.originalCoverLoadPromises.set(1, newer);
-  finish("/tmp/stale.jpg");
-  assert.equal(await pending, null);
-  assert.equal(live.coverPath, "");
-  assert.deepEqual(releases, [["/tmp/stale.jpg", true]]);
-  assert.equal(context.originalCoverLoadPromises.get(1), newer);
-});
-
 function functionSource(start, end) { return sourceSection(source, start, end); }
 
 function savedTrack(values = {}) {
@@ -164,12 +142,12 @@ function savedTrack(values = {}) {
 
 function saveHarness() {
   const live = savedTrack();
+  const forgotten = [];
   let submitted;
   const context = {
     ...state, structuredClone, state: { tracks: [live], tracksById: new Map([[live.id, live]]) }, startupRecoveryBlocked: false,
     saveFailureRecords: [], saveRemovalIds: new Set(), saveErrorModal: {},
-    originalCoverLoadPromises: new Map(), coverPreviewLoadPromises: new Map(),
-    queueTempCoverCleanup() {}, cancelQueuedCoverPreviewForTrack() {}, removeTracks() {}, showSaveErrors() {},
+    queueTempCoverCleanup() {}, forgetTrackCoverLoads: id => forgotten.push(id), removeTracks() {}, showSaveErrors() {},
     savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
     activeSaveJob: null, saveProgressFrame: null, selectionControlsCacheValid: true, closeRequestedAfterSave: false,
     crypto: { randomUUID: () => "test-job" }, console,
@@ -188,7 +166,7 @@ function saveHarness() {
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("const pendingEditOperations =", "function clearCells(") + "\n" + functionSource("async function saveAll(", "\nsaveButton.onclick") + ";this.startEdit=runPendingEdit;this.save=saveAll", context);
-  return { context, live, submitted: () => submitted };
+  return { context, live, forgotten, submitted: () => submitted };
 }
 
 test("save acknowledgement uses submitted values and keeps later edits dirty", () => {
@@ -243,6 +221,7 @@ test("Save waits for admitted edits, includes their values, and rejects new asyn
   assert.equal(harness.submitted()[0].artist, "Pasted");
   assert.equal(harness.live.savedValues.artist, "Pasted");
   assert.equal(harness.live.dirty, false);
+  assert.deepEqual(harness.forgotten, [harness.live.id], "a saved track drops its pending cover loads");
 });
 
 test("Quit waits for a pending edit and then prompts for its unsaved value", async () => {

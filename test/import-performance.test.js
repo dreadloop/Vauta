@@ -22,12 +22,7 @@ test("large imports use bounded background work and lazy artwork", async () => {
   assert.match(importer, /struct ImportCoordinator/);
   assert.match(backend, /\.manage\(ImportCoordinator::default\(\)\)/);
   assert.match(importer, /cover_path: None,[\s\S]+?has_artwork/);
-  assert.match(frontend, /const MAX_CONCURRENT_COVER_LOADS = 4/);
-  assert.match(frontend, /const MAX_PENDING_COVER_LOADS = 128/);
-  assert.match(frontend, /queueCoverLoad\("load_track_cover_preview", track\.path, \{ trackId: track\.id \}\)/);
-  assert.match(frontend, /queueCoverLoad\("load_track_cover", track\.path, \{ priority: true \}\)/);
   assert.match(frontend, /cancelStaleCoverPreviewLoads\(targetVisibleRange\(\)\.range\)/);
-  assert.match(frontend, /cancelQueuedCoverPreviewForTrack\(track\.id\)/);
   assert.match(frontend, /Import stopped at Vauta's \$\{MAX_SESSION_TRACKS\.toLocaleString\(\)\}-file import limit/);
 });
 

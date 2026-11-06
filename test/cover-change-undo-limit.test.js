@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import * as model from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
+import { coverStoreHarness } from "./helpers/cover-store.js";
 
 const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -50,7 +51,19 @@ function harness(tracks, { loadDelay = 0, selection = [], selectCoverArt = async
   const extracted = [];
   const cleanup = [];
   const modals = [];
-  const state = { tracks, tracksById: new Map(tracks.map(track => [track.id, track])), undo: [], redo: [] };
+  // The real cover store extracts the originals; only its native loads are faked.
+  const tracksByPath = new Map(tracks.map(track => [track.path, track]));
+  const covers = coverStoreHarness({
+    tracks,
+    invoke: async (command, args) => {
+      assert.equal(command, "load_track_cover");
+      const track = tracksByPath.get(args.path);
+      extracted.push(track.id);
+      if (loadDelay) await new Promise(resolve => setTimeout(resolve, loadDelay));
+      return `/tmp/original-${track.id}.jpg`;
+    },
+  });
+  const state = covers.session;
   const context = {
     ...model, state, console,
     $: element,
@@ -60,13 +73,7 @@ function harness(tracks, { loadDelay = 0, selection = [], selectCoverArt = async
     hideModal: modal => { modals.push(["hide", modal]); },
     coverUndoModal: { name: "cover-undo-modal" },
     pendingCoverConfirmation: null,
-    MAX_CONCURRENT_ORIGINAL_COVER_REQUESTS: 4,
-    ensureTrackCover: async track => {
-      extracted.push(track.id);
-      if (loadDelay) await new Promise(resolve => setTimeout(resolve, loadDelay));
-      track.coverPath = `/tmp/original-${track.id}.jpg`;
-      return track.coverPath;
-    },
+    preserveOriginalCovers: covers.store.preserveOriginalCovers,
     targetForTrackId: (id) => state.tracksById.has(id) ? { row: 0 } : null,
     selectedCells: () => selection,
     invoke: command => {
@@ -88,10 +95,10 @@ function harness(tracks, { loadDelay = 0, selection = [], selectCoverArt = async
     revertingSelection: false,
   };
   vm.createContext(context);
-  vm.runInContext(section("async function preserveOriginalCovers(", "async function loadSavedCoverPaths("), context);
   vm.runInContext(section("function record(action)", "function enforceHistoryBudget()"), context);
   vm.runInContext(section("function clearHistory()", "function applyAction("), context);
-  vm.runInContext(section("function updateTracks(", "function cancelQueuedCoverLoad("), context);
+  vm.runInContext(section("function updateTracks(", "const COVER_PROGRESS_INTERVAL_MS")
+    + section("const COVER_PROGRESS_INTERVAL_MS", "async function revertSelection()"), context);
   vm.runInContext(section("async function clearCellsImpl(", "function toggleCell("), context);
   vm.runInContext(section("async function installCoverImage(", "function pasteText("), context);
   vm.runInContext(section("function pickCover(row)", "function appendTracks("), context);

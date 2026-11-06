@@ -45,10 +45,11 @@ controls do not depend on duplicated height calculations.
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
+| `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
-| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, and `startup-open.js` to the editor |
+| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, and `cover-store.js` to the editor |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, window and clipboard commands, transactional saves with their record types and per-save recovery (`recover_save_transactions_with_decisions`, `recover_save_preparations`), and tests |
@@ -237,6 +238,16 @@ state when recovery blocks the editor. The module registers the `open-paths`,
 paths. `main.js` calls its `drainDeferredOpenPaths` after each import progress
 flush and after a filename rename finishes.
 
+`cover-store.js` owns the temporary cover files. `main.js` owns the session and
+rendering and passes the module `invoke`, `status`, `invalidateCells`,
+`scheduleVirtualRender`, and `getSession()`. `getSession()` returns the object with the
+current `tracks`, `tracksById`, `undo`, and `redo`; the module reads it at each use
+because `main.js` replaces the history arrays. The cover change confirmation
+(`prepareCoverChange`), the 200-cover cap, `installCoverImage`, and the full preview
+dialog stay in `main.js` because they drive modals, selection, and history. They call
+the store's `registerActiveTempCoverPath`, `retainActiveTempCoverPath`,
+`releaseActiveTempCoverPath`, `queueTempCoverCleanup`, and `preserveOriginalCovers`.
+
 ## Native command and event contract
 
 JavaScript invokes these Rust commands:
@@ -395,9 +406,19 @@ read data older than the latest save. The inode keeps a rename that swaps two
 same-size, same-mtime files, inside or outside Vauta, from serving the other
 file's artwork. Windows has no inode in the fingerprint.
 
-The frontend allows four concurrent cover loads and 128 pending requests. Visible
+`cover-store.js` allows four concurrent cover loads and 128 pending requests. Visible
 preview work is disposable; full extraction, copy, edit, and preview operations
-receive priority.
+receive priority. A preview that arrives at the limit is cancelled. A priority load
+at the limit cancels the newest queued preview, and is refused only when every
+queued load is a priority load.
+
+A temporary cover path has four kinds of owner: a live track, an undo or redo
+action, a clipboard copy or full preview or save in progress (the active-path
+counts), and a cleanup request that is deleting it. The store deletes a path only
+when it owns it and no other owner references it, and `main.js` refuses Undo or Redo
+for an action whose cover is being deleted. A failed deletion is retried on later
+cleanup runs up to three times and for at most 256 paths, then abandoned with one
+notice per session.
 
 Keyboard clipboard events and explicit toolbar/context-menu actions share the same
 frontend copy/paste commands. Explicit actions use the native clipboard plugin on
