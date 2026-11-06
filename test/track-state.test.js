@@ -58,7 +58,7 @@ test("Apple Music column layout sizes new fields and keeps filename as the resid
 
   assert.equal(layout.widths.album_artist, 200);
   assert.equal(layout.widths.genre, 180);
-  assert.equal(layout.widths.track_number, 90);
+  assert.equal(layout.widths.track_number, 100);
   assert.equal(layout.widths.filename, 110);
   assert(layout.tableWidth > 1200);
 });

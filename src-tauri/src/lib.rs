@@ -1220,7 +1220,7 @@ const MAX_ARTWORK_PIXELS: u64 = 40_000_000;
 const MAX_ARTWORK_DECODE_BYTES: u64 = MAX_ARTWORK_PIXELS * 4;
 const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 88;
-const THUMBNAIL_DIMENSION: u32 = 96;
+const THUMBNAIL_DIMENSION: u32 = 128;
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
 const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
 const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512;
@@ -4880,18 +4880,18 @@ mod tests {
     use super::audio_metadata::{is_supported_audio, AudioMetadata};
     use super::{
         artwork_cache_key, artwork_decode_limits, bounded_recovery_message, cached_artwork_preview,
-        cleanup_committed_transaction, committed_save_result, convert_clipboard_rgba_to_jpeg,
-        convert_to_jpeg, cover_dir_is_stale, create_save_journal, create_save_preparation_manifest,
-        create_thumbnail, create_transaction_marker, describe_filename_problem, drain_import_queue,
-        export_cover_art_to_path, inspect_artwork, is_ignored_discovered_entry, is_jpeg,
-        launch_open_paths, original_image_from_tag, parsed_tag_from_cache,
-        parsed_tag_from_cache_with, portable_path_key, prepare_save, preserves_original_extension,
-        read_artwork_file, read_parsed_tag, record_import_issue, recover_save_preparations,
-        recover_save_transactions, recover_startup_transactions, remove_temp_cover_images,
-        rename_without_replace, replace_registered_file_after_commit, reserve_import_candidate,
-        retained_audio_metadata_bytes, retained_tag_bytes, stage_rename_only_with,
-        sync_transaction_directories, temp_image_path, temp_jpeg_path, track_info,
-        transaction_failure_result, transaction_path, unsupported_file_reason,
+        cleanup_committed_transaction, committed_save_result, content_addressed_preview_path,
+        convert_clipboard_rgba_to_jpeg, convert_to_jpeg, cover_dir_is_stale, create_save_journal,
+        create_save_preparation_manifest, create_thumbnail, create_transaction_marker,
+        describe_filename_problem, drain_import_queue, export_cover_art_to_path, inspect_artwork,
+        is_ignored_discovered_entry, is_jpeg, launch_open_paths, original_image_from_tag,
+        parsed_tag_from_cache, parsed_tag_from_cache_with, portable_path_key, prepare_save,
+        preserves_original_extension, read_artwork_file, read_parsed_tag, record_import_issue,
+        recover_save_preparations, recover_save_transactions, recover_startup_transactions,
+        remove_temp_cover_images, rename_without_replace, replace_registered_file_after_commit,
+        reserve_import_candidate, retained_audio_metadata_bytes, retained_tag_bytes,
+        stage_rename_only_with, sync_transaction_directories, temp_image_path, temp_jpeg_path,
+        track_info, transaction_failure_result, transaction_path, unsupported_file_reason,
         validate_artwork_byte_length, validate_clipboard_text, validated_dropped_image_path,
         FileMutationCoordinator, FileMutationKind, ImportCoordinator, ImportRequest, OpenPathState,
         ParsedTagCache, PreparedSave, SaveFailure, SaveFailureKind, SaveJournal, SaveJournalEntry,
@@ -6952,6 +6952,25 @@ mod tests {
         assert_eq!(fs::read(&original).unwrap(), original_data);
         fs::remove_file(first).unwrap();
         fs::remove_file(original).unwrap();
+    }
+
+    #[test]
+    fn grid_thumbnails_stay_sharp_at_maximum_zoom_on_retina() {
+        // A 36 CSS px cover at the 150% maximum zoom on a 2x display needs 108 device pixels.
+        const REQUIRED_DEVICE_PIXELS: u32 = 36 * 150 / 100 * 2;
+        let key = "test-grid-thumbnail-retina";
+        let expected = content_addressed_preview_path(key, "jpg").unwrap();
+        // `create_thumbnail` reuses an existing file, so clear a leftover from an earlier run.
+        let _ = fs::remove_file(&expected);
+
+        let created = create_thumbnail(&jpeg_bytes(640, 640), key).unwrap();
+        let (width, height) = ImageReader::open(&created)
+            .unwrap()
+            .into_dimensions()
+            .unwrap();
+
+        assert!(width.max(height) >= REQUIRED_DEVICE_PIXELS);
+        fs::remove_file(created).unwrap();
     }
 
     #[test]

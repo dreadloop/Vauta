@@ -31,6 +31,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   **Enter** selects the first visible cell, and Tab past the last cell leaves the grid.
 - Keyboard moves and Find navigation scroll sideways to show the target column.
 - Row numbers, column headings, and menu shortcut hints meet WCAG AA contrast.
+- The Track # column is wider by default, so its heading is no longer cut off.
+- Cover thumbnails stay sharp at 150% zoom on high-resolution displays.
 
 ### Fixed
 

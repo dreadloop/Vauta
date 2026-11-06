@@ -222,7 +222,7 @@ JavaScript invokes these Rust commands:
 | Command | Purpose |
 | --- | --- |
 | `load_tracks_incrementally` | Enqueue file/folder paths for scanning and tag reads |
-| `load_track_cover_preview` | Lazily create/reuse a 96-pixel grid thumbnail |
+| `load_track_cover_preview` | Lazily create/reuse a 128-pixel grid thumbnail |
 | `load_track_cover` | Lazily extract original embedded artwork for full-quality operations |
 | `select_music_paths` | On macOS, show one native picker that accepts supported audio files and folders |
 | `select_directories` / `select_audio_files` | Show native open dialogs |
@@ -923,7 +923,7 @@ the E2E feature is included in a normal development or production build.
 | Thumbnail cache entries | 512 |
 | Parsed-tag cache entries | 512 |
 | Parsed-tag cache retained bytes | 128 MiB |
-| Thumbnail size | 96 px |
+| Thumbnail size | 128 px |
 | Encoded artwork bytes | 32 MiB |
 | Retained M4A item-list data | 128 MiB cumulative |
 | M4A preflight container nesting | 64 levels |

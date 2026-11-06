@@ -35,7 +35,7 @@ test("cover previews are deduplicated, bounded thumbnails while original artwork
   const frontend = await readFile(path.join(projectRoot, "main.js"), "utf8");
 
   assert.match(backend, /Sha256::digest\(data\)/);
-  assert.match(backend, /const THUMBNAIL_DIMENSION: u32 = 96/);
+  assert.match(backend, /const THUMBNAIL_DIMENSION: u32 = 128/);
   assert.match(backend, /const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512/);
   assert.match(backend, /const MAX_PARSED_TAG_CACHE_ENTRIES: usize = 512/);
   assert.match(backend, /const MAX_PARSED_TAG_CACHE_BYTES: usize = 128 \* 1024 \* 1024/);
