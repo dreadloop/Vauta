@@ -8,13 +8,20 @@ state, bounded resource use, and cross-platform behavior.
 
 ## Required reading
 
-Before editing, read the documents relevant to the task:
+Read `README.md` for scope. Consult the specific sections for your task rather than
+reading all documentation:
 
-- `README.md` for scope;
-- `docs/ARCHITECTURE.md` for source ownership and runtime flows;
-- `docs/SAFETY_INVARIANTS.md` for non-negotiable contracts;
-- `docs/DEVELOPMENT.md` for commands and placement; and
-- `TESTING.md` for regression strategy.
+| Task | Safety invariants | Architecture | Development and testing |
+| --- | --- | --- | --- |
+| Save, rename, or recovery | [Files and saves](docs/SAFETY_INVARIANTS.md#files-and-saves), [Save or filename changes](docs/SAFETY_INVARIANTS.md#save-or-filename-changes), [Live recovery and retained history](docs/SAFETY_INVARIANTS.md#live-recovery-and-retained-history) | [Save transaction](docs/ARCHITECTURE.md#save-transaction) | [Frontend tests](TESTING.md#frontend-tests), [Native tests](TESTING.md#native-tests) |
+| Filename formatter | [Automatic Filename Formatter](docs/SAFETY_INVARIANTS.md#automatic-filename-formatter), [Save or filename changes](docs/SAFETY_INVARIANTS.md#save-or-filename-changes) | [Automatic Filename Formatter](docs/ARCHITECTURE.md#automatic-filename-formatter) | [Frontend tests](TESTING.md#frontend-tests), [Native tests](TESTING.md#native-tests) |
+| Import and open flow | [Imports and responsiveness](docs/SAFETY_INVARIANTS.md#imports-and-responsiveness), [Import changes](docs/SAFETY_INVARIANTS.md#import-changes) | [Import pipeline](docs/ARCHITECTURE.md#import-pipeline) | [Frontend tests](TESTING.md#frontend-tests), [Desktop journeys](TESTING.md#desktop-journeys) |
+| Artwork and clipboard | [Artwork](docs/SAFETY_INVARIANTS.md#artwork), [Artwork changes](docs/SAFETY_INVARIANTS.md#artwork-changes) | [Artwork pipeline](docs/ARCHITECTURE.md#artwork-pipeline) | [Where code should go](docs/DEVELOPMENT.md#where-code-should-go), [Frontend tests](TESTING.md#frontend-tests) |
+| Grid, selection, editing, Find/Replace | [Track identity and editing](docs/SAFETY_INVARIANTS.md#track-identity-and-editing), [Editing or selection changes](docs/SAFETY_INVARIANTS.md#editing-or-selection-changes) | [Frontend state model](docs/ARCHITECTURE.md#frontend-state-model) | [Where code should go](docs/DEVELOPMENT.md#where-code-should-go), [Frontend tests](TESTING.md#frontend-tests) |
+| Theme, layout, CSS, and accessibility | [Track identity and editing](docs/SAFETY_INVARIANTS.md#track-identity-and-editing) | [Frontend state model](docs/ARCHITECTURE.md#frontend-state-model), [Application zoom](docs/ARCHITECTURE.md#application-zoom) | [Where code should go](docs/DEVELOPMENT.md#where-code-should-go), [Frontend tests](TESTING.md#frontend-tests) |
+| Native permissions and lifecycle | [Native lifecycle and security](docs/SAFETY_INVARIANTS.md#native-lifecycle-and-security), [Lifecycle or packaging changes](docs/SAFETY_INVARIANTS.md#lifecycle-or-packaging-changes) | [Native command and event contract](docs/ARCHITECTURE.md#native-command-and-event-contract), [Native lifecycle and security](docs/ARCHITECTURE.md#native-lifecycle-and-security) | [Where code should go](docs/DEVELOPMENT.md#where-code-should-go), [Native tests](TESTING.md#native-tests) |
+| Packaging and release | [Native lifecycle and security](docs/SAFETY_INVARIANTS.md#native-lifecycle-and-security), [Lifecycle or packaging changes](docs/SAFETY_INVARIANTS.md#lifecycle-or-packaging-changes) | [Native lifecycle and security](docs/ARCHITECTURE.md#native-lifecycle-and-security) | [Configuration and packaging](docs/DEVELOPMENT.md#configuration-and-packaging), [Release verification and remaining boundaries](TESTING.md#release-verification-and-remaining-boundaries) |
+| Tests and E2E journeys | [Native lifecycle and security](docs/SAFETY_INVARIANTS.md#native-lifecycle-and-security) | [System shape](docs/ARCHITECTURE.md#system-shape) | [Development loop](docs/DEVELOPMENT.md#development-loop), [Choose the smallest useful regression](TESTING.md#choose-the-smallest-useful-regression), [Desktop journeys](TESTING.md#desktop-journeys) |
 
 When prose disagrees with code, verify with tests and treat code as current truth.
 Fix the inaccurate documentation in the same change.
@@ -27,12 +34,8 @@ Fix the inaccurate documentation in the same change.
 - Follow the [Development guide](docs/DEVELOPMENT.md) placement rules: pure
   deterministic state logic in `track-state.js`, DOM and formatter orchestration
   in `main.js`/`formatter.js`, and filesystem/native trust-boundary work in Rust.
-- A new frontend module or asset must be listed in `build.frontendDist` in
-  `src-tauri/tauri.conf.json`. The `frontend-assets` test checks local static
-  JavaScript imports reachable from `main.js` and `formatter.js`; verify other
-  assets manually. There is no frontend compilation step to catch omissions.
-- Never enable the `e2e` Cargo feature in a normal build; it swaps the
-  single-instance plugin for the test-only WebDriver plugin.
+- List every new frontend module or asset in `build.frontendDist`; see [Development loop](docs/DEVELOPMENT.md#development-loop).
+- Never enable the `e2e` Cargo feature in normal builds; see [Configuration and packaging](docs/DEVELOPMENT.md#configuration-and-packaging).
 - Never weaken native validation because equivalent frontend validation exists.
 - Preserve stable track IDs across sorting and incremental imports.
 - Recompute dirty state from current values and the latest successful save baseline.
