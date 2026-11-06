@@ -1,7 +1,7 @@
 import { installZoomControls } from "./zoom.js";
 import { createWindowChrome } from "./window-chrome.js";
 import { createArtworkDropPreview } from "./artwork-drop.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, artworkDropScale, artworkImagePath, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createBoundedSearchIndex, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isDarkTheme, isImeKey, isSupportedZoomPercent, maxDeferredOpenPathBytes, maxFindReplaceUndoBytes, menuFocusIndex, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes as rebuildIndexes, recoveryWorkflowLabel, removalWarning, removeTracksForAction, renameRemovalHistory, resolveTheme, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, unreferencedCoverPaths, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -202,7 +202,7 @@ const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
 const status = (text) => {
   statusEl.textContent = text;
-  statusEl.title = "";
+  statusEl.title = text;
   importIssueReport = null;
   statusErrorReport = null;
   importDetailsButton.classList.add("hidden");
@@ -1560,6 +1560,7 @@ replaceQuery.addEventListener("input", event => {
   findState.replacement = event.target.value;
 });
 findQuery.addEventListener("keydown", event => {
+  if (isImeKey(event)) return;
   if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
@@ -1571,6 +1572,7 @@ findQuery.addEventListener("keydown", event => {
   }
 });
 replaceQuery.addEventListener("keydown", event => {
+  if (isImeKey(event)) return;
   if (event.key === "Enter") {
     event.preventDefault();
     event.stopPropagation();
@@ -1802,7 +1804,7 @@ async function clearCellsImpl(cells) {
     .map(({ trackId, key }) => ({ trackId, key }));
   if (!targets.length) {
     const live = cells.filter(({ trackId, key }) => targetForTrackId(trackId, key));
-    return status(live.length ? "Filename cannot be empty. The extension is kept automatically." : "No selected cells remain available.");
+    return status(live.length ? "Filename cells cannot be cleared." : "No selected cells remain available.");
   }
   try {
     const coverTracks = targets.filter(({ key }) => key === "coverPath").map(({ trackId }) => state.tracksById.get(trackId)).filter(Boolean);
@@ -1915,6 +1917,7 @@ function editCell(row, key, preserveSelection = false) {
   if (!td) { stopEditing(); render(); return; }
   setCellSelected(td, true);
   const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
+    if (isImeKey(e)) return;
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
       e.preventDefault(); e.stopPropagation();
@@ -2767,6 +2770,7 @@ function firstVisibleCell() {
   return { row, key: editable[column] };
 }
 $("#grid-wrap").addEventListener("keydown", e => {
+  if (isImeKey(e)) return;
   if (state.editing || savingChanges || revertingSelection) return;
   if (!state.selected.size) {
     if (state.tracks.length && (e.key === "Enter" || e.key.startsWith("Arrow")) && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -2810,7 +2814,7 @@ $("#grid-wrap").addEventListener("keydown", e => {
       revealColumn(nextCol);
     } else selectCell(nextRow, target.key, false, { revealHorizontally: true });
     e.preventDefault();
-  } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && !e.ctrlKey) {
+  } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && (!e.ctrlKey || e.altKey)) {
     editCell(r, key, preserveSelection);
     const input = body.querySelector("td.cell input");
     if (input) { input.value = e.key; input.setSelectionRange(1, 1); }

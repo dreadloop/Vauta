@@ -378,8 +378,10 @@ a blocking worker. Text copy measures encoded UTF-8 bytes while serializing and
 aborts without writing partial text above 4 MiB. Paste snapshots the selected track
 objects before reading the clipboard so sorting or incremental imports cannot
 redirect an asynchronous edit. Parsed input and the resulting update plan are both
-limited to 250,000 cells. Input delimiters are counted before allocating the
-parsed matrix; update limits apply before update objects or history are constructed.
+limited to 250,000 cells. One trailing line terminator is removed before that
+count so spreadsheet and text-editor copies do not add an empty row. Input
+delimiters are counted before allocating the parsed matrix; update limits apply
+before update objects or history are constructed.
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 

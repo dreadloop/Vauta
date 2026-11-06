@@ -676,16 +676,21 @@ export function parseClipboardText(text) {
   if (text.length > maxClipboardTextBytes || utf8ByteLength(text) > maxClipboardTextBytes) {
     throw new Error("Clipboard text exceeds 4 MiB. Copy less text and try again.");
   }
+  // Spreadsheet and text-editor copies end with one line terminator. It marks
+  // the end of the copied cell or row, not an extra empty row.
+  const content = text.endsWith("\r\n") ? text.slice(0, -2)
+    : text.endsWith("\n") || text.endsWith("\r") ? text.slice(0, -1)
+    : text;
   // Reject delimiter-heavy input before allocating a row/cell array for it.
   let cells = 1;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
+  for (let index = 0; index < content.length; index++) {
+    const character = content[index];
     if (character === "\t" || character === "\n" || character === "\r") {
       if (++cells > maxClipboardCells) throw new Error("Clipboard text exceeds 250,000 cells. Copy fewer cells and try again.");
-      if (character === "\r" && text[index + 1] === "\n") index++;
+      if (character === "\r" && content[index + 1] === "\n") index++;
     }
   }
-  return text.split(/\r\n|\n|\r/).map(line => line.split("\t"));
+  return content.split(/\r\n|\n|\r/).map(line => line.split("\t"));
 }
 
 export function serializeSelectedText(tracks, selection, fields, bounds) {
@@ -1302,10 +1307,16 @@ export function trimUndoHistory(actions, maxBytes = maxHistoryBytes, maxActions 
   return trimHistory(actions, [], maxBytes, maxActions);
 }
 
+// WebKit may deliver the composition-confirming keydown after compositionend,
+// so check both the composing flag and the legacy IME key code.
+export function isImeKey(event) {
+  return event.isComposing || event.keyCode === 229;
+}
+
 // Native macOS menu accelerators own unshifted zoom shortcuts. AppKit may pass
 // shifted '+' to the WebView, so only that alias uses the frontend on macOS.
 export function zoomShortcutAction(event, isMac, nativeShortcuts = true) {
-  if (event.defaultPrevented || event.isComposing || event.altKey) return null;
+  if (event.defaultPrevented || isImeKey(event) || event.altKey) return null;
   if (isMac) {
     if (!event.metaKey || event.ctrlKey) return null;
     if (nativeShortcuts) return event.key === "+" ? "in" : null;

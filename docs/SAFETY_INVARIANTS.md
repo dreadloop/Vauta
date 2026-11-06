@@ -207,7 +207,8 @@ without Tauri or a DOM.
 10. Generated clipboard text is byte-bounded before it is joined or written.
     Clipboard cell counts are checked before allocating the parsed matrix; writable
     paste targets are bounded before update objects or history are constructed.
-    Rejection applies nothing.
+    Rejection applies nothing. One trailing line terminator in external clipboard
+    text is treated as absent so a copied cell or row does not add an empty row.
 11. Keyboard, toolbar, and context-menu clipboard reads snapshot stable track
     targets before awaiting native data.
 

@@ -144,7 +144,7 @@ test("presented zoom errors reach accessible details without a second normalizat
   assert.equal(context.statusErrorReport.detail, "native dependency rejected the change");
   assert.equal(classes.has("hidden"), false, "The diagnostic is reachable through Show details");
   context.setNormalStatus("Ready.");
-  assert.equal(context.statusEl.title, "");
+  assert.equal(context.statusEl.title, "Ready.");
   assert.equal(context.statusErrorReport, null);
   assert.equal(classes.has("hidden"), true);
   context.statusError("Could not save this file.", "Permission denied (os error 13)");
@@ -153,7 +153,7 @@ test("presented zoom errors reach accessible details without a second normalizat
 });
 
 
-test("clearing a filename explains its preserved extension without changing the track", async () => {
+test("clearing only filename cells reports that they cannot be cleared without changing the track", async () => {
   const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
   const track = { id: 1, filename: "Song.mp3" };
   let message;
@@ -161,6 +161,6 @@ test("clearing a filename explains its preserved extension without changing the 
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf("async function clearCellsImpl("), source.indexOf("function toggleCell(")), context);
   await context.clearCellsImpl([{ trackId: 1, key: "filename" }]);
-  assert.equal(message, "Filename cannot be empty. The extension is kept automatically.");
+  assert.equal(message, "Filename cells cannot be cleared.");
   assert.equal(track.filename, "Song.mp3");
 });

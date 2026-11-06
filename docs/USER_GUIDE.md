@@ -86,7 +86,8 @@ audio rows. Totals remain exact, while at most 100 file details are retained.
 Error summaries show concise guidance. Expand **Details** beneath a reported file
 to read the full diagnostic. For an error shown in the editor's status bar,
 **Show details…** opens its diagnostic report when one is available. Length-limit
-errors include the precise limit there.
+errors include the precise limit there. Hover a status message to read its full
+text when the status bar truncates it.
 
 Folder scans skip symbolic links and list them in import details with a reason.
 Open a symlinked file directly to import its regular-file target. If a file/folder
@@ -295,7 +296,8 @@ menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
 - multiple pasted rows start at the selection's upper-left cell and stop at the
   grid boundary.
 
-Artwork cells are skipped during text paste.
+A single trailing line terminator is ignored, since spreadsheet and text-editor
+copies usually include one. Artwork cells are skipped during text paste.
 
 Clipboard text is limited to 4 MiB and 250,000 tab-separated cells.
 Each editable text field is limited to 65,536 characters (UTF-16 code units).

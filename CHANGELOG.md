@@ -42,6 +42,12 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Save and recovery outcomes stay accurate when part of a batch fails.
 - An open Automatic Filename Formatter window follows Theme and system appearance
   changes.
+- Pasting text that ends in a line break, as spreadsheets copy it, fills every
+  selected cell instead of clearing a cell in the next row.
+- Pressing Enter or Escape to confirm a Japanese, Chinese, or other input method
+  conversion no longer commits the edit or runs Replace.
+- On Windows, AltGr characters such as @ start typing into a cell.
+- Long status messages show their full text on hover.
 
 ## 1.0.0
 

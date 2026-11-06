@@ -9,7 +9,7 @@ const [html, source] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../main.js", import.meta.url), "utf8"),
 ]);
-const { menuFocusIndex } = await import("../track-state.js");
+const { isImeKey, menuFocusIndex } = await import("../track-state.js");
 
 const rowOrderHelpers = sourceSection(source, "function nextCellInRowOrder(", "function commitInputBlur(");
 const gridKeyHandler = sourceSection(source, "function firstVisibleCell()", "async function copyCoverToSystemClipboard(");
@@ -23,6 +23,7 @@ function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, rows = 10
   const headers = editable.map((_, index) => ({ offsetLeft: index * 100, offsetWidth: 100 }));
   const context = {
     editable,
+    isImeKey,
     ROW_HEIGHT: 44,
     activeCell: selected,
     selectionAnchor: selected,
@@ -79,6 +80,18 @@ test("keys other than Arrow and Enter leave an empty selection alone", () => {
     assert.equal(press(key, init).prevented, false, key);
   }
   assert.deepEqual(calls, []);
+});
+
+test("the grid ignores keys that confirm an IME composition", () => {
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    const empty = gridHarness();
+    assert.equal(empty.press("Enter", init).prevented, false);
+    assert.deepEqual(empty.calls, []);
+    const selected = gridHarness({ selected: { row: 1, key: "title" } });
+    selected.press("a", init);
+    selected.press("ArrowDown", init);
+    assert.deepEqual(selected.calls, []);
+  }
 });
 
 test("Tab moves through cells and leaves the grid after the last cell and before the first", () => {

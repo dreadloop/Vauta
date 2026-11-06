@@ -797,8 +797,37 @@ test("clipboard text parsing preserves TSV structure and bounds bytes and cells"
   );
 });
 
+test("clipboard text drops one trailing line terminator without losing interior blank rows", () => {
+  for (const text of ["Value\n", "Value\r\n", "Value\r"]) {
+    assert.deepEqual(parseClipboardText(text), [["Value"]], `${JSON.stringify(text)} must parse as one value`);
+  }
+  assert.deepEqual(parseClipboardText("X\tY\nZ\tW\n"), [["X", "Y"], ["Z", "W"]]);
+  assert.deepEqual(parseClipboardText("a\n\nb"), [["a"], [""], ["b"]]);
+  assert.deepEqual(parseClipboardText("a\n\n"), [["a"], [""]]);
+  assert.deepEqual(parseClipboardText("\n"), [[""]]);
+  assert.deepEqual(parseClipboardText("\r\n"), [[""]]);
+  assert.deepEqual(parseClipboardText("Value"), [["Value"]]);
+});
+
+test("a pasted value with a trailing newline fills every selected row", () => {
+  const tracks = [track({ id: 1 }), track({ id: 2 }), track({ id: 3 })];
+  const targets = tracks.map((_, row) => ({ row, key: "title" }));
+  const updates = pasteTrackUpdates(
+    tracks,
+    targets,
+    editableTrackFields,
+    { firstRow: 0, lastRow: 2, firstColumn: 1, lastColumn: 1 },
+    parseClipboardText("Pasted value\n"),
+  );
+
+  assert.deepEqual(updates, tracks.map(value => ({
+    track: value,
+    values: { title: "Pasted value", dirty: true },
+  })));
+});
+
 test("clipboard cell limits are enforced before allocating a split matrix", () => {
-  const text = "\r\n".repeat(maxClipboardCells);
+  const text = "\r\n".repeat(maxClipboardCells + 1);
   const originalSplit = String.prototype.split;
   let splitCalls = 0;
   try {
@@ -811,7 +840,7 @@ test("clipboard cell limits are enforced before allocating a split matrix", () =
     String.prototype.split = originalSplit;
   }
   assert.equal(splitCalls, 0, "oversized matrices must be rejected before splitting");
-  assert.equal(parseClipboardText("\r\n".repeat(maxClipboardCells - 1)).length, maxClipboardCells);
+  assert.equal(parseClipboardText("\r\n".repeat(maxClipboardCells)).length, maxClipboardCells);
   assert.deepEqual(parseClipboardText("a\rb\nc\r\nd\t"), [["a"], ["b"], ["c"], ["d", ""]]);
 });
 
