@@ -473,7 +473,19 @@ fn paste_cover_from_system_clipboard(app: &tauri::AppHandle) -> Result<String, S
 }
 
 pub(crate) fn artwork_cache_key(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
+    lower_hex(&Sha256::digest(data))
+}
+
+// sha2 0.11 digests no longer implement `LowerHex`. Cache keys and save revisions
+// must keep the same lowercase hex text so existing thumbnails and tokens match.
+pub(crate) fn lower_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
 }
 
 fn content_addressed_preview_path(key: &str, extension: &str) -> Result<PathBuf, String> {
@@ -813,6 +825,16 @@ mod tests {
         frame::{Picture, PictureType},
         Tag, TagLike,
     };
+
+    #[test]
+    fn artwork_cache_keys_are_lowercase_sha256_hex() {
+        // Existing cached thumbnails are named by this exact text.
+        assert_eq!(
+            artwork_cache_key(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(lower_hex(&[0x00, 0x0f, 0xa0]), "000fa0");
+    }
 
     fn bmp_bytes(width: u32, height: u32) -> Vec<u8> {
         let mut output = Cursor::new(Vec::new());

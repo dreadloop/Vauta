@@ -76,7 +76,7 @@ fn write_fixture(path: &Path, padding: Option<usize>) -> String {
         file.write_all(&chunk).unwrap();
     }
     file.sync_all().unwrap();
-    format!("{:x}", hasher.finalize())
+    crate::artwork::lower_hex(&hasher.finalize())
 }
 
 fn audio_hash(path: &Path) -> String {
@@ -97,7 +97,7 @@ fn audio_hash(path: &Path) -> String {
         }
         hasher.update(&chunk[..count]);
     }
-    format!("{:x}", hasher.finalize())
+    crate::artwork::lower_hex(&hasher.finalize())
 }
 
 fn track_for(path: &Path, title: &str) -> TrackSaveInfo {

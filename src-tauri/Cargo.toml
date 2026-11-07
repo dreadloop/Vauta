@@ -27,7 +27,7 @@ flate2 = "1"
 mp4ameta = "0.13"
 metaflac = "0.2.8"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
-sha2 = "0.10"
+sha2 = "0.11"
 rfd = "0.15"
 walkdir = "2"
 unicode-casefold = "0.2"

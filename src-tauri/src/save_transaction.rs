@@ -139,7 +139,7 @@ pub(crate) struct SaveSourceFingerprint {
 impl SaveSourceFingerprint {
     pub(crate) fn revision(&self) -> String {
         // An opaque token avoids losing u64 inode/timestamp precision in JavaScript.
-        format!("{:x}", Sha256::digest(format!("{self:?}").as_bytes()))
+        crate::artwork::lower_hex(&Sha256::digest(format!("{self:?}").as_bytes()))
     }
 
     pub(crate) fn read(path: &Path) -> Result<Self, String> {
