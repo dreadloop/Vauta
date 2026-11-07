@@ -11,6 +11,17 @@ export async function edit(browser, row, key, value, commit = true) {
   await browser.sendKeys(input, value);
   if (commit) await browser.pressEnter();
 }
+export async function chooseLayout(browser, layout) {
+  await browser.executeSync(`
+    const select = document.querySelector("#tag-layout");
+    select.value = arguments[0];
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  `, [layout]);
+  await browser.waitUntil(async () => await browser.executeSync(`
+    return document.querySelector("#tag-layout").value === arguments[0]
+      && localStorage.getItem("vauta-tag-layout") === arguments[0];
+  `, [layout]), 2_000, `Expected ${layout} layout to be applied`);
+}
 export async function emit(browser, event, payload) {
   const error = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];

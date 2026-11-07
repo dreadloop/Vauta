@@ -14,6 +14,7 @@ import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runDanglingConflict, runFilenameConflict, runSwapThenSave } from "./filename-conflict.e2e.js";
 import { runFilenameFormatter, runUncertainFormatterRecovery } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
+import { runFrozenTitle } from "./frozen-title.e2e.js";
 import { createFlacFixture } from "./flac-fixture.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
@@ -315,6 +316,11 @@ await runFormatMatrix(
 await runJourney(
   "Vauta kept its compact toolbar and contextual actions usable at every supported width.",
   runResponsiveToolbar,
+);
+await runJourney(
+  "Vauta kept Title frozen at the left edge while the grid scrolled sideways, and Arrow keys revealed columns beside it.",
+  runFrozenTitle,
+  { batchSize: 3 },
 );
 await runJourney(
   "Vauta kept selection rows aligned to the cursor and clicks after drag auto-scrolling to the bottom of the list.",

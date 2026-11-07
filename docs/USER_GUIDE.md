@@ -407,8 +407,10 @@ transaction waits for it to finish and surfaces any errors before asking again.
   any visible metadata column other than Filename to resize it; use Left/Right while a border
   is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
   Filename automatically takes the remaining room. It stops shrinking at its
-  minimum width, after which the grid scrolls horizontally. Adjustable widths
-  are saved locally.
+  minimum width, after which the grid scrolls horizontally. Title stays at the
+  left edge as the grid scrolls, so each row stays identifiable; it scrolls with
+  the other columns when Title is within 110 pixels of the grid's width. Adjustable
+  widths are saved locally.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the
   **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify** or **Apple
   Music** tag layout. Auto follows the operating system's appearance as it changes.

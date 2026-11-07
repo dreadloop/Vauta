@@ -441,6 +441,32 @@ export function horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft
   return Math.max(0, next);
 }
 
+// Grid width that must stay free for scrolling columns beside the frozen column.
+export const frozenColumnScrollRoom = 110;
+
+// A frozen column stays only while it leaves room for the other columns to
+// scroll beside it.
+export function canFreezeColumn(columnWidth, gridWidth) {
+  return Number.isFinite(columnWidth) && Number.isFinite(gridWidth)
+    && columnWidth > 0 && columnWidth <= gridWidth - frozenColumnScrollRoom;
+}
+
+// Like horizontalRevealScrollLeft, for a grid whose column at frozenLeft is
+// sticky at the viewport's left edge. Columns before it scroll away to its left,
+// so they ignore it. The frozen column itself is visible once the grid has
+// scrolled to it. Columns after it must clear its width.
+export function frozenRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenLeft, frozenWidth) {
+  if (!Number.isFinite(frozenLeft) || !Number.isFinite(frozenWidth) || frozenWidth <= 0 || columnLeft < frozenLeft) {
+    return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth);
+  }
+  if (columnLeft < frozenLeft + frozenWidth) {
+    return viewportLeft >= frozenLeft
+      ? viewportLeft
+      : horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth);
+  }
+  return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth);
+}
+
 // Maps a menu navigation key to the index that should receive focus, or null
 // when the key does not navigate. Arrow keys wrap around.
 export function menuFocusIndex(key, currentIndex, itemCount) {

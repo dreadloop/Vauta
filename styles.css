@@ -1067,7 +1067,7 @@ table {
 th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 3;
   height: 36px;
   padding: 0 12px;
   border-right: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
@@ -1121,6 +1121,47 @@ td.cell.selected {
   z-index: 0;
   background: var(--selected);
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Title stays at the grid's left edge once the gutter and Art scroll away.
+   Frozen body cells sit above scrolled cells but below every header, and the
+   frozen header sits above the other headers. Each cell state paints an opaque
+   background, because scrolled cells pass underneath. The default fill and the
+   divider color use :where() so the hover, selected, and Find fills and the
+   selection seam still win. */
+.title-frozen th[data-column="title"],
+.title-frozen td.cell[data-key="title"] {
+  position: sticky;
+  left: 0;
+}
+
+.title-frozen th[data-column="title"] {
+  z-index: 5;
+}
+
+.title-frozen td.cell[data-key="title"] {
+  z-index: 2;
+}
+
+:where(.title-frozen td.cell[data-key="title"]) {
+  background: var(--surface-strong);
+}
+
+/* The divider strengthens only while Title covers other columns. A selected
+   cell keeps its accent edge. */
+:where(.title-stuck) th[data-column="title"],
+:where(.title-stuck) td.cell[data-key="title"]:not(.selected) {
+  border-right-color: var(--line-strong);
+}
+
+.title-stuck th[data-column="title"] {
+  box-shadow: 2px 0 4px -2px rgb(0 0 0 / 0.28);
+}
+
+.title-stuck td.cell[data-key="title"]:not(.selected) {
+  box-shadow:
+    inset 0 -1px 0 color-mix(in srgb, var(--line) 76%, transparent),
+    2px 0 4px -2px rgb(0 0 0 / 0.28);
 }
 
 /* A selected range gets one 2px outline with 1px seams between its cells.

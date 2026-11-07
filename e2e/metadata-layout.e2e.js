@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
 
-const cell = key => `#track-grid tbody tr[data-track-id] td.cell[data-key="${key}"]`;
+import { chooseLayout } from "./journey-helpers.js";
 
-async function chooseLayout(browser, layout) {
-  await browser.executeSync(`
-    const select = document.querySelector("#tag-layout");
-    select.value = arguments[0];
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  `, [layout]);
-  await browser.waitUntil(async () => await browser.executeSync(`
-    return document.querySelector("#tag-layout").value === arguments[0]
-      && localStorage.getItem("vauta-tag-layout") === arguments[0];
-  `, [layout]), 2_000, `Expected ${layout} layout to be applied`);
-}
+const cell = key => `#track-grid tbody tr[data-track-id] td.cell[data-key="${key}"]`;
 
 async function editCell(browser, key, value) {
   await browser.click(cell(key));

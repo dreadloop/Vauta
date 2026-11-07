@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as state from "../track-state.js";
 
-import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex } from "../track-state.js";
+import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, frozenRevealScrollLeft, canFreezeColumn, menuFocusIndex } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -1315,6 +1315,45 @@ test("horizontal reveal keeps the target clear of a frozen leading column", () =
   assert.equal(horizontalRevealScrollLeft(300, 100, 100, 400, 120), 100);
   assert.equal(horizontalRevealScrollLeft(480, 100, 100, 400, 120), 180);
   assert.equal(horizontalRevealScrollLeft(100, 450, 100, 400, 120), 0);
+});
+
+test("a column freezes only while it leaves 110 pixels for the others", () => {
+  assert.equal(canFreezeColumn(300, 760), true);
+  assert.equal(canFreezeColumn(650, 760), true);
+  assert.equal(canFreezeColumn(651, 760), false);
+  assert.equal(canFreezeColumn(300, 400), false);
+  assert.equal(canFreezeColumn(300, 0), false);
+  assert.equal(canFreezeColumn(Number.NaN, 760), false);
+  assert.equal(canFreezeColumn(0, 760), false);
+});
+
+// Frozen Title spans 100..300 in the table, so it sticks once the grid scrolls past 100.
+test("frozen reveal keeps a later column clear of the frozen column", () => {
+  assert.equal(frozenRevealScrollLeft(500, 100, 150, 400, 100, 200), 200);
+  assert.equal(frozenRevealScrollLeft(500, 100, 300, 400, 100, 200), 300);
+  assert.equal(frozenRevealScrollLeft(300, 100, 300, 400, 100, 200), 100);
+  assert.equal(frozenRevealScrollLeft(650, 100, 150, 400, 100, 200), 350);
+});
+
+test("frozen reveal does not scroll for columns the frozen column cannot cover", () => {
+  assert.equal(frozenRevealScrollLeft(300, 100, 0, 400, 100, 200), 0);
+  assert.equal(frozenRevealScrollLeft(300, 150, 0, 400, 100, 200), 50);
+});
+
+test("frozen reveal leaves the frozen column alone once it is stuck", () => {
+  assert.equal(frozenRevealScrollLeft(100, 200, 100, 400, 100, 200), 100);
+  assert.equal(frozenRevealScrollLeft(100, 200, 500, 400, 100, 200), 500);
+  assert.equal(frozenRevealScrollLeft(100, 200, 0, 400, 100, 200), 0);
+  assert.equal(frozenRevealScrollLeft(300, 200, 0, 250, 300, 200), 250);
+});
+
+test("frozen reveal scrolls back to a column before the frozen column", () => {
+  assert.equal(frozenRevealScrollLeft(40, 60, 500, 400, 100, 200), 40);
+});
+
+test("frozen reveal matches the plain helper without a frozen column", () => {
+  assert.equal(frozenRevealScrollLeft(450, 100, 100, 400, undefined, undefined), horizontalRevealScrollLeft(450, 100, 100, 400));
+  assert.equal(frozenRevealScrollLeft(450, 100, 100, 400, 100, 0), horizontalRevealScrollLeft(450, 100, 100, 400));
 });
 
 test("horizontal reveal ignores non-finite measurements", () => {

@@ -18,7 +18,7 @@ function editorHarness() {
   const context = {
     editable: ["coverPath", "title"], savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
     state: { tracks: [{ id: 1, title: "" }], editing: null, selected: { clear() {}, addCell() {} } },
-    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, render() {}, cellAt: () => ({ replaceChildren() {} }),
+    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, cellAt: () => ({ replaceChildren() {} }),
     setCellSelected() {}, displayValue: () => "", document: { createElement: () => input }, isImeKey,
     editingTarget: () => ({ row: 0, key: "title" }),
     commitEdit: value => { calls.push(["commitEdit", value]); return true; },

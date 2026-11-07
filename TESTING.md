@@ -311,6 +311,12 @@ and audio identity, plus stable Save and Settings geometry across clean, disable
 unsaved, and saved states. Recovery journeys verify original bytes and retained edits
 before another save.
 
+The frozen Title journey sets the minimum 760-point window width in both tag layouts and
+both themes, scrolls to Filename, and checks with `elementFromPoint` that a Title cell
+and the Title header are still the topmost elements at Title's x-position, with an
+opaque cell background and the stronger divider. It then presses ArrowRight from Title to
+Filename and checks that each target column is fully visible to the right of Title.
+
 Zoom checks include both windows, both themes, minimum/default sizes, both tag
 layouts, menu fallback, persistence failure, and supported percentage bounds.
 Resize journeys wait for the exact native content dimensions before checking

@@ -43,7 +43,7 @@ test("starting an edit records the track ID, not the row", () => {
   const context = {
     savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
     state: { tracks, editing: null, selected: { clear() {}, addCell() {} } },
-    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, render() {}, editable: ["title"],
+    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, editable: ["title"],
     cellAt: () => cell, setCellSelected() {}, displayValue: (item, key) => item[key],
     document: { createElement: () => input }, stopEditing() { throw new Error("must not stop"); },
     isImeKey: () => false, pickCover() { throw new Error("must not pick a cover"); },

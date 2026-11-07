@@ -11,6 +11,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The ContextMenu key and Shift+F10 open the cell menu for the selected cell.
 - Arrow keys, Home, and End move through the Tools menu, and Home and End work in
   the Find menu.
+- Title stays at the left edge while the grid scrolls sideways, unless Title is
+  within 110 px of the grid's width.
 
 ### Changed
 

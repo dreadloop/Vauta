@@ -115,8 +115,9 @@ and invalidate cached row rectangles.
 `#grid-wrap` is the grid's only tab stop; cells use `tabindex="-1"`. With nothing
 selected, the first Arrow key or Enter selects the first visible cell. Arrow and
 Tab moves, and Shift+Arrow range extension, scroll the grid vertically with
-`revealRow` and sideways with `horizontalRevealScrollLeft` in `track-state.js`.
-Mouse clicks do not scroll sideways. Tab at the last cell and Shift+Tab at the first
+`revealRow` and sideways with `frozenRevealScrollLeft` in `track-state.js`, which
+wraps `horizontalRevealScrollLeft`. Starting an edit reveals the cell's column the
+same way. Mouse clicks that only select do not scroll sideways. Tab at the last cell and Shift+Tab at the first
 cell leave the grid. The ContextMenu key and Shift+F10 open the cell context menu
 at the active cell. The Find menu (in `find-replace.js`), Tools menu, and cell context menu share
 `installMenuKeyboard` from `menus.js`, which handles Arrow, Home, End, and Escape.
@@ -176,6 +177,15 @@ those columns are derived rather than user-controlled. The maximum measured
 filename width is cached across resize events and sorting. Appended tracks extend
 the cached maximum by measuring only their own names. Removing tracks or changing
 a filename invalidates the maximum so it can shrink on the next measurement.
+Title is frozen with `position: sticky; left: 0` on its header and cells, so the
+row number and Art scroll away before it sticks. Column order and DOM order do
+not change, so selection, TSV, keyboard, and Find order are unaffected. The
+`title-frozen` class on the table is set from the layout pass and cleared when
+Title is wider than the grid minus 110 pixels (`canFreezeColumn`). The
+`title-stuck` class strengthens the right divider once the grid has scrolled
+past Title's start. Frozen cells paint opaque backgrounds in every state, sit
+above scrolled cells, and sit below the sticky header row, with the Title header
+above the other headers. The sideways reveal keeps the target column clear of the frozen Title.
 The session-wide unsaved-track count is derived from current values and cached
 against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.
@@ -214,7 +224,7 @@ command resumes after or before that anchor and only then scrolls to another
 result. Query changes and explicit navigation center the current row within the
 available grid height when the list is tall enough; normal editing continues to
 use the minimum scroll needed to reveal a cell. Next and previous navigation,
-including Replace and next, also scrolls sideways with `horizontalRevealScrollLeft` so the current match's column is
+including Replace and next, also scrolls sideways with `frozenRevealScrollLeft` so the current match's column is
 fully visible; typing a query and mutation-driven refreshes never scroll sideways.
 
 Find and replace plans complete stable-ID patches in `track-state.js` before

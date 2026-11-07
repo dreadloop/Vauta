@@ -6,7 +6,7 @@ import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
 import { installSettingsPanel, saveTagLayout, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, canFreezeColumn, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, frozenRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -279,11 +279,20 @@ const filenameContentWidthCache = createFilenameContentWidthCache(stem => {
 });
 function measureFilenameContentWidth() { return filenameContentWidthCache.widthOf(state.tracks); }
 
+// Where the frozen Title starts in the table, so the divider can tell when Title is covering other columns.
+let titleFreezeLeft = 0;
+function updateTitleDivider() {
+  table.classList.toggle("title-stuck", table.classList.contains("title-frozen") && grid.scrollLeft > titleFreezeLeft);
+}
 function applyColumnWidths() {
   const contentWidth = measureFilenameContentWidth();
   const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable, filenameContentWidth: contentWidth });
   columnElements.forEach((element, column) => { element.style.width = `${layout.widths[column]}px`; });
   table.style.width = `${layout.tableWidth}px`;
+  const titleIndex = editable.indexOf("title");
+  titleFreezeLeft = layout.widths.row + editable.slice(0, Math.max(0, titleIndex)).reduce((total, field) => total + layout.widths[tagFieldDefinitions[field].column], 0);
+  table.classList.toggle("title-frozen", titleIndex >= 0 && canFreezeColumn(layout.widths[tagFieldDefinitions.title.column], grid.clientWidth));
+  updateTitleDivider();
   columnResizers.forEach((handle, column) => handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column])));
 }
 function persistColumnWidths() {
@@ -927,7 +936,9 @@ function revealRow(row) {
 function revealColumn(column) {
   const header = table.tHead.rows[0].cells[column + 1];
   if (!header) return false;
-  const nextScrollLeft = horizontalRevealScrollLeft(header.offsetLeft, header.offsetWidth, grid.scrollLeft, grid.clientWidth);
+  const title = table.classList.contains("title-frozen") ? table.tHead.rows[0].cells[editable.indexOf("title") + 1] : null;
+  // A stuck sticky header reports its stuck offsetLeft, so Title's natural position comes from the layout.
+  const nextScrollLeft = frozenRevealScrollLeft(header.offsetLeft, header.offsetWidth, grid.scrollLeft, grid.clientWidth, title ? titleFreezeLeft : undefined, title?.offsetWidth);
   if (nextScrollLeft === grid.scrollLeft) return false;
   grid.scrollLeft = nextScrollLeft;
   return true;
@@ -1074,7 +1085,7 @@ function handleVirtualScroll() {
   virtualRenderFrame = null;
   render();
 }
-grid.addEventListener("scroll", handleVirtualScroll, { passive: true });
+grid.addEventListener("scroll", () => { updateTitleDivider(); handleVirtualScroll(); }, { passive: true });
 new ResizeObserver(() => {
   cachedViewportHeight = grid.clientHeight;
   applyColumnWidths();
@@ -1276,6 +1287,7 @@ function editCell(row, key, preserveSelection = false) {
     invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key };
   }
   revealRow(row);
+  revealColumn(editable.indexOf(key));
   state.editing = { trackId: track.id, key }; render();
   const td = cellAt(row, editable.indexOf(key));
   if (!td) { stopEditing(); render(); return; }
