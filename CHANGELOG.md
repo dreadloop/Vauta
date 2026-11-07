@@ -7,6 +7,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Added
 
+- Find can target empty fields, including fields that contain only whitespace, and
+  fill one field or all matching fields as one undoable edit.
 - Album Artist, Genre, and Track # fields in Automatic Filename Formatter patterns.
 - On macOS, copying a row with its cover cell also copies the cover, and pasting
   sets the text and the cover on the selected rows in one undo step.

@@ -164,7 +164,7 @@ export async function runFind(browser, fixture) {
       viewportWidth: innerWidth,
     };
   `);
-  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(180, findLayout.viewportWidth * 0.276))) < 1);
+  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(150, findLayout.viewportWidth * 0.276 - 56))) < 1);
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
   assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);

@@ -169,15 +169,18 @@ Automatic Filename Formatter also calls.
 8. Removing a row never deletes its source file and warns before discarding dirty
    changes. Undo never restores a second live row for an already-open canonical
    source or overwrites that live row's edits. Redo removes only restored rows.
-9. Find results use stable track IDs and fields, search the in-memory session
-   rather than mounted rows, never replace the user's editing selection, and never
-   jump to a different result merely because an edit removed the current match.
+9. Find results use stable track IDs and fields, including empty-field matches,
+   search the in-memory session rather than mounted rows, never replace the user's
+   editing selection, and never jump to a different result merely because an edit
+   removed the current match.
 10. Find and replace must prepare a complete stable-ID patch before mutation,
     preserve selection, move the viewport only for explicit navigation, insert
-    replacement case exactly as typed, and never partially apply Replace all.
-11. An undoable replacement is one patch. A replacement beyond the explicit undo
-    budget requires confirmation and must clear both history stacks before it is
-    applied without undo.
+    replacement or fill text exactly as typed, and never partially apply Replace
+    all or Fill all. An empty-field fill must recheck every target against the
+    current session before planning it.
+11. An undoable replacement or fill is one patch. A replacement or fill beyond the
+    explicit undo budget requires confirmation and must clear both history stacks
+    before it is applied without undo.
 
 Pure state transitions belong in `track-state.js`, where they can be executed
 without Tauri or a DOM.
@@ -287,7 +290,9 @@ without Tauri or a DOM.
 9. Find query and match retention stay explicitly bounded and must not defeat grid
    virtualization by mounting the complete session. At 50,000 admitted tracks,
    one match per searchable field yields at most 200,000 Spotify matches or
-   350,000 Apple Music matches; results are not silently truncated.
+   350,000 Apple Music matches; results are not silently truncated. Empty-field
+   matches add at most one match per searchable field per track and use the same
+   bound.
 10. Replacement input and retained undo data stay explicitly bounded. An
     over-budget plan must not mutate state before the user confirms the
     non-undoable operation.

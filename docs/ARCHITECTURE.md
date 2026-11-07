@@ -209,6 +209,13 @@ virtualized grid.
 Mounted-cell membership is indexed as one searchable-field bitmask per matching
 track; the ordered match array remains the navigation and replacement source.
 
+Empty mode replaces the query scan with one pass over the active layout's
+searchable fields, excluding Filename. A field matches when its value is missing
+or trims to empty. The query text and case setting are kept but not used, the
+query input and Match case are disabled, and the field menu disables Filename
+because a track always has a displayed stem. Changing the field scope rescans;
+the same match masks, navigation, and reveal path apply.
+
 Find rescans only while its surface is open. Closed-state mutations set a dirty
 flag and the full scan runs once when Find is opened again, so editing, sorting,
 and incremental imports never pay for an invisible result. Folded search text is
@@ -234,6 +241,13 @@ text exactly as typed, and preserves filename extensions. Replace and next is on
 patch followed by explicit navigation; Replace all is one patch and does not move
 the viewport. Neither operation changes the user's cell selection, resorts the
 grid, or saves files.
+
+Empty mode uses `fillEmptyAction`, which plans the same stable-ID patch shape.
+It rechecks every target against the current session before including it, skips
+Filename, normalizes Track # and rejects a fill that would leave it empty, and
+inserts every other field exactly as typed. Fill and next is one patch followed
+by navigation; Fill all is one patch without moving the viewport. Both share the
+selection, dirty-state, undo, and confirmation rules above.
 
 Hiding Replace or closing the Find surface clears the replacement input so stale
 replacement text is never carried into a later operation.

@@ -5,11 +5,14 @@ import {
   applyTrackChange,
   centeredRowScrollTop,
   createBoundedSearchIndex,
+  fillEmptyAction,
+  findEmptyFieldMatches,
   findMatchIndexFromAnchor,
   findReplaceAction,
   findReplaceUndoBytes,
   historyValueBytes,
   findTrackMatches,
+  isEmptyFieldValue,
   maxFindReplaceUndoBytes,
   maxFindQueryLength,
   maxReplacementLength,
@@ -298,6 +301,142 @@ test("find and replace patches remain correct through undo against the saved bas
 
   applyTrackChange(item, plan.action.changes[0], false);
   assert.equal(item.title, "Live");
+  assert.deepEqual(item.dirtyFields, {});
+  assert.equal(item.dirty, false);
+});
+
+test("empty-field Find treats missing, blank, and whitespace-only values as empty", () => {
+  const tracks = [
+    track(1, { title: "", artist: "   ", album: null }),
+    track(2, { title: "Filled", artist: "\t\n", album: undefined }),
+  ];
+
+  assert.equal(isEmptyFieldValue(undefined), true);
+  assert.equal(isEmptyFieldValue(null), true);
+  assert.equal(isEmptyFieldValue(""), true);
+  assert.equal(isEmptyFieldValue(" \t\n "), true);
+  assert.equal(isEmptyFieldValue(" text "), false);
+  assert.equal(isEmptyFieldValue(0), false);
+
+  assert.deepEqual(findEmptyFieldMatches(tracks, { searchableFields: ["title", "artist", "album", "filename"] }), [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "artist" },
+    { trackId: 1, key: "album" },
+    { trackId: 2, key: "artist" },
+    { trackId: 2, key: "album" },
+  ]);
+});
+
+test("empty-field Find follows the field scope and never matches Filename", () => {
+  const tracks = [track(1, { title: "", artist: "", album: "" })];
+  const searchableFields = ["title", "artist", "album", "filename"];
+
+  assert.deepEqual(findEmptyFieldMatches(tracks, { field: "artist", searchableFields }), [
+    { trackId: 1, key: "artist" },
+  ]);
+  assert.deepEqual(findEmptyFieldMatches(tracks, { field: "filename", searchableFields }), []);
+  assert.deepEqual(findEmptyFieldMatches(tracks, { field: "all", searchableFields }), [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "artist" },
+    { trackId: 1, key: "album" },
+  ]);
+  assert.deepEqual(findEmptyFieldMatches([track(2, { genre: " ", trackNumber: "" })], {
+    searchableFields: searchableFieldsForTagLayout("appleMusic"),
+  }), [
+    { trackId: 2, key: "title" },
+    { trackId: 2, key: "artist" },
+    { trackId: 2, key: "albumArtist" },
+    { trackId: 2, key: "album" },
+    { trackId: 2, key: "genre" },
+    { trackId: 2, key: "trackNumber" },
+  ]);
+});
+
+test("fill plans one deduplicated patch and rechecks each target before applying", () => {
+  const tracks = [
+    track(1, { title: "", artist: "", album: "Kept" }),
+    track(2, { title: "   ", artist: "Set meanwhile" }),
+  ];
+  const matches = [
+    ...findEmptyFieldMatches(tracks, { field: "title" }),
+    ...findEmptyFieldMatches(tracks, { field: "artist" }),
+  ];
+  tracks[1].title = "Filled meanwhile";
+  const unchanged = structuredClone(tracks);
+
+  const plan = fillEmptyAction(tracks, [...matches, matches[0]], "  New value  ");
+
+  assert.equal(plan.fieldCount, 2, "the stale artist and title targets are skipped");
+  assert.equal(plan.trackCount, 1);
+  assert.equal(plan.replacementCount, 2);
+  assert.deepEqual(plan.action, {
+    type: "patch",
+    changes: [{
+      id: 1,
+      before: { title: "", artist: "" },
+      after: { title: "  New value  ", artist: "  New value  " },
+    }],
+  });
+  assert(plan.undoBytes > 0);
+  assert.equal(findReplaceUndoBytes(plan.action), plan.undoBytes);
+  assert.deepEqual(tracks, unchanged);
+});
+
+test("fill rejects Track # 0 without applying any part of the plan", () => {
+  const tracks = [track(1, { title: "", trackNumber: "" })];
+
+  const plan = fillEmptyAction(tracks, [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "trackNumber" },
+  ], "0", { searchableFields: ["title", "trackNumber"] });
+
+  assert.match(plan.error, /positive whole number/);
+  assert.deepEqual(plan.action, { type: "patch", changes: [] });
+  assert.equal(plan.fieldCount, 0);
+  assert.equal(tracks[0].title, "");
+  assert.equal(tracks[0].trackNumber, "");
+});
+
+test("fill normalizes a Track # but inserts other values exactly as typed", () => {
+  const tracks = [track(1, { title: "", trackNumber: "" })];
+  const plan = fillEmptyAction(tracks, [
+    { trackId: 1, key: "title" },
+    { trackId: 1, key: "trackNumber" },
+  ], "007", { searchableFields: ["title", "trackNumber"] });
+
+  assert.deepEqual(plan.action.changes[0].after, { title: "007", trackNumber: "7" });
+});
+
+test("fill ignores whitespace-only text and Filename matches", () => {
+  const tracks = [track(1, { title: "", filename: "A.mp3" })];
+  const matches = [{ trackId: 1, key: "title" }, { trackId: 1, key: "filename" }];
+
+  assert.deepEqual(fillEmptyAction(tracks, matches, "   "), {
+    action: { type: "patch", changes: [] },
+    fieldCount: 0,
+    trackCount: 0,
+    replacementCount: 0,
+    undoBytes: 0,
+  });
+  assert.deepEqual(fillEmptyAction(tracks, matches, "Filled").action.changes[0].after, { title: "Filled" });
+});
+
+test("fill undo restores the clean saved baseline", () => {
+  const item = track(1, {
+    title: "",
+    savedValues: { title: "", artist: "", album: "", coverPath: "", filename: "" },
+    dirtyFields: {},
+    dirty: false,
+  });
+  const plan = fillEmptyAction([item], [{ trackId: 1, key: "title" }], "Filled");
+
+  applyTrackChange(item, plan.action.changes[0], true);
+  assert.equal(item.title, "Filled");
+  assert.deepEqual(item.dirtyFields, { title: true });
+  assert.equal(item.dirty, true);
+
+  applyTrackChange(item, plan.action.changes[0], false);
+  assert.equal(item.title, "");
   assert.deepEqual(item.dirtyFields, {});
   assert.equal(item.dirty, false);
 });

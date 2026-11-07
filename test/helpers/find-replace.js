@@ -25,6 +25,7 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
   const element = (name, options = {}) => fakeElement(dom, { name, within: inToolbar, ...options });
   const findItem = menuItem(dom, "find-item", { within: inToolbar });
   const replaceItem = menuItem(dom, "replace-item", { within: inToolbar });
+  const replaceCurrentLabel = { textContent: "Replace and next" };
   const spanLabel = { textContent: "Replace all" };
   const elements = {
     findAction: element("find-action"),
@@ -40,8 +41,12 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
     findNext: fakeElement(dom, { name: "find-next", disabled: true }),
     findField: fakeElement(dom, { name: "find-field" }),
     findMatchCase: fakeElement(dom, { name: "find-match-case" }),
+    findEmpty: fakeElement(dom, { name: "find-empty" }),
     replaceQuery: fakeElement(dom, { name: "replace-query" }),
-    replaceCurrent: fakeElement(dom, { name: "replace-current", disabled: true }),
+    replaceLabel: fakeElement(dom, { name: "replace-label" }),
+    replaceCurrent: fakeElement(dom, {
+      name: "replace-current", disabled: true, selectors: new Map([["span", replaceCurrentLabel]]),
+    }),
     replaceAll: fakeElement(dom, { name: "replace-all", disabled: true, selectors: new Map([["span", spanLabel]]) }),
     replaceRow: fakeElement(dom, { name: "replace-row", hidden: true }),
     toggleReplace: fakeElement(dom, { name: "toggle-replace" }),
@@ -52,6 +57,8 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
     confirmReplaceWithoutUndo: fakeElement(dom, { name: "confirm-replace" }),
     grid: fakeElement(dom, { name: "grid" }),
   };
+  elements.replaceLabel.textContent = "Replace";
+  elements.replaceQuery.placeholder = "Replacement text";
   const state = { tracks, tracksById: new Map(), rowsByTrackId: new Map(), undo: [], redo: [], selected: Object.freeze({ sentinel: true }) };
   const selectedBefore = state.selected;
   rebuildTrackIndexes(state.tracks, state.tracksById, state.rowsByTrackId);

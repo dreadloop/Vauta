@@ -256,6 +256,186 @@ test("the match case button and field selector rescan with their own scope", () 
   assert.deepEqual(matchIds(h), ["2:artist"]);
 });
 
+test("Empty mode disables the query and Match case but keeps the query text", () => {
+  const h = findHarness({ tracks: [makeTrack(1, { title: "", artist: " ", album: "Set" }), makeTrack(2, { title: "Filled", artist: "Set", album: "Set" })] });
+  h.openFind();
+  h.typeQuery("filled");
+  assert.deepEqual(matchIds(h), ["2:title"]);
+
+  h.elements.findEmpty.onclick();
+
+  assert.equal(h.find.state.emptyFields, true);
+  assert.equal(h.elements.findEmpty.getAttribute("aria-pressed"), "true");
+  assert.equal(h.elements.findQuery.disabled, true);
+  assert.equal(h.elements.findMatchCase.disabled, true);
+  assert.equal(h.elements.findQuery.classes.has("hidden"), false, "the query stays visible");
+  assert.equal(h.elements.findMatchCase.classes.has("hidden"), false, "Match case stays visible");
+  assert.equal(h.elements.findBar.classes.has("hidden"), false);
+  assert.equal(h.elements.findQuery.value, "filled", "the query is kept for switching back");
+  assert.deepEqual(matchIds(h), ["1:title", "1:artist"]);
+  assert.equal(h.results(), "1 of 2");
+
+  h.elements.findEmpty.onclick();
+
+  assert.equal(h.find.state.emptyFields, false);
+  assert.equal(h.elements.findEmpty.getAttribute("aria-pressed"), "false");
+  assert.equal(h.elements.findQuery.disabled, false);
+  assert.equal(h.elements.findMatchCase.disabled, false);
+  assert.deepEqual(matchIds(h), ["2:title"], "the kept query applies again");
+  assert.equal(h.results(), "1 of 1");
+});
+
+test("Empty mode reports empty counts, then no empty fields", () => {
+  const h = findHarness({ tracks: [makeTrack(1, { title: "", artist: "", album: "Set" }), makeTrack(2, { title: "Set", artist: "Set", album: "Set" })] });
+  h.openFind();
+  h.elements.findEmpty.onclick();
+  assert.equal(h.results(), "1 of 2");
+
+  h.state.tracks[0].title = "Set";
+  h.find.refreshResults({ preserveViewport: true, reveal: false });
+  assert.equal(h.results(), "1 empty field");
+
+  h.state.tracks[0].artist = "Set";
+  h.find.refreshResults({ preserveViewport: true, reveal: false });
+  assert.equal(h.results(), "No empty fields");
+});
+
+test("Empty mode disables Filename and moves an existing Filename scope to all fields", () => {
+  const h = findHarness({ tracks: needleTracks() });
+  h.openFind();
+  h.elements.findField.emit("change", { target: { value: "filename" } });
+  assert.equal(h.find.state.field, "filename");
+
+  h.elements.findEmpty.onclick();
+
+  assert.equal(h.find.state.field, "all");
+  assert.equal(h.elements.findField.value, "all");
+  h.find.rebuildFieldOptions();
+  assert.equal(h.elements.findField.children.find(option => option.value === "filename").disabled, true);
+  assert.equal(h.elements.findField.children.find(option => option.value === "title").disabled, false);
+});
+
+test("Empty mode relabels Replace and enables fill only for one chosen field and real text", () => {
+  const h = findHarness({ tracks: [makeTrack(1, { title: "", artist: "", album: "" })] });
+  h.openFind();
+  h.elements.toggleReplace.onclick();
+  assert.equal(h.elements.replaceLabel.textContent, "Replace");
+  assert.equal(h.elements.replaceQuery.placeholder, "Replacement text");
+
+  h.elements.findEmpty.onclick();
+  assert.equal(h.elements.replaceLabel.textContent, "Fill");
+  assert.equal(h.elements.replaceQuery.placeholder, "Fill text");
+  h.typeReplacement("Filled");
+  assert.equal(h.elements.replaceCurrent.querySelector("span").textContent, "Fill and next");
+  assert.equal(h.elements.replaceAll.querySelector("span").textContent, "Fill all (3)");
+  assert.equal(h.elements.replaceCurrent.disabled, true);
+  assert.equal(h.elements.replaceAll.disabled, true);
+  assert.equal(h.elements.replaceCurrent.getAttribute("title"), "Choose a field to fill");
+  assert.equal(h.elements.replaceAll.getAttribute("title"), "Choose a field to fill");
+
+  h.elements.findField.emit("change", { target: { value: "title" } });
+  assert.equal(h.elements.replaceCurrent.disabled, false);
+  assert.equal(h.elements.replaceAll.disabled, false);
+  assert.equal(h.elements.replaceAll.getAttribute("title"), null);
+
+  h.typeReplacement("   ");
+  assert.equal(h.elements.replaceCurrent.disabled, true);
+  assert.equal(h.elements.replaceAll.disabled, true);
+
+  h.typeReplacement("Filled");
+  h.env.busy = true;
+  h.find.updateControls();
+  assert.equal(h.elements.replaceCurrent.disabled, true);
+  assert.equal(h.elements.replaceAll.disabled, true);
+});
+
+test("Fill all applies the scoped empty fields as one undoable patch", () => {
+  const tracks = [
+    makeTrack(1, { title: "" }),
+    makeTrack(2, { title: "   " }),
+    makeTrack(3, { title: "Set" }),
+  ];
+  const h = findHarness({ tracks });
+  h.openFind();
+  h.elements.toggleReplace.onclick();
+  h.elements.findEmpty.onclick();
+  h.elements.findField.emit("change", { target: { value: "title" } });
+  h.typeReplacement("Filled title");
+  assert.equal(h.elements.replaceAll.querySelector("span").textContent, "Fill all (2)");
+
+  h.elements.replaceAll.onclick();
+
+  assert.equal(h.log.records.length, 1);
+  assert.deepEqual(h.log.records[0].changes.map(change => change.id), [1, 2]);
+  assert.deepEqual(h.state.tracks.map(track => track.title), ["Filled title", "Filled title", "Set"]);
+  assert.deepEqual(h.log.statuses, ["Filled 2 fields across 2 tracks."]);
+  assert.equal(h.results(), "No empty fields");
+});
+
+test("Fill and next fills the current field and advances to the next empty one", () => {
+  const tracks = [makeTrack(1, { title: "" }), makeTrack(2, { title: "" }), makeTrack(3, { title: "" })];
+  const h = findHarness({ tracks });
+  h.openFind();
+  h.elements.toggleReplace.onclick();
+  h.elements.findEmpty.onclick();
+  h.elements.findField.emit("change", { target: { value: "title" } });
+  h.typeReplacement("Filled");
+
+  h.elements.replaceCurrent.onclick();
+
+  assert.equal(h.state.tracks[0].title, "Filled");
+  assert.equal(h.state.tracks[1].title, "");
+  assert.deepEqual(h.log.records[0].changes.map(change => change.id), [1]);
+  assert.deepEqual(h.log.statuses, ["Filled 1 field across 1 track."]);
+  assert.equal(h.find.currentMatchId(), "2:title");
+  assert.equal(h.results(), "1 of 2");
+});
+
+test("Fill ignores a stale target and reports that nothing would change", () => {
+  const h = findHarness({ tracks: [makeTrack(1, { title: "" })] });
+  h.openFind();
+  h.elements.toggleReplace.onclick();
+  h.elements.findEmpty.onclick();
+  h.elements.findField.emit("change", { target: { value: "title" } });
+  h.typeReplacement("Filled");
+  h.state.tracks[0].title = "Set elsewhere";
+
+  h.elements.replaceCurrent.onclick();
+
+  assert.deepEqual([h.log.applied, h.log.records], [[], []]);
+  assert.deepEqual(h.log.statuses, ["No empty fields would change."]);
+});
+
+test("Fill stays disabled after reopening Find because the fill text was cleared", () => {
+  const h = findHarness({ tracks: [makeTrack(1, { title: "" })] });
+  h.openFind();
+  h.elements.toggleReplace.onclick();
+  h.elements.findEmpty.onclick();
+  h.elements.findField.emit("change", { target: { value: "title" } });
+  h.typeReplacement("Filled");
+  assert.equal(h.elements.replaceAll.disabled, false);
+
+  h.elements.closeButton.onclick();
+  h.openFind({ replace: true });
+
+  assert.equal(h.elements.replaceQuery.value, "");
+  assert.equal(h.elements.replaceCurrent.disabled, true);
+  assert.equal(h.elements.replaceAll.disabled, true);
+});
+
+test("opening Find in Empty mode focuses the toggle or the fill input, never the disabled query", () => {
+  const h = findHarness({ tracks: needleTracks() });
+  h.openFind();
+  h.elements.findEmpty.onclick();
+  h.elements.closeButton.onclick();
+  h.openFind();
+  assert.equal(h.dom.document.activeElement, h.elements.findEmpty);
+  h.elements.toggleReplace.onclick();
+  h.elements.closeButton.onclick();
+  h.openFind({ replace: true });
+  assert.equal(h.dom.document.activeElement, h.elements.replaceQuery);
+});
+
 test("mounted cells show matches by stable identity and the current match is marked", () => {
   const h = openWithQuery(findHarness({ tracks: needleTracks() }));
   assert.deepEqual(h.cellClasses(1, "title"), ["find-current", "find-match"]);

@@ -1,6 +1,7 @@
 import {
-  createBoundedSearchIndex, createFieldMaskIndex, fieldMaskIncludes, findMatchIndexFromAnchor, findReplaceAction,
-  findTrackMatches, isImeKey, maxFindReplaceUndoBytes, tagFieldDefinitions,
+  createBoundedSearchIndex, createFieldMaskIndex, fieldMaskIncludes, fillEmptyAction,
+  findEmptyFieldMatches, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches,
+  isImeKey, maxFindReplaceUndoBytes, tagFieldDefinitions,
 } from "./track-state.js";
 import { enabledMenuItems, installMenuKeyboard } from "./menus.js";
 
@@ -17,12 +18,13 @@ export function installFindReplace({
 }) {
   const {
     findAction, findMenuAction, findMenu, findBar, findQuery, findResults, findPrevious, findNext, findField,
-    findMatchCase, replaceQuery, replaceCurrent, replaceAll, replaceRow, toggleReplace, closeButton,
-    replaceUndoModal, replaceUndoWarning, cancelReplaceWithoutUndo, confirmReplaceWithoutUndo, grid,
+    findMatchCase, findEmpty, replaceQuery, replaceLabel, replaceCurrent, replaceAll, replaceRow, toggleReplace,
+    closeButton, replaceUndoModal, replaceUndoWarning, cancelReplaceWithoutUndo, confirmReplaceWithoutUndo, grid,
   } = elements;
   const findState = {
     open: false,
     replaceOpen: false,
+    emptyFields: false,
     query: "",
     replacement: "",
     field: "all",
@@ -49,14 +51,35 @@ export function installFindReplace({
   function currentFindMatchId() {
     return findMatchId(currentFindMatch());
   }
+  function fillBlocked() {
+    return findState.emptyFields && (findState.field === "all" || !findState.replacement.trim());
+  }
   function updateFindControls() {
+    const emptyMode = findState.emptyFields;
     const hasMatches = findState.matches.length > 0;
+    findEmpty.setAttribute("aria-pressed", String(emptyMode));
+    findQuery.disabled = emptyMode;
+    findMatchCase.disabled = emptyMode;
     findPrevious.disabled = !hasMatches;
     findNext.disabled = !hasMatches;
-    replaceCurrent.disabled = isBusy() || findState.currentIndex < 0;
-    replaceAll.disabled = isBusy() || !hasMatches;
-    replaceAll.querySelector("span").textContent = hasMatches ? `Replace all (${findState.matches.length})` : "Replace all";
-    if (!findState.query) findResults.textContent = "";
+    const blocked = fillBlocked();
+    replaceCurrent.disabled = isBusy() || findState.currentIndex < 0 || blocked;
+    replaceAll.disabled = isBusy() || !hasMatches || blocked;
+    const count = hasMatches ? ` (${findState.matches.length})` : "";
+    replaceCurrent.querySelector("span").textContent = emptyMode ? "Fill and next" : "Replace and next";
+    replaceAll.querySelector("span").textContent = `${emptyMode ? "Fill all" : "Replace all"}${count}`;
+    replaceLabel.textContent = emptyMode ? "Fill" : "Replace";
+    replaceQuery.placeholder = emptyMode ? "Fill text" : "Replacement text";
+    replaceCurrent.setAttribute("title", emptyMode
+      ? (findState.field === "all" ? "Choose a field to fill" : "Fill this field and go to the next match")
+      : "Replace in this field and go to the next match");
+    if (emptyMode && findState.field === "all") replaceAll.setAttribute("title", "Choose a field to fill");
+    else replaceAll.removeAttribute("title");
+    if (emptyMode) {
+      if (!hasMatches) findResults.textContent = "No empty fields";
+      else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} empty field${findState.matches.length === 1 ? "" : "s"}`;
+      else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
+    } else if (!findState.query) findResults.textContent = "";
     else if (!hasMatches) findResults.textContent = "No matching fields";
     else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} matching field${findState.matches.length === 1 ? "" : "s"}`;
     else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
@@ -94,7 +117,7 @@ export function installFindReplace({
   }
   function refreshFindResults({ preserveViewport = false, reveal = findState.open } = {}) {
     findState.findHighlightsDirty = true;
-    if (!findState.query) {
+    if (!findState.emptyFields && !findState.query) {
       findState.matches = [];
       findState.matchMasks = new Map();
       findState.currentIndex = -1;
@@ -112,11 +135,13 @@ export function installFindReplace({
     }
     const previousAnchor = currentFindMatch() || findState.anchor;
     const previousIndex = findState.currentIndex;
-    findState.matches = findTrackMatches(state.tracks, findState.query, {
-      caseSensitive: findState.caseSensitive,
-      field: findState.field,
-      searchableFields: searchableFields(),
-    }, findSearchIndex);
+    findState.matches = findState.emptyFields
+      ? findEmptyFieldMatches(state.tracks, { field: findState.field, searchableFields: searchableFields() })
+      : findTrackMatches(state.tracks, findState.query, {
+        caseSensitive: findState.caseSensitive,
+        field: findState.field,
+        searchableFields: searchableFields(),
+      }, findSearchIndex);
     findState.resultsDirty = false;
     findState.matchMasks = createFieldMaskIndex(findState.matches, searchableFields());
     const previousId = findMatchId(previousAnchor);
@@ -156,7 +181,8 @@ export function installFindReplace({
     replaceRow.classList.toggle("hidden", !open);
     toggleReplace.setAttribute("aria-expanded", String(open));
     findBar.setAttribute("aria-label", open ? "Find and replace tracks" : "Find tracks");
-    if (focus) (open ? replaceQuery : findQuery).focus();
+    if (focus) (open ? replaceQuery : findState.emptyFields ? findEmpty : findQuery).focus();
+    updateFindControls();
     render();
   }
   function openFind({ replace = false, returnFocus = null } = {}) {
@@ -173,9 +199,11 @@ export function installFindReplace({
       render();
     }
     setReplaceOpen(replace);
-    const focusTarget = replace && findState.query ? replaceQuery : findQuery;
+    let focusTarget;
+    if (findState.emptyFields) focusTarget = replace ? replaceQuery : findEmpty;
+    else focusTarget = replace && findState.query ? replaceQuery : findQuery;
     focusTarget.focus();
-    focusTarget.select();
+    if (focusTarget !== findEmpty) focusTarget.select();
   }
   function closeFind() {
     if (!findState.open) return;
@@ -246,12 +274,15 @@ export function installFindReplace({
   });
 
   function rebuildFindFieldOptions() {
-    const selected = searchableFields().includes(findState.field) ? findState.field : "all";
+    const selected = findState.emptyFields && findState.field === "filename"
+      ? "all"
+      : searchableFields().includes(findState.field) ? findState.field : "all";
     findField.replaceChildren(
       Object.assign(document.createElement("option"), { value: "all", textContent: "All fields" }),
       ...searchableFields().map(field => Object.assign(document.createElement("option"), {
         value: field,
         textContent: tagFieldDefinitions[field].label,
+        disabled: findState.emptyFields && field === "filename",
       })),
     );
     findState.field = selected;
@@ -282,8 +313,18 @@ export function installFindReplace({
     findMatchCase.setAttribute("aria-pressed", String(findState.caseSensitive));
     refreshFindResults();
   };
+  findEmpty.onclick = () => {
+    findState.emptyFields = !findState.emptyFields;
+    findState.currentIndex = -1;
+    findState.anchor = null;
+    rebuildFindFieldOptions();
+    refreshFindResults();
+    // WebKit does not focus a clicked button, and the query input may now be disabled.
+    findEmpty.focus();
+  };
   replaceQuery.addEventListener("input", event => {
     findState.replacement = event.target.value;
+    if (findState.emptyFields) updateFindControls();
   });
   findQuery.addEventListener("keydown", event => {
     if (isImeKey(event)) return;
@@ -327,15 +368,18 @@ export function installFindReplace({
     closeFind();
   });
 
-  function replacementStatus(plan) {
+  function replacementStatus(plan, emptyMode = findState.emptyFields) {
     const fields = `${plan.fieldCount} field${plan.fieldCount === 1 ? "" : "s"}`;
     const tracks = `${plan.trackCount} track${plan.trackCount === 1 ? "" : "s"}`;
-    return `Replaced text in ${fields} across ${tracks}.`;
+    return emptyMode ? `Filled ${fields} across ${tracks}.` : `Replaced text in ${fields} across ${tracks}.`;
   }
-  function applyReplacement(plan, mode, { undoable = true } = {}) {
+  function noChangeStatus(emptyMode = findState.emptyFields) {
+    return emptyMode ? "No empty fields would change." : "No matching fields would change.";
+  }
+  function applyReplacement(plan, mode, { undoable = true, emptyMode = findState.emptyFields } = {}) {
     if (!plan.fieldCount) {
       if (mode === "current") moveFindMatch(1);
-      return status("No matching fields would change.");
+      return status(noChangeStatus(emptyMode));
     }
     if (!applyAction(plan.action, true)) return;
     if (!undoable) clearHistory();
@@ -343,30 +387,49 @@ export function installFindReplace({
     render();
     if (mode === "current") moveFindMatch(1);
     updateControls();
-    status(replacementStatus(plan));
+    status(replacementStatus(plan, emptyMode));
+  }
+  function requestPlan(plan, mode, emptyMode) {
+    if (plan.error) {
+      return statusError(emptyMode ? "Could not fill empty fields." : "Could not replace text.", plan.error);
+    }
+    if (!plan.fieldCount) {
+      if (mode === "current") moveFindMatch(1);
+      return status(noChangeStatus(emptyMode));
+    }
+    if (plan.undoBytes <= maxFindReplaceUndoBytes) {
+      applyReplacement(plan, mode, { emptyMode });
+      return;
+    }
+    pendingReplacement = { plan, mode, emptyMode };
+    const fields = plan.fieldCount.toLocaleString();
+    replaceUndoWarning.textContent = emptyMode
+      ? `Filling ${fields} fields exceeds the undo limit. `
+        + "Continue without undo and clear the undo and redo history, or cancel and shorten the fill. "
+        + "Files change only when you save."
+      : `Replacing text in ${fields} fields exceeds the undo limit. `
+        + "Narrow your search, or continue without undo and clear the undo and redo history. "
+        + "Files change only when you save.";
+    showModal(replaceUndoModal);
   }
   function requestReplacement(matches, mode) {
-    if (isBusy() || !findState.query || !matches.length) return;
+    if (isBusy() || !matches.length) return;
+    if (findState.emptyFields) {
+      if (fillBlocked()) return;
+      const plan = fillEmptyAction(state.tracks, matches, findState.replacement, {
+        tracksById: state.tracksById,
+        searchableFields: searchableFields(),
+      });
+      requestPlan(plan, mode, true);
+      return;
+    }
+    if (!findState.query) return;
     const plan = findReplaceAction(state.tracks, matches, findState.query, findState.replacement, {
       caseSensitive: findState.caseSensitive,
       tracksById: state.tracksById,
       searchableFields: searchableFields(),
     });
-    if (plan.error) return statusError("Could not replace text.", plan.error);
-    if (!plan.fieldCount) {
-      if (mode === "current") moveFindMatch(1);
-      return status("No matching fields would change.");
-    }
-    if (plan.undoBytes <= maxFindReplaceUndoBytes) {
-      applyReplacement(plan, mode);
-      return;
-    }
-    pendingReplacement = { plan, mode };
-    replaceUndoWarning.textContent =
-      `Replacing text in ${plan.fieldCount.toLocaleString()} fields exceeds the undo limit. `
-      + "Narrow your search, or continue without undo and clear the undo and redo history. "
-      + "Files change only when you save.";
-    showModal(replaceUndoModal);
+    requestPlan(plan, mode, false);
   }
   replaceCurrent.onclick = () => {
     const match = currentFindMatch();
@@ -381,7 +444,7 @@ export function installFindReplace({
     const pending = pendingReplacement;
     pendingReplacement = null;
     hideModal(replaceUndoModal);
-    if (pending) applyReplacement(pending.plan, pending.mode, { undoable: false });
+    if (pending) applyReplacement(pending.plan, pending.mode, { undoable: false, emptyMode: pending.emptyMode });
   };
   replaceUndoModal.addEventListener("pointerdown", event => {
     if (event.target === replaceUndoModal) cancelReplaceWithoutUndo.click();

@@ -309,7 +309,7 @@ export async function runResponsiveToolbar(browser) {
   assert(Math.abs(findLayout.closeRightInset - findLayout.expectedRightInset) < 1, JSON.stringify(findLayout));
   assert(Math.abs(findLayout.closeTop - findLayout.controlsTop) < 1, JSON.stringify(findLayout));
   assert(findLayout.closeGap >= 12, "Close must stay separate from the Find controls");
-  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(180, findLayout.viewportWidth * 0.276))) < 1);
+  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(150, findLayout.viewportWidth * 0.276 - 56))) < 1);
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
   // Find stays centered unless that would leave too little room for its result count.

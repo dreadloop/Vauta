@@ -526,6 +526,23 @@ export function findTrackMatches(tracks, query, { caseSensitive = false, field =
   return matches;
 }
 
+export function isEmptyFieldValue(value) {
+  return String(value ?? "").trim() === "";
+}
+
+// Empty-field Find excludes Filename because a track always has a displayed
+// stem, even when the name itself needs correction.
+export function findEmptyFieldMatches(tracks, { field = "all", searchableFields = searchableTrackFields } = {}) {
+  const fields = findFields(field, searchableFields).filter(key => key !== "filename");
+  const matches = [];
+  for (const track of tracks) {
+    for (const key of fields) {
+      if (isEmptyFieldValue(track[key])) matches.push({ trackId: track.id, key });
+    }
+  }
+  return matches;
+}
+
 function textSegments(value) {
   const source = String(value ?? "");
   if (!graphemeSegmenter) {
@@ -654,6 +671,71 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     trackCount: changes.length,
     replacementCount: replacements,
     undoBytes: findReplaceUndoBytes(action),
+  };
+}
+
+function emptyFillPlan(error) {
+  return {
+    action: { type: "patch", changes: [] },
+    fieldCount: 0,
+    trackCount: 0,
+    replacementCount: 0,
+    undoBytes: 0,
+    ...(error ? { error } : {}),
+  };
+}
+
+// Fills previously matched empty fields. Every target is rechecked against the
+// current session so a stale match can never overwrite a value that arrived
+// after the scan; the whole visible set is still planned as one patch.
+export function fillEmptyAction(tracks, matches, value, { tracksById = null, searchableFields = searchableTrackFields, maxPlanBytes = maxSessionTextBytes } = {}) {
+  const inserted = String(value ?? "");
+  if (!inserted.trim()) return emptyFillPlan();
+  const trackIndex = tracksById ?? new Map(tracks.map(track => [track.id, track]));
+  const pendingByTrackId = new Map();
+  const seen = new Set();
+  let nextTrackNumber;
+  let fields = 0;
+  let plannedBytes = 0;
+  for (const match of matches) {
+    const identity = `${match.trackId}:${match.key}`;
+    if (seen.has(identity) || match.key === "filename" || !searchableFields.includes(match.key)) continue;
+    seen.add(identity);
+    const track = trackIndex.get(match.trackId);
+    if (!track || !isEmptyFieldValue(track[match.key])) continue;
+    let nextValue = inserted;
+    if (match.key === "trackNumber") {
+      if (nextTrackNumber === undefined) {
+        const normalized = normalizeTrackNumber(inserted);
+        if (!normalized.valid) return emptyFillPlan(normalized.error);
+        if (!normalized.value) return emptyFillPlan("Track # must be a positive whole number. 0 would leave it empty.");
+        nextTrackNumber = normalized.value;
+      }
+      nextValue = nextTrackNumber;
+    }
+    if (nextValue.length > maxTrackFieldLength) {
+      return emptyFillPlan(`The fill text is too long. Use shorter text. No changes were applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.`);
+    }
+    plannedBytes += nextValue.length * 2;
+    if (plannedBytes > maxPlanBytes) {
+      return emptyFillPlan("The fill is too large. Choose one field and try again. No changes were applied.");
+    }
+    const pending = pendingByTrackId.get(track.id) || { track, values: {} };
+    pending.values[match.key] = nextValue;
+    pendingByTrackId.set(track.id, pending);
+    fields += 1;
+  }
+  const changes = [];
+  for (const { track, values } of pendingByTrackId.values()) {
+    const change = createTrackChange(track, values);
+    if (change) changes.push(change);
+  }
+  return {
+    action: { type: "patch", changes },
+    fieldCount: fields,
+    trackCount: changes.length,
+    replacementCount: fields,
+    undoBytes: findReplaceUndoBytes({ type: "patch", changes }),
   };
 }
 

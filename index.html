@@ -129,11 +129,12 @@
             <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 6 5-6" /></svg>
           </span>
           <button id="find-match-case" class="find-option" type="button" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
+          <button id="find-empty" class="find-option" type="button" title="Find empty fields" aria-pressed="false">Empty</button>
           <span class="find-divider" aria-hidden="true"></span>
           <button id="toggle-replace" class="find-replace-toggle" type="button" title="Show or hide replacement field" aria-label="Replace" aria-controls="replace-row" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 10 5 5-5 5" /><path d="M4 4v7a4 4 0 0 0 4 4h12" /></svg><span>Replace</span></button>
         </div>
         <div id="replace-row" class="find-row replace-row hidden">
-          <label for="replace-query">Replace</label>
+          <label for="replace-query" id="replace-label">Replace</label>
           <span class="find-field"><svg class="find-field-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5-13 13-5 1 1-5Z" /><path d="m14 5 5 5" /></svg><input id="replace-query" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Replacement text" aria-controls="track-grid" aria-keyshortcuts="Control+Shift+F Meta+Shift+F" /></span>
           <button id="replace-current" type="button" disabled title="Replace in this field and go to the next match"><svg class="replacement-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg><span>Replace and next</span></button>
           <button id="replace-all" type="button" disabled><svg class="replacement-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4" /><path d="M3 11V8a2 2 0 0 1 2-2h16" /><path d="m7 22-4-4 4-4" /><path d="M21 13v3a2 2 0 0 1-2 2H3" /></svg><span>Replace all</span></button>

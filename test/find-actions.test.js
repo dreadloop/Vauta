@@ -23,6 +23,7 @@ test("find and replace exposes an accessible keyboard-operated search surface", 
   assert.match(html, /id="find-query"[^>]*maxlength="256"[^>]*aria-controls="track-grid"/);
   assert.match(html, /id="find-field"[^>]*aria-label="Find in"[\s\S]+?<option value="filename">Filename<\/option>/);
   assert.match(html, /id="find-match-case"[^>]*aria-label="Match case"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="find-empty"[^>]*class="find-option"[^>]*title="Find empty fields"[^>]*aria-pressed="false">Empty<\/button>/);
   assert.match(html, /id="replace-query"[^>]*maxlength="256"[^>]*aria-keyshortcuts="Control\+Shift\+F Meta\+Shift\+F"/);
   assert.match(html, /id="replace-current"[^>]*disabled[^>]*><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg><span>Replace and next<\/span><\/button>/);
   assert.match(html, /id="replace-all"[^>]*disabled[^>]*><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg><span>Replace all<\/span><\/button>/);
@@ -152,7 +153,7 @@ test("Find uses a field-independent placeholder and one divider before Replace",
   assert.match(html, /id="find-query"[^>]*placeholder="Find text"/);
   const findBar = html.slice(html.indexOf('<section id="find-bar"'), html.indexOf('<button id="close-find"'));
   assert.equal((findBar.match(/class="find-divider"/g) || []).length, 1);
-  assert.match(findBar, /id="find-match-case"[^>]*>Aa<\/button>\s+<span class="find-divider"[^>]*><\/span>\s+<button id="toggle-replace"/);
+  assert.match(findBar, /id="find-match-case"[^>]*>Aa<\/button>\s+<button id="find-empty"[^>]*>Empty<\/button>\s+<span class="find-divider"[^>]*><\/span>\s+<button id="toggle-replace"/);
 });
 
 test("main.js wires Find to the editor state and installs it before the Tools menu", () => {

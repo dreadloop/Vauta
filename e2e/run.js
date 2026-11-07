@@ -15,6 +15,7 @@ import { runDanglingConflict, runFilenameConflict, runSwapThenSave } from "./fil
 import { runFilenameFormatter, runUncertainFormatterRecovery } from "./filename-formatter.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runFrozenTitle } from "./frozen-title.e2e.js";
+import { runFindEmpty } from "./find-empty.e2e.js";
 import { createFlacFixture } from "./flac-fixture.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
@@ -319,6 +320,12 @@ await runFormatMatrix(
   "Vauta found, replaced, undid, saved, and reopened virtualized track values without replacing the cell selection.",
   runFind,
   { batchSize: 3 },
+);
+await runJourney(
+  "[Mixed MP3/M4A/FLAC] Vauta filled empty Genre fields, undid, redid, and saved without changing audio.",
+  runFindEmpty,
+  undefined,
+  createMixedFixture,
 );
 await runJourney(
   "Vauta kept its compact toolbar and contextual actions usable at every supported width.",

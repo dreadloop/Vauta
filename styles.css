@@ -666,7 +666,9 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 }
 
 .find-bar input {
-  width: clamp(180px, 27.6vw, 336px);
+  /* Leaves room for every Find control, including Empty, beside the reserved
+     count space at the 760 pt minimum window width. */
+  width: clamp(150px, calc(27.6vw - 56px), 336px);
   min-width: 0;
   flex: none;
   padding: 4px 9px 4px 30px;
@@ -681,6 +683,10 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 .find-bar select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.find-bar input:disabled {
+  opacity: 0.55;
 }
 
 .find-results {
@@ -713,6 +719,13 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   display: grid;
   place-items: center;
   padding: 0;
+}
+
+#find-empty {
+  width: auto;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .find-navigation {

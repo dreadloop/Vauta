@@ -249,6 +249,15 @@ must match exactly, and use the field
 menu to limit either operation to a visible metadata field or Filename. Cover art and
 hidden folder paths are not searched.
 
+Turn on **Empty** to find fields with no value, including fields that contain only
+whitespace. Empty mode disables the text field and Match case but keeps the query
+for when Empty is turned off. Filename is unavailable because a saved track always
+has a name. The counter shows the empty fields in the chosen scope. To fill them,
+choose one field, turn on Replace, enter the text in **Fill text**, then use
+**Fill and next** or **Fill all**. Filling all matching fields is one undoable
+edit. The text is inserted exactly as typed, except Track # must be a positive
+whole number. Filled values stay unsaved until **Save all** is used.
+
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
 wraps at either end. Click **Find** again, use the close button at the far right,
 or press **Escape** to close the interface, including Replace. The search query is
