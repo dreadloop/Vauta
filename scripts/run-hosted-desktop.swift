@@ -51,7 +51,7 @@ print("Hosted display size: \(Int(size.width)) by \(Int(size.height))")
 // wrapper alive for the entire suite so the temporary mode remains active.
 let suite = Process()
 suite.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-suite.arguments = ["npm", "run", "test:e2e"]
+suite.arguments = ["npm", "run", "test:e2e:full"]
 suite.standardOutput = FileHandle.standardOutput
 suite.standardError = FileHandle.standardError
 do {

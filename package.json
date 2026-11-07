@@ -17,6 +17,7 @@
     "test:rust": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "build:e2e": "cargo build --locked --manifest-path src-tauri/Cargo.toml --features e2e",
     "test:e2e": "npm run build:e2e && node e2e/run.js",
+    "test:e2e:full": "npm run build:e2e && node e2e/run.js --full-matrix",
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check",
     "lint:rust": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "check": "npm run format:rust && npm run check:frontend:syntax && npm run test:all && npm run lint:rust",

@@ -12,6 +12,7 @@ successful return values.
 | `npm run test:frontend` | Fast JavaScript behavior and integration tests |
 | `npm run test:rust` | Native metadata, filesystem, recovery, and platform tests |
 | `npm run test:e2e` | Build and drive the test-only desktop application |
+| `npm run test:e2e:full` | The desktop suite with every format-bearing journey in every audio format, for releases |
 | `npm run test:frontend:coverage` | Diagnostic coverage for modules executed by Node |
 | `npm run benchmark:performance` | Diagnostic timing and memory measurements at the 50,000-track limit |
 | `npm run benchmark:save` | Diagnostic timing of staging an MP3 save on a synthetic 64 MiB file |
@@ -231,7 +232,7 @@ constructing the expanded data in the test. It asserts that rejection leaves the
 source bytes unchanged. Session-limit tests check atomic rejection, save-baseline
 reservations, history preservation, complete search results after cache eviction,
 and deferred-path release only after successful import admission. Desktop journeys
-reject oversized paste and typed input in every supported audio format, retain an earlier edit,
+reject oversized paste and typed input, retain an earlier edit,
 and verify undo/redo and a subsequent save without changing audio bytes.
 
 ## Desktop journeys
@@ -283,22 +284,46 @@ Both hosted workflows run the unfiltered suite through
 `scripts/run-hosted-desktop.swift`. It temporarily enlarges the disposable
 runner's display so native title bars and window sizes fit the desktop. The
 wrapper refuses to change a local or self-hosted runner's display and propagates
-the suite's exit status. Local tests still use `npm run test:e2e` directly.
+the suite's exit status. The wrapper runs `npm run test:e2e:full`; local tests
+use `npm run test:e2e` or `npm run test:e2e:full` directly.
 
-| Workflow | MP3 | M4A | FLAC |
-| --- | --- | --- | --- |
-| Metadata save/reopen and byte-preserving filename rename | Yes | Yes | Yes |
-| Artwork replacement, revert, undo, save, and reopen | Yes | Yes | Yes |
-| Cover preview (full-quality image, unsaved replacement, close paths) and cover extraction | Yes | Yes | Yes |
-| Undo/redo and toolbar/context-menu revert | Yes | Yes | Yes |
-| Filename conflict rejection, correction, and swaps | Yes | Yes | Yes |
-| Formatter rename and open-editor path synchronization | Yes | Yes | Yes |
-| Unsaved close, pending input, and partial-save failures | Yes | Yes | Yes |
-| Batch editing, clipboard, find/replace, sorting, and saved tags | Yes | Yes | Yes |
-| Row copy with its cover, pasted with text as one undo step, then saved (macOS) | Yes | No | No |
-| Tag layouts and track-total preservation | Yes | Yes | Yes |
-| Explicit authoritative retries and external artwork changes | Yes | Yes | Yes |
-| Uncertain commit recovery restores swap identities | Yes | Yes | Yes |
+### Audio format coverage
+
+Format-specific native code lives in `src-tauri/src/audio_metadata.rs`: tag reads,
+field setters, artwork, and tag writes. Saving, renaming, recovery, conflict
+checks, and retries share one path for every format, and the Rust tests cover
+format-specific behavior directly. Journeys that reach the format-specific code
+run against every format on each `npm run test:e2e`. Each other journey runs in
+one assigned format, spread across MP3, M4A, and FLAC so every format still goes
+through those flows. `npm run test:e2e:full` (or `node e2e/run.js --full-matrix`)
+runs every one of them in every format. Run it before tagging a release.
+`e2e/format-matrix.js` holds the format choice, and `test/e2e-format-matrix.test.js`
+pins which journeys must keep all three formats.
+
+| Workflow | `test:e2e` | `test:e2e:full` |
+| --- | --- | --- |
+| Metadata save/reopen and byte-preserving filename rename | All three | All three |
+| Artwork replacement, revert, undo, save, and reopen | All three | All three |
+| Cover extraction from the context menu and the preview | All three | All three |
+| Cover preview: full-quality image, unsaved replacement, close paths | M4A | All three |
+| Finder artwork file paste (macOS) | FLAC | All three |
+| Undo/redo and toolbar/context-menu revert | MP3 | All three |
+| Filename conflict rejection and correction | M4A | All three |
+| Filename swaps | M4A | All three |
+| A missing source beside a healthy peer | FLAC | All three |
+| Dangling destinations beside a healthy peer | MP3 | All three |
+| Formatter rename and open-editor path synchronization | FLAC | All three |
+| Unsaved close | M4A | All three |
+| Save and Quit with unfinished cell input | FLAC | All three |
+| Oversized paste and typed input | MP3 | All three |
+| External metadata changes | M4A | All three |
+| Batch editing, clipboard, and saved tags | FLAC | All three |
+| Find/replace and sorting | M4A | All three |
+| Row copy with its cover, pasted with text as one undo step, then saved (macOS) | MP3 | MP3 |
+| Tag layouts and track-total preservation | All three | All three |
+| Explicit authoritative retries, including the save dialog layout | MP3 | All three |
+| External artwork removal and replacement with explicit retries | All three | All three |
+| Uncertain commit recovery restores swap identities | FLAC | All three |
 
 MP3-only journeys cover uncertain ordinary-rename and formatter recovery with a
 retained editing session. The M4A matrix uses AAC; a separate ALAC journey checks

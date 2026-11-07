@@ -70,7 +70,6 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
   assert.doesNotMatch(modal, /<h2|<p|class="primary"|MP3 file/);
 
   assert.match(html, /id="other-platform-empty-actions" class="empty-actions hidden"[\s\S]+?id="pick-files-empty"[\s\S]+?id="pick-folders-empty"/);
-  assert.match(backend, /fn select_audio_files\(\)[\s\S]+?\["mp3", "m4a", "flac"\]/);
 
   const h = pickerHarness({ platform: "Win32" });
   h.context.openDirectory.onclick();

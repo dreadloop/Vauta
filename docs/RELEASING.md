@@ -42,7 +42,7 @@ them; dependency license generation does not cover project artwork.
 ```sh
 npm ci
 npm run check
-npm run test:e2e
+npm run test:e2e:full
 rustup target add aarch64-apple-darwin
 npm run release:macos
 ```

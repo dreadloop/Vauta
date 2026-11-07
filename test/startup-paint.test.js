@@ -16,7 +16,6 @@ test("the native windows start hidden and only reveal_window shows them", async 
   assert.doesNotMatch(rust, /appWindow\.show\(\)/);
   // reveal_window needs a live window, so only the source can pin its rules.
   assert.match(rust, /fn reveal_window\(window: tauri::WebviewWindow\)/);
-  assert.match(rust, /matches!\(window\.label\(\), "main" \| "filename-formatter"\)/);
   const revealCommand = rust.match(/fn reveal_window\([\s\S]+?\n\}/)?.[0];
   assert(revealCommand, "reveal_window command was not found");
   assert.match(revealCommand, /window\s*\.show\(\)/);

@@ -383,6 +383,13 @@ fn unsupported_file_reason(path: &Path) -> String {
     }
 }
 
+const BATCH_SIZE: usize = 512;
+const EMIT_INTERVAL: Duration = Duration::from_millis(100);
+
+fn import_worker_count(available_parallelism: usize) -> usize {
+    available_parallelism.clamp(1, 8)
+}
+
 fn process_import_request(
     paths: Vec<String>,
     job_id: String,
@@ -390,9 +397,7 @@ fn process_import_request(
     coordinator: &ImportCoordinator,
     registry: &SessionFileRegistry,
 ) {
-    const BATCH_SIZE: usize = 512;
     const SCAN_SIGNAL_INTERVAL: usize = 256;
-    const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 
     enum ImportMessage {
         Scanned(usize),
@@ -406,10 +411,11 @@ fn process_import_request(
         },
     }
 
-    let worker_count = std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(1)
-        .clamp(1, 8);
+    let worker_count = import_worker_count(
+        std::thread::available_parallelism()
+            .map(|parallelism| parallelism.get())
+            .unwrap_or(1),
+    );
     let (work_sender, work_receiver) = mpsc::sync_channel(worker_count * 4);
     let work_receiver = Arc::new(Mutex::new(work_receiver));
     let (message_sender, message_receiver) = mpsc::sync_channel(worker_count * 8);
@@ -801,11 +807,13 @@ pub(crate) fn select_directories() -> Result<Option<Vec<String>>, String> {
     selected_paths_for_ipc(FileDialog::new().pick_folders())
 }
 
+const AUDIO_FILE_PICKER_EXTENSIONS: [&str; 3] = ["mp3", "m4a", "flac"];
+
 #[tauri::command]
 pub(crate) fn select_audio_files() -> Result<Option<Vec<String>>, String> {
     selected_paths_for_ipc(
         FileDialog::new()
-            .add_filter("Audio files", &["mp3", "m4a", "flac"])
+            .add_filter("Audio files", &AUDIO_FILE_PICKER_EXTENSIONS)
             .pick_files(),
     )
 }
@@ -1164,6 +1172,28 @@ mod tests {
 
         assert_eq!(entries.len(), 1);
         assert!(entries[0].is_err());
+    }
+
+    #[test]
+    fn import_batching_and_worker_limits_are_bounded() {
+        assert_eq!(BATCH_SIZE, 512);
+        assert_eq!(EMIT_INTERVAL, Duration::from_millis(100));
+        assert_eq!(import_worker_count(0), 1);
+        assert_eq!(import_worker_count(1), 1);
+        assert_eq!(import_worker_count(4), 4);
+        assert_eq!(import_worker_count(8), 8);
+        assert_eq!(import_worker_count(64), 8);
+    }
+
+    #[test]
+    fn audio_file_picker_offers_exactly_the_supported_extensions() {
+        for extension in ["mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "txt"] {
+            assert_eq!(
+                AUDIO_FILE_PICKER_EXTENSIONS.contains(&extension),
+                is_supported_audio(Path::new(&format!("track.{extension}"))),
+                "{extension} picker and import support disagree"
+            );
+        }
     }
 
     #[test]

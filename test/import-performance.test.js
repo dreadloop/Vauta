@@ -20,13 +20,11 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 // without rewriting its bytes" (runGoldenPath). The "Import stopped at ..." status is
 // checked in import-scan-errors.test.js.
 test("large imports use bounded background work", async () => {
-  // The worker pool and batch constants live inside process_import_request, which
-  // needs a live AppHandle, so only the source can pin them.
+  // process_import_request needs a live AppHandle, so only the source can pin its
+  // channel bounds. The worker count clamp, batch size, and emit interval are checked
+  // by import_batching_and_worker_limits_are_bounded in import.rs.
   const importer = await readFile(path.join(projectRoot, "src-tauri", "src", "import.rs"), "utf8");
-  assert.match(importer, /available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
   assert.match(importer, /sync_channel\(worker_count \* 4\)/);
-  assert.match(importer, /const BATCH_SIZE: usize = 512/);
-  assert.match(importer, /const EMIT_INTERVAL: Duration = Duration::from_millis\(100\)/);
 });
 
 test("the frontend drops stale cover previews while the grid scrolls", async () => {

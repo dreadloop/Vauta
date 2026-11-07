@@ -41,7 +41,8 @@ the workflow files record the runner configuration.
 | `npm run test:rust` | Run Rust tests |
 | `npm run format:rust` | Verify Rust formatting without rewriting files |
 | `npm run lint:rust` | Run clippy with warnings denied |
-| `npm run test:e2e` | Build the test-only desktop binary and run all journeys |
+| `npm run test:e2e` | Build the test-only desktop binary and run all journeys; format-independent journeys run in one audio format |
+| `npm run test:e2e:full` | Run the desktop suite with every journey in every audio format, before a release; see [Audio format coverage](../TESTING.md#audio-format-coverage) |
 
 The standard quality gate does not include the desktop suite. Run the latter for
 changes to complete workflows, native integration, packaging, or file safety.

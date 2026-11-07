@@ -17,6 +17,7 @@ import { runColumnPinning } from "./column-pinning.e2e.js";
 import { runFind } from "./find.e2e.js";
 import { runFindEmpty } from "./find-empty.e2e.js";
 import { createFlacFixture } from "./flac-fixture.js";
+import { journeyFormats } from "./format-matrix.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
 import { runImportDetails } from "./import-details.e2e.js";
 import { runMetadataLayouts } from "./metadata-layout.e2e.js";
@@ -216,14 +217,17 @@ async function runStartupPreparationRecovery(browser, fixture) {
   assert.equal(fixture.preparationArtifactExists(), false);
 }
 
-async function runFormatMatrix(name, journey, fixtureOptions) {
-  for (const [format, fixtureFactory] of [
-    ["MP3", createFixture],
-    ["M4A", createM4aFixture],
-    ["FLAC", createFlacFixture],
-  ]) {
-    await runJourney(`[${format}] ${name}`, journey, fixtureOptions, fixtureFactory);
+const fixtureFactories = { MP3: createFixture, M4A: createM4aFixture, FLAC: createFlacFixture };
+const fullMatrix = process.argv.includes("--full-matrix");
+
+async function runInFormat(format, name, journey, fixtureOptions) {
+  for (const each of journeyFormats(format, fullMatrix)) {
+    await runJourney(`[${each}] ${name}`, journey, fixtureOptions, fixtureFactories[each]);
   }
+}
+
+async function runFormatMatrix(name, journey, fixtureOptions) {
+  await runInFormat(undefined, name, journey, fixtureOptions);
 }
 
 await runJourney(
@@ -274,7 +278,7 @@ await runFormatMatrix(
   runArtworkReplacement,
   { withArtwork: true },
 );
-await runFormatMatrix(
+await runInFormat("M4A",
   "Vauta previewed the full-quality cover, including unsaved replacement artwork, and closed it by button, Escape, and backdrop.",
   runCoverPreview,
 );
@@ -296,25 +300,25 @@ if (process.platform === "darwin") {
   );
 }
 if (process.platform === "darwin") {
-  await runFormatMatrix("Vauta pasted the Finder artwork file instead of its icon and rejected invalid file copies.", runFinderArtworkPaste);
+  await runInFormat("FLAC", "Vauta pasted the Finder artwork file instead of its icon and rejected invalid file copies.", runFinderArtworkPaste);
 }
 await runJourney("Vauta dropped BMP artwork, saved a normalized cover, and reopened it without changing audio.", runBmpArtworkDrop);
 await runJourney("Vauta highlighted the exact artwork drop target across native resize, zoom, and row edges, then saved only the release row.", runArtworkDropTarget, { batchSize: 6 });
 if (process.platform === "darwin") await runJourney("Vauta routed macOS browser drops to artwork or audio imports, including folders, without importing image files.", runMacosFileDropRouting, {batchSize: 6});
-await runFormatMatrix(
+await runInFormat("MP3",
   "Vauta undid, redid, and selectively reverted edits before reopening the isolated audio file.",
   runUndoRedoSave,
 );
-await runFormatMatrix(
+await runInFormat("M4A",
   "Vauta rejected an occupied filename without data loss, then saved a corrected filename.",
   runFilenameConflict,
   { withFilenameConflict: true },
 );
-await runFormatMatrix(
+await runInFormat("FLAC",
   "Vauta renamed a file from tags in the formatter and kept the open editor track synchronized.",
   runFilenameFormatter,
 );
-await runFormatMatrix(
+await runInFormat("M4A",
   "Vauta prompted before closing, respected cancellation, and discarded only after confirmation.",
   runUnsavedClose,
 );
@@ -322,12 +326,12 @@ await runJourney(
   "Vauta deferred a native close request until an in-flight save committed.",
   runCloseDuringSave,
 );
-await runFormatMatrix(
+await runInFormat("FLAC",
   "Vauta batch-edited, copied, pasted, saved, and reopened three isolated audio files.",
   runBatchEditing,
   { batchSize: 3 },
 );
-await runFormatMatrix(
+await runInFormat("M4A",
   "Vauta found, replaced, undid, saved, and reopened virtualized track values without replacing the cell selection.",
   runFind,
   { batchSize: 3 },
@@ -375,12 +379,12 @@ await runJourney(
   createM4aFixture,
 );
 
-await runFormatMatrix("Save and Quit include unfinished cell input.", runPendingInput);
-await runFormatMatrix("[Resource limits] Oversized paste and typed input preserve pending edits, Undo, and audio bytes.", runResourceLimits);
-await runFormatMatrix("Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
-await runFormatMatrix("A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
-await runFormatMatrix("External metadata changes require reopening while healthy peers save.", runExternalChange, { batchSize: 2 });
-await runFormatMatrix("[Authoritative] Explicit per-file and bulk retries retain other failures and reject repeated changes.", runAuthoritativeSave, { batchSize: 5 });
+await runInFormat("FLAC", "Save and Quit include unfinished cell input.", runPendingInput);
+await runInFormat("MP3", "[Resource limits] Oversized paste and typed input preserve pending edits, Undo, and audio bytes.", runResourceLimits);
+await runInFormat("M4A", "Filename swaps preserve subsequent save authorization.", runSwapThenSave, { batchSize: 2 });
+await runInFormat("FLAC", "A missing source does not block a healthy peer.", runMissingPeer, { batchSize: 2 });
+await runInFormat("M4A", "External metadata changes require reopening while healthy peers save.", runExternalChange, { batchSize: 2 });
+await runInFormat("MP3", "[Authoritative] Explicit per-file and bulk retries retain other failures and reject repeated changes.", runAuthoritativeSave, { batchSize: 5 });
 await runFormatMatrix("[Authoritative] Externally removed artwork clears after an explicit retry.", runAuthoritativeArtwork, { withArtwork: true });
 await runFormatMatrix("[Authoritative] Different external artwork reloads after an explicit retry.", runAuthoritativeArtworkReplacement, { withArtwork: true });
 await runJourney("[Authoritative] Explicit retry completes Save and close.", runAuthoritativeClose);
@@ -388,7 +392,7 @@ await runJourney("[Authoritative] Dismissing Save and close failures prompts aga
 await runJourney("[Authoritative] Explicit retry completes Save and remove.", runAuthoritativeRemove);
 await runJourney("[Authoritative] Uncertain commit recovery preserves edits and requires a new explicit retry.", runAuthoritativeRecovery);
 if (process.platform !== "win32") {
-  await runFormatMatrix("Dangling destinations do not abort healthy peers.", runDanglingConflict, { batchSize: 2 });
+  await runInFormat("MP3", "Dangling destinations do not abort healthy peers.", runDanglingConflict, { batchSize: 2 });
 }
 await runJourney("Removal Undo and Redo preserve a reimported file.", runReimportUndo);
 
@@ -418,7 +422,7 @@ for (const restoring of [false, true]) {
     });
 }
 
-await runFormatMatrix("Uncertain commit recovery restores swap identities before editing resumes.", runUncertainSaveRecovery, { batchSize: 2 });
+await runInFormat("FLAC", "Uncertain commit recovery restores swap identities before editing resumes.", runUncertainSaveRecovery, { batchSize: 2 });
 await runJourney("Uncertain ordinary rename recovery retains edits and save authorization.", runUncertainSaveRecovery);
 await runJourney("Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
 
@@ -428,4 +432,4 @@ await runJourney("[Zoom] Layouts remain reachable across zoom, themes, and tag l
 await runJourney("[Zoom] Divergent native titles and unavailable menus preserve startup and zoom controls", runZoomMenuFallback, {zoomMenuCases: ["divergent", "unavailable"]});
 
 assert(completedJourneys > 0, `No E2E journeys matched ${JSON.stringify(journeyFilter)}.`);
-console.log(`Completed ${completedJourneys} E2E journeys in ${((performance.now() - suiteStarted) / 1000).toFixed(2)}s.`);
+console.log(`Completed ${completedJourneys} E2E journeys${fullMatrix ? " across the full format matrix" : ""} in ${((performance.now() - suiteStarted) / 1000).toFixed(2)}s.`);

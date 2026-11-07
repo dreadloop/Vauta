@@ -298,9 +298,13 @@ async fn read_text_from_clipboard(app: tauri::AppHandle) -> Result<String, Strin
     .map_err(|error| format!("The text clipboard operation failed: {error}"))?
 }
 
+fn is_revealable_window_label(label: &str) -> bool {
+    matches!(label, "main" | "filename-formatter")
+}
+
 #[tauri::command]
 fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
-    if !matches!(window.label(), "main" | "filename-formatter") {
+    if !is_revealable_window_label(window.label()) {
         return Err("This window cannot be revealed by the frontend.".to_string());
     }
     window
@@ -779,14 +783,23 @@ mod tests {
     };
     use std::{fs, path::Path};
 
-    /// `setup` needs a running Tauri app, which unit tests cannot create, so
-    /// this pins the startup ordering and fatality choices in the source.
+    #[test]
+    fn only_the_editor_and_formatter_windows_can_be_revealed() {
+        assert!(super::is_revealable_window_label("main"));
+        assert!(super::is_revealable_window_label("filename-formatter"));
+        assert!(!super::is_revealable_window_label("other"));
+        assert!(!super::is_revealable_window_label("Main"));
+        assert!(!super::is_revealable_window_label(""));
+    }
+
     #[test]
     fn parsed_tag_cache_byte_limit_matches_the_documented_runtime_limit() {
         // docs/ARCHITECTURE.md lists this value under "Runtime limits".
         assert_eq!(crate::MAX_PARSED_TAG_CACHE_BYTES, 128 * 1024 * 1024);
     }
 
+    /// `setup` needs a running Tauri app, which unit tests cannot create, so
+    /// this pins the startup ordering and fatality choices in the source.
     #[test]
     fn startup_runs_recovery_before_cosmetic_setup_and_keeps_only_the_quit_menu_fatal() {
         let source = include_str!("lib.rs");

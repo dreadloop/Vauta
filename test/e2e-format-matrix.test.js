@@ -5,32 +5,45 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createFlacFixture } from "../e2e/flac-fixture.js";
+import { audioFormats, journeyFormats } from "../e2e/format-matrix.js";
 import { createM4aFixture } from "../e2e/m4a-fixture.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("format-bearing desktop workflows run against MP3, M4A, and FLAC", async () => {
+test("journeys run in their assigned format, or every format for the full matrix", () => {
+  assert.deepEqual(audioFormats, ["MP3", "M4A", "FLAC"]);
+  assert.deepEqual(journeyFormats(undefined, false), audioFormats);
+  assert.deepEqual(journeyFormats("FLAC", false), ["FLAC"]);
+  assert.deepEqual(journeyFormats("FLAC", true), audioFormats);
+  assert.throws(() => journeyFormats("OGG", false), /Unknown audio format: OGG/);
+});
+
+test("journeys that reach format-specific native code run against every format", async () => {
   const runner = await readFile(path.join(projectRoot, "e2e", "run.js"), "utf8");
-  assert.match(runner, /\["MP3", createFixture\][\s\S]+\["M4A", createM4aFixture\][\s\S]+\["FLAC", createFlacFixture\]/);
+  // These reach the per-format tag, track-total, and artwork code in
+  // audio_metadata.rs, so the everyday suite keeps all three formats.
   for (const journey of [
     "runGoldenPath",
     "runArtworkReplacement",
-    "runCoverPreview",
     "runCoverExtraction",
-    "runUndoRedoSave",
-    "runFilenameConflict",
-    "runFilenameFormatter",
-    "runUnsavedClose",
-    "runBatchEditing",
-    "runFind",
     "runMetadataLayouts",
+    "runAuthoritativeArtwork",
+    "runAuthoritativeArtworkReplacement",
   ]) {
-    assert.match(runner, new RegExp(`runFormatMatrix\\([\\s\\S]*?${journey}`));
+    assert.match(runner, new RegExp(`runFormatMatrix\\((?:(?!runInFormat\\()[^;])*?\\b${journey}\\b`), journey);
   }
+  // The save dialog's long-filename layout check runs only on the MP3 pass.
+  assert.match(runner, /runInFormat\("MP3", "\[Authoritative\] Explicit per-file[^;]*runAuthoritativeSave\b/);
+  assert.match(runner, /process\.argv\.includes\("--full-matrix"\)/);
   assert.match(runner, /createMixedFixture/);
   assert.match(runner, /runMixedSave/);
   assert.match(runner, /runAlacSmoke/);
   assert.match(runner, /codec: "alac"/);
+});
+
+test("the full desktop script runs the full format matrix", async () => {
+  const { scripts } = JSON.parse(await readFile(path.join(projectRoot, "package.json"), "utf8"));
+  assert.equal(scripts["test:e2e:full"], "npm run build:e2e && node e2e/run.js --full-matrix");
 });
 
 function removeFixture(fixture) {
