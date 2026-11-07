@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { waitForDocumentEdited } from "./document-edited.js";
 import { createFlacFixture } from "./flac-fixture.js";
-import { edit, emit } from "./journey-helpers.js";
+import { edit, emit, selectCells } from "./journey-helpers.js";
 import { createM4aFixture } from "./m4a-fixture.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { formatCoverCellDiagnostics } from "./webdriver-client.js";
@@ -336,6 +336,62 @@ export async function runArtworkClipboardPaste(browser, fixture) {
     fixture.trackFixtures.map(track => fixture.read(track.path).artwork),
     saved.map(track => track.artwork),
   );
+}
+
+export async function runRowCopyWithCover(browser, fixture) {
+  await browser.waitForText("#track-count", "2 tracks");
+  const cell = (row, key) => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
+  const rowCells = row => ["coverPath", "title", "artist"].map(key => cell(row, key));
+  const destinationValues = async () => ({
+    cover: await browser.attribute(cell(1, "coverPath"), "data-value"),
+    title: await browser.text(cell(1, "title")),
+    artist: await browser.text(cell(1, "artist")),
+    album: await browser.text(cell(1, "album")),
+  });
+  const initial = await destinationValues();
+
+  await dropArtwork(browser, fixture.replacementArtworkPath, cell(0, "coverPath"));
+  const sourceCover = await browser.attribute(cell(0, "coverPath"), "data-value");
+  const sourceTitle = await browser.text(cell(0, "title"));
+  const sourceArtist = await browser.text(cell(0, "artist"));
+  assert.notEqual(sourceCover, initial.cover);
+
+  await selectCells(browser, rowCells(0));
+  await browser.click("#copy-selected");
+  await waitForStatus(browser, "Copied selected cells and cover art.");
+  await selectCells(browser, rowCells(1));
+  await browser.click("#paste-selected");
+  await waitForStatus(browser, "Pasted cell values and cover art.");
+  await browser.waitForCoverCellValue(
+    cell(1, "coverPath"),
+    value => value === sourceCover,
+    "Expected the paste to install the copied row's cover",
+  );
+  await browser.waitForText(cell(1, "title"), sourceTitle);
+  await browser.waitForText(cell(1, "artist"), sourceArtist);
+  assert.equal(await browser.text(cell(1, "album")), initial.album, "Unselected cells stay as they are");
+
+  // Text and cover are one undo step.
+  await browser.click("#undo-action");
+  await browser.waitForText(cell(1, "title"), initial.title);
+  assert.deepEqual(await destinationValues(), initial);
+  assert.equal(await browser.attribute(cell(0, "coverPath"), "data-value"), sourceCover, "Undo leaves the dropped source cover");
+  await browser.click("#redo-action");
+  await browser.waitForText(cell(1, "title"), sourceTitle);
+  assert.equal(await browser.attribute(cell(1, "coverPath"), "data-value"), sourceCover);
+
+  await browser.click("#save-all");
+  await waitForStatus(browser, "Saved 2 tracks.");
+  const [source, destination] = fixture.trackFixtures.map(track => fixture.read(track.path));
+  assert.equal(destination.tags.TIT2, sourceTitle);
+  assert.equal(destination.tags.TPE1, sourceArtist);
+  assert.equal(destination.tags.TALB, fixture.trackFixtures[1].tags.TALB);
+  assert.equal(source.artwork.length, 1);
+  assert.equal(destination.artwork.length, 1);
+  assert.equal(destination.artwork[0].hash, source.artwork[0].hash, "Save wrote the copied cover bytes");
+  fixture.trackFixtures.forEach((track, index) => {
+    assert.equal([source, destination][index].audioHash, track.audioHash);
+  });
 }
 
 export async function reopenTrack(browser, filePath) {

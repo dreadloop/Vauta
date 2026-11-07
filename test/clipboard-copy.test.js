@@ -9,7 +9,7 @@ function item(id, values = {}) {
   return { id, filename: `${id}.mp3`, title: `Title ${id}`, artist: `Artist ${id}`, album: "", hasArtwork: false, ...values };
 }
 
-function copyHarness({ tracks = [item(1), item(2)], cells = [[1, "title"], [1, "artist"]], editing = null } = {}) {
+function copyHarness({ tracks = [item(1), item(2)], cells = [[1, "title"], [1, "artist"]], editing = null, changeCounts = [], ensureCover = async () => null } = {}) {
   const selected = trackState.createCellSelection(editable);
   for (const [id, key] of cells) selected.addCell(id, key);
   const log = [];
@@ -21,13 +21,21 @@ function copyHarness({ tracks = [item(1), item(2)], cells = [[1, "title"], [1, "
     selectionBounds: trackState.selectionBounds, serializeSelectedText: trackState.serializeSelectedText, parseClipboardText: trackState.parseClipboardText,
     status: text => log.push(`status:${text}`),
     statusError: (text, error) => log.push(`error:${text}:${error.message}`),
-    invoke: async (command, args) => { log.push(`invoke:${command}`); written.push(args.text); },
-    copyCoverToSystemClipboard: async track => log.push(`cover:${track.id}`),
+    invoke: async (command, args) => {
+      log.push(`invoke:${command}`);
+      if (command === "clipboard_change_count") return changeCounts.length ? changeCounts.shift() : null;
+      written.push(args.text);
+    },
+    copyCoverToSystemClipboard: async track => { log.push(`cover:${track.id}`); return true; },
+    clipboardRowCopy: null,
+    ensureTrackCover: async track => { log.push(`ensure:${track.id}`); return ensureCover(track); },
+    retainActiveTempCoverPath: path => { log.push(`retain:${path}`); return true; },
+    releaseActiveTempCoverPath: path => log.push(`release:${path}`),
   };
   runMainSlices(context,
     ["function selectedCellBounds()", "function selectionControls()"],
     ["function selectedText()", "function selectionClipboardKind()"],
-    ["async function copySelection(", "function canHandleGridClipboard("]);
+    ["function replaceClipboardRowCopy(", "function canHandleGridClipboard("]);
   const clipboardData = { setData: (type, text) => { log.push(`setData:${type}`); written.push(text); } };
   return { context, log, written, clipboardData };
 }
@@ -171,4 +179,100 @@ test("a rejected paste validation leaves the grid and status unchanged", () => {
   const { context, log, snapshot } = pasteTextHarness({ updateResult: null });
   context.pasteText("A\nB", snapshot);
   assert.deepEqual(log, []);
+});
+
+const rowWithCover = (extra = {}) => ({
+  tracks: [item(1, { hasArtwork: true, coverPath: "/tmp/source.jpg" }), item(2)],
+  cells: [[1, "coverPath"], [1, "title"], [1, "artist"]],
+  ...extra,
+});
+
+test("copying a row with its cover writes the text natively and keeps the cover for paste", async () => {
+  const { context, log, written, clipboardData } = copyHarness(rowWithCover({ changeCounts: [41, 42] }));
+  await context.copySelection(clipboardData);
+  assert.deepEqual(log, [
+    "invoke:clipboard_change_count", "retain:/tmp/source.jpg", "invoke:write_text_to_clipboard",
+    "invoke:clipboard_change_count", "status:Copied selected cells and cover art.",
+  ]);
+  assert.deepEqual(written, ["\tTitle 1\tArtist 1"]);
+  assert.deepEqual(plain(context.clipboardRowCopy), { text: "\tTitle 1\tArtist 1", changeCount: 42, coverPath: "/tmp/source.jpg", coverOffset: 0 });
+});
+
+test("a row copy extracts an embedded cover once and holds it", async () => {
+  const { context, log } = copyHarness(rowWithCover({
+    tracks: [item(1, { hasArtwork: true, coverPath: "" }), item(2)],
+    changeCounts: [1, 2], ensureCover: async () => "/tmp/extracted.jpg",
+  }));
+  await context.copySelection();
+  assert.deepEqual(log.filter(entry => entry.startsWith("ensure") || entry.startsWith("retain")), ["ensure:1", "retain:/tmp/extracted.jpg"]);
+  assert.equal(context.clipboardRowCopy.coverPath, "/tmp/extracted.jpg");
+});
+
+test("a failed cover extraction fails the copy, writes nothing, and keeps the earlier copy", async () => {
+  const { context, log, written } = copyHarness(rowWithCover({ changeCounts: [1] }));
+  const earlier = { text: "old", changeCount: 7, coverPath: "/tmp/earlier.jpg", coverOffset: 0 };
+  context.clipboardRowCopy = earlier;
+  context.state.tracks[0].coverPath = "";
+  await context.copySelection();
+  assert.deepEqual(written, []);
+  assert.ok(!log.includes("invoke:write_text_to_clipboard"));
+  assert.ok(log.at(-1).startsWith("error:Could not copy selected cells.:This cover art could not be loaded."));
+  assert.equal(context.clipboardRowCopy, earlier);
+  assert.ok(!log.some(entry => entry.startsWith("release:")));
+});
+
+test("a failed clipboard write releases the cover it was about to keep", async () => {
+  const harness = copyHarness(rowWithCover({ changeCounts: [1] }));
+  const invoke = harness.context.invoke;
+  harness.context.invoke = async (command, args) => {
+    if (command === "write_text_to_clipboard") throw new Error("denied");
+    return invoke(command, args);
+  };
+  await harness.context.copySelection();
+  assert.deepEqual(harness.log.slice(-2), ["release:/tmp/source.jpg", "error:Could not copy selected cells.:denied"]);
+  assert.equal(harness.context.clipboardRowCopy, null);
+});
+
+test("without a clipboard change count a row copies as text alone", async () => {
+  const { context, log, written, clipboardData } = copyHarness(rowWithCover());
+  await context.copySelection(clipboardData);
+  assert.deepEqual(log, ["invoke:clipboard_change_count", "setData:text/plain", "status:Copied selected cells."]);
+  assert.deepEqual(written, ["\tTitle 1\tArtist 1"]);
+  assert.equal(context.clipboardRowCopy, null);
+});
+
+test("a row without a cover or without the Art cell selected copies as text alone", async () => {
+  const noCover = copyHarness(rowWithCover({ tracks: [item(1, { hasArtwork: false }), item(2)] }));
+  await noCover.context.copySelection(noCover.clipboardData);
+  const noArt = copyHarness({ tracks: [item(1, { hasArtwork: true, coverPath: "/tmp/source.jpg" }), item(2)] });
+  await noArt.context.copySelection(noArt.clipboardData);
+  for (const { log, context } of [noCover, noArt]) {
+    assert.deepEqual(log, ["setData:text/plain", "status:Copied selected cells."]);
+    assert.equal(context.clipboardRowCopy, null);
+  }
+});
+
+test("the next Vauta copy releases the previous row copy's cover", async () => {
+  const first = copyHarness(rowWithCover({ changeCounts: [1, 2] }));
+  await first.context.copySelection();
+  first.log.length = 0;
+  first.context.state.tracks[0].coverPath = "/tmp/second.jpg";
+  first.context.status = () => {};
+  first.context.invoke = async command => (command === "clipboard_change_count" ? 3 : undefined);
+  await first.context.copySelection();
+  assert.deepEqual(first.log, ["retain:/tmp/second.jpg", "release:/tmp/source.jpg"]);
+  assert.equal(first.context.clipboardRowCopy.coverPath, "/tmp/second.jpg");
+
+  first.log.length = 0;
+  const text = copyHarness({ cells: [[1, "title"]] });
+  text.context.clipboardRowCopy = first.context.clipboardRowCopy;
+  await text.context.copySelection(text.clipboardData);
+  assert.equal(text.context.clipboardRowCopy, null);
+  assert.ok(text.log.includes("release:/tmp/second.jpg"));
+
+  const cover = copyHarness({ tracks: [item(1, { hasArtwork: true, coverPath: "/tmp/x.jpg" })], cells: [[1, "coverPath"]] });
+  cover.context.clipboardRowCopy = { coverPath: "/tmp/third.jpg" };
+  await cover.context.copySelection();
+  assert.equal(cover.context.clipboardRowCopy, null);
+  assert.ok(cover.log.includes("release:/tmp/third.jpg"));
 });

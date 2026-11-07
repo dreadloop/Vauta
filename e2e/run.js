@@ -7,7 +7,7 @@ import path from "node:path";
 import { runResourceLimits } from "./resource-limits.e2e.js";
 import { runAuthoritativeRecovery, runRecoveryPresentation, runUncertainSaveRecovery } from "./recovery.e2e.js";
 import { runAuthoritativeRemove, runAuthoritativeSave, runExternalChange, runMissingPeer } from "./save-failures.e2e.js";
-import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runArtworkReplacement, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement } from "./artwork.e2e.js";
+import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runRowCopyWithCover, runArtworkReplacement, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { runCoverExtraction, runCoverPreview } from "./cover-preview.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
@@ -276,6 +276,13 @@ await runJourney(
   runArtworkClipboardPaste,
   { batchSize: 2 },
 );
+if (process.platform === "darwin") {
+  await runJourney(
+    "Vauta copied a row with its cover, pasted both onto another track as one undo step, and saved them without changing audio.",
+    runRowCopyWithCover,
+    { batchSize: 2 },
+  );
+}
 if (process.platform === "darwin") {
   await runFormatMatrix("Vauta pasted the Finder artwork file instead of its icon and rejected invalid file copies.", runFinderArtworkPaste);
 }

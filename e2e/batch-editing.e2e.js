@@ -1,26 +1,9 @@
 import assert from "node:assert/strict";
 
+import { selectCells } from "./journey-helpers.js";
+
 function cell(row, key) {
   return `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
-}
-
-async function addToSelection(browser, selector) {
-  const selected = await browser.executeSync(`
-    const element = document.querySelector(arguments[0]);
-    if (!element) return false;
-    element.dispatchEvent(new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      ctrlKey: true
-    }));
-    return true;
-  `, [selector]);
-  assert.equal(selected, true, `Could not select ${selector}`);
-}
-
-async function selectCells(browser, selectors) {
-  await browser.click(selectors[0]);
-  for (const selector of selectors.slice(1)) await addToSelection(browser, selector);
 }
 
 async function copySelectedText(browser) {

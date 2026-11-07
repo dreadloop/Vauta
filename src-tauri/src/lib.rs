@@ -264,6 +264,26 @@ async fn write_text_to_clipboard(text: String, app: tauri::AppHandle) -> Result<
     .map_err(|error| format!("The text clipboard operation failed: {error}"))?
 }
 
+/// The system clipboard's change count, or `None` where Vauta cannot read one.
+/// The frontend uses it to tell whether the clipboard still holds what Vauta
+/// last wrote.
+#[tauri::command]
+async fn clipboard_change_count() -> Result<Option<i64>, String> {
+    tauri::async_runtime::spawn_blocking(current_clipboard_change_count)
+        .await
+        .map_err(|error| format!("The clipboard operation failed: {error}"))
+}
+
+#[cfg(target_os = "macos")]
+fn current_clipboard_change_count() -> Option<i64> {
+    Some(clipboard_artwork_macos::change_count())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn current_clipboard_change_count() -> Option<i64> {
+    None
+}
+
 #[tauri::command]
 async fn read_text_from_clipboard(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -660,6 +680,7 @@ pub fn run() {
             artwork::copy_cover_art_to_clipboard,
             write_text_to_clipboard,
             read_text_from_clipboard,
+            clipboard_change_count,
             artwork::paste_cover_art_from_clipboard,
             session::take_pending_open_paths,
             recovery::startup_recovery_status,

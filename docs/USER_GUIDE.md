@@ -313,6 +313,13 @@ menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
 A single trailing line terminator is ignored, since spreadsheet and text-editor
 copies usually include one. Artwork cells are skipped during text paste.
 
+On macOS, copying one row with its cover cell and other cells selected also copies
+the cover. Pasting that copy onto selected cover cells in other rows sets their
+covers along with the text, as one undo step. Cover cells you leave unselected keep
+their covers. The cover is pasted only while the clipboard still holds that copy;
+after another app or a later copy replaces it, and on other platforms, Paste fills
+text only. Pasting onto selected cover cells alone also uses that cover.
+
 Clipboard text is limited to 4 MiB and 250,000 tab-separated cells.
 Each editable text field is limited to 65,536 characters (UTF-16 code units).
 The session also has a 128 MiB text budget. An oversized paste or replacement

@@ -22,6 +22,22 @@ export async function chooseLayout(browser, layout) {
       && localStorage.getItem("vauta-tag-layout") === arguments[0];
   `, [layout]), 2_000, `Expected ${layout} layout to be applied`);
 }
+export async function selectCells(browser, selectors) {
+  await browser.click(selectors[0]);
+  for (const selector of selectors.slice(1)) {
+    const selected = await browser.executeSync(`
+      const element = document.querySelector(arguments[0]);
+      if (!element) return false;
+      element.dispatchEvent(new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true
+      }));
+      return true;
+    `, [selector]);
+    assert.equal(selected, true, `Could not select ${selector}`);
+  }
+}
 export async function emit(browser, event, payload) {
   const error = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];

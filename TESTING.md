@@ -39,6 +39,7 @@ handoff. No test should read or write a personal music library.
 | The 200-cover limit, its no-undo confirmation, or original-cover progress | `test/cover-change-undo-limit.test.js` |
 | Rejected or offscreen cell edits, or modal focus return | `test/cell-editing.test.js` and `test/focus-management.test.js` |
 | Copy, paste, and selective revert | `test/clipboard-copy.test.js`, `test/artwork-paste.test.js`, and `test/revert-actions.test.js` |
+| A copied row's cover in paste (change count and text match, one patch, Undo, ownership) | `test/clipboard-copy.test.js` and `test/row-copy-cover-paste.test.js` |
 | Toolbar enablement, dirty-state controls, or the cached viewport | `test/toolbar-controls.test.js`, `test/dirty-state-controls.test.js`, and `test/virtual-viewport.test.js` |
 | Close during save or rename, and the formatter close route | `test/close-during-save.test.js` and `test/filename-formatter.test.js` |
 | UI orchestration or configuration | A focused `test/*.test.js` file |
@@ -292,6 +293,7 @@ the suite's exit status. Local tests still use `npm run test:e2e` directly.
 | Formatter rename and open-editor path synchronization | Yes | Yes | Yes |
 | Unsaved close, pending input, and partial-save failures | Yes | Yes | Yes |
 | Batch editing, clipboard, find/replace, sorting, and saved tags | Yes | Yes | Yes |
+| Row copy with its cover, pasted with text as one undo step, then saved (macOS) | Yes | No | No |
 | Tag layouts and track-total preservation | Yes | Yes | Yes |
 | Explicit authoritative retries and external artwork changes | Yes | Yes | Yes |
 | Uncertain commit recovery restores swap identities | Yes | Yes | Yes |

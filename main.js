@@ -6,7 +6,7 @@ import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
 import { installSettingsPanel, saveTagLayout, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, canFreezeColumn, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, frozenRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertTrackUpdates, revertableSelectionCount, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, canFreezeColumn, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, frozenRevealScrollLeft, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, pasteValueError, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -2149,12 +2149,14 @@ async function copyCoverToSystemClipboard(track) {
   let retainedPath = null;
   try {
     const path = track.coverPath || await ensureTrackCover(track);
-    if (!path) return status("This cover art could not be loaded.");
+    if (!path) { status("This cover art could not be loaded."); return false; }
     if (retainActiveTempCoverPath(path)) retainedPath = path;
     await invoke("copy_cover_art_to_clipboard", { path }); status("Copied cover art.");
+    return true;
   }
   catch (error) { console.error("Could not copy cover art to the system clipboard", error); statusError("Could not copy cover art.", error); }
   finally { releaseActiveTempCoverPath(retainedPath); }
+  return false;
 }
 function selectedCellBounds() {
   if (!selectionBoundsCacheValid) {
@@ -2234,6 +2236,40 @@ function clipboardSelectionSnapshot() {
     fields: [...editable],
   };
 }
+// The last copied row that included its Art cell. It holds one active
+// temporary-cover reference, so cleanup skips the file until the next Vauta
+// copy replaces it or a paste finds the clipboard has changed.
+let clipboardRowCopy = null;
+function replaceClipboardRowCopy(next) {
+  const previous = clipboardRowCopy;
+  clipboardRowCopy = next;
+  if (previous) releaseActiveTempCoverPath(previous.coverPath);
+}
+function rowCopyCoverTrack(bounds) {
+  const track = state.tracks[bounds.firstRow];
+  return track?.hasArtwork && state.selected.size > 1 && state.selected.hasCell(track.id, "coverPath") ? track : null;
+}
+// Returns false without writing where the clipboard has no change count. The
+// row is then copied as text alone.
+async function copyRowWithCover(track, text, coverOffset) {
+  if (await invoke("clipboard_change_count") === null) return false;
+  const path = track.coverPath || await ensureTrackCover(track);
+  if (!path) throw new Error("This cover art could not be loaded.");
+  if (!retainActiveTempCoverPath(path)) throw new Error("This cover art could not be kept for pasting.");
+  let kept = false;
+  try {
+    await invoke("write_text_to_clipboard", { text });
+    const changeCount = await invoke("clipboard_change_count");
+    if (Number.isInteger(changeCount)) {
+      replaceClipboardRowCopy({ text, changeCount, coverPath: path, coverOffset });
+      kept = true;
+    } else replaceClipboardRowCopy(null);
+  } finally {
+    if (!kept) releaseActiveTempCoverPath(path);
+  }
+  status("Copied selected cells and cover art.");
+  return true;
+}
 async function copySelection(clipboardData = null) {
   if (!state.selected.size || state.editing || savingChanges || revertingSelection) return;
   const bounds = selectedCellBounds();
@@ -2245,7 +2281,7 @@ async function copySelection(clipboardData = null) {
   if (onlyCover) {
     const track = state.tracks[bounds.firstRow];
     if (!track?.hasArtwork) return status("This cell has no cover art to copy.");
-    await copyCoverToSystemClipboard(track);
+    if (await copyCoverToSystemClipboard(track)) replaceClipboardRowCopy(null);
     return;
   }
   const serialized = selectedText();
@@ -2253,8 +2289,13 @@ async function copySelection(clipboardData = null) {
   const text = serialized.text;
   try {
     parseClipboardText(text);
+    const coverTrack = rowCopyCoverTrack(bounds);
+    // The native write lets Vauta read the change count it produced, which the
+    // browser clipboard event cannot report.
+    if (coverTrack && await copyRowWithCover(coverTrack, text, editable.indexOf("coverPath") - bounds.firstColumn)) return;
     if (clipboardData) clipboardData.setData("text/plain", text);
     else await invoke("write_text_to_clipboard", { text });
+    replaceClipboardRowCopy(null);
     status("Copied selected cells.");
   } catch (error) {
     statusError("Could not copy selected cells.", error);
@@ -2300,6 +2341,50 @@ function pasteText(text, snapshot) {
   render();
   status(`Pasted cell value${updates.length === 1 ? "" : "s"}.`);
 }
+// Returns the copied row when the clipboard still holds exactly what Vauta
+// wrote for it. A changed clipboard count means no later paste can match, so
+// the copy and its cover reference are released.
+async function matchingClipboardRowCopy(text) {
+  const rowCopy = clipboardRowCopy;
+  if (!rowCopy) return null;
+  const changeCount = await invoke("clipboard_change_count");
+  if (rowCopy !== clipboardRowCopy) return null;
+  if (rowCopyMatchesClipboard(rowCopy, changeCount, text)) return rowCopy;
+  if (Number.isInteger(changeCount) && changeCount !== rowCopy.changeCount) replaceClipboardRowCopy(null);
+  return null;
+}
+// Applies the text and the copied cover as one patch, so one Undo restores both
+// and a declined or failed cover change pastes nothing.
+async function pasteTextWithRowCover(text, snapshot, rowCopy) {
+  const matrix = parseClipboardText(text);
+  const isListed = track => state.tracksById.get(track.id) === track;
+  const textUpdates = pasteTrackUpdates(snapshot.tracks, snapshot.targets, snapshot.fields, snapshot.bounds, matrix)
+    .filter(({ track }) => isListed(track));
+  const error = pasteValueError(textUpdates);
+  if (error) return status(error);
+  const coverTracks = rowCopyCoverTracks(snapshot.tracks, snapshot.targets, snapshot.fields, snapshot.bounds, matrix, rowCopy.coverOffset)
+    .filter(isListed);
+  if (!coverTracks.length) return pasteText(text, snapshot);
+  const path = registerActiveTempCoverPath(rowCopy.coverPath);
+  let installed = null;
+  try {
+    const change = await prepareCoverChange(coverTracks, "replace");
+    if (!change) return;
+    const updates = [
+      ...textUpdates,
+      ...coverTracks.map(track => ({ track, values: { coverPath: path, coverChanged: true, dirty: true } })),
+    ].filter(({ track }) => isListed(track));
+    installed = updateTracks(updates, { undoable: change.undoable });
+    if (installed === null) return;
+    render();
+    status("Pasted cell values and cover art.");
+  } finally {
+    releaseActiveTempCoverPath(path, !installed);
+  }
+}
+function readClipboardText(clipboardData) {
+  return clipboardData ? clipboardData.getData("text/plain") : invoke("read_text_from_clipboard");
+}
 function pasteSelection(clipboardData = null) {
   if (!state.selected.size || state.editing || savingChanges || revertingSelection) return Promise.resolve();
   const snapshot = clipboardSelectionSnapshot();
@@ -2312,15 +2397,28 @@ async function pasteSelectionImpl(clipboardData, snapshot) {
     && snapshot.bounds.firstColumn === snapshot.bounds.lastColumn;
   try {
     if (coverOnly) {
+      let rowCopy = null;
+      if (clipboardRowCopy) {
+        try {
+          // The event's text is read before the first await: the browser clears it afterwards.
+          rowCopy = await matchingClipboardRowCopy(await readClipboardText(clipboardData));
+        } catch {
+          // The clipboard holds no text, so it holds an image to paste instead.
+        }
+      }
+      if (rowCopy) {
+        await installPastedCover(rowCopy.coverPath, snapshot);
+        return;
+      }
       status("Processing pasted artwork…");
       const path = await invoke("paste_cover_art_from_clipboard");
       await installPastedCover(path, snapshot);
       return;
     }
-    const text = clipboardData
-      ? clipboardData.getData("text/plain")
-      : await invoke("read_text_from_clipboard");
-    pasteText(text, snapshot);
+    const text = await readClipboardText(clipboardData);
+    const rowCopy = snapshot.targets.some(({ key }) => key === "coverPath") ? await matchingClipboardRowCopy(text) : null;
+    if (rowCopy) await pasteTextWithRowCover(text, snapshot, rowCopy);
+    else pasteText(text, snapshot);
   } catch (error) {
     statusError(coverOnly ? "Could not paste cover art." : "Could not paste selected cells.", error);
   }

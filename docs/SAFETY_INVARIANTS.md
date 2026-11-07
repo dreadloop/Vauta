@@ -194,6 +194,12 @@ without Tauri or a DOM.
    allocation limits.
 5. Pasted artwork is read and normalized by the native clipboard pipeline; do not
    round-trip it through frontend binary IPC or introduce Base64 expansion.
+   The exception is the cover of a row Vauta itself copied with its Art cell. That
+   cover comes from a session temporary file, not from the system clipboard image,
+   and only while the macOS pasteboard change count and the clipboard text still
+   equal what Vauta recorded right after writing that copy. Any other case, and
+   every other platform, pastes text only (or, for an Art-only selection, the
+   clipboard image).
    On macOS, a copied file URL is authoritative over Finder's image/icon data:
    read exactly one validated local image file or fail without pasting its icon.
    On macOS, actual drops use the browser drop event's cell and validated paths
@@ -209,7 +215,11 @@ without Tauri or a DOM.
    change selection, or admit an artwork edit. Retain at most one preview target
    and one scheduled hover callback; discard stale session hints and callbacks.
 6. Temporary artwork cannot be removed while referenced by a live track, undo/redo
-   action, preview, clipboard copy, save, or other active async operation.
+   action, preview, clipboard copy, save, or other active async operation. A
+   clipboard copy includes the row snapshot of a copy that carried its cover. It
+   holds one active reference from the copy until the next Vauta copy replaces it
+   or a paste finds the clipboard has changed, and releases it through the same
+   active-path protocol as every other owner.
 7. Cleanup may delete only paths inside the current process's cover directory.
    Each request is limited to 512 paths and the native aggregate text budget;
    reject oversized requests before deletion. Frontend cleanup batches requests
@@ -234,7 +244,7 @@ without Tauri or a DOM.
 11. Keyboard, toolbar, and context-menu clipboard reads snapshot stable track
     targets before awaiting native data.
 12. Undoing a cover change needs each original extracted to a temporary file of up
-    to 32 MiB, so one Clear, image Paste, or cover picker action preserves at most
+    to 32 MiB, so one Clear, image Paste, row Paste with a cover, or cover picker action preserves at most
     `maxUndoableCoverChanges` (200) originals. Only tracks whose embedded artwork
     is not yet extracted count. A larger change requires confirmation before any
     extraction. After confirmation the whole action, including text cells in the
@@ -247,6 +257,10 @@ without Tauri or a DOM.
     100 ms. Single-track drop and a single-cell cover picker action extract at most
     one original. A picker action over several selected cover cells snapshots their
     track IDs before the dialog opens and follows the same per-action limit.
+    A row Paste with a cover validates the text before it extracts any original or
+    asks for confirmation, then applies text and cover in one patch. One Undo
+    restores both, and Cancel or a rejected value pastes neither. Unselected
+    destination Art cells keep their covers.
 
 ## Imports and responsiveness
 

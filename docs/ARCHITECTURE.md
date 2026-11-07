@@ -55,7 +55,7 @@ controls do not depend on duplicated height calculations.
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, `settings-panel.js`, and `find-replace.js` to the editor; it also keeps the code that applies a tag layout and the cell highlight classes applied while rows render |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
-| `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window and text clipboard commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
+| `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window, text clipboard, and clipboard change-count commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
 | `src-tauri/src/save_transaction.rs` | The save protocol: request and result types, `admit_save_tracks`, `SaveSourceFingerprint`, the preparation manifest, `prepare_save_at`, `save_tracks_blocking`, the journal record types, rollback, committed cleanup, the save half of startup recovery (`recover_save_transactions_with_decisions` and `recover_save_preparations`), the `save_tracks` command (registered in `lib.rs` as `save_transaction::save_tracks`), and the end-to-end save delay. Imports and the parsed-tag cache read `SaveSourceFingerprint` from it, and its tests cover preparation in every format, source revisions, journals, rollback, cleanup, and recovery |
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
 | `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal |
@@ -68,7 +68,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
-| `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback |
+| `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback, and the pasteboard change count |
 | `src-tauri/src/test_support.rs` | Test-only fixture builders that more than one module's tests share: a disposable directory, MP3 payloads with and without tags, and a JPEG encoder |
 | `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction (rollback and cleanup; journal mechanics are in `journal.rs`), and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
@@ -312,6 +312,7 @@ JavaScript invokes these Rust commands:
 | `read_macos_drop_paths` | Consume the actual native drag snapshot and verify its browser filenames |
 | `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |
 | `write_text_to_clipboard` / `read_text_from_clipboard` | Provide explicit toolbar and context-menu text clipboard operations |
+| `clipboard_change_count` | Return the macOS pasteboard change count, or `null` on other platforms, so a paste can tell whether the clipboard still holds what Vauta last wrote |
 | `paste_cover_art_from_clipboard` | Read a macOS clipboard image-file reference or native bitmap, validate it, and persist temporary artwork |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Atomically mark the frontend ready and drain OS-opened paths |
@@ -461,7 +462,8 @@ queued load is a priority load.
 
 A temporary cover path has four kinds of owner: a live track, an undo or redo
 action, a clipboard copy or full preview or save in progress (the active-path
-counts), and a cleanup request that is deleting it. The store deletes a path only
+counts), and a cleanup request that is deleting it. A row copied with its cover is
+one such clipboard copy; see below. The store deletes a path only
 when it owns it and no other owner references it, and `main.js` refuses Undo or Redo
 for an action whose cover is being deleted. A failed deletion is retried on later
 cleanup runs up to three times and for at most 256 paths, then abandoned with one
@@ -477,6 +479,23 @@ limited to 250,000 cells. One trailing line terminator is removed before that
 count so spreadsheet and text-editor copies do not add an empty row. Input
 delimiters are counted before allocating the parsed matrix; update limits apply
 before update objects or history are constructed.
+Copying one row that includes its Art cell and other cells keeps the TSV text as
+before and also extracts the source cover once. `copyRowWithCover` in `main.js`
+retains that temporary file (`retainActiveTempCoverPath`), writes the text through
+`write_text_to_clipboard` (also for the keyboard copy event, whose browser clipboard data cannot report a count), and reads `clipboard_change_count` right after. The count,
+the text, the path, and the Art column's offset in the text form `clipboardRowCopy`,
+the only clipboard snapshot. Copy fails and writes nothing if the cover cannot be
+extracted. `replaceClipboardRowCopy` releases the previous snapshot's reference
+through the active-path protocol, so the file survives source removal and history
+eviction until the next Vauta copy replaces it, a paste finds a different change
+count, or a lone cover copy replaces the clipboard. Off macOS the command returns
+`null`, no snapshot is kept, and paste is text only. Paste keeps the snapshot's cover
+only when `rowCopyMatchesClipboard` finds the same change count and the same text,
+and `rowCopyCoverTracks` limits it to selected destination Art cells that the pasted
+Art column fills. `pasteTextWithRowCover` validates the text first, then runs
+`prepareCoverChange` (the 200-cover limit, confirmation, and progress) and applies text
+and cover in one `updateTracks` patch. A paste onto only Art cells uses the snapshot
+cover the same way and otherwise reads the clipboard image.
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 
@@ -1120,7 +1139,7 @@ build. The production capability stays active in both builds.
 | Planned replacement result text | 128 MiB before atomic session admission |
 | Combined undo/redo history | 50 actions and 64 MiB estimated data |
 | Undoable replacement patch | 32 MiB estimated retained patch data |
-| Undoable cover changes in one Clear or Paste | 200 original covers, each up to 32 MiB on disk |
+| Undoable cover changes in one Clear or Paste (including a row Paste with a cover) | 200 original covers, each up to 32 MiB on disk |
 | Filename pattern | 256 UTF-16 code units |
 | Filename formatter entries, including failures | 50,000 |
 | Filename formatter tag-read workers | 1–8 |

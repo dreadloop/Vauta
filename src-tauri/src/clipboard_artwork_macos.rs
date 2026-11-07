@@ -51,6 +51,14 @@ fn file_source(pasteboard: &NSPasteboard) -> Result<Option<PathBuf>, String> {
     Ok(Some(PathBuf::from(path.to_string())))
 }
 
+fn change_count_of(pasteboard: &NSPasteboard) -> i64 {
+    pasteboard.changeCount() as i64
+}
+
+pub(crate) fn change_count() -> i64 {
+    autoreleasepool(|_| change_count_of(&NSPasteboard::generalPasteboard()))
+}
+
 pub(crate) fn paste_file_artwork() -> Result<Option<String>, String> {
     autoreleasepool(|_| {
         let Some(path) = file_source(&NSPasteboard::generalPasteboard())? else {
@@ -143,6 +151,22 @@ mod tests {
             assert!(file_source(&board).unwrap_err().contains("exactly one"));
             put(&board, &[&format!("file:///tmp/{}", "x".repeat(32_769))]);
             assert!(file_source(&board).unwrap_err().contains("too long"));
+            board.clearContents();
+        });
+    }
+
+    #[test]
+    fn change_count_advances_with_every_clipboard_write() {
+        let _pasteboard = crate::pasteboard_test_lock::acquire();
+        autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let before = change_count_of(&board);
+            put(&board, &["file:///tmp/a.png"]);
+            let after_first = change_count_of(&board);
+            assert!(after_first > before);
+            assert_eq!(change_count_of(&board), after_first);
+            put(&board, &["file:///tmp/a.png"]);
+            assert!(change_count_of(&board) > after_first);
             board.clearContents();
         });
     }

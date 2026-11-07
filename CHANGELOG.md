@@ -8,6 +8,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 ### Added
 
 - Album Artist, Genre, and Track # fields in Automatic Filename Formatter patterns.
+- On macOS, copying a row with its cover cell also copies the cover, and pasting
+  sets the text and the cover on the selected rows in one undo step.
 - The ContextMenu key and Shift+F10 open the cell menu for the selected cell.
 - Arrow keys, Home, and End move through the Tools menu, and Home and End work in
   the Find menu.

@@ -815,6 +815,39 @@ export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
   return updates;
 }
 
+// The first track-number error in a paste, found before any original cover is
+// extracted or any confirmation is shown. updateTracks rejects the same values.
+export function pasteValueError(updates) {
+  for (const { values } of updates) {
+    if (!Object.hasOwn(values, "trackNumber")) continue;
+    const normalized = normalizeTrackNumber(values.trackNumber);
+    if (!normalized.valid) return normalized.error;
+  }
+  return "";
+}
+
+// A single-row copy that includes the Art cell remembers its cover. The cover
+// is pasted only while the system clipboard still holds exactly what Vauta
+// wrote for that copy: the same change count and the same text.
+export function rowCopyMatchesClipboard(rowCopy, changeCount, text) {
+  return Boolean(rowCopy) && Number.isInteger(changeCount)
+    && rowCopy.changeCount === changeCount && rowCopy.text === text;
+}
+
+// Destination tracks that receive a copied cover. The cover travels with its
+// Art column of the copied text, so it lands only on a selected Art cell that
+// the one-row paste fills from that column. Unselected Art cells stay as they are.
+export function rowCopyCoverTracks(tracks, targets, fields, bounds, matrix, coverOffset) {
+  if (!bounds || matrix.length !== 1 || coverOffset >= matrix[0].length) return [];
+  const artColumn = fields.indexOf("coverPath");
+  if (artColumn < 0 || artColumn !== bounds.firstColumn + coverOffset) return [];
+  const coverTracks = new Set();
+  for (const { row, key } of targets) {
+    if (key === "coverPath" && tracks[row]) coverTracks.add(tracks[row]);
+  }
+  return [...coverTracks];
+}
+
 export function currentCoverKey(track) {
   return track.coverKey ?? track.coverPath ?? "";
 }

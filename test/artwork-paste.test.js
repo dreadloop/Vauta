@@ -14,7 +14,7 @@ function pasteHarness({ tracks = [track(1), track(2)], liveIds = [1, 2], coverTa
   const updated = [];
   const live = new Map(tracks.filter(item => liveIds.includes(item.id)).map(item => [item.id, item]));
   const context = {
-    savingChanges: false, revertingSelection: false,
+    savingChanges: false, revertingSelection: false, clipboardRowCopy: null,
     state: { selected: { size: 1 }, editing: null, tracksById: live },
     editable: ["coverPath", "title"],
     clipboardSelectionSnapshot: () => {
