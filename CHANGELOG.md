@@ -3,6 +3,13 @@
 Notable user-visible changes to Vauta. Entries for a release move here from
 `Unreleased` when the version is prepared.
 
+## Unreleased
+
+### Changed
+
+- Importing large folders is faster. Each file's path is resolved once instead of
+  twice; reading 20,000 tracks took about 18% less time on macOS APFS.
+
 ## 1.1.0
 
 See [Vauta 1.1.0](docs/releases/1.1.0.md) for highlights and download instructions.

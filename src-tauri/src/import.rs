@@ -137,11 +137,13 @@ impl ImportCoordinator {
     }
 }
 
+/// Returns the registered canonical path, or `None` when the import limit
+/// leaves no room for the track.
 pub(crate) fn reserve_import_candidate(
     registry: &SessionFileRegistry,
     coordinator: &ImportCoordinator,
     candidate: &Path,
-) -> Result<bool, String> {
+) -> Result<Option<PathBuf>, String> {
     let (canonical, added) = registry.register_tracking_new(candidate)?;
     // Registration and queue admission form one ownership step. If the queue
     // does not accept the track, revoke the authority this call granted. Keep
@@ -152,10 +154,10 @@ pub(crate) fn reserve_import_candidate(
         }
     };
     match coordinator.reserve_track(portable_path_key(&canonical)) {
-        Ok(true) => Ok(true),
+        Ok(true) => Ok(Some(canonical)),
         Ok(false) => {
             revoke();
-            Ok(false)
+            Ok(None)
         }
         Err(error) => {
             revoke();
@@ -248,12 +250,17 @@ fn track_info_contained(path: PathBuf, read: impl FnOnce(PathBuf) -> TrackInfo) 
     )
 }
 
+/// Reads a track as an import would, resolving its canonical path here.
+#[cfg(test)]
 pub(crate) fn track_info(path: PathBuf) -> TrackInfo {
-    let canonical_path = path
-        .canonicalize()
-        .unwrap_or_else(|_| path.clone())
-        .to_string_lossy()
-        .to_string();
+    let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+    track_info_at(path, &canonical_path)
+}
+
+/// Reads a track whose canonical path is already known. Import registration
+/// resolves it on the scanning thread, so workers do not resolve it again.
+fn track_info_at(path: PathBuf, canonical_path: &Path) -> TrackInfo {
+    let canonical_path = canonical_path.to_string_lossy().to_string();
     let filename = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -515,13 +522,13 @@ fn process_import_request(
                             &mut issues,
                         );
                     } else {
-                        match reserve_import_candidate(
+                        let canonical = match reserve_import_candidate(
                             &producer_registry,
                             &producer_coordinator,
                             &candidate,
                         ) {
-                            Ok(true) => {}
-                            Ok(false) => {
+                            Ok(Some(canonical)) => canonical,
+                            Ok(None) => {
                                 limit_reached = true;
                                 break 'scan;
                             }
@@ -536,7 +543,7 @@ fn process_import_request(
                                 );
                                 continue;
                             }
-                        }
+                        };
                         let (completed, changed) = &*producer_progress;
                         let mut completed = completed
                             .lock()
@@ -547,7 +554,7 @@ fn process_import_request(
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                         }
                         drop(completed);
-                        if work_sender.send((tracks, candidate)).is_err() {
+                        if work_sender.send((tracks, candidate, canonical)).is_err() {
                             return;
                         }
                         tracks += 1;
@@ -575,11 +582,15 @@ fn process_import_request(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .recv();
-                let Ok((index, path)) = work else { break };
+                let Ok((index, path, canonical)) = work else {
+                    break;
+                };
                 if worker_messages
                     .send(ImportMessage::Track(
                         index,
-                        Box::new(track_info_contained(path, track_info)),
+                        Box::new(track_info_contained(path, |path| {
+                            track_info_at(path, &canonical)
+                        })),
                     ))
                     .is_err()
                 {

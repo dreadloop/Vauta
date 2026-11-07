@@ -414,6 +414,8 @@ Within a request:
    than silently discarded.
 2. Duplicate candidates in that request are skipped and reported.
 3. Between 1 and 8 tag-reading workers are used, based on available parallelism.
+   Each worker receives the canonical path that registration resolved, so it
+   does not resolve the path again.
 4. Bounded channels and a bounded reorder window prevent unbounded work from
    accumulating.
 5. Results are restored to deterministic scan order.

@@ -835,8 +835,17 @@ mod tests {
         let coordinator = ImportCoordinator::default();
         let registry = SessionFileRegistry::default();
 
-        assert!(reserve_import_candidate(&registry, &coordinator, &track).unwrap());
-        assert!(reserve_import_candidate(&registry, &coordinator, &alias).unwrap());
+        // Import workers report the returned path as the track's canonical path
+        // instead of resolving it again.
+        let canonical = track.canonicalize().unwrap();
+        assert_eq!(
+            reserve_import_candidate(&registry, &coordinator, &track).unwrap(),
+            Some(canonical.clone())
+        );
+        assert_eq!(
+            reserve_import_candidate(&registry, &coordinator, &alias).unwrap(),
+            Some(canonical)
+        );
 
         assert_eq!(coordinator.inner.lock().unwrap().counted_paths.len(), 1);
         assert_eq!(registry.paths.lock().unwrap().len(), 1);
@@ -972,8 +981,14 @@ mod tests {
             .map(|i| format!("other-{i}"))
             .collect();
 
-        assert!(!reserve_import_candidate(&registry, &coordinator, &open).unwrap());
-        assert!(!reserve_import_candidate(&registry, &coordinator, &fresh).unwrap());
+        assert_eq!(
+            reserve_import_candidate(&registry, &coordinator, &open).unwrap(),
+            None
+        );
+        assert_eq!(
+            reserve_import_candidate(&registry, &coordinator, &fresh).unwrap(),
+            None
+        );
 
         assert!(
             registry.authorize(&open).is_ok(),
