@@ -39,6 +39,15 @@ const appBinaryPath = path.resolve("src-tauri", "target", "debug", binaryName);
 const journeyFilter = process.env.VAUTA_E2E_FILTER?.trim().toLowerCase();
 const suiteStarted = performance.now();
 
+// A sleeping display stops the window from taking focus and pauses
+// requestAnimationFrame, which fails journeys at random. caffeinate holds a
+// display-sleep assertion and exits with this process.
+if (process.platform === "darwin") {
+  const keepAwake = spawn("caffeinate", ["-d", "-i", "-w", String(process.pid)], { stdio: "ignore" });
+  keepAwake.on("error", error => console.warn(`Could not keep the display awake: ${error.message}`));
+  keepAwake.unref();
+}
+
 async function availablePort() {
   const server = net.createServer();
   await new Promise((resolve, reject) => {
@@ -63,7 +72,9 @@ async function waitForDriver(port, app, spawnError) {
     } catch {
       // The server is expected to refuse connections briefly during app startup.
     }
-    await new Promise(resolve => setTimeout(resolve, 200));
+    // Readiness usually arrives within a few hundred milliseconds of launch, and
+    // every journey waits for it, so a short interval saves time on each launch.
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
   throw new Error("Vauta's embedded WebDriver server did not become ready.");
 }

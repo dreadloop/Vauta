@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import { formatCoverCellDiagnostics, formatTrackCountDiagnostics, WebDriverClient } from "../e2e/webdriver-client.js";
+import { formatCoverCellDiagnostics, formatTrackCountDiagnostics, POLL_INTERVAL_MS, WebDriverClient } from "../e2e/webdriver-client.js";
 import { collectInteractionDiagnostics, installInteractionDiagnostics } from "../e2e/interaction-diagnostics.js";
 
 test("track-count timeout diagnostics include startup import state", () => {
@@ -46,7 +46,7 @@ test("window activation retries an acknowledged request without focus and keeps 
   for (const eventuallyFocused of [true, false]) {
     let now = 0, activations = 0;
     const context = {
-      Date: {now: () => now}, delay: async milliseconds => { now += milliseconds; },
+      Date: {now: () => now}, delay: async milliseconds => { now += milliseconds; }, POLL_INTERVAL_MS,
       activate: async () => { activations++; return null; },
       focused: async () => eventuallyFocused && activations >= 2,
     };
@@ -106,7 +106,7 @@ test("desktop startup waits for a displayed editor or recovery surface and rejec
       {mode, visibility: "visible", displayed: false},
       {mode, visibility: "visible", displayed: true},
     ];
-    const context = { Date: {now: () => now}, delay: async ms => { now += ms; },
+    const context = { Date: {now: () => now}, delay: async ms => { now += ms; }, POLL_INTERVAL_MS,
       execute: async source => {
         const state = states[Math.min(checks++, states.length - 1)];
         return vm.runInNewContext(`(function () {${source}})()`, {
@@ -123,17 +123,17 @@ test("desktop startup waits for a displayed editor or recovery surface and rejec
       ${WebDriverClient.prototype.waitUntil.toString()}})`, context);
     await browser.waitForStartup(500);
     assert.equal(checks, 4);
-    assert.equal(now, 300);
+    assert.equal(now, 3 * POLL_INTERVAL_MS, "three rejected states, one poll interval each");
     states[3].visibility = "hidden";
     await assert.rejects(browser.waitForStartup(300), /startup surface to be visible.*"visibility":"hidden"/);
-    assert.equal(now, 600);
+    assert.equal(now, 3 * POLL_INTERVAL_MS + 300, "a hidden surface waits out the whole timeout");
   }
 });
 
 test("native resize waits for exact content dimensions and diagnoses a resize that never settles", async () => {
   for (const settles of [true, false]) {
     let now = 0, checks = 0;
-    const context = { Date: {now: () => now}, delay: async ms => { now += ms; },
+    const context = { Date: {now: () => now}, delay: async ms => { now += ms; }, POLL_INTERVAL_MS,
       execute: async source => {
         const height = settles && ++checks >= 3 ? 720 : 684;
         return new Promise(resolve => vm.runInNewContext(`(function () {${source}})(done)`, {
@@ -153,7 +153,7 @@ test("native resize waits for exact content dimensions and diagnoses a resize th
       assert.equal(result.height, 720);
       assert.equal(result.width, 1240);
       assert.equal(result.zoom, 2);
-      assert.equal(now, 200);
+      assert.equal(now, 2 * POLL_INTERVAL_MS, "two unsettled sizes, one poll interval each");
       assert.equal(checks, 3);
     } else {
       await assert.rejects(browser.waitForNativeWindowSize(1240, 720, 300),

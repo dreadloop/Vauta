@@ -6,6 +6,10 @@ const CONTROL = "\uE009";
 const SHIFT = "\uE008";
 const ESCAPE = "\uE00C";
 
+// Each poll is already a WebDriver round trip, so a short pause keeps the app
+// responsive while cutting the time a wait overshoots its condition.
+export const POLL_INTERVAL_MS = 20;
+
 function delay(milliseconds) {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
@@ -374,7 +378,7 @@ export class WebDriverClient {
       } catch (error) {
         lastError = error;
       }
-      await delay(100);
+      await delay(POLL_INTERVAL_MS);
     }
     const error = new Error(message);
     if (lastError) error.cause = lastError;

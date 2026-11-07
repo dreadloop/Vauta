@@ -254,7 +254,9 @@ frontend storage persistence across launches is not covered by these disposable
 webviews.
 
 The suite changes focus and the clipboard. Avoid mouse and keyboard interaction
-while it runs. Each journey verifies its result and waits for app termination
+while it runs. On macOS the runner holds a `caffeinate` display-sleep assertion for
+its lifetime, because a sleeping display keeps the window from taking focus and
+pauses `requestAnimationFrame`. Each journey verifies its result and waits for app termination
 before deleting fixtures. If termination fails, cleanup retains the fixture
 rather than deleting files the app may still use. Logs retain the last 65,536
 characters, and timeouts add relevant DOM or import diagnostics. Track-count

@@ -777,9 +777,10 @@ test("a replacement the planner rejects reports an error and applies nothing", (
 });
 
 // A plan whose before and after text exceeds the undo budget: 140 tracks of
-// 64 KiB each.
+// 64 KiB each. One match per title keeps the budget size without making the
+// search find millions of matches.
 function oversizedTracks() {
-  return Array.from({ length: 140 }, (_, index) => makeTrack(index + 1, { title: "a".repeat(65_536) }));
+  return Array.from({ length: 140 }, (_, index) => makeTrack(index + 1, { title: `a${"x".repeat(65_535)}` }));
 }
 
 test("a replacement beyond the undo budget asks first and changes nothing until confirmed", () => {
