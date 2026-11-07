@@ -126,6 +126,28 @@ export class WebDriverClient {
     });
   }
 
+  async movePointerTo(selector) {
+    const elementId = await this.waitForElement(selector);
+    await this.request("POST", this.sessionPath("/actions"), {
+      actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [
+        { type: "pointerMove", duration: 0, origin: { [ELEMENT_KEY]: elementId }, x: 0, y: 0 },
+      ] }],
+    });
+  }
+
+  // Element Click sends an untrusted click with detail 0 and no mousedown.
+  // A pointer action sequence produces the trusted events a real mouse sends.
+  async mouseClick(selector) {
+    const elementId = await this.waitForElement(selector);
+    await this.request("POST", this.sessionPath("/actions"), {
+      actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [
+        { type: "pointerMove", duration: 0, origin: { [ELEMENT_KEY]: elementId }, x: 0, y: 0 },
+        { type: "pointerDown", button: 0 },
+        { type: "pointerUp", button: 0 },
+      ] }],
+    });
+  }
+
   async pressTab({ shift = false } = {}) {
     await this.request("POST", this.sessionPath("/actions"), {
       actions: [{ type: "key", id: "keyboard", actions: [

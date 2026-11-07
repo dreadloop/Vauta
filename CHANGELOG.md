@@ -52,6 +52,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- Turning a column sort off no longer leaves its chevron showing on the header.
 - An import rejected at the 50,000-track limit no longer removes save permission
   from a track that is already open.
 - Saving an MP3 whose tag has an extended header or footer no longer leaves part of

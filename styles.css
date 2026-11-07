@@ -1440,8 +1440,11 @@ th[data-column] {
   stroke-linejoin: round;
 }
 
+/* The preview shows on hover and on focus, but not on focus left behind by a
+   mouse click. The focus condition sits in :where() so an active sort's
+   full-opacity chevron still wins. */
 th[data-column]:hover .sort-indicator,
-th[data-column]:focus-within .sort-indicator {
+th[data-column]:where(:not([data-pointer-focus]):focus-within) .sort-indicator {
   opacity: 0.55;
 }
 

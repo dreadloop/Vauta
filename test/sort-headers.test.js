@@ -105,9 +105,21 @@ test("sorting by a column updates aria-sort on exactly that header", () => {
   assert.deepEqual(sortOf(), [undefined, undefined], "the third click clears the sort");
 });
 
+test("focus from a mouse click shows no preview chevron until focus leaves the header", () => {
+  const { headers } = headerHarness();
+  const [title, artist] = headers.slice(1);
+  title.children[0].listeners.get("mousedown")();
+  title.children[0].listeners.get("click")({ currentTarget: title.children[0] });
+  assert.equal(Object.hasOwn(title.dataset, "pointerFocus"), true, "a mouse click marks its header");
+  artist.children[0].listeners.get("click")({ currentTarget: artist.children[0] });
+  assert.equal(Object.hasOwn(artist.dataset, "pointerFocus"), false, "Enter or Space keeps the keyboard focus preview");
+  title.listeners.get("focusout")();
+  assert.equal(Object.hasOwn(title.dataset, "pointerFocus"), false);
+});
+
 test("sort indicators reserve space without appearing on inactive columns", () => {
   assert.match(stylesheet, /\.sort-indicator \{[^}]*width:\s*12px;[^}]*flex:\s*none;[^}]*opacity:\s*0;/);
-  assert.match(stylesheet, /th\[data-column\]:hover \.sort-indicator,\s*th\[data-column\]:focus-within \.sort-indicator \{[^}]*opacity:\s*0\.55;/);
+  assert.match(stylesheet, /th\[data-column\]:hover \.sort-indicator,\s*th\[data-column\]:where\(:not\(\[data-pointer-focus\]\):focus-within\) \.sort-indicator \{[^}]*opacity:\s*0\.55;/);
   assert.match(stylesheet, /th\[aria-sort="ascending"\],\s*th\[aria-sort="descending"\] \{[^}]*background:\s*var\(--selected\);[^}]*color:\s*var\(--text\);[^}]*box-shadow:\s*inset 0 -2px 0 var\(--accent\);/);
   assert.match(stylesheet, /th\[data-column\]\[aria-sort="ascending"\] \.sort-indicator,\s*th\[data-column\]\[aria-sort="descending"\] \.sort-indicator \{[^}]*opacity:\s*1;/);
   assert.doesNotMatch(stylesheet, /aria-sort[^}]+\.sort-indicator[^}]+color:/);

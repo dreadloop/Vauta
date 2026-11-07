@@ -319,7 +319,8 @@ export async function runFind(browser, fixture) {
     return getComputedStyle(document.querySelector(arguments[0])).transform;
   `, [`${titleHeader} .sort-indicator`]), "none");
 
-  await browser.click(titleSortButton);
+  // A real mouse click, unlike Element Click, sends the mousedown that marks focus from the pointer.
+  await browser.mouseClick(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), null);
   await browser.waitUntil(async () => await browser.executeSync(`
     return getComputedStyle(document.querySelector(arguments[0])).backgroundColor
@@ -335,13 +336,27 @@ export async function runFind(browser, fixture) {
     };
   `, [titleHeader, '#track-grid th[data-column="artist"]']);
   assert.equal(resetPresentation.background, resetPresentation.inactiveBackground);
-  await browser.waitUntil(async () => (
-    await browser.executeSync(`
-      const header = document.querySelector(arguments[0]);
-      header.querySelector(".column-sort").focus();
-      return getComputedStyle(header.querySelector(".sort-indicator")).opacity;
-    `, [titleHeader]) === "0.55"
-  ), 5_000, "Expected the reset sort indicator to stay visible at dimmed opacity");
+  const resetIndicatorOpacity = () => browser.executeSync(`
+    const header = document.querySelector(arguments[0]);
+    return getComputedStyle(header.querySelector(".sort-indicator")).opacity;
+  `, [titleHeader]);
+  assert.equal(await browser.executeSync(`
+    return document.activeElement === document.querySelector(arguments[0]);
+  `, [titleSortButton]), true, "The reset header keeps focus");
+  await browser.movePointerTo("#track-count");
+  await browser.waitUntil(async () => !await browser.executeSync(`
+    return document.querySelector(arguments[0]).matches(":hover");
+  `, [titleHeader]), 5_000, "Expected the pointer to leave the Title header");
+  assert.equal(await resetIndicatorOpacity(), "0", "The chevron stays hidden after the pointer leaves the still-focused header");
+  // macOS WebKit Tab skips buttons unless Full Keyboard Access is on, so focus
+  // moves away and back directly, as keyboard focus does.
+  assert.equal(await browser.executeSync(`
+    document.querySelector(arguments[0]).focus();
+    document.querySelector(arguments[1]).focus();
+    return document.activeElement === document.querySelector(arguments[1]);
+  `, [artistSortButton, titleSortButton]), true, "Focus returns to the Title sort button");
+  await browser.waitUntil(async () => await resetIndicatorOpacity() === "0.55", 5_000,
+    "Expected the dimmed sort preview once focus returns without a mouse click");
 
   await browser.click(titleSortButton);
   assert.equal(await browser.attribute(titleHeader, "aria-sort"), "ascending");

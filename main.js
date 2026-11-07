@@ -401,10 +401,18 @@ function rebuildGridColumns() {
     path.setAttribute("d", "m2 8 4-4 4 4");
     indicator.append(path);
     button.append(label, indicator);
+    // WebKit does not focus a clicked button and treats the focus() below as
+    // focus-visible, so the header records when a mouse click gave it focus.
+    // Enter and Space send a click without a mousedown.
+    let pressedByMouse = false;
+    button.addEventListener("mousedown", () => { pressedByMouse = true; });
     button.addEventListener("click", event => {
+      if (pressedByMouse) header.dataset.pointerFocus = "";
+      pressedByMouse = false;
       sortTracks(definition.column);
       event.currentTarget.focus();
     });
+    header.addEventListener("focusout", () => { delete header.dataset.pointerFocus; });
     header.append(button);
     if (state.sort.column === definition.column && state.sort.direction !== 0) {
       header.setAttribute("aria-sort", state.sort.direction === 1 ? "ascending" : "descending");
