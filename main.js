@@ -2407,16 +2407,20 @@ async function pasteSelectionImpl(clipboardData, snapshot) {
   try {
     if (coverOnly) {
       let rowCopy = null;
+      let text = "";
       if (clipboardRowCopy) {
         try {
           // The event's text is read before the first await: the browser clears it afterwards.
-          rowCopy = await matchingClipboardRowCopy(await readClipboardText(clipboardData));
+          text = await readClipboardText(clipboardData);
+          rowCopy = await matchingClipboardRowCopy(text);
         } catch {
           // The clipboard holds no text, so it holds an image to paste instead.
         }
       }
+      // A copied row pastes from the Art cell rightward like any other paste,
+      // so its text fills the cells beside the cover.
       if (rowCopy) {
-        await installPastedCover(rowCopy.coverPath, snapshot);
+        await pasteTextWithRowCover(text, snapshot, rowCopy);
         return;
       }
       status("Processing pasted artwork…");

@@ -508,8 +508,9 @@ only when `rowCopyMatchesClipboard` finds the same change count and the same tex
 and `rowCopyCoverTracks` limits it to selected destination Art cells that the pasted
 Art column fills. `pasteTextWithRowCover` validates the text first, then runs
 `prepareCoverChange` (the 200-cover limit, confirmation, and progress) and applies text
-and cover in one `updateTracks` patch. A paste onto only Art cells uses the snapshot
-cover the same way and otherwise reads the clipboard image.
+and cover in one `updateTracks` patch. A paste onto only Art cells takes the same
+path when the snapshot matches, so the text fills rightward from the Art column, and
+otherwise reads the clipboard image.
 Artwork revert similarly snapshots stable targets before re-extracting saved
 images and applies nothing if a required saved image cannot be loaded.
 

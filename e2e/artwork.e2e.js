@@ -376,6 +376,22 @@ export async function runRowCopyWithCover(browser, fixture) {
   await browser.waitForText(cell(1, "title"), initial.title);
   assert.deepEqual(await destinationValues(), initial);
   assert.equal(await browser.attribute(cell(0, "coverPath"), "data-value"), sourceCover, "Undo leaves the dropped source cover");
+
+  // Pasting onto only the Art cell fills rightward from it, like any paste.
+  await browser.click(cell(1, "coverPath"));
+  await browser.click("#paste-selected");
+  await waitForStatus(browser, "Pasted cell values and cover art.");
+  await browser.waitForCoverCellValue(
+    cell(1, "coverPath"),
+    value => value === sourceCover,
+    "Expected the Art-cell paste to install the copied row's cover",
+  );
+  await browser.waitForText(cell(1, "title"), sourceTitle);
+  await browser.waitForText(cell(1, "artist"), sourceArtist);
+  assert.equal(await browser.text(cell(1, "album")), initial.album, "Cells beyond the copied row stay as they are");
+  await browser.click("#undo-action");
+  await browser.waitForText(cell(1, "title"), initial.title);
+  assert.deepEqual(await destinationValues(), initial);
   await browser.click("#redo-action");
   await browser.waitForText(cell(1, "title"), sourceTitle);
   assert.equal(await browser.attribute(cell(1, "coverPath"), "data-value"), sourceCover);

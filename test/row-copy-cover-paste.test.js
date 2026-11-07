@@ -202,18 +202,23 @@ test("a confirmed paste above the limit applies text and cover without undo", as
   assert.equal(h.covers.invokes.length, 0, "no original is extracted above the limit");
 });
 
-test("pasting onto only an Art cell uses the copied cover while the copy still matches", async () => {
-  const tracks = [embedded(1)];
-  const coverOnly = {
-    tracks, fields, targets: [{ row: 0, key: "coverPath" }], bounds: { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 },
+test("pasting a copied row onto only Art cells fills the cover and the cells to its right", async () => {
+  const tracks = [embedded(1), destination(2)];
+  const artCells = {
+    tracks, fields, targets: [{ row: 0, key: "coverPath" }, { row: 1, key: "coverPath" }],
+    bounds: { firstRow: 0, lastRow: 1, firstColumn: 0, lastColumn: 0 },
   };
   const h = harness(tracks);
-  h.context.clipboardSelectionSnapshot = () => coverOnly;
+  h.context.clipboardSelectionSnapshot = () => artCells;
   await h.context.pasteSelection();
-  assert.deepEqual(h.covers_(), [SOURCE_COVER]);
+  assert.deepEqual(h.covers_(), [SOURCE_COVER, SOURCE_COVER]);
+  assert.deepEqual(h.text(), ["Source title", "Source title"]);
   assert.ok(!h.commands.includes("paste_cover_art_from_clipboard"));
-  assert.equal(h.statuses.at(-1), "Pasted cover art.");
-  assert.equal(h.text()[0], "Old 1");
+  assert.equal(h.statuses.at(-1), "Pasted cell values and cover art.");
+  assert.equal(h.state.undo.length, 1, "text and cover are one undo step");
+  h.context.applyAction(h.state.undo[0], false);
+  assert.deepEqual(h.text(), ["Old 1", "Old 2"]);
+  assert.equal(tracks[1].coverPath, "");
 });
 
 test("pasting onto only an Art cell falls back to the clipboard image when the copy no longer matches", async () => {

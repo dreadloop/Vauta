@@ -279,7 +279,7 @@ await runJourney(
 );
 if (process.platform === "darwin") {
   await runJourney(
-    "Vauta copied a row with its cover, pasted both onto another track as one undo step, and saved them without changing audio.",
+    "Vauta copied a row with its cover, pasted both onto another track's row or Art cell as one undo step, and saved them without changing audio.",
     runRowCopyWithCover,
     { batchSize: 2 },
   );
