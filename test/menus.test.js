@@ -3,7 +3,7 @@ import test from "node:test";
 import { enabledMenuItems, installMenuKeyboard } from "../menus.js";
 import { createFakeDom, fakeElement, keyEvent, menuItem, targetWithin } from "./helpers/fake-dom.js";
 import { runMainSlices } from "./helpers/main-slices.js";
-import { contextMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
+import { columnMenuHarness, contextMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
 
 function keyboardHarness({ withTrigger = true, closeOnTab = false, labels = ["a", "b", "c"] } = {}) {
   const dom = createFakeDom();
@@ -45,7 +45,7 @@ test("main.js hands the cell context menu its menu, grid, target lookup, and act
   const environment = { document: {}, window: {}, contextMenu: {}, grid: {}, targetForTrackId() {}, runContextMenuAction() {} };
   let options;
   const context = { ...environment, installCellContextMenu: received => { options = received; return {}; } };
-  runMainSlices(context, ["const cellContextMenu = installCellContextMenu(", "function runContextMenuAction("]);
+  runMainSlices(context, ["const cellContextMenu = installCellContextMenu(", "const columnContextMenu = installColumnContextMenu("]);
   assert.equal(options.document, environment.document);
   assert.equal(options.window, environment.window);
   assert.equal(options.menu, environment.contextMenu);
@@ -336,4 +336,73 @@ test("the cell context menu closes on outside presses and on window blur", () =>
   assert.equal(h.isOpen(), false);
   h.click("copy");
   assert.deepEqual(h.log.actions, [], "a menu closed by blur forgets its cell");
+});
+
+test("the column menu labels its item for the column's state and focuses it", () => {
+  const h = columnMenuHarness();
+  h.api.show({ field: "title", pinned: false }, 900, 690, h.grid);
+  assert.equal(h.isOpen(), true);
+  assert.equal(h.label.textContent, "Pin Column");
+  assert.equal(h.menu.style.left, "794px");
+  assert.equal(h.menu.style.top, "654px");
+  h.dom.runFrames();
+  assert.equal(h.dom.document.activeElement, h.item);
+  h.api.close();
+  h.api.show({ field: "title", pinned: true }, 10, 10, h.grid);
+  assert.equal(h.label.textContent, "Unpin Column");
+});
+
+test("choosing the column menu item closes it, returns focus, then toggles the remembered column", () => {
+  const h = columnMenuHarness();
+  h.api.show({ field: "filename", pinned: false }, 10, 10, h.button);
+  h.click("pin");
+  assert.equal(h.isOpen(), false);
+  assert.deepEqual(h.log.toggled, [["filename", true, true]], "the sort button has focus and the menu is closed before the toggle");
+  assert.equal(h.button.focusCount, 1);
+
+  h.click("pin");
+  assert.equal(h.log.toggled.length, 1, "a late click cannot reuse the old column");
+});
+
+test("a column menu click without the pin action only closes the menu", () => {
+  const h = columnMenuHarness();
+  h.api.show({ field: "title", pinned: false }, 10, 10, h.grid);
+  h.click(null);
+  assert.equal(h.isOpen(), false);
+  assert.deepEqual(h.log.toggled, []);
+  assert.equal(h.grid.focusCount, 1);
+});
+
+test("column menu keyboard: Escape and Tab close it and return focus to where it opened", () => {
+  for (const key of ["Escape", "Tab"]) {
+    const h = columnMenuHarness();
+    h.api.show({ field: "title", pinned: false }, 10, 10, h.button);
+    h.dom.runFrames();
+    const event = keyEvent(key);
+    h.menu.emit("keydown", event);
+    assert.equal(event.prevented, true, key);
+    assert.equal(h.isOpen(), false, key);
+    assert.equal(h.dom.document.activeElement, h.button, key);
+    assert.deepEqual(h.log.toggled, [], key);
+  }
+});
+
+test("the column menu closes on outside presses, window blur, and focus moving elsewhere", () => {
+  const h = columnMenuHarness();
+  h.api.show({ field: "title", pinned: false }, 10, 10, h.grid);
+  h.dom.fireDocument("pointerdown", { target: targetWithin("#column-context-menu") });
+  assert.equal(h.isOpen(), true, "a press inside the menu keeps it open");
+  h.dom.fireDocument("pointerdown", { target: targetWithin() });
+  assert.equal(h.isOpen(), false);
+
+  h.api.show({ field: "title", pinned: false }, 10, 10, h.grid);
+  h.dom.fireWindow("blur", {});
+  assert.equal(h.isOpen(), false);
+  assert.equal(h.grid.focusCount, 0, "a blurred window does not pull focus back");
+
+  h.api.show({ field: "title", pinned: false }, 10, 10, h.grid);
+  h.menu.emit("focusout", { relatedTarget: null });
+  assert.equal(h.isOpen(), true, "a mouse press clears focus without leaving the menu");
+  h.menu.emit("focusout", { relatedTarget: fakeElement(h.dom) });
+  assert.equal(h.isOpen(), false);
 });

@@ -424,10 +424,16 @@ transaction waits for it to finish and surfaces any errors before asking again.
   any visible metadata column other than Filename to resize it; use Left/Right while a border
   is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
   Filename automatically takes the remaining room. It stops shrinking at its
-  minimum width, after which the grid scrolls horizontally. Title stays at the
-  left edge as the grid scrolls, so each row stays identifiable; it scrolls with
-  the other columns when Title is within 110 pixels of the grid's width. Adjustable
+  minimum width, after which the grid scrolls horizontally. Adjustable
   widths are saved locally.
+- Right-click the **Title** or **Filename** header, or press the **Menu** key or
+  **Shift+F10** while its sort button has focus, and choose **Pin Column** to keep
+  that column at the edge of the grid while the others scroll sideways. Title stays
+  at the left edge and Filename at the right edge. Only one column is pinned at a
+  time, so pinning one unpins the other. A pinned header shows a pin icon at its right edge. Choose
+  **Unpin Column** from the same menu to undo it. The pinned column is saved locally
+  and used in both tag layouts. When the pinned column is within 110 pixels of the
+  grid's width, it scrolls with the others until the window is wider.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the
   **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify** or **Apple
   Music** tag layout. Auto follows the operating system's appearance as it changes.

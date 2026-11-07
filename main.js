@@ -3,10 +3,10 @@ import { createWindowChrome } from "./window-chrome.js";
 import { artworkDropTarget, createArtworkDropPreview, installArtworkDrop, resolveArtworkDragCoordinates } from "./artwork-drop.js";
 import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
-import { installCellContextMenu, installToolsMenu } from "./menus.js";
+import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
-import { installSettingsPanel, saveTagLayout, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, canFreezeColumn, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, frozenRevealScrollLeft, horizontalRevealScrollLeft, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, pasteValueError, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { installSettingsPanel, savePinnedColumn, saveTagLayout, storedPinnedColumn, storedTagLayout } from "./settings-panel.js";
+import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -279,20 +279,33 @@ const filenameContentWidthCache = createFilenameContentWidthCache(stem => {
 });
 function measureFilenameContentWidth() { return filenameContentWidthCache.widthOf(state.tracks); }
 
-// Where the frozen Title starts in the table, so the divider can tell when Title is covering other columns.
-let titleFreezeLeft = 0;
-function updateTitleDivider() {
-  table.classList.toggle("title-stuck", table.classList.contains("title-frozen") && grid.scrollLeft > titleFreezeLeft);
+// The pinned column is stored by field and applied through classes on the table.
+// activePin is null while nothing is pinned, the layout lacks the column, or the
+// column is too wide to leave room for the others. The setting and glyph remain.
+let pinnedColumn = storedPinnedColumn(settingsStorage);
+let activePin = null;
+function updatePinDivider() {
+  table.classList.toggle("pin-covering", pinCoversColumns(activePin, grid.scrollLeft, grid.clientWidth));
+}
+function applyPinnedColumn(widths) {
+  activePin = pinPlacement({ pinned: pinnedColumn, fields: editable, widths, gridWidth: grid.clientWidth });
+  for (const field of pinnableColumns) {
+    table.classList.toggle(`pin-${field}`, activePin?.field === field);
+    table.querySelector(`th[data-column="${tagFieldDefinitions[field].column}"]`)?.toggleAttribute("data-pinned", pinnedColumn === field);
+  }
+  updatePinDivider();
+}
+function togglePinnedField(field) {
+  pinnedColumn = togglePinnedColumn(pinnedColumn, field);
+  savePinnedColumn(settingsStorage, pinnedColumn);
+  applyColumnWidths();
 }
 function applyColumnWidths() {
   const contentWidth = measureFilenameContentWidth();
   const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable, filenameContentWidth: contentWidth });
   columnElements.forEach((element, column) => { element.style.width = `${layout.widths[column]}px`; });
   table.style.width = `${layout.tableWidth}px`;
-  const titleIndex = editable.indexOf("title");
-  titleFreezeLeft = layout.widths.row + editable.slice(0, Math.max(0, titleIndex)).reduce((total, field) => total + layout.widths[tagFieldDefinitions[field].column], 0);
-  table.classList.toggle("title-frozen", titleIndex >= 0 && canFreezeColumn(layout.widths[tagFieldDefinitions.title.column], grid.clientWidth));
-  updateTitleDivider();
+  applyPinnedColumn(layout.widths);
   columnResizers.forEach((handle, column) => handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column])));
 }
 function persistColumnWidths() {
@@ -370,6 +383,10 @@ function setupResizableColumns() {
   });
 }
 
+const pinGlyphPaths = [
+  "M12 17v5",
+  "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+];
 function rebuildGridColumns() {
   const colgroup = table.querySelector("colgroup");
   const headerRow = table.tHead.rows[0];
@@ -400,7 +417,21 @@ function rebuildGridColumns() {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", "m2 8 4-4 4 4");
     indicator.append(path);
-    button.append(label, indicator);
+    if (pinnableColumns.includes(field)) {
+      const pin = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      pin.classList.add("pin-indicator");
+      pin.setAttribute("viewBox", "0 0 24 24");
+      pin.setAttribute("aria-hidden", "true");
+      for (const d of pinGlyphPaths) {
+        const pinPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        pinPath.setAttribute("d", d);
+        pin.append(pinPath);
+      }
+      const pinnedLabel = document.createElement("span");
+      pinnedLabel.className = "pin-label";
+      pinnedLabel.textContent = ", pinned";
+      button.append(label, pinnedLabel, indicator, pin);
+    } else button.append(label, indicator);
     // WebKit does not focus a clicked button and treats the focus() below as
     // focus-visible, so the header records when a mouse click gave it focus.
     // Enter and Space send a click without a mousedown.
@@ -944,9 +975,9 @@ function revealRow(row) {
 function revealColumn(column) {
   const header = table.tHead.rows[0].cells[column + 1];
   if (!header) return false;
-  const title = table.classList.contains("title-frozen") ? table.tHead.rows[0].cells[editable.indexOf("title") + 1] : null;
-  // A stuck sticky header reports its stuck offsetLeft, so Title's natural position comes from the layout.
-  const nextScrollLeft = frozenRevealScrollLeft(header.offsetLeft, header.offsetWidth, grid.scrollLeft, grid.clientWidth, title ? titleFreezeLeft : undefined, title?.offsetWidth);
+  // A stuck sticky header reports its stuck offsetLeft, so the pinned column's natural position comes from the layout.
+  const columnLeft = editable[column] === activePin?.field ? activePin.left : header.offsetLeft;
+  const nextScrollLeft = pinnedRevealScrollLeft(columnLeft, header.offsetWidth, grid.scrollLeft, grid.clientWidth, activePin);
   if (nextScrollLeft === grid.scrollLeft) return false;
   grid.scrollLeft = nextScrollLeft;
   return true;
@@ -1094,7 +1125,7 @@ function handleVirtualScroll() {
   virtualRenderFrame = null;
   render();
 }
-grid.addEventListener("scroll", () => { updateTitleDivider(); handleVirtualScroll(); }, { passive: true });
+grid.addEventListener("scroll", () => { updatePinDivider(); handleVirtualScroll(); }, { passive: true });
 new ResizeObserver(() => {
   cachedViewportHeight = grid.clientHeight;
   applyColumnWidths();
@@ -1760,6 +1791,30 @@ document.addEventListener("contextmenu", e => {
 });
 const cellContextMenu = installCellContextMenu({
   document, window, menu: contextMenu, grid, targetForTrackId, runAction: runContextMenuAction,
+});
+const columnContextMenu = installColumnContextMenu({
+  document, window, menu: $("#column-context-menu"), togglePin: togglePinnedField,
+});
+function pinnableHeaderField(element) {
+  const column = element.closest?.("th[data-column]")?.dataset.column;
+  return pinnableColumns.find(field => tagFieldDefinitions[field].column === column && editable.includes(field)) ?? null;
+}
+table.tHead.addEventListener("contextmenu", event => {
+  const field = pinnableHeaderField(event.target);
+  if (!field) return;
+  event.preventDefault();
+  columnContextMenu.show({ field, pinned: pinnedColumn === field }, event.clientX, event.clientY, grid);
+});
+table.tHead.addEventListener("keydown", event => {
+  if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+  const button = event.target.closest?.(".column-sort");
+  const field = button && pinnableHeaderField(button);
+  if (!field) return;
+  // The grid's own handler would otherwise open the cell menu for the selected cell.
+  event.preventDefault();
+  event.stopPropagation();
+  const rect = button.getBoundingClientRect();
+  columnContextMenu.show({ field, pinned: pinnedColumn === field }, rect.left, rect.bottom, button);
 });
 function runContextMenuAction(action, target) {
   if (savingChanges || revertingSelection) return;

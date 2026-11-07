@@ -46,8 +46,8 @@ controls do not depend on duplicated height calculations.
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation, plus the drop wiring: native and macOS browser drop listeners, the 50,000-item drop bound, routing of image drops to artwork and other drops to import, and the drag-state hooks |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
-| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, and cell context menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item) and the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`) |
-| `settings-panel.js` | The Settings panel (open, close, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` setting |
+| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), and the column header menu with its single Pin Column or Unpin Column item |
+| `settings-panel.js` | The Settings panel (open, close, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` and `vauta-pinned-column` settings |
 | `find-replace.js` | The Find bar, the Find menu, and Replace: the Find state (query, field, case, matches, current match and anchor), the folded search index, result text and control states, match navigation, Replace and next, Replace all, the oversized-replacement dialog, and their keyboard handling including the IME guards. Pure scans and plans stay in `track-state.js` |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
@@ -115,12 +115,13 @@ and invalidate cached row rectangles.
 `#grid-wrap` is the grid's only tab stop; cells use `tabindex="-1"`. With nothing
 selected, the first Arrow key or Enter selects the first visible cell. Arrow and
 Tab moves, and Shift+Arrow range extension, scroll the grid vertically with
-`revealRow` and sideways with `frozenRevealScrollLeft` in `track-state.js`, which
+`revealRow` and sideways with `pinnedRevealScrollLeft` in `track-state.js`, which
 wraps `horizontalRevealScrollLeft`. Starting an edit reveals the cell's column the
 same way. Mouse clicks that only select do not scroll sideways. Tab at the last cell and Shift+Tab at the first
 cell leave the grid. The ContextMenu key and Shift+F10 open the cell context menu
 at the active cell. The Find menu (in `find-replace.js`), Tools menu, and cell context menu share
 `installMenuKeyboard` from `menus.js`, which handles Arrow, Home, End, and Escape.
+The column header menu in `menus.js` (`installColumnContextMenu`) shares it too.
 
 The main editor reserves Escape for editing cancellation, surface dismissal, and
 selection clearing. A document handler clears selection only after existing
@@ -177,15 +178,29 @@ those columns are derived rather than user-controlled. The maximum measured
 filename width is cached across resize events and sorting. Appended tracks extend
 the cached maximum by measuring only their own names. Removing tracks or changing
 a filename invalidates the maximum so it can shrink on the next measurement.
-Title is frozen with `position: sticky; left: 0` on its header and cells, so the
-row number and Art scroll away before it sticks. Column order and DOM order do
-not change, so selection, TSV, keyboard, and Find order are unaffected. The
-`title-frozen` class on the table is set from the layout pass and cleared when
-Title is wider than the grid minus 110 pixels (`canFreezeColumn`). The
-`title-stuck` class strengthens the right divider once the grid has scrolled
-past Title's start. Frozen cells paint opaque backgrounds in every state, sit
-above scrolled cells, and sit below the sticky header row, with the Title header
-above the other headers. The sideways reveal keeps the target column clear of the frozen Title.
+Nothing is sticky sideways by default. The owner can pin Title or Filename, one at
+a time, from the column header menu (right-click, or the Menu key or Shift+F10 on the
+header's sort button). `main.js` keeps the choice in `pinnedColumn` and stores it
+under `vauta-pinned-column` (`title`, `filename`, or absent; any other value is
+ignored), shared by both tag layouts. The layout pass calls `pinPlacement` in
+`track-state.js`, which returns the pinned column's side, natural offset, and width,
+or null when the column is not in the layout or is wider than the grid minus 110
+pixels. In that case the pin pauses: the setting and the header's pin glyph stay.
+An active pin sets `pin-title` or `pin-filename` on the table. Title sticks with
+`left: 0` once the row number and Art scroll away, and Filename, the last column,
+sticks with `right: 0`, on both its header and cells. Column order and DOM order
+do not change, so selection, TSV, keyboard, and Find order and saved widths are
+unaffected. The `pin-covering` class (`pinCoversColumns`) strengthens the divider
+on the pinned column's inner edge only while it covers other columns. Pinned cells
+paint opaque backgrounds in every state, sit above scrolled cells, and sit below the
+sticky header row, with the pinned header above the other headers. A pinned header
+shows a pin glyph and a visually hidden ", pinned" in its sort button's name. The
+glyph is positioned at the button's trailing edge, outside the label and chevron row,
+so pinning never moves the label or the sort chevron.
+`pinnedRevealScrollLeft` keeps the target column beside the pinned column when
+arrow keys, Tab, Find, the context menu, or an edit scroll sideways. A stuck sticky
+header reports its stuck `offsetLeft`, so the reveal uses the pinned column's natural
+offset from the layout.
 The session-wide unsaved-track count is derived from current values and cached
 against a version counter that is bumped on every mutation, save success, and
 import, so per-frame renders do not rescan the full session.
@@ -231,7 +246,7 @@ command resumes after or before that anchor and only then scrolls to another
 result. Query changes and explicit navigation center the current row within the
 available grid height when the list is tall enough; normal editing continues to
 use the minimum scroll needed to reveal a cell. Next and previous navigation,
-including Replace and next, also scrolls sideways with `frozenRevealScrollLeft` so the current match's column is
+including Replace and next, also scrolls sideways with `pinnedRevealScrollLeft` so the current match's column is
 fully visible; typing a query and mutation-driven refreshes never scroll sideways.
 
 Find and replace plans complete stable-ID patches in `track-state.js` before

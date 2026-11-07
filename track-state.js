@@ -424,47 +424,79 @@ export function centeredRowScrollTop(totalRows, row, viewportHeight, rowHeight) 
   return Math.max(0, Math.min(centered, Math.max(0, (totalRows * rowHeight) - visibleHeight)));
 }
 
-// Returns the scrollLeft that makes a column fully visible to the right of any
-// frozen leading columns. It returns the current scrollLeft when the column is
-// already fully visible, and aligns the column's left edge when it is wider than
-// the space available.
-export function horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth = 0) {
-  if (![columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth].every(Number.isFinite)) {
+// Returns the scrollLeft that makes a column fully visible between any pinned
+// leading and trailing columns. It returns the current scrollLeft when the column
+// is already fully visible, and aligns the column's left edge when it is wider
+// than the space available.
+export function horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth = 0, trailingWidth = 0) {
+  if (![columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth, trailingWidth].every(Number.isFinite)) {
     return Number.isFinite(viewportLeft) ? viewportLeft : 0;
   }
   const visibleLeft = viewportLeft + Math.max(0, frozenWidth);
-  const visibleRight = viewportLeft + viewportWidth;
+  const visibleRight = viewportLeft + viewportWidth - Math.max(0, trailingWidth);
   const columnRight = columnLeft + columnWidth;
   let next = viewportLeft;
   if (columnLeft < visibleLeft || columnRight - columnLeft > visibleRight - visibleLeft) next = columnLeft - Math.max(0, frozenWidth);
-  else if (columnRight > visibleRight) next = columnRight - viewportWidth;
+  else if (columnRight > visibleRight) next = columnRight - viewportWidth + Math.max(0, trailingWidth);
   return Math.max(0, next);
 }
 
-// Grid width that must stay free for scrolling columns beside the frozen column.
-export const frozenColumnScrollRoom = 110;
+// Only these columns can be pinned, and only one at a time. Title sticks to the
+// grid's left edge and Filename, the last column, to its right edge.
+const pinSides = Object.freeze({ title: "left", filename: "right" });
+export const pinnableColumns = Object.freeze(Object.keys(pinSides));
 
-// A frozen column stays only while it leaves room for the other columns to
-// scroll beside it.
-export function canFreezeColumn(columnWidth, gridWidth) {
-  return Number.isFinite(columnWidth) && Number.isFinite(gridWidth)
-    && columnWidth > 0 && columnWidth <= gridWidth - frozenColumnScrollRoom;
+// Grid width that must stay free for scrolling columns beside the pinned column.
+export const pinnedColumnScrollRoom = 110;
+
+export function sanitizePinnedColumn(value) {
+  return pinnableColumns.includes(value) ? value : null;
 }
 
-// Like horizontalRevealScrollLeft, for a grid whose column at frozenLeft is
-// sticky at the viewport's left edge. Columns before it scroll away to its left,
-// so they ignore it. The frozen column itself is visible once the grid has
-// scrolled to it. Columns after it must clear its width.
-export function frozenRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenLeft, frozenWidth) {
-  if (!Number.isFinite(frozenLeft) || !Number.isFinite(frozenWidth) || frozenWidth <= 0 || columnLeft < frozenLeft) {
-    return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth);
+// Pinning the pinned column again unpins it; pinning another column replaces it.
+export function togglePinnedColumn(current, field) {
+  if (!pinnableColumns.includes(field)) return sanitizePinnedColumn(current);
+  return current === field ? null : field;
+}
+
+// Where the pinned column sticks, or null when nothing is pinned, the column is
+// not in this layout, or it is too wide to leave room for the other columns.
+// left is the column's natural offset in the table. widths comes from columnLayout.
+export function pinPlacement({ pinned, fields, widths, gridWidth }) {
+  if (!pinnableColumns.includes(pinned)) return null;
+  const index = fields.indexOf(pinned);
+  if (index < 0) return null;
+  const width = widths[tagFieldDefinitions[pinned].column];
+  if (!Number.isFinite(width) || !Number.isFinite(gridWidth) || width <= 0 || width > gridWidth - pinnedColumnScrollRoom) return null;
+  const left = fields.slice(0, index).reduce((total, field) => total + widths[tagFieldDefinitions[field].column], widths.row);
+  return { field: pinned, side: pinSides[pinned], left, width };
+}
+
+// Whether the pinned column currently sits over columns that scroll beneath it.
+// The right-hand test allows one pixel for fractional scroll positions.
+export function pinCoversColumns(pin, scrollLeft, viewportWidth) {
+  if (!pin || !Number.isFinite(scrollLeft) || !Number.isFinite(viewportWidth)) return false;
+  return pin.side === "left" ? scrollLeft > pin.left : scrollLeft + viewportWidth < pin.left + pin.width - 1;
+}
+
+// Like horizontalRevealScrollLeft, for a grid with a pinned column. A left pin
+// hides the columns after it as they scroll beneath, and columns before it
+// scroll away to its left. A right pin hides the columns before it, and the
+// pinned column itself is always visible. columnLeft must be the pinned column's
+// natural offset (pin.left), because a stuck header reports its stuck offset.
+export function pinnedRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, pin) {
+  if (!pin) return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth);
+  if (pin.side === "right") {
+    if (columnLeft >= pin.left) return Number.isFinite(viewportLeft) ? viewportLeft : 0;
+    return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, 0, pin.width);
   }
-  if (columnLeft < frozenLeft + frozenWidth) {
-    return viewportLeft >= frozenLeft
+  if (columnLeft < pin.left) return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth);
+  if (columnLeft < pin.left + pin.width) {
+    return viewportLeft >= pin.left
       ? viewportLeft
       : horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth);
   }
-  return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, frozenWidth);
+  return horizontalRevealScrollLeft(columnLeft, columnWidth, viewportLeft, viewportWidth, pin.width);
 }
 
 // Maps a menu navigation key to the index that should receive focus, or null

@@ -13,8 +13,8 @@ import { runCoverExtraction, runCoverPreview } from "./cover-preview.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
 import { runDanglingConflict, runFilenameConflict, runSwapThenSave } from "./filename-conflict.e2e.js";
 import { runFilenameFormatter, runUncertainFormatterRecovery } from "./filename-formatter.e2e.js";
+import { runColumnPinning } from "./column-pinning.e2e.js";
 import { runFind } from "./find.e2e.js";
-import { runFrozenTitle } from "./frozen-title.e2e.js";
 import { runFindEmpty } from "./find-empty.e2e.js";
 import { createFlacFixture } from "./flac-fixture.js";
 import { runGoldenPath } from "./golden-path.e2e.js";
@@ -332,8 +332,8 @@ await runJourney(
   runResponsiveToolbar,
 );
 await runJourney(
-  "Vauta kept Title frozen at the left edge while the grid scrolled sideways, and Arrow keys revealed columns beside it.",
-  runFrozenTitle,
+  "Vauta pinned Title or Filename at the grid's edge while it scrolled sideways, and Arrow keys revealed columns beside it.",
+  runColumnPinning,
   { batchSize: 3 },
 );
 await runJourney(

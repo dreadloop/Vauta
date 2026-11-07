@@ -1,6 +1,7 @@
-import { isDarkTheme, resolveTheme, sanitizeTagLayout } from "./track-state.js";
+import { isDarkTheme, resolveTheme, sanitizePinnedColumn, sanitizeTagLayout } from "./track-state.js";
 
 const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout";
+const PINNED_COLUMN_STORAGE_KEY = "vauta-pinned-column";
 
 // getStorage is called inside each try block because merely reading
 // window.localStorage can throw when the webview blocks site data.
@@ -12,6 +13,18 @@ export function storedTagLayout(getStorage) {
 export function saveTagLayout(getStorage, layout, warn = console.warn) {
   try { getStorage().setItem(TAG_LAYOUT_STORAGE_KEY, layout); }
   catch (error) { warn("Could not save the tag layout setting", error); }
+}
+
+export function storedPinnedColumn(getStorage) {
+  try { return sanitizePinnedColumn(getStorage().getItem(PINNED_COLUMN_STORAGE_KEY)); }
+  catch { return null; }
+}
+
+export function savePinnedColumn(getStorage, column, warn = console.warn) {
+  try {
+    if (column) getStorage().setItem(PINNED_COLUMN_STORAGE_KEY, column);
+    else getStorage().removeItem(PINNED_COLUMN_STORAGE_KEY);
+  } catch (error) { warn("Could not save the pinned column", error); }
 }
 
 // Applying a tag layout rewrites the grid, selection, and Find state, so main.js

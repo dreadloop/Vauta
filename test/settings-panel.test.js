@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { saveTagLayout, storedTagLayout } from "../settings-panel.js";
+import { savePinnedColumn, saveTagLayout, storedPinnedColumn, storedTagLayout } from "../settings-panel.js";
 import * as state from "../track-state.js";
 import { keyEvent } from "./helpers/fake-dom.js";
 import { sourceSection } from "./helpers/source-section.js";
@@ -379,4 +379,32 @@ test("layout switching retains invalid active input and restores the selected la
   assert.equal(context.tagLayout, "appleMusic");
   assert.equal(context.state.editing.key, "trackNumber");
   assert.equal(changed, false);
+});
+
+test("the pinned column persists under one key, and an unpinned column removes it", () => {
+  const storage = memoryStorage();
+  assert.equal(storedPinnedColumn(() => storage), null);
+  savePinnedColumn(() => storage, "filename");
+  assert.equal(storage.getItem("vauta-pinned-column"), "filename");
+  assert.equal(storedPinnedColumn(() => storage), "filename");
+  savePinnedColumn(() => storage, "title");
+  assert.equal(storedPinnedColumn(() => storage), "title");
+  savePinnedColumn(() => storage, null);
+  assert.equal(storage.getItem("vauta-pinned-column"), null);
+  assert.equal(storedPinnedColumn(() => storage), null);
+});
+
+test("an unknown stored pinned column is ignored", () => {
+  for (const value of ["artist", "TITLE", "", "null", "title,filename"]) {
+    assert.equal(storedPinnedColumn(() => memoryStorage({ "vauta-pinned-column": value })), null, value);
+  }
+});
+
+test("blocked storage leaves nothing pinned and warns when saving", () => {
+  const blocked = () => { throw new Error("blocked"); };
+  assert.equal(storedPinnedColumn(blocked), null);
+  const warnings = [];
+  savePinnedColumn(blocked, "title", (...args) => warnings.push(args[0]));
+  savePinnedColumn(blocked, null, (...args) => warnings.push(args[0]));
+  assert.deepEqual(warnings, ["Could not save the pinned column", "Could not save the pinned column"]);
 });

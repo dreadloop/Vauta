@@ -72,6 +72,18 @@ export function installToolsMenu({ document, window, trigger, menu, closeFindMen
   return { open, close };
 }
 
+// Shows a fixed-position menu at x, y, kept inside the window, and focuses its
+// first enabled item.
+function showMenuAt(window, menu, x, y) {
+  menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 6)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 6)}px`;
+  menu.classList.remove("hidden");
+  // Measure after it becomes visible so a menu near an edge stays on-screen.
+  menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - menu.offsetWidth - 6))}px`;
+  menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - menu.offsetHeight - 6))}px`;
+  window.requestAnimationFrame(() => menu.querySelector('[role="menuitem"]:not(.hidden):not([disabled])')?.focus());
+}
+
 // main.js prepares the menu's labels and selection before calling show(). Actions
 // run through runAction after the menu closes and focus has returned to the grid.
 export function installCellContextMenu({ document, window, menu, grid, targetForTrackId, runAction }) {
@@ -86,13 +98,7 @@ export function installCellContextMenu({ document, window, menu, grid, targetFor
   function show({ trackId, key }, x, y) {
     contextCell = { trackId, key };
     contextMenuReturnFocus = grid;
-    menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 6)}px`;
-    menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 6)}px`;
-    menu.classList.remove("hidden");
-    // Measure after it becomes visible so a menu near an edge stays on-screen.
-    menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - menu.offsetWidth - 6))}px`;
-    menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - menu.offsetHeight - 6))}px`;
-    window.requestAnimationFrame(() => menu.querySelector('[role="menuitem"]:not(.hidden):not([disabled])')?.focus());
+    showMenuAt(window, menu, x, y);
   }
   menu.addEventListener("click", e => {
     const action = e.target.closest("button")?.dataset.action;
@@ -112,6 +118,44 @@ export function installCellContextMenu({ document, window, menu, grid, targetFor
   // WebKit clears focus on mousedown over a button, so only a move to another
   // element closes the menu. Closing on any focus loss would hide the menu before
   // a mouse click on one of its items lands.
+  menu.addEventListener("focusout", event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) close();
+  });
+  return { show, close };
+}
+
+// The menu a pinnable column header opens. Its one item pins or unpins that
+// column. focusTarget gets focus back when the menu closes: the header's sort
+// button after a keyboard open, the grid after a right-click.
+export function installColumnContextMenu({ document, window, menu, togglePin }) {
+  const label = menu.querySelector("[data-label]");
+  let contextField = null;
+  let returnFocus = null;
+  function close(restoreFocus = false) {
+    contextField = null;
+    menu.classList.add("hidden");
+    if (restoreFocus) returnFocus?.focus?.();
+    returnFocus = null;
+  }
+  function show({ field, pinned }, x, y, focusTarget) {
+    contextField = field;
+    returnFocus = focusTarget;
+    label.textContent = pinned ? "Unpin Column" : "Pin Column";
+    showMenuAt(window, menu, x, y);
+  }
+  menu.addEventListener("click", event => {
+    const field = contextField;
+    const action = event.target.closest("button")?.dataset.action;
+    close(true);
+    if (action === "pin" && field) togglePin(field);
+  });
+  document.addEventListener("pointerdown", event => { if (!event.target.closest("#column-context-menu")) close(); }, true);
+  window.addEventListener("blur", () => close());
+  installMenuKeyboard(menu, {
+    items: enabledMenuItems(menu),
+    close: () => close(true),
+    closeOnTab: true,
+  });
   menu.addEventListener("focusout", event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close();
   });

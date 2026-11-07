@@ -14,7 +14,7 @@ async function editCell(browser, key, value) {
 }
 
 async function headerLabels(browser) {
-  return browser.executeSync(`return [...document.querySelectorAll("#track-grid thead th")].map(header => header.textContent.trim());`);
+  return browser.executeSync(`return [...document.querySelectorAll("#track-grid thead th")].map(header => (header.querySelector(".column-sort-label") ?? header).textContent.trim());`);
 }
 
 export async function runMetadataLayouts(browser, fixture) {

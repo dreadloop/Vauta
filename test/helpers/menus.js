@@ -1,4 +1,4 @@
-import { installCellContextMenu, installToolsMenu } from "../../menus.js";
+import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "../../menus.js";
 import { createFakeDom, fakeElement, menuItem } from "./fake-dom.js";
 
 // The Tools menu with fakes for what main.js injects. The trigger and every item
@@ -64,5 +64,27 @@ export function contextMenuHarness({ tracks = [1, 2], itemNames = ["edit", "copy
     dom, grid, menu, items, log, api, present, clickOn,
     isOpen: () => !menu.classes.has("hidden"),
     click: action => menu.emit("click", clickOn(action)),
+  };
+}
+
+// The column header menu: one Pin item whose label the menu sets on show.
+export function columnMenuHarness() {
+  const dom = createFakeDom();
+  const grid = fakeElement(dom, { name: "grid" });
+  const button = fakeElement(dom, { name: "sort button" });
+  const item = menuItem(dom, "pin", { dataset: { action: "pin" } });
+  const label = fakeElement(dom, { name: "label" });
+  const menu = fakeElement(dom, { hidden: true, items: [item], selectors: new Map([["[data-label]", label]]) });
+  menu.offsetWidth = 200;
+  menu.offsetHeight = 40;
+  const log = { toggled: [] };
+  const api = installColumnContextMenu({
+    document: dom.document, window: dom.window, menu,
+    togglePin: field => log.toggled.push([field, dom.document.activeElement === grid || dom.document.activeElement === button, menu.classes.has("hidden")]),
+  });
+  return {
+    dom, grid, button, item, label, menu, log, api,
+    isOpen: () => !menu.classes.has("hidden"),
+    click: action => menu.emit("click", { target: { closest: () => (action === null ? null : { dataset: { action } }) } }),
   };
 }

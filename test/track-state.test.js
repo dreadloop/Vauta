@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as state from "../track-state.js";
 
-import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, frozenRevealScrollLeft, canFreezeColumn, menuFocusIndex } from "../track-state.js";
+import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex, pinCoversColumns, pinPlacement, pinnableColumns, pinnedRevealScrollLeft, sanitizePinnedColumn, togglePinnedColumn } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -1317,43 +1317,120 @@ test("horizontal reveal keeps the target clear of a frozen leading column", () =
   assert.equal(horizontalRevealScrollLeft(100, 450, 100, 400, 120), 0);
 });
 
-test("a column freezes only while it leaves 110 pixels for the others", () => {
-  assert.equal(canFreezeColumn(300, 760), true);
-  assert.equal(canFreezeColumn(650, 760), true);
-  assert.equal(canFreezeColumn(651, 760), false);
-  assert.equal(canFreezeColumn(300, 400), false);
-  assert.equal(canFreezeColumn(300, 0), false);
-  assert.equal(canFreezeColumn(Number.NaN, 760), false);
-  assert.equal(canFreezeColumn(0, 760), false);
+test("horizontal reveal keeps the target clear of a trailing pinned column", () => {
+  assert.equal(horizontalRevealScrollLeft(300, 100, 0, 400, 0, 120), 120);
+  assert.equal(horizontalRevealScrollLeft(200, 100, 0, 400, 0, 120), 20);
+  assert.equal(horizontalRevealScrollLeft(150, 100, 0, 400, 0, 120), 0);
+  assert.equal(horizontalRevealScrollLeft(150, 100, 200, 400, 0, 120), 150);
+  assert.equal(horizontalRevealScrollLeft(100, 400, 0, 400, 0, 120), 100);
 });
 
-// Frozen Title spans 100..300 in the table, so it sticks once the grid scrolls past 100.
-test("frozen reveal keeps a later column clear of the frozen column", () => {
-  assert.equal(frozenRevealScrollLeft(500, 100, 150, 400, 100, 200), 200);
-  assert.equal(frozenRevealScrollLeft(500, 100, 300, 400, 100, 200), 300);
-  assert.equal(frozenRevealScrollLeft(300, 100, 300, 400, 100, 200), 100);
-  assert.equal(frozenRevealScrollLeft(650, 100, 150, 400, 100, 200), 350);
+test("only Title and Filename can be pinned, and only one at a time", () => {
+  assert.deepEqual([...pinnableColumns], ["title", "filename"]);
+  assert.equal(togglePinnedColumn(null, "title"), "title");
+  assert.equal(togglePinnedColumn("title", "title"), null);
+  assert.equal(togglePinnedColumn("title", "filename"), "filename");
+  assert.equal(togglePinnedColumn("filename", "title"), "title");
+  assert.equal(togglePinnedColumn("filename", "filename"), null);
+  assert.equal(togglePinnedColumn("title", "artist"), "title");
+  assert.equal(togglePinnedColumn(null, "artist"), null);
+  assert.equal(togglePinnedColumn("artist", "album"), null);
 });
 
-test("frozen reveal does not scroll for columns the frozen column cannot cover", () => {
-  assert.equal(frozenRevealScrollLeft(300, 100, 0, 400, 100, 200), 0);
-  assert.equal(frozenRevealScrollLeft(300, 150, 0, 400, 100, 200), 50);
+test("a stored pinned column outside the pinnable set is ignored", () => {
+  assert.equal(sanitizePinnedColumn("title"), "title");
+  assert.equal(sanitizePinnedColumn("filename"), "filename");
+  for (const value of ["artist", "Title", "", null, undefined, 3, {}, "__proto__", "toString"]) assert.equal(sanitizePinnedColumn(value), null);
 });
 
-test("frozen reveal leaves the frozen column alone once it is stuck", () => {
-  assert.equal(frozenRevealScrollLeft(100, 200, 100, 400, 100, 200), 100);
-  assert.equal(frozenRevealScrollLeft(100, 200, 500, 400, 100, 200), 500);
-  assert.equal(frozenRevealScrollLeft(100, 200, 0, 400, 100, 200), 0);
-  assert.equal(frozenRevealScrollLeft(300, 200, 0, 250, 300, 200), 250);
+const pinWidths = { row: 42, cover_path: 45, title: 240, artist: 200, album: 200, filename: 255 };
+const pinFields = ["coverPath", "title", "artist", "album", "filename"];
+
+test("Title pins to the left at its natural offset and Filename to the right", () => {
+  assert.deepEqual(pinPlacement({ pinned: "title", fields: pinFields, widths: pinWidths, gridWidth: 760 }), { field: "title", side: "left", left: 87, width: 240 });
+  assert.deepEqual(pinPlacement({ pinned: "filename", fields: pinFields, widths: pinWidths, gridWidth: 760 }), { field: "filename", side: "right", left: 727, width: 255 });
 });
 
-test("frozen reveal scrolls back to a column before the frozen column", () => {
-  assert.equal(frozenRevealScrollLeft(40, 60, 500, 400, 100, 200), 40);
+test("nothing is pinned by default, for an unpinnable value, or when the column is not in the layout", () => {
+  assert.equal(pinPlacement({ pinned: null, fields: pinFields, widths: pinWidths, gridWidth: 760 }), null);
+  assert.equal(pinPlacement({ pinned: "artist", fields: pinFields, widths: pinWidths, gridWidth: 760 }), null);
+  assert.equal(pinPlacement({ pinned: "title", fields: ["coverPath", "artist", "filename"], widths: pinWidths, gridWidth: 760 }), null);
 });
 
-test("frozen reveal matches the plain helper without a frozen column", () => {
-  assert.equal(frozenRevealScrollLeft(450, 100, 100, 400, undefined, undefined), horizontalRevealScrollLeft(450, 100, 100, 400));
-  assert.equal(frozenRevealScrollLeft(450, 100, 100, 400, 100, 0), horizontalRevealScrollLeft(450, 100, 100, 400));
+test("a pin pauses while the column leaves under 110 pixels for the others", () => {
+  const place = (width, gridWidth) => pinPlacement({ pinned: "title", fields: pinFields, widths: { ...pinWidths, title: width }, gridWidth });
+  assert.notEqual(place(650, 760), null);
+  assert.equal(place(651, 760), null);
+  assert.equal(place(300, 400), null);
+  assert.equal(place(300, 0), null);
+  assert.equal(place(Number.NaN, 760), null);
+  assert.equal(place(0, 760), null);
+});
+
+test("a left pin covers columns once the grid scrolls past its offset", () => {
+  const pin = { side: "left", left: 100, width: 200 };
+  assert.equal(pinCoversColumns(pin, 0, 400), false);
+  assert.equal(pinCoversColumns(pin, 100, 400), false);
+  assert.equal(pinCoversColumns(pin, 101, 400), true);
+});
+
+test("a right pin covers columns until the grid scrolls to its right end", () => {
+  const pin = { side: "right", left: 700, width: 300 };
+  assert.equal(pinCoversColumns(pin, 0, 400), true);
+  assert.equal(pinCoversColumns(pin, 598, 400), true);
+  assert.equal(pinCoversColumns(pin, 600, 400), false);
+  assert.equal(pinCoversColumns(pin, 599.5, 400), false);
+  assert.equal(pinCoversColumns(null, 50, 400), false);
+  assert.equal(pinCoversColumns(pin, Number.NaN, 400), false);
+});
+
+// A pinned Title spans 100..300 in the table, so it sticks once the grid scrolls past 100.
+const leftPin = { side: "left", left: 100, width: 200 };
+
+test("a left pin keeps a later column clear of the pinned column", () => {
+  assert.equal(pinnedRevealScrollLeft(500, 100, 150, 400, leftPin), 200);
+  assert.equal(pinnedRevealScrollLeft(500, 100, 300, 400, leftPin), 300);
+  assert.equal(pinnedRevealScrollLeft(300, 100, 300, 400, leftPin), 100);
+  assert.equal(pinnedRevealScrollLeft(650, 100, 150, 400, leftPin), 350);
+});
+
+test("a left pin does not scroll for columns it cannot cover", () => {
+  assert.equal(pinnedRevealScrollLeft(300, 100, 0, 400, leftPin), 0);
+  assert.equal(pinnedRevealScrollLeft(300, 150, 0, 400, leftPin), 50);
+});
+
+test("a left pin leaves the pinned column alone once it is stuck", () => {
+  assert.equal(pinnedRevealScrollLeft(100, 200, 100, 400, leftPin), 100);
+  assert.equal(pinnedRevealScrollLeft(100, 200, 500, 400, leftPin), 500);
+  assert.equal(pinnedRevealScrollLeft(100, 200, 0, 400, leftPin), 0);
+  assert.equal(pinnedRevealScrollLeft(300, 200, 0, 250, { side: "left", left: 300, width: 200 }), 250);
+});
+
+test("a left pin scrolls back to a column before it", () => {
+  assert.equal(pinnedRevealScrollLeft(40, 60, 500, 400, leftPin), 40);
+});
+
+// A pinned Filename spans 700..1000 in the table and sticks to the right edge.
+const rightPin = { side: "right", left: 700, width: 300 };
+
+test("a right pin keeps an earlier column clear of the pinned column", () => {
+  assert.equal(pinnedRevealScrollLeft(400, 200, 0, 600, rightPin), 300);
+  assert.equal(pinnedRevealScrollLeft(400, 200, 300, 600, rightPin), 300);
+  assert.equal(pinnedRevealScrollLeft(100, 200, 0, 600, rightPin), 0);
+});
+
+test("a right pin scrolls back to a column that scrolled off the left", () => {
+  assert.equal(pinnedRevealScrollLeft(200, 200, 400, 600, rightPin), 200);
+});
+
+test("a right pin leaves the pinned column alone because it is always visible", () => {
+  assert.equal(pinnedRevealScrollLeft(700, 300, 0, 600, rightPin), 0);
+  assert.equal(pinnedRevealScrollLeft(700, 300, 400, 600, rightPin), 400);
+  assert.equal(pinnedRevealScrollLeft(700, 300, Number.NaN, 600, rightPin), 0);
+});
+
+test("reveal without a pin matches the plain helper", () => {
+  assert.equal(pinnedRevealScrollLeft(450, 100, 100, 400, null), horizontalRevealScrollLeft(450, 100, 100, 400));
 });
 
 test("horizontal reveal ignores non-finite measurements", () => {

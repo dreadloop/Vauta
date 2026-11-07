@@ -42,6 +42,7 @@ function headerHarness({ sort = { column: null, direction: 0 } } = {}) {
   colgroup.querySelectorAll = () => [];
   const context = {
     editable: ["coverPath", "title", "artist"], tagFieldDefinitions: state.tagFieldDefinitions,
+    pinnableColumns: state.pinnableColumns, pinGlyphPaths: ["M0 0"],
     state: { sort }, document: { createElement: fakeNode, createElementNS: (_namespace, tag) => fakeNode(tag) },
     table: { querySelector: () => colgroup, tHead: { rows: [headerRow] } },
     sortTracks: column => sorted.push(column), setupResizableColumns() {}, columnElements: null,
@@ -77,6 +78,22 @@ test("a rebuilt header row exposes only the active direction", () => {
   assert.deepEqual(descending.headers.map(header => header.attributes.get("aria-sort")), [undefined, undefined, "descending"]);
   const cleared = headerHarness({ sort: { column: "artist", direction: 0 } });
   assert.deepEqual(cleared.headers.map(header => header.attributes.get("aria-sort")), [undefined, undefined, undefined]);
+});
+
+test("only the pinnable headers carry a hidden pin glyph and a pinned label for assistive technology", () => {
+  const { headers } = headerHarness();
+  const [art, title, artist] = headers;
+  const parts = header => header.children[0].children;
+  assert.equal(parts(art).length, 2, "Art has a label and a sort chevron");
+  assert.equal(parts(artist).length, 2, "Artist has a label and a sort chevron");
+  // ", pinned" follows the label so the name reads "Title, pinned"; the glyph is
+  // positioned at the trailing edge and comes last.
+  const [label, pinned, chevron, glyph] = parts(title);
+  assert.equal(label.textContent, "Title");
+  assert.equal(glyph.tag, "svg");
+  assert.equal(glyph.attributes.get("aria-hidden"), "true");
+  assert.equal(pinned.textContent, ", pinned");
+  assert.equal(chevron.attributes.get("aria-hidden"), "true");
 });
 
 test("sorting by a column updates aria-sort on exactly that header", () => {
