@@ -317,10 +317,16 @@ dispatches the action. The Find menu lives with the Find bar in `find-replace.js
 
 `find-replace.js` exports `installFindReplace`, which owns the Find state object and the
 folded search index and returns `state`, `open`, `closeMenu`, `updateControls`,
-`refreshResults`, `refreshHighlights`, `currentMatchId`, `rebuildFieldOptions`,
-`dropUnsearchableField`, and `invalidateSearchText`. `main.js` reads `find.state` (`open`,
-`matchMasks`, `findHighlightsDirty`) while it renders cells and applies the `find-match` and
-`find-current` classes in `updateTrackCell`, but never writes it. The module receives
+`refreshResults`, `refreshHighlights`, `currentMatchId`, `markCellText`,
+`rebuildFieldOptions`, `dropUnsearchableField`, and `invalidateSearchText`. `main.js` reads
+`find.state` (`open`, `matchMasks`, `findHighlightsDirty`) while it renders cells and applies
+the `find-match` and `find-current` classes in `updateTrackCell`, but never writes it.
+`markCellText` wraps the matched text of a mounted cell in `<mark class="find-text">`, using
+`findTextSpans` from `track-state.js`, the same ranges that Replace changes. It remembers
+what each cell shows and rebuilds a cell only when its value, the query, or Match case
+changes, so scrolling and repeated highlight passes do not touch unchanged cells.
+`updateTrackCell` passes `rewritten` after it replaces a cell's text, because that drops
+the marks. Cell `textContent` stays the displayed value either way. The module receives
 `state`, the element references, and callbacks: `isBusy` (a save or revert is running, which
 disables Replace), `searchableFields`, `forEachRenderedCell` (visits mounted cells for the
 highlight pass), `targetForTrackId`, `centerRow`, `revealField`, `render`, `applyAction`,

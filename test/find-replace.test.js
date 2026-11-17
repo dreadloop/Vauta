@@ -1026,3 +1026,39 @@ test("case-sensitive queries bypass the folded text cache", () => {
   h.typeQuery("Needle");
   assert.deepEqual(matchIds(h), ["1:title", "3:title"]);
 });
+
+test("Find marks the matched text inside each matching cell, the same text Replace would change", () => {
+  const h = findHarness({ tracks: [...needleTracks(), makeTrack(4, { title: "na NA na", album: "Ｎeedle wide" })] });
+  h.openFind();
+  h.typeQuery("needle");
+  assert.equal(h.cellMarks(1, "title"), "[Needle] one");
+  assert.equal(h.cellMarks(2, "artist"), "[needle] two");
+  assert.equal(h.cellMarks(3, "album"), "[needle] album");
+  assert.equal(h.cellMarks(1, "artist"), "Band", "a cell that does not match keeps plain text");
+  // NFKC folding matches the full-width letter, and the mark covers the original character.
+  assert.equal(h.cellMarks(4, "album"), "[Ｎeedle] wide");
+
+  h.typeQuery("na");
+  assert.equal(h.cellMarks(4, "title"), "[na] [NA] [na]", "every occurrence is marked");
+  h.elements.findMatchCase.onclick();
+  assert.equal(h.cellMarks(4, "title"), "[na] NA [na]", "Match case narrows the marks");
+
+  // An unchanged cell is not rebuilt on the next highlight pass.
+  const pieces = h.cells.get(4).get("title").children;
+  h.find.refreshHighlights();
+  assert.equal(h.cells.get(4).get("title").children, pieces);
+
+  h.elements.closeButton.onclick();
+  assert.equal(h.cellMarks(4, "title"), "na NA na", "closing Find restores plain text");
+});
+
+test("empty-field Find marks whole cells, not text", () => {
+  const h = findHarness({ tracks: [makeTrack(1, { title: "", artist: "Set" })] });
+  h.openFind();
+  h.elements.findEmpty.onclick();
+  assert.deepEqual(h.cellClasses(1, "title"), ["find-current", "find-match"]);
+  assert.equal(h.cellMarks(1, "title"), "");
+  assert.equal(h.dom.document.body.classes.has("find-empty-fields"), true);
+  h.elements.findEmpty.onclick();
+  assert.equal(h.dom.document.body.classes.has("find-empty-fields"), false);
+});

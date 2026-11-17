@@ -53,6 +53,8 @@
   /* Motion: state changes use the fast step, moving parts the base step. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
+  /* Highlights inside running text, such as Find marks. */
+  --radius-text: 2px;
   --radius-control: 6px;
   --radius-panel: 10px;
   --radius-dialog: 14px;

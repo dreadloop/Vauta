@@ -17,7 +17,7 @@ test("grid cells are not tab stops and the grid container is the single tab stop
   };
   const context = {
     state: { selected: { size: 0, hasCell: () => false }, editing: null },
-    find: { state: { open: false } }, searchable: [], setCellSelected() {},
+    find: { state: { open: false }, markCellText() {} }, searchable: [], setCellSelected() {},
     currentCoverKey: () => "", embeddedArtworkKey: "embedded-artwork",
     shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key],
   };

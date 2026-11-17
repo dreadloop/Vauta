@@ -34,7 +34,7 @@ function gridContext() {
     editable: [...state.fieldsForTagLayout("spotify")],
     searchable: [],
     state: { selected: { size: 0 }, editing: null, tracksById: new Map() },
-    find: { state: { open: false }, currentMatchId: () => null },
+    find: { state: { open: false }, currentMatchId: () => null, markCellText() {} },
     HTMLImageElement: class {},
     document: { createElement: tag => new FakeElement(tag) },
     gridSymbol: name => ({ symbol: name }),
@@ -180,7 +180,7 @@ test("Save is marked as holding unsaved changes only while a track is dirty", ()
 
 test("a multi-cell edit previews the typed text in the other selected text cells only", () => {
   const cell = (key, { selected = true, editor = false } = {}) => ({
-    dataset: { key }, firstElementChild: editor ? {} : null,
+    dataset: { key }, firstElementChild: editor ? { tagName: "INPUT" } : null,
     classList: { contains: name => name === "selected" && selected },
   });
   const cells = [cell("title", { editor: true }), cell("artist"), cell("coverPath"), cell("album", { selected: false })];

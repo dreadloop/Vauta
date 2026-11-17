@@ -18,8 +18,8 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
   const dom = createFakeDom();
   dom.document.body = fakeElement(dom, { name: "body" });
   dom.document.createElement = tag => {
-    assert.equal(tag, "option");
-    return {};
+    assert(tag === "option" || tag === "mark", `Unexpected element ${tag}`);
+    return { tagName: tag.toUpperCase(), className: "", textContent: "" };
   };
   const inToolbar = [".find-toolbar"];
   const element = (name, options = {}) => fakeElement(dom, { name, within: inToolbar, ...options });
@@ -70,7 +70,17 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
   function mountCells() {
     cells.clear();
     for (const trackId of mounted()) {
-      cells.set(trackId, new Map(fields.map(key => [key, fakeElement(dom, { name: `cell-${trackId}-${key}` })])));
+      const track = state.tracksById.get(trackId);
+      // Like main.js, a text cell carries its displayed value in data-value.
+      cells.set(trackId, new Map(fields.map(key => {
+        const value = key === "filename" ? String(track?.filename ?? "").replace(/\.[^.]+$/, "") : String(track?.[key] ?? "");
+        const cell = fakeElement(dom, { name: `cell-${trackId}-${key}`, dataset: { key, value } });
+        // As in the DOM, setting text drops child elements and new children replace the text.
+        let text = value;
+        Object.defineProperty(cell, "textContent", { get: () => text, set(next) { text = next; cell.children = []; } });
+        cell.replaceChildren = (...children) => { cell.children = children; text = children.map(part => (typeof part === "string" ? part : part.textContent)).join(""); };
+        return [key, cell];
+      })));
     }
   }
   mountCells();
@@ -132,6 +142,11 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
     selectionUntouched: () => state.selected === selectedBefore,
     results: () => elements.findResults.textContent,
     cellClasses: (trackId, key) => [...cells.get(trackId).get(key).classes].sort(),
+    // A cell's content as text pieces, with marked text in brackets.
+    cellMarks(trackId, key) {
+      const cell = cells.get(trackId).get(key);
+      return cell.children.length ? cell.children.map(part => (typeof part === "string" ? part : `[${part.textContent}]`)).join("") : cell.textContent;
+    },
     // Typing sets the value, then fires the input listener like the webview.
     type(input, value) {
       input.value = value;

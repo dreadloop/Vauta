@@ -37,6 +37,10 @@ export function errorPresentation(error, fallback = "An unexpected error occurre
   if (/rollback was incomplete|Some files could not be restored/.test(detail)) {
     return { message: "Some files could not be restored. Retry recovery in the main Vauta window.", detail };
   }
+  // The native message names the failure but not the way out.
+  if (/^Could not find imported file\b/.test(detail)) {
+    return { message: "This file was moved, renamed, or deleted outside Vauta. Put it back where it was, then try again.", detail };
+  }
   // Native validation and recovery messages are already written for the user.
   // Fall back only for raw dependency/OS output or JavaScript engine failures.
   const engineError = typeof error?.name === "string" && error.name !== "Error"
@@ -360,6 +364,22 @@ export function fieldMaskIncludes(masks, trackId, key, fields = searchableTrackF
   return index >= 0 && Boolean((masks?.get(trackId) || 0) & (1 << index));
 }
 
+// Fitting a column to its content stops here, so one very long value cannot
+// push every other column off-screen. Dragging can still go wider.
+export const columnFitMaximum = 600;
+
+// The width that shows every value in full: the widest measured value plus the
+// cell's padding and grid line, at least the header's own width, clamped to the
+// column's minimum and the fit maximum. Repeated values are measured once.
+export function fittedColumnWidth(values, measureText, { minimum = 0, maximum = columnFitMaximum, headerWidth = 0, padding = 26 } = {}) {
+  let widest = Number(headerWidth) || 0;
+  for (const value of new Set(values)) {
+    const text = String(value ?? "");
+    if (text) widest = Math.max(widest, measureText(text) + padding);
+  }
+  return Math.min(maximum, Math.max(minimum, Math.ceil(widest)));
+}
+
 export function sanitizeAdjustableColumnWidths(saved) {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
   return Object.fromEntries(adjustableColumnNames.flatMap(column => {
@@ -632,26 +652,34 @@ function normalizedTextRanges(value, caseSensitive) {
   return { normalized, ranges: prefixRanges };
 }
 
-export function replaceLiteralText(value, query, replacement, { caseSensitive = false } = {}) {
+// The source ranges of every non-overlapping occurrence of query, matched the way
+// Find matches (NFKC, and case-folded unless caseSensitive). Find marks exactly
+// these ranges, and Replace replaces exactly these ranges. `limit` stops early
+// for callers that only draw the first few.
+export function findTextSpans(value, query, { caseSensitive = false, limit = Infinity } = {}) {
   const source = String(value ?? "");
   const normalizedQuery = normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength);
-  if (!normalizedQuery) return { value: source, replacements: 0 };
-  const inserted = String(replacement ?? "").slice(0, maxReplacementLength);
+  if (!normalizedQuery || !source) return [];
   const { normalized, ranges } = normalizedTextRanges(source, caseSensitive);
   const spans = [];
-  let projectedLength = source.length;
-  for (let index = normalized.indexOf(normalizedQuery); index >= 0;) {
+  for (let index = normalized.indexOf(normalizedQuery); index >= 0 && spans.length < limit;) {
     const first = ranges[index];
     const last = ranges[index + normalizedQuery.length - 1];
     if (!first || !last) break;
     const span = { start: first.start, end: last.end };
     const previous = spans.at(-1);
-    if (!previous || span.start >= previous.end) {
-      projectedLength += inserted.length - (span.end - span.start);
-      spans.push(span);
-    }
+    if (!previous || span.start >= previous.end) spans.push(span);
     index = normalized.indexOf(normalizedQuery, index + normalizedQuery.length);
   }
+  return spans;
+}
+
+export function replaceLiteralText(value, query, replacement, { caseSensitive = false } = {}) {
+  const source = String(value ?? "");
+  if (!normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength)) return { value: source, replacements: 0 };
+  const inserted = String(replacement ?? "").slice(0, maxReplacementLength);
+  const spans = findTextSpans(source, query, { caseSensitive });
+  const projectedLength = spans.reduce((length, span) => length + inserted.length - (span.end - span.start), source.length);
   if (projectedLength > maxTrackFieldLength) return { value: source, replacements: 0, error: `The replacement would make a tag field too long. Use shorter text. No changes were applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.` };
   if (!spans.length) return { value: source, replacements: 0 };
   let result = "";

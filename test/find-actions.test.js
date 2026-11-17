@@ -94,7 +94,7 @@ test("find highlights virtualized cells by stable identity", () => {
   const findState = { open: true, matchMasks: state.createFieldMaskIndex(matches) };
   const context = {
     state: { selected: { size: 0, hasCell: () => false }, editing: null },
-    find: { state: findState, currentMatchId: () => "9:artist" },
+    find: { state: findState, currentMatchId: () => "9:artist", markCellText: (cell, matching, rewritten) => { cell.marked = { matching, rewritten }; } },
     searchable: state.searchableTrackFields, fieldMaskIncludes: state.fieldMaskIncludes,
     setCellSelected() {}, currentCoverKey: () => "", embeddedArtworkKey: state.embeddedArtworkKey,
     shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key],
@@ -104,6 +104,8 @@ test("find highlights virtualized cells by stable identity", () => {
   const paint = (track, key) => {
     const cell = highlightCell();
     context.updateTrackCell(cell, track, 0, key);
+    // Rewritten text loses its marks, so Find must rebuild them whatever it drew before.
+    assert.deepEqual(cell.marked, { matching: cell.classes.has("find-match"), rewritten: true });
     return [[...cell.classes].sort(), cell.attributes.get("aria-current")];
   };
   assert.deepEqual(paint({ id: 7, title: "x" }, "title"), [["find-match"], undefined]);

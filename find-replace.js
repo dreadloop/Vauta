@@ -1,6 +1,6 @@
 import {
   createBoundedSearchIndex, createFieldMaskIndex, fieldMaskIncludes, fillEmptyAction,
-  findEmptyFieldMatches, findMatchIndexFromAnchor, findReplaceAction, findTrackMatches,
+  findEmptyFieldMatches, findMatchIndexFromAnchor, findReplaceAction, findTextSpans, findTrackMatches,
   isImeKey, maxFindReplaceUndoBytes, tagFieldDefinitions,
 } from "./track-state.js";
 import { enabledMenuItems, installMenuKeyboard } from "./menus.js";
@@ -84,11 +84,45 @@ export function installFindReplace({
     else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length.toLocaleString()} matching field${findState.matches.length === 1 ? "" : "s"}`;
     else findResults.textContent = `${(findState.currentIndex + 1).toLocaleString()} of ${findState.matches.length.toLocaleString()}`;
   }
+  // Matched text is wrapped in <mark> so the hit shows inside the cell. Only
+  // mounted cells are marked, and a cell is rebuilt only when its value, the
+  // query, or Match case changed. `markedCells` remembers what each cell shows.
+  const markedCells = new WeakMap();
+  const maxMarksPerCell = 32;
+  function markCellText(cell, matching, rewritten = false) {
+    if (cell.dataset.key === "coverPath") return;
+    if (cell.firstElementChild?.tagName === "INPUT") { markedCells.delete(cell); return; }
+    const value = cell.dataset.value ?? "";
+    const marking = matching && findState.open && !findState.emptyFields && findState.query;
+    const signature = marking ? `${findState.caseSensitive ? 1 : 0}\u0000${findState.query}\u0000${value}` : "";
+    const shown = rewritten ? "" : markedCells.get(cell) || "";
+    if (signature === shown) return;
+    if (!signature) {
+      if (shown) cell.textContent = value;
+      markedCells.delete(cell);
+      return;
+    }
+    const parts = [];
+    let cursor = 0;
+    for (const span of findTextSpans(value, findState.query, { caseSensitive: findState.caseSensitive, limit: maxMarksPerCell })) {
+      if (span.start > cursor) parts.push(value.slice(cursor, span.start));
+      const mark = document.createElement("mark");
+      mark.className = "find-text";
+      mark.textContent = value.slice(span.start, span.end);
+      parts.push(mark);
+      cursor = span.end;
+    }
+    if (cursor < value.length) parts.push(value.slice(cursor));
+    cell.replaceChildren(...parts);
+    markedCells.set(cell, signature);
+  }
   function refreshFindHighlights(clear = false) {
     // While Find is closed no highlight classes exist; closeFind performs the
     // single clearing pass, so closed-state renders can skip the traversal.
     if (!findState.open && !clear) return;
     findState.findHighlightsDirty = false;
+    // An empty field has no text to mark, so those matches keep a stronger cell fill.
+    document.body.classList.toggle("find-empty-fields", findState.open && findState.emptyFields);
     const currentId = findState.open ? currentFindMatchId() : null;
     forEachRenderedCell((cell, trackId, key) => {
       const id = `${trackId}:${key}`;
@@ -96,6 +130,7 @@ export function installFindReplace({
       const current = matching && id === currentId;
       cell.classList.toggle("find-match", matching);
       cell.classList.toggle("find-current", current);
+      markCellText(cell, matching);
       if (current) cell.setAttribute("aria-current", "true");
       else cell.removeAttribute("aria-current");
     });
@@ -463,6 +498,7 @@ export function installFindReplace({
     refreshResults: refreshFindResults,
     refreshHighlights: refreshFindHighlights,
     currentMatchId: currentFindMatchId,
+    markCellText,
     rebuildFieldOptions: rebuildFindFieldOptions,
     dropUnsearchableField,
     invalidateSearchText: trackId => findSearchIndex.delete(trackId),

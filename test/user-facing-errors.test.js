@@ -27,6 +27,14 @@ test("recovery summaries preserve uncertainty and concrete native guidance", () 
   assert.equal(recoveryWorkflowLabel("startup"), "Startup");
 });
 
+test("a file that moved outside Vauta says how to recover and keeps the native diagnostic", () => {
+  const native = "Could not find imported file: No such file or directory (os error 2)";
+  assert.deepEqual(errorPresentation(native, "This file could not be saved."), {
+    message: "This file was moved, renamed, or deleted outside Vauta. Put it back where it was, then try again.",
+    detail: native,
+  });
+});
+
 test("filename errors distinguish missing and whitespace or period-only names before mutation", () => {
   const track = { id: 1, filename: "A.mp3" };
   for (const [input, expected] of [["", "Filename cannot be empty."], ["   ", "Filename cannot contain only spaces or periods."], ["...", "Filename cannot contain only spaces or periods."]]) {

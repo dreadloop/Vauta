@@ -6,7 +6,7 @@ import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
 import { installSettingsPanel, savePinnedColumn, saveTagLayout, storedPinnedColumn, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -274,14 +274,15 @@ let cancelColumnResize = null;
 const cellFont = "13px -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", system-ui, sans-serif";
 let measureCanvas = null;
 let measureContext = null;
-const filenameContentWidthCache = createFilenameContentWidthCache(stem => {
+function measureCellText(text) {
   if (!measureCanvas) {
     measureCanvas = document.createElement("canvas");
     measureContext = measureCanvas.getContext("2d");
     measureContext.font = cellFont;
   }
-  return measureContext.measureText(stem).width;
-});
+  return measureContext.measureText(text).width;
+}
+const filenameContentWidthCache = createFilenameContentWidthCache(measureCellText);
 function measureFilenameContentWidth() { return filenameContentWidthCache.widthOf(state.tracks); }
 
 // The pinned column is stored by field and applied through classes on the table.
@@ -332,6 +333,33 @@ function resizeColumn(column, width, { persist = false } = {}) {
   applyColumnWidths();
   if (persist) persistColumnWidths();
 }
+// Double-clicking a column edge, or Enter on a focused edge, fits the column to
+// the widest value in the whole list, not only the rows on screen.
+function fitColumn(column) {
+  if (column === "row") {
+    resizeColumn(column, rowNumberWidth(state.tracks.length), { persist: true });
+    return;
+  }
+  const field = editable.find(key => tagFieldDefinitions[key]?.column === column);
+  if (!field) return;
+  const header = table.querySelector(`th[data-column="${column}"]`);
+  // The header button fills its cell, so its own width is the column's. Its
+  // label's scroll width is the text's natural width; the rest is the button's
+  // padding, gap, and sort arrow, and the cell's padding and grid line.
+  const button = header?.querySelector(".column-sort");
+  const label = button?.querySelector(".column-sort-label");
+  let headerWidth = 0;
+  if (button && label) {
+    const buttonStyle = getComputedStyle(button), headerStyle = getComputedStyle(header);
+    const arrow = button.querySelector(".sort-indicator")?.getBoundingClientRect().width || 0;
+    headerWidth = label.scrollWidth + arrow + (parseFloat(buttonStyle.columnGap) || 0)
+      + parseFloat(buttonStyle.paddingLeft) + parseFloat(buttonStyle.paddingRight)
+      + parseFloat(headerStyle.paddingLeft) + parseFloat(headerStyle.paddingRight) + 1;
+  }
+  const width = fittedColumnWidth(state.tracks.map(track => displayValue(track, field)), measureCellText,
+    { minimum: columnWidthMinimums[column], headerWidth });
+  resizeColumn(column, width, { persist: true });
+}
 function setupResizableColumns() {
   columnResizers.clear();
   applyColumnWidths();
@@ -355,9 +383,19 @@ function setupResizableColumns() {
     handle.setAttribute("aria-label", `Resize ${label} column`);
     handle.setAttribute("aria-valuemin", String(columnWidthMinimums[column]));
     handle.setAttribute("aria-valuenow", String(adjustableColumnWidths[column]));
+    handle.title = "Drag to resize. Double-click to fit the content.";
     header.append(handle);
     columnResizers.set(column, handle);
+    handle.addEventListener("dblclick", event => {
+      event.preventDefault(); event.stopPropagation();
+      fitColumn(column);
+    });
     handle.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault(); event.stopPropagation();
+        fitColumn(column);
+        return;
+      }
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault(); event.stopPropagation();
       const direction = event.key === "ArrowLeft" ? -1 : 1;
@@ -799,9 +837,10 @@ function updateTrackCell(cell, track, row, key) {
   cell.tabIndex = -1;
   setCellSelected(cell, state.selected.size > 0 && state.selected.hasCell(track.id, key));
   if (track.dirtyFields?.[key]) cell.classList.add("dirty");
+  const findMatching = find.state.open && fieldMaskIncludes(find.state.matchMasks, track.id, key, searchable);
   if (find.state.open) {
     const findId = `${track.id}:${key}`;
-    if (fieldMaskIncludes(find.state.matchMasks, track.id, key, searchable)) cell.classList.add("find-match");
+    if (findMatching) cell.classList.add("find-match");
     if (find.currentMatchId() === findId) {
       cell.classList.add("find-current");
       cell.setAttribute("aria-current", "true");
@@ -812,7 +851,10 @@ function updateTrackCell(cell, track, row, key) {
   const value = key === "coverPath" ? `${currentCoverKey(track)}|${displayCoverPath || ""}|${track.coverPreviewState || "none"}` : displayValue(track, key);
   const hasEditor = cell.firstElementChild?.matches("input") === true;
   const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
-  if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) return;
+  if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) {
+    if (key !== "coverPath") find.markCellText(cell, findMatching);
+    return;
+  }
   cell.dataset.value = value;
   if (key === "coverPath") {
     const placeholder = !track.hasArtwork ? { label: "No artwork", state: "none", symbol: "no-artwork" }
@@ -838,7 +880,10 @@ function updateTrackCell(cell, track, row, key) {
     }
     cell.replaceChildren(content);
     if (embeddedCover && !track.coverPreviewPath && track.hasArtwork && track.coverPreviewState !== "error") void ensureTrackCoverPreview(track);
-  } else cell.textContent = value;
+  } else {
+    cell.textContent = value;
+    find.markCellText(cell, findMatching, true);
+  }
 }
 function updateTrackRow(rowElement, track, row, fields = null) {
   rowElement.dataset.trackId = track.id;
@@ -1032,7 +1077,7 @@ function refreshEditPreview() {
   if (editPreview === null && !editPreviewShown) return;
   editPreviewShown = editPreview !== null;
   for (const cell of body.querySelectorAll(editPreviewShown ? "td.cell" : "td.cell[data-preview]")) {
-    const previewed = editPreviewShown && cell.classList.contains("selected") && cell.dataset.key !== "coverPath" && !cell.firstElementChild;
+    const previewed = editPreviewShown && cell.classList.contains("selected") && cell.dataset.key !== "coverPath" && cell.firstElementChild?.tagName !== "INPUT";
     if (previewed) cell.dataset.preview = editPreview;
     else delete cell.dataset.preview;
   }

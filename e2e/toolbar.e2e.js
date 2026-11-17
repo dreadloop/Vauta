@@ -355,6 +355,54 @@ export async function runResponsiveToolbar(browser) {
     { album: keyboardColumns.widths.album, artist: keyboardColumns.widths.artist, row: keyboardColumns.widths.row, title: keyboardColumns.widths.title },
   );
 
+  // Double-clicking a column edge fits the column to its content. The press and
+  // release events come first, as from a real double-click, and must not leave a
+  // drag behind. Enter on a focused edge does the same.
+  const fitTitle = async how => {
+    await browser.executeSync(`
+      const handle = document.querySelector('.column-resizer[data-column="title"]');
+      if (arguments[0] === "pointer") {
+        const rect = handle.getBoundingClientRect();
+        const at = { bubbles: true, button: 0, pointerId: 73, clientX: rect.left + 2, clientY: rect.top + 4 };
+        for (let press = 0; press < 2; press++) {
+          handle.dispatchEvent(new PointerEvent("pointerdown", at));
+          window.dispatchEvent(new PointerEvent("pointerup", at));
+        }
+        handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2, clientX: at.clientX, clientY: at.clientY }));
+      } else {
+        handle.focus();
+        handle.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+      }
+    `, [how]);
+    await settleLayout(browser);
+    return browser.executeSync(`
+      const cell = document.querySelector('#track-grid tbody tr[data-row] td.cell[data-key="title"]');
+      const label = document.querySelector('th[data-column="title"] .column-sort-label');
+      const header = label.closest("th");
+      return {
+        width: Math.round(header.getBoundingClientRect().width),
+        cellFits: cell.scrollWidth <= cell.clientWidth,
+        headerFits: label.scrollWidth <= label.clientWidth,
+        dragging: document.querySelector(".column-resizer.dragging") !== null,
+        stored: JSON.parse(localStorage.getItem("vauta-column-widths") || "{}").title,
+      };
+    `);
+  };
+  await browser.executeSync(`
+    const handle = document.querySelector('.column-resizer[data-column="title"]');
+    handle.focus();
+    for (let step = 0; step < 20; step++) handle.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  `);
+  await settleLayout(browser);
+  const fitted = await fitTitle("pointer");
+  assert(fitted.width < keyboardColumns.widths.title + 200, `fitting must shrink a wide column to its content: ${JSON.stringify(fitted)}`);
+  assert(fitted.width >= 110, "fitting respects the column minimum");
+  assert.equal(fitted.cellFits, true, "the fitted column shows its value without an ellipsis");
+  assert.equal(fitted.headerFits, true, "the fitted column keeps its header label");
+  assert.equal(fitted.dragging, false);
+  assert.equal(fitted.stored, fitted.width, "the fitted width is saved");
+  assert.deepEqual(await fitTitle("keyboard"), fitted, "Enter on a focused edge fits the same way");
+
   await setCssViewportWidth(browser, 760);
   await resetAdjustableColumnsToMinimum(browser);
   const narrowColumns = await columnSnapshot(browser);

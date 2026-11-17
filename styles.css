@@ -3,15 +3,21 @@
 :root {
   --selected-strong: #dbe7fb;
   --find: #b08500;
+  --find-faint: #fff9df;
   --find-soft: #fff3bf;
   --find-strong: #ffe066;
+  --find-mark: #ffe58f;
+  --find-mark-current: #ffd23f;
 }
 
 :root.dark {
   --selected-strong: #2d4263;
   --find: #e8bf3a;
+  --find-faint: #2a2510;
   --find-soft: #3a3210;
   --find-strong: #5e5014;
+  --find-mark: #574812;
+  --find-mark-current: #7a6312;
 }
 
 html {
@@ -1364,13 +1370,42 @@ td.cell.dirty::after {
 }
 
 /* Find matches are highlighter yellow so they cannot be read as the amber
-   unsaved marker. The current match is stronger and ringed. */
+   unsaved marker. A matching cell gets a faint fill, so matches show from a
+   distance and a hit cut off by the ellipsis still counts, and the matched
+   text is marked inside it. The current match is ringed with a stronger mark.
+   Empty-field matches have no text to mark and keep a full fill. */
 tbody tr td.cell.find-match {
-  background: var(--find-soft);
+  background: var(--find-faint);
 }
 
 tbody tr td.cell.find-current {
+  background: var(--find-soft);
+}
+
+.find-empty-fields tbody tr td.cell.find-match {
+  background: var(--find-soft);
+}
+
+.find-empty-fields tbody tr td.cell.find-current {
   background: var(--find-strong);
+}
+
+td.cell mark.find-text {
+  border-radius: var(--radius-text);
+  background: var(--find-mark);
+  box-shadow: 0 0 0 1px var(--find-mark);
+  color: inherit;
+}
+
+td.cell.find-current mark.find-text {
+  background: var(--find-mark-current);
+  box-shadow: 0 0 0 1px var(--find-mark-current);
+}
+
+/* The batch-edit preview hides the cell's own text, marks included. */
+td.cell[data-preview] mark.find-text {
+  background: transparent;
+  box-shadow: none;
 }
 
 td.cell.find-current::before {

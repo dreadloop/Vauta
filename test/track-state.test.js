@@ -1478,3 +1478,14 @@ test("the row-number column widens so the largest row number is never cut off", 
   assert.equal(wide.tableWidth, 1240, "the filename column gives up the extra room");
   assert.equal(columnLayout({ availableWidth: 1240, rowCount: 50_000, adjustableWidths: { row: 80 } }).widths.row, 80, "a wider saved width still wins");
 });
+
+test("a fitted column shows its widest value, measures repeats once, and stays within its bounds", () => {
+  const measured = [];
+  const measure = text => { measured.push(text); return text.length * 7; };
+  assert.equal(state.fittedColumnWidth(["Abba", "Queen", "Abba", "", null], measure, { minimum: 110 }), 110, "short values keep the column minimum");
+  assert.deepEqual(measured, ["Abba", "Queen"], "each distinct value is measured once and blanks are skipped");
+  assert.equal(state.fittedColumnWidth(["x".repeat(20)], measure, { minimum: 110 }), 166, "the widest value plus the cell padding");
+  assert.equal(state.fittedColumnWidth(["Hi"], measure, { minimum: 70, headerWidth: 95.2 }), 96, "the header label is never cut off");
+  assert.equal(state.fittedColumnWidth(["x".repeat(500)], measure, { minimum: 110 }), state.columnFitMaximum, "one huge value cannot take the whole window");
+  assert.equal(state.fittedColumnWidth([], measure, { minimum: 110 }), 110);
+});

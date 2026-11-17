@@ -51,6 +51,12 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   their labels at every window size at 100% zoom.
 - While you type into one cell of a multi-cell selection, the other selected cells
   preview the typed text in gray italics until you press Enter or Escape.
+- Find marks the matched text inside each matching cell, and the current match's
+  text is marked more strongly. Matching cells keep a lighter fill.
+- Double-click a column's edge, or press Enter on a focused edge, to fit the column
+  to its widest value.
+- A file that was moved, renamed, or deleted outside Vauta now says how to recover:
+  put it back where it was, then try again.
 - A partly failed save reads "Saved 2 tracks; 2 remain unsaved", and the save error
   dialog says "tracks" throughout.
 - A completed save is confirmed with a green check and green text.

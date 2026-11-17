@@ -265,8 +265,11 @@ Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
 wraps at either end. Click **Find** again, use the close button at the far right,
 or press **Escape** to close the interface, including Replace. The search query is
 kept for reopening; **Ctrl/Cmd+F** opens or refocuses Find. The result counter, just left
-of the search field, shows the current match and total. Finding highlights matching cells in yellow, marks
-the current one with a stronger yellow and a ring, and reveals it without
+of the search field, shows the current match and total. Finding fills matching cells with a light yellow and
+marks the matched text inside them, every occurrence, following **Match case**. The
+current match has a ring and a stronger mark. A cell whose match is hidden by its
+ellipsis still shows the fill. Empty-field matches have no text to mark, so they keep
+a full yellow fill. Find reveals the current match without
 replacing an existing multi-cell selection. On a long list, the current result is
 centered vertically so it is not obscured by the status bar, and **Enter** or
 **Shift+Enter** also scrolls sideways to a match in a column that is off-screen. Results follow edits,
@@ -427,6 +430,8 @@ transaction waits for it to finish and surfaces any errors before asking again.
 - Artwork stays at the fixed preview width. Drag the borders after Row number or
   any visible metadata column other than Filename to resize it; use Left/Right while a border
   is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
+  Double-click a border, or press **Enter** while it is focused, to fit the column to
+  its widest value in the whole list, up to 600 pixels.
   Filename automatically takes the remaining room. It stops shrinking at its
   minimum width, after which the grid scrolls horizontally. Adjustable
   widths are saved locally.

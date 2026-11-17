@@ -100,7 +100,7 @@ export async function runAuthoritativeSave(browser, fixture) {
   await browser.waitForText("#status", "Saved 2 tracks; 1 remains unsaved.");
   assert.equal(await browser.executeSync('return document.querySelectorAll("#save-error-list button").length'), 0);
   assert.equal(await browser.attribute("#save-error-modal", "aria-describedby"), "save-error-summary");
-  assert.match(await browser.text("#save-error-list"), /could not find imported file/i);
+  assert.match(await browser.text("#save-error-list"), /moved, renamed, or deleted outside Vauta\. Put it back where it was, then try again\./);
   await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id') === "close-save-errors", 5000, "Close must receive focus for the non-retryable failure");
   await browser.pressTab();
   assert.equal(await browser.executeSync('return document.activeElement.tagName'), "SUMMARY");

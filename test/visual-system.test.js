@@ -134,8 +134,11 @@ test("text and filled controls keep readable contrast in both themes", () => {
       ["--on-accent", "--accent-fill"],
       ["--on-accent", "--accent-fill-hover"],
       ["--warn-text", "--warn-soft"],
+      ["--text", "--find-faint"],
       ["--text", "--find-soft"],
       ["--text", "--find-strong"],
+      ["--text", "--find-mark"],
+      ["--text", "--find-mark-current"],
       ["--text", "--selected"],
       ["--accent", "--surface"],
       ["--danger", "--surface-raised"],
@@ -177,10 +180,10 @@ test("type weights and corner radii stay on the shared scale", () => {
     }
     for (const [, radius] of css.matchAll(/border-radius:\s*([^;]+);/g)) {
       // Pills, circles, square cells, and a group that wraps controls are the only exceptions.
-      assert.match(radius, /^(?:(?:var\(--radius-(?:control|panel|dialog)\)|0)(?: (?:var\(--radius-(?:control|panel|dialog)\)|0))*|999px|50%|inherit|calc\(var\(--radius-control\) \+ 2px\))$/, `${name} uses border-radius ${radius}`);
+      assert.match(radius, /^(?:(?:var\(--radius-(?:text|control|panel|dialog)\)|0)(?: (?:var\(--radius-(?:text|control|panel|dialog)\)|0))*|999px|50%|inherit|calc\(var\(--radius-control\) \+ 2px\))$/, `${name} uses border-radius ${radius}`);
     }
   }
-  assert.deepEqual(["--radius-control", "--radius-panel", "--radius-dialog"].map(token => rootVariables(tokensStylesheet)[token]), ["6px", "10px", "14px"]);
+  assert.deepEqual(["--radius-text", "--radius-control", "--radius-panel", "--radius-dialog"].map(token => rootVariables(tokensStylesheet)[token]), ["2px", "6px", "10px", "14px"]);
 });
 
 test("Open and Save are the raised commands, and Save fills only while edits are unsaved", () => {
@@ -285,13 +288,23 @@ test("main.js marks which selected cells join their neighbours", () => {
 test("find matches are yellow so they cannot be mistaken for unsaved edits", () => {
   for (const selector of [":root", ":root.dark"]) {
     const tokens = editorTokens(selector);
-    for (const token of ["--find", "--find-soft", "--find-strong"]) {
+    for (const token of ["--find", "--find-faint", "--find-soft", "--find-strong", "--find-mark", "--find-mark-current"]) {
       assert(tokens[token], `${token} is missing in ${selector}`);
       assert.notEqual(tokens[token], tokens["--warn"], `${token} must differ from the unsaved color in ${selector}`);
     }
   }
-  assert.match(stylesheet, /tbody tr td\.cell\.find-match \{\s*background:\s*var\(--find-soft\);/);
-  assert.match(stylesheet, /tbody tr td\.cell\.find-current \{\s*background:\s*var\(--find-strong\);/);
+  // A text match fills its cell faintly and marks the text; an empty-field match has only the fill.
+  assert.match(stylesheet, /tbody tr td\.cell\.find-match \{\s*background:\s*var\(--find-faint\);/);
+  assert.match(stylesheet, /tbody tr td\.cell\.find-current \{\s*background:\s*var\(--find-soft\);/);
+  assert.match(stylesheet, /\.find-empty-fields tbody tr td\.cell\.find-match \{\s*background:\s*var\(--find-soft\);/);
+  assert.match(stylesheet, /\.find-empty-fields tbody tr td\.cell\.find-current \{\s*background:\s*var\(--find-strong\);/);
+  assert.match(stylesheet, /td\.cell mark\.find-text \{[^}]*background:\s*var\(--find-mark\);[^}]*color:\s*inherit;/);
+  assert.match(stylesheet, /td\.cell\.find-current mark\.find-text \{\s*background:\s*var\(--find-mark-current\);/);
+  // The mark must stand out from the faint cell fill it sits on.
+  for (const selector of [":root", ":root.dark"]) {
+    const tokens = editorTokens(selector);
+    assert.notEqual(tokens["--find-mark"], tokens["--find-faint"], selector);
+  }
   assert.match(stylesheet, /td\.cell\.find-current::before \{[^}]*border:\s*2px solid var\(--find\);/);
   assert.match(stylesheet, /td\.cell\.selected\.find-current::before \{\s*inset:\s*2px;/);
   // The highlight must come after the row hover rule, which has equal specificity.
