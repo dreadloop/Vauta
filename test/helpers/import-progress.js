@@ -103,15 +103,15 @@ export function importProgressHarness({ sort = { column: null, direction: 0 }, e
 
 // The real status() from main.js, which also drops any open import or error report.
 export function statusHarness() {
-  const statusEl = { textContent: "", title: "" };
+  const statusEl = { textContent: "", title: "", dataset: {} };
   const importDetailsButton = createElement("#import-details");
   const context = vm.createContext({
     statusEl, importDetailsButton, importIssueReport: { counts: {}, issues: [] }, statusErrorReport: { message: "m", detail: "d" },
   });
-  vm.runInContext(sourceSection(main, "const status = (text) => {", "function statusError("), context);
+  vm.runInContext(sourceSection(main, "const status = (text, tone = \"\") => {", "function statusError("), context);
   return {
     statusEl, importDetailsButton,
-    status: text => vm.runInContext("status", context)(text),
+    status: (...args) => vm.runInContext("status", context)(...args),
     reports: () => [vm.runInContext("importIssueReport", context), vm.runInContext("statusErrorReport", context)],
   };
 }

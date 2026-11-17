@@ -340,10 +340,10 @@ and audio identity, plus stable Save and Settings geometry across clean, disable
 unsaved, and saved states. Recovery journeys verify original bytes and retained edits
 before another save.
 
-The column pinning journey sets the minimum 760-point window width and runs the Apple
+The column pinning journey sets the minimum 960-point window width at 130% zoom and runs the Apple
 Music layout in both themes and the Spotify layout in the light theme. It checks that
 nothing is pinned by default and that Title scrolls with the grid. It dispatches a
-`contextmenu` event on the Title header, chooses **Pin Column**, and checks with
+`contextmenu` event on the Title header, chooses **Pin column**, and checks with
 `elementFromPoint` that a Title cell and the Title header stay topmost at the left edge
 with an opaque background, the stronger divider, and the pin glyph. Pinning must not
 move the header's label or sort chevron. ArrowLeft, then
@@ -351,7 +351,7 @@ ArrowRight and ArrowLeft through every column, must keep each target fully visib
 Title. Pinning Filename unpins Title, moves the glyph, and keeps Filename at the right
 edge while the grid is scrolled to the start, and the same arrow walk applies. The journey
 also opens the menu with the ContextMenu key and Shift+F10 on a header's sort button,
-checks that Escape returns focus to it, chooses **Unpin Column**, and checks that the
+checks that Escape returns focus to it, chooses **Unpin column**, and checks that the
 default returns. Right-clicking another header opens nothing.
 
 Zoom checks include both windows, both themes, minimum/default sizes, both tag

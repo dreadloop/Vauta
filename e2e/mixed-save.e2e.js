@@ -34,7 +34,7 @@ export async function runMixedSave(browser, fixture) {
   await editCell(browser, m4aId, "title", "M4A committed title");
   await editCell(browser, flacId, "title", "FLAC committed title");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 2 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 2 tracks; 1 remains unsaved.");
   await browser.waitUntil(
     async () => !(await browser.attribute("#save-error-modal", "class")).split(/\s+/).includes("hidden"),
     15_000,

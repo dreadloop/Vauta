@@ -140,7 +140,7 @@ export function installColumnContextMenu({ document, window, menu, togglePin }) 
   function show({ field, pinned }, x, y, focusTarget) {
     contextField = field;
     returnFocus = focusTarget;
-    label.textContent = pinned ? "Unpin Column" : "Pin Column";
+    label.textContent = pinned ? "Unpin column" : "Pin column";
     showMenuAt(window, menu, x, y);
   }
   menu.addEventListener("click", event => {

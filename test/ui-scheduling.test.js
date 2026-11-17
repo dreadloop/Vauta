@@ -141,7 +141,7 @@ test("save progress keeps plain rAF scheduling and draws the latest count once p
   let listener;
   const context = {
     activeSaveJob: 7, pendingSaveProgress: { jobId: null, completed: 0, total: 0 },
-    progressBar: { style: {} }, progressText: { textContent: "" },
+    progressBar: { style: {}, classList: { add() {}, toggle() {} } }, progressText: { textContent: "" },
     listenWithRetry: (name, callback) => { assert.equal(name, "track-save-progress"); listener = callback; return Promise.resolve(); },
     requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
     setTimeout: () => { throw new Error("save progress must not use the watchdog timer"); },

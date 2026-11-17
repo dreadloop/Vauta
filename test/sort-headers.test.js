@@ -135,13 +135,13 @@ test("focus from a mouse click shows no preview chevron until focus leaves the h
 });
 
 test("sort indicators reserve space without appearing on inactive columns", () => {
-  assert.match(stylesheet, /\.sort-indicator \{[^}]*width:\s*12px;[^}]*flex:\s*none;[^}]*opacity:\s*0;/);
+  assert.match(stylesheet, /\.sort-indicator \{[^}]*width:\s*var\(--icon-size-small\);[^}]*flex:\s*none;[^}]*opacity:\s*0;/);
   assert.match(stylesheet, /th\[data-column\]:hover \.sort-indicator,\s*th\[data-column\]:where\(:not\(\[data-pointer-focus\]\):focus-within\) \.sort-indicator \{[^}]*opacity:\s*0\.55;/);
   assert.match(stylesheet, /th\[aria-sort="ascending"\],\s*th\[aria-sort="descending"\] \{[^}]*background:\s*var\(--selected\);[^}]*color:\s*var\(--text\);[^}]*box-shadow:\s*inset 0 -2px 0 var\(--accent\);/);
   assert.match(stylesheet, /th\[data-column\]\[aria-sort="ascending"\] \.sort-indicator,\s*th\[data-column\]\[aria-sort="descending"\] \.sort-indicator \{[^}]*opacity:\s*1;/);
   assert.doesNotMatch(stylesheet, /aria-sort[^}]+\.sort-indicator[^}]+color:/);
   assert.match(stylesheet, /th\[aria-sort="descending"\] \.sort-indicator \{[^}]*transform:\s*rotate\(180deg\);/);
-  assert.match(stylesheet, /\.column-sort:focus-visible \{[^}]*outline:\s*2px solid var\(--accent\);/);
+  assert.match(stylesheet, /\.column-sort:focus-visible \{[^}]*outline:\s*var\(--focus-ring\);/);
 });
 
 function track(values = {}) {

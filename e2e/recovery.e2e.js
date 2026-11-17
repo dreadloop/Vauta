@@ -62,7 +62,7 @@ export async function runAuthoritativeRecovery(browser, fixture) {
   await edit(browser, 0, "title", "Authoritative recovery");
   const external = changeExternalArtist(fixture, fixture.fixturePath);
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 remains unsaved.");
   await invoke(browser, "set_e2e_commit_failure");
   await browser.click("#save-error-list button");
   await browser.waitForText("#startup-recovery-summary", "1 unresolved recovery problem.");
@@ -75,7 +75,7 @@ export async function runAuthoritativeRecovery(browser, fixture) {
   // A failed authoritative save must not have advanced the baseline.
   await browser.click("#save-all");
   await browser.waitUntil(async () => await browser.executeSync(`return !document.querySelector('#save-error-modal').classList.contains('hidden') && document.querySelector('#progress-modal').classList.contains('hidden') && document.querySelectorAll('#save-error-list button').length === 1`), 5000, "The new ordinary save must finish rejecting the stale baseline before retrying");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 remains unsaved.");
   await browser.click("#save-error-list button");
   try { await browser.waitForText("#status", "Saved 1 track."); }
   catch (error) { error.message += ` (status: ${await browser.text("#status")}; errors: ${await browser.text("#save-error-list")})`; throw error; }

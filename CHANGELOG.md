@@ -7,6 +7,61 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Changed
 
+- Rows are more compact: about a third more tracks fit in the same window, and the
+  Automatic Filename Formatter preview shows more files at once.
+- Scrolling with a large selection, such as after Select All in a 10,000-track
+  list, no longer stutters.
+- Track, selection, and match counts group thousands, as in "10,000 tracks".
+- Row numbers above 999 are shown in full instead of being cut off.
+- The find count no longer cuts off "No matching fields".
+- The save error list grows with the window instead of stopping at a few lines.
+- Buttons, dialogs, menus, and text sizes match between the main window and the
+  Automatic Filename Formatter.
+- Menus highlight the pointed-at or focused item with the accent fill, and the cell
+  menu shows the Return shortcut next to Edit.
+- Open and Save all keep their labels at the minimum window width.
+- The row-number gutter marks rows that hold a selected cell.
+- A multi-cell edit says how many cells typing will change, and how many changed.
+- A completed save shows a green mark in the status bar, and the save dialog shows
+  motion until the first file finishes.
+- Import details opens with Close focused; its button reads Close instead of OK.
+- The header menu items read "Pin column" and "Unpin column".
+- macOS shortcut labels list Shift before Command, as in ⇧⌘F.
+- The close prompt opens with Save and close as the default button, so Enter saves
+  and closes as in other macOS apps. Escape keeps editing, in this prompt and in the
+  remove prompt.
+- The remove prompt asks "Save changes before removing?" and its discard button reads
+  "Remove without saving", matching the close prompt.
+- The filename rename confirmation fills Cancel, its default button, instead of the
+  rename action.
+- A row whose save failed shows a warning in its row-number cell until it saves or
+  its edits are reverted.
+- The row-number gutter carries an amber bar on every row with unsaved edits.
+- The save error dialog lists the failed files first and explains Save Vauta values
+  below them.
+- Import details show each filename first, with its folder on one line below.
+- Long lists in the import and save error dialogs show a shadow where more items
+  continue.
+- A selected range shows one outline with faint lines between its cells.
+- Disabled buttons are easier to read, and a disabled filled button drops its fill.
+- With nothing selected, the toolbar reads "No selection" instead of "0 cells".
+- The amber corner of an edited cell sits inside the selection outline instead of on it.
+- A selected cell no longer shows a second, thicker focus ring after a save.
+- The main window's minimum width is 960 points instead of 760, so Find and Tools keep
+  their labels at every window size at 100% zoom.
+- While you type into one cell of a multi-cell selection, the other selected cells
+  preview the typed text in gray italics until you press Enter or Escape.
+- A partly failed save reads "Saved 2 tracks; 2 remain unsaved", and the save error
+  dialog says "tracks" throughout.
+- A completed save is confirmed with a green check and green text.
+- An invalid filename pattern shows files as "No preview", replaces the filter
+  counts with a dash, and turns off Refresh preview. A pattern with a missing brace
+  is reported as a missing brace.
+- Before a rename, the formatter's footer says only what will be skipped; the counts
+  stay in the filters. Its Clear button reads "Clear list".
+- Details disclosures use the app's chevron, and Quit Vauta on the recovery screen
+  looks like a button.
+- Settings explains what Tag layout changes.
 - Importing large folders is faster. Each file's path is resolved once instead of
   twice; reading 20,000 tracks took about 18% less time on macOS APFS.
 

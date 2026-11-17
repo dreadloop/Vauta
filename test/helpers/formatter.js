@@ -65,7 +65,7 @@ export function createFormatterHarness(invoke) {
       if (selector.startsWith(".")) return mounted.filter(element => element.classList.contains(selector.slice(1)));
       throw new Error(`Unsupported test selector: ${selector}`);
     },
-    createElement: createNode, body: createNode(), documentElement: createNode(), activeElement: null,
+    createElement: createNode, createElementNS: (_namespace, tag) => createNode(tag), body: createNode(), documentElement: createNode(), activeElement: null,
     addEventListener(name, handler) { if (!documentListeners.has(name)) documentListeners.set(name, []); documentListeners.get(name).push(handler); },
   };
   for (const selector of ["#warning-modal", "#error-details-modal", "#row-context-menu"]) $(selector).classList.add("hidden");

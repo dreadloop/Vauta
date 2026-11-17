@@ -297,7 +297,7 @@ async function checkKeyboardMenu(browser, context) {
   // ContextMenu opens the menu under the focused header, and Escape returns focus to it.
   assert.equal(await pressOnHeaderButton(browser, "title", { key: "ContextMenu" }), true, `ContextMenu on the Title header button must be handled (${context})`);
   const opened = await waitForMenu(browser, context);
-  assert.equal(opened.label, "Pin Column", context);
+  assert.equal(opened.label, "Pin column", context);
   await browser.executeSync(`document.querySelector("#column-context-menu").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }));`);
   const closed = await menuState(browser);
   assert.equal(closed.open, false, `Escape closes the column menu (${context})`);
@@ -306,7 +306,7 @@ async function checkKeyboardMenu(browser, context) {
   // Shift+F10 on the pinned Filename header offers Unpin.
   assert.equal(await pressOnHeaderButton(browser, "filename", { key: "F10", shiftKey: true }), true, `Shift+F10 on the Filename header button must be handled (${context})`);
   const unpin = await waitForMenu(browser, context);
-  assert.equal(unpin.label, "Unpin Column", context);
+  assert.equal(unpin.label, "Unpin column", context);
   await browser.click('#column-context-menu [role="menuitem"]');
   await settle(browser);
   const state = await pinState(browser);
@@ -337,11 +337,11 @@ async function runLayout(browser, layout, theme) {
 
   const unpinnedTitle = await headerParts(browser, "title");
   const unpinnedFilename = await headerParts(browser, "filename");
-  await pinFromMenu(browser, "title", "Pin Column", context);
+  await pinFromMenu(browser, "title", "Pin column", context);
   assertGlyphLeavesRowInPlace(unpinnedTitle, await headerParts(browser, "title"), `Title, ${context}`);
   await checkPinnedTitle(browser, layout, context);
 
-  await pinFromMenu(browser, "filename", "Pin Column", context);
+  await pinFromMenu(browser, "filename", "Pin column", context);
   assertGlyphLeavesRowInPlace(unpinnedFilename, await headerParts(browser, "filename"), `Filename, ${context}`);
   await checkPinnedFilename(browser, layout, context);
 
@@ -349,15 +349,19 @@ async function runLayout(browser, layout, theme) {
   await checkDefault(browser, layout, `${context}, after unpinning`);
 
   // Unpinning Title through its own menu item.
-  await pinFromMenu(browser, "title", "Pin Column", context);
-  await pinFromMenu(browser, "title", "Unpin Column", context);
+  await pinFromMenu(browser, "title", "Pin column", context);
+  await pinFromMenu(browser, "title", "Unpin column", context);
   assert.deepEqual((await pinState(browser)).classes, [], `Unpin restores the default (${context})`);
 }
 
 export async function runColumnPinning(browser) {
   await browser.waitForText("#track-count", "3 tracks");
-  await invoke(browser, "set_e2e_zoom_window_size", { width: 760, height: 480 });
-  await browser.waitForNativeWindowSize(760, 480);
+  await invoke(browser, "set_e2e_zoom_window_size", { width: 960, height: 480 });
+  await browser.waitForNativeWindowSize(960, 480);
+  // At the minimum width the Spotify layout fits without scrolling, so 130% zoom
+  // supplies the narrow viewport in which every layout scrolls sideways.
+  await invoke(browser, "set_zoom", { percent: 130 });
+  await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.zoomPercent;") === "130", 5000, "Expected 130% zoom");
   await runLayout(browser, "appleMusic", "light");
   await runLayout(browser, "appleMusic", "dark");
   await runLayout(browser, "spotify", "light");

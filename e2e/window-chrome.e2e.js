@@ -76,8 +76,8 @@ async function checkDragRegion(browser, selector) {
 export async function runRecoveryChrome(browser) {
   if (process.platform !== "darwin") return;
   await checkDragRegion(browser, "#window-drag-region");
-  await invoke(browser, "set_e2e_zoom_window_size", {width: 760, height: 480});
-  await browser.waitForNativeWindowSize(760, 480);
+  await invoke(browser, "set_e2e_zoom_window_size", {width: 960, height: 480});
+  await browser.waitForNativeWindowSize(960, 480);
   await invoke(browser, "set_zoom", {percent: 150});
   await browser.waitUntil(async () => {
     const native = await invoke(browser, "get_e2e_window_controls");
@@ -113,7 +113,7 @@ export async function runWindowChrome(browser) {
   assert.equal(await browser.executeAsync(`const done = arguments[arguments.length - 1];
     window.__TAURI__.window.getCurrentWindow().isMaximized().then(done);`), false,
     "Command buttons must not maximize the window");
-  for (const width of [1240, 760]) {
+  for (const width of [1240, 960]) {
     await invoke(browser, "set_e2e_zoom_window_size", {width, height: 720});
     await browser.waitForNativeWindowSize(width, 720);
     for (const percent of [80, 100, 150]) {

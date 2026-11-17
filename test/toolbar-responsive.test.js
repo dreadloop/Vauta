@@ -18,7 +18,7 @@ test("default and minimum editor window sizes remain stable", () => {
 
   assert.equal(windowConfig.width, 1240);
   assert.equal(windowConfig.height, 720);
-  assert.equal(windowConfig.minWidth, 760);
+  assert.equal(windowConfig.minWidth, 960);
   assert.equal(windowConfig.minHeight, 480);
   assert.equal(windowConfig.title, "Vauta");
   assert.equal(windowConfig.decorations, true);

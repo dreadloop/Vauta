@@ -33,7 +33,7 @@ export async function runFilenameConflict(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await editFilename(browser, "Existing Track");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 remains unsaved.");
   await waitForDocumentEdited(browser, true);
   await browser.waitUntil(
     async () => !(await browser.attribute("#save-error-modal", "class")).split(/\s+/).includes("hidden"),
@@ -98,7 +98,7 @@ export async function runDanglingConflict(browser, fixture) {
   await edit(browser, 0, "filename", "Dangling");
   await edit(browser, 1, "title", "Healthy peer");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 1 track; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 1 track; 1 remains unsaved.");
   assert.match(await browser.text("#save-error-list"), /already exists/);
   assert.deepEqual(readFileSync(fixture.fixturePath), original);
   assert.equal(fixture.read(fixture.fixturePaths[1]).tags.TIT2, "Healthy peer");

@@ -18,7 +18,7 @@ const settingsStorage = () => localStorage;
 let tagLayout = storedTagLayout(settingsStorage);
 let editable = [...fieldsForTagLayout(tagLayout)];
 let searchable = [...searchableFieldsForTagLayout(tagLayout)];
-const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(editable), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map() };
+const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(editable), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map(), saveErrors: new Map() };
 const sessionTextBudget = createSessionTextBudget();
 const MAX_SESSION_TRACKS = 50_000;
 let selectionAnchor = null;
@@ -115,6 +115,9 @@ let statusErrorReport = null;
 const body = $("#track-grid tbody");
 const grid = $("#grid-wrap");
 const table = $("#track-grid");
+// The observer runs before the next paint, so joins never lag the selection.
+// Its own class changes trigger one more pass, which changes nothing and ends.
+new MutationObserver(() => { refreshSelectionJoins(); refreshEditPreview(); }).observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 const artworkDropPreview = createArtworkDropPreview({
   schedule: scheduleUiCallback,
   cancel: cancelUiCallback,
@@ -135,12 +138,14 @@ const revertContextAction = contextMenu.querySelector('[data-action="revert"]');
 const clearContextAction = contextMenu.querySelector('[data-action="clear"]');
 const removeContextAction = contextMenu.querySelector('[data-action="remove"]');
 const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]');
-const ROW_HEIGHT = 44;
-const HEADER_HEIGHT = 36;
+const ROW_HEIGHT = 32;
+const HEADER_HEIGHT = 28;
 const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;
-const status = (text) => {
+const status = (text, tone = "") => {
+  if (tone) statusEl.dataset.tone = tone;
+  else delete statusEl.dataset.tone;
   statusEl.textContent = text;
   statusEl.title = text;
   importIssueReport = null;
@@ -302,7 +307,7 @@ function togglePinnedField(field) {
 }
 function applyColumnWidths() {
   const contentWidth = measureFilenameContentWidth();
-  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable, filenameContentWidth: contentWidth });
+  const layout = columnLayout({ adjustableWidths: adjustableColumnWidths, availableWidth: grid.clientWidth, fields: editable, filenameContentWidth: contentWidth, rowCount: state.tracks.length });
   columnElements.forEach((element, column) => { element.style.width = `${layout.widths[column]}px`; });
   table.style.width = `${layout.tableWidth}px`;
   applyPinnedColumn(layout.widths);
@@ -753,9 +758,9 @@ function updateControls() {
   saveLabel.textContent = "Save all";
   saveButton.setAttribute("aria-label", "Save all");
   saveButton.classList.toggle("has-unsaved-changes", changedTracks > 0);
-  dirtyCount.textContent = `${changedTracks} unsaved track${changedTracks === 1 ? "" : "s"}`;
+  dirtyCount.textContent = `${changedTracks.toLocaleString()} unsaved track${changedTracks === 1 ? "" : "s"}`;
   dirtyCount.classList.toggle("hidden", changedTracks === 0);
-  trackCount.textContent = `${state.tracks.length} track${state.tracks.length === 1 ? "" : "s"}`;
+  trackCount.textContent = `${state.tracks.length.toLocaleString()} track${state.tracks.length === 1 ? "" : "s"}`;
 }
 function createSpacerRow() {
   const row = document.createElement("tr");
@@ -839,14 +844,19 @@ function updateTrackRow(rowElement, track, row, fields = null) {
   rowElement.dataset.trackId = track.id;
   rowElement.dataset.row = row;
   rowElement.setAttribute("aria-rowindex", String(row + 2));
-  if (track.tagError) { rowElement.classList.add("load-error"); rowElement.title = `Unreadable metadata: ${track.tagError}`; }
-  else { rowElement.classList.remove("load-error"); rowElement.removeAttribute("title"); }
+  // A failed save stays marked until the track saves or its edits are reverted.
+  const saveError = !track.tagError && track.dirty ? state.saveErrors.get(track.id) : undefined;
+  if (track.tagError) rowElement.classList.add("load-error"); else rowElement.classList.remove("load-error");
+  if (saveError) rowElement.classList.add("save-error"); else rowElement.classList.remove("save-error");
+  if (track.tagError) rowElement.title = `Unreadable metadata: ${track.tagError}`;
+  else if (saveError) rowElement.title = `Not saved: ${saveError}`;
+  else rowElement.removeAttribute("title");
   const rowNumber = rowElement.cells[0];
-  rowNumber.className = "row-number";
-  if (track.tagError) {
+  rowNumber.className = track.dirty ? "row-number row-dirty" : "row-number";
+  if (track.tagError || saveError) {
     // The symbol replaces the number, so the label keeps the row's position readable.
     if (!rowNumber.firstElementChild) rowNumber.replaceChildren(gridSymbol("warning"));
-    rowNumber.setAttribute("aria-label", `Row ${row + 1}, unreadable metadata`);
+    rowNumber.setAttribute("aria-label", `Row ${row + 1}, ${track.tagError ? "unreadable metadata" : "not saved"}`);
   } else {
     rowNumber.removeAttribute("aria-label");
     rowNumber.textContent = String(row + 1);
@@ -988,6 +998,44 @@ function centerRow(row) {
   if (nextScrollTop === grid.scrollTop) return false;
   grid.scrollTop = nextScrollTop;
   return true;
+}
+// Selected neighbours share a thin seam instead of two full outlines. The joins
+// are classes because matching the cell above in CSS needs :has(), which took
+// about 200 ms per re-render with a whole library selected. Mounted rows are
+// contiguous, so adjacent rows in the body are adjacent tracks.
+function refreshSelectionJoins() {
+  const rows = [...body.children].map(row => row.dataset.trackId ? row.cells : null);
+  const selectedAt = (cells, column) => cells?.[column]?.classList.contains("selected") === true;
+  rows.forEach((cells, index) => {
+    if (!cells) return;
+    for (let column = 0; column < cells.length; column++) {
+      const cell = cells[column];
+      const selected = column > 0 && selectedAt(cells, column);
+      const next = cells[column + 1];
+      if (column === 0) cell.classList.toggle("row-selected", [...cells].some((each, at) => at > 0 && each.classList.contains("selected")));
+      cell.classList.toggle("before-selected", selectedAt(cells, column + 1) && !next.classList.contains("artwork-drop-target"));
+      cell.classList.toggle("joins-left", selected && selectedAt(cells, column - 1));
+      cell.classList.toggle("joins-right", selected && selectedAt(cells, column + 1));
+      cell.classList.toggle("joins-above", selected && selectedAt(rows[index - 1], column));
+      cell.classList.toggle("joins-below", selected && selectedAt(rows[index + 1], column));
+    }
+  });
+}
+// While one cell of a multi-cell selection is edited, the other selected text
+// cells show the typed text, because committing writes it to all of them. The
+// preview is an attribute that CSS draws over the cell, so cell contents, the
+// value cache, and history are untouched.
+let editPreview = null;
+let editPreviewShown = false;
+function refreshEditPreview() {
+  if (!state.editing) editPreview = null;
+  if (editPreview === null && !editPreviewShown) return;
+  editPreviewShown = editPreview !== null;
+  for (const cell of body.querySelectorAll(editPreviewShown ? "td.cell" : "td.cell[data-preview]")) {
+    const previewed = editPreviewShown && cell.classList.contains("selected") && cell.dataset.key !== "coverPath" && !cell.firstElementChild;
+    if (previewed) cell.dataset.preview = editPreview;
+    else delete cell.dataset.preview;
+  }
 }
 function forEachRenderedCell(visit) {
   renderedRowsByTrackId.forEach((rowElement, trackId) => {
@@ -1287,6 +1335,7 @@ function commitEdit(value, focusGrid = true) {
     return false;
   }
   stopEditing(); render();
+  if (result === true && targets.length > 1) status(`Changed ${targets.length.toLocaleString()} cells.`);
   // Re-establish grid focus after replacing the input so the cell selection,
   // rather than the input's text selection, is what remains visible.
   if (focusGrid) {
@@ -1332,7 +1381,15 @@ function editCell(row, key, preserveSelection = false) {
   const td = cellAt(row, editable.indexOf(key));
   if (!td) { stopEditing(); render(); return; }
   setCellSelected(td, true);
-  const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select(); input.addEventListener("keydown", e => {
+  const editTargets = preserveSelection ? selectedCells().filter(cell => cell.key !== "coverPath").length : 1;
+  if (editTargets > 1) status(`Typing changes all ${editTargets.toLocaleString()} selected cells.`);
+  const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select();
+  if (editTargets > 1) {
+    const showPreview = () => { editPreview = input.value; refreshEditPreview(); };
+    input.addEventListener("input", showPreview);
+    showPreview();
+  }
+  input.addEventListener("keydown", e => {
     if (isImeKey(e)) return;
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
@@ -1486,13 +1543,13 @@ function flushLoadProgress() {
       const tagWarning = counts.tagRead ? ` ${counts.tagRead} track${counts.tagRead === 1 ? "" : "s"} loaded with unreadable metadata and cannot be saved.` : "";
       const finalStatus = progress.limitReached
         ? `Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-file import limit. ${state.tracks.length.toLocaleString()} tracks are open.${notLoadedWarning}${tagWarning}`
-        : `Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"} after scanning ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}.${notLoadedWarning}${tagWarning}`;
+        : `Loaded ${job.loaded.toLocaleString()} track${job.loaded === 1 ? "" : "s"} after scanning ${progress.scanned.toLocaleString()} file${progress.scanned === 1 ? "" : "s"}.${notLoadedWarning}${tagWarning}`;
       if (issueTotal) {
         statusWithImportIssues(finalStatus, counts, issues);
       } else {
         status(finalStatus);
       }
-    } else status(`Loaded ${job.loaded} track${job.loaded === 1 ? "" : "s"}; scanned ${progress.scanned} file${progress.scanned === 1 ? "" : "s"}…`);
+    } else status(`Loaded ${job.loaded.toLocaleString()} track${job.loaded === 1 ? "" : "s"}; scanned ${progress.scanned.toLocaleString()} file${progress.scanned === 1 ? "" : "s"}…`);
   });
   if (added) render();
   void startupOpen.drainDeferredOpenPaths();
@@ -1525,13 +1582,21 @@ function closeImportDetails() {
 function importIssueListItem(issue) {
     const item = document.createElement("li");
     const path = document.createElement("span");
+    const folder = document.createElement("span");
     const reason = document.createElement("span");
     path.className = "import-issue-path";
+    folder.className = "import-issue-folder";
     reason.className = "import-issue-reason";
-    path.textContent = issue.path;
+    // The filename leads because it identifies the file; the folder follows for locating it.
+    const separator = Math.max(issue.path.lastIndexOf("/"), issue.path.lastIndexOf("\\"));
+    path.textContent = issue.path.slice(separator + 1) || issue.path;
+    // The left-to-right mark keeps the leading slash in place inside the right-to-left box that cuts the start.
+    folder.textContent = separator > 0 ? `\u200e${issue.path.slice(0, separator)}` : "";
+    path.title = issue.path;
     const presentation = errorPresentation(issue.reason, issue.category === "tagRead" ? "This file was loaded, but its metadata could not be read." : "This file could not be loaded.");
     reason.textContent = issue.diagnostic ? errorDetails(issue.reason) : presentation.message;
     item.append(path, reason);
+    if (folder.textContent) item.append(folder);
     if (!issue.diagnostic) appendErrorDetail(item, presentation);
     return item;
 }
@@ -1836,6 +1901,7 @@ const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "C
 $("#find-action").title = `Find tracks (${shortcutModifier}F)`;
 findMenu.querySelector('[data-find-mode="find"] kbd').textContent = `${shortcutModifier}F`;
 findMenu.querySelector('[data-find-mode="replace"] kbd').textContent = shortcutLabel("F", navigator.platform, { shift: true });
+contextMenu.querySelector('[data-shortcut="edit"]').textContent = shortcutModifier === "⌘" ? "↩" : "Enter";
 contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutModifier}C`;
 contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
 contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutModifier}R`;
@@ -2038,6 +2104,7 @@ function flushSaveProgress() {
   pendingSaveProgress.jobId = null;
   if (jobId !== activeSaveJob || !total) return;
   const percent = Math.round((completed / total) * 100);
+  progressBar.classList.toggle("indeterminate", percent === 0);
   progressBar.style.width = `${percent}%`;
   progressText.textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
 }
@@ -2097,6 +2164,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
   showModal(progressModal);
   progressText.textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
   progressBar.style.width = "0%";
+  progressBar.classList.add("indeterminate");
   try {
     const result = await invoke("save_tracks", { tracks: submitted, jobId: activeSaveJob });
     if (!result || !Array.isArray(result.successful) || !Array.isArray(result.failed)) throw new Error("Vauta could not read the save result.");
@@ -2116,8 +2184,16 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
     if (result.successful.length) selectionControlsCacheValid = false;
     if (result.successful.length) state.trackPaths = new Set(state.tracks.map(track => trackFileIdentity(track)));
     saveFailureRecords = mergeSaveFailures(saveFailureRecords, submitted, result.successful, result.failed);
+    for (const id of state.saveErrors.keys()) if (!state.tracksById.has(id)) state.saveErrors.delete(id);
+    for (const { index } of result.successful) state.saveErrors.delete(submitted[index]?.id);
+    for (const { index, error } of result.failed) {
+      const track = changed[index];
+      if (!track) continue;
+      state.saveErrors.set(track.id, errorPresentation(error, "This file could not be saved.").message);
+      invalidateCells(track.id);
+    }
     const saved = result.successful.length, failed = saveFailureRecords.length;
-    status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} file${failed === 1 ? " remains" : "s remain"} unsaved.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`);
+    status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} ${failed === 1 ? "remains" : "remain"} unsaved.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`, failed ? "" : "success");
     render();
     if (failed) { if (!startupRecoveryBlocked) showSaveErrors(); return false; }
     return true;
@@ -2258,7 +2334,9 @@ function updateSelectionControls() {
   const revertEnabled = controls.revertable && !blocked;
   const clearEnabled = controls.clearable && !blocked;
   const removeEnabled = controls.removable && !blocked;
-  selectionCount.textContent = `${selectedCount} cell${selectedCount === 1 ? "" : "s"}`;
+  selectionCount.textContent = selectedCount ? `${selectedCount.toLocaleString()} cell${selectedCount === 1 ? "" : "s"}` : "No selection";
+  selectionCount.toggleAttribute("data-empty", !selectedCount);
+  $("#grid-wrap").classList.toggle("has-selection", selectedCount > 0);
   $("#copy-selected").disabled = !copyEnabled;
   $("#paste-selected").disabled = !pasteEnabled;
   $("#revert-selected").disabled = !revertEnabled;
@@ -2588,6 +2666,14 @@ $("#close-save").onclick = async () => {
   hideModal(closeModal);
   await saveAll(null, { closeAfterSave: true });
 };
+// Escape always takes the choice that changes nothing, whichever button is the default.
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  const cancel = !closeModal.classList.contains("hidden") ? $("#close-cancel") : !removeModal.classList.contains("hidden") ? $("#cancel-remove") : null;
+  if (!cancel) return;
+  event.preventDefault();
+  cancel.click();
+});
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;
   const key = event.key.toLowerCase();

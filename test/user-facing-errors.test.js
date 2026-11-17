@@ -48,7 +48,7 @@ test("track-number errors describe overflow separately from invalid numbers and 
 });
 
 test("shortcuts use macOS symbols and explicit Ctrl and Shift on other platforms", () => {
-  assert.equal(shortcutLabel("F", "MacIntel", {shift: true}), "⌘⇧F");
+  assert.equal(shortcutLabel("F", "MacIntel", {shift: true}), "⇧⌘F");
   for (const platform of ["Win32", "Linux x86_64"]) {
     assert.equal(shortcutLabel("F", platform, {shift: true}), "Ctrl+Shift+F");
     assert.match(zoomMenuUnavailableMessage(platform), /Ctrl\+-.*Ctrl\+=.*Ctrl\+0/);
@@ -133,11 +133,11 @@ test("presented zoom errors reach accessible details without a second normalizat
   const classes = new Set(["hidden"]);
   const context = {
     errorDetails, errorPresentation: (...args) => { normalizations++; return errorPresentation(...args); },
-    statusEl: { textContent: "", title: "" }, importIssueReport: null, statusErrorReport: null,
+    statusEl: { textContent: "", title: "", dataset: {} }, importIssueReport: null, statusErrorReport: null,
     importDetailsButton: { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } },
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf("const status = (text)"), source.indexOf("function appendErrorDetail("))
+  vm.runInContext(source.slice(source.indexOf("const status = (text, tone = \"\")"), source.indexOf("function appendErrorDetail("))
     + "\nthis.setNormalStatus = status;", context);
   context.presentStatusError("Could not change zoom.", "native dependency rejected the change");
   assert.equal(normalizations, 0);

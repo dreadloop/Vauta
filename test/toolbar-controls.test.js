@@ -17,7 +17,10 @@ function run(context, ...slices) {
 function selectionControlsContext(overrides = {}) {
   const buttons = new Map();
   const button = selector => {
-    if (!buttons.has(selector)) buttons.set(selector, { disabled: null });
+    if (!buttons.has(selector)) {
+      const classes = new Set();
+      buttons.set(selector, { disabled: null, classes, classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } } });
+    }
     return buttons.get(selector);
   };
   const selected = createCellSelection(["title", "artist"]);
@@ -27,7 +30,7 @@ function selectionControlsContext(overrides = {}) {
     saveWaiting: false, savingChanges: false, revertingSelection: false,
     selectionClipboardKind: () => "text",
     selectionControls: () => ({ revertable: true, clearable: true, removable: true }),
-    selectionCount: { textContent: "" },
+    selectionCount: { textContent: "", toggleAttribute(name, on) { this[name] = on; } },
     copyContextAction: {}, pasteContextAction: {}, revertContextAction: {}, clearContextAction: {}, removeContextAction: {},
     ...overrides,
   };
@@ -50,8 +53,18 @@ test("Clear selection is enabled only with a selection and while no edit or save
     context.updateSelectionControls();
     const label = JSON.stringify({ selectedCells, editing, ...blockers });
     assert.equal(context.buttons.get("#clear-selection-action").disabled, expected, label);
-    assert.equal(context.selectionCount.textContent, `${selectedCells} cell${selectedCells === 1 ? "" : "s"}`, label);
+    assert.equal(context.selectionCount.textContent, selectedCells ? `${selectedCells} cell${selectedCells === 1 ? "" : "s"}` : "No selection", label);
+    assert.equal(context.selectionCount["data-empty"], selectedCells === 0, "a narrow toolbar hides only the empty label");
+    // A selection is the grid's focus indicator, so the grid drops its own focus ring.
+    assert.equal(context.buttons.get("#grid-wrap").classes.has("has-selection"), selectedCells > 0, label);
   }
+});
+
+test("large counts are grouped so they can be read at a glance", () => {
+  const context = selectionControlsContext();
+  for (let id = 0; id < 1234; id += 1) context.state.selected.addCell(id, "title");
+  context.updateSelectionControls();
+  assert.equal(context.selectionCount.textContent, `${(1234).toLocaleString()} cells`);
 });
 
 test("Clear selection button clears the selection and cancels a drag in progress", () => {

@@ -58,7 +58,7 @@ const dragAutoScrollScript = `
       for (const probeY of [headerBottom + 30, (headerBottom + afterRect.bottom) / 2, afterRect.bottom - 30]) {
         const cell = document.elementFromPoint(probeX, probeY)?.closest("td.cell");
         const row = cell ? Number(cell.closest("tr").dataset.row) : -1;
-        const expected = Math.max(0, Math.min(totalRows - 1, Math.floor((grid.scrollTop + probeY - headerBottom) / 44)));
+        const expected = Math.max(0, Math.min(totalRows - 1, Math.floor((grid.scrollTop + probeY - headerBottom) / 32)));
         const cellRect = cell?.getBoundingClientRect();
         probes.push({
           probeY,
@@ -192,7 +192,7 @@ export async function runSelectionDrag(browser) {
   assert.equal((await selectionSnapshot()).count, "1 cell", "cancelling an edit preserves selection");
   assert.equal(await browser.executeSync('return !!document.querySelector("td.cell input");'), false);
   await browser.pressEscape();
-  assert.deepEqual(await selectionSnapshot(), { count: "0 cells", highlighted: 0, accessible: 0, clearDisabled: true });
+  assert.deepEqual(await selectionSnapshot(), { count: "No selection", highlighted: 0, accessible: 0, clearDisabled: true });
 
   const entry = await browser.executeSync(`
     const grid = document.querySelector("#grid-wrap");
@@ -206,7 +206,7 @@ export async function runSelectionDrag(browser) {
   assert.deepEqual(entry.cellTabIndexes, [-1], "cells must not be tab stops");
   assert.equal(entry.selected.length, 1, "the first Arrow key selects one cell when nothing is selected");
   await browser.pressEscape();
-  assert.equal((await selectionSnapshot()).count, "0 cells", "Escape clears the keyboard-entry selection");
+  assert.equal((await selectionSnapshot()).count, "No selection", "Escape clears the keyboard-entry selection");
 
   await browser.pressShortcut("a");
   await browser.waitForText("#selection-count", "200 cells");
@@ -216,7 +216,7 @@ export async function runSelectionDrag(browser) {
   assert.equal((await selectionSnapshot()).count, "200 cells", "closing Find preserves selection");
   await browser.executeSync('document.querySelector("#find-action").focus();');
   await browser.pressEscape();
-  assert.equal((await selectionSnapshot()).count, "0 cells", "Escape clears selection with toolbar focus");
+  assert.equal((await selectionSnapshot()).count, "No selection", "Escape clears selection with toolbar focus");
 
   const cancelledDrag = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];
@@ -239,6 +239,6 @@ export async function runSelectionDrag(browser) {
       selected: document.querySelectorAll('td.cell.selected, td.cell[aria-selected="true"]').length,
     })));
   `);
-  assert.deepEqual(cancelledDrag, { count: "0 cells", selected: 0 });
+  assert.deepEqual(cancelledDrag, { count: "No selection", selected: 0 });
 
 }

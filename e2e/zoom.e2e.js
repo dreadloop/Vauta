@@ -138,7 +138,7 @@ export async function runZoomLayout(browser, fixture) {
     await zoomKey(browser, "0"); await waitZoom(browser, 100);
   }
   const main = await browser.currentWindowHandle();
-  for (const [width,height] of [[1240,720],[760,480]]) {
+  for (const [width,height] of [[1240,720],[960,480]]) {
     await invoke(browser, "set_zoom", {percent:100}); await waitZoom(browser,100);
     await invoke(browser,"set_e2e_zoom_window_size",{width,height});
     await browser.waitForNativeWindowSize(width, height); await waitZoom(browser,100);

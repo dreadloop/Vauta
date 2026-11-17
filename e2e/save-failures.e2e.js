@@ -9,7 +9,7 @@ export async function runMissingPeer(browser, fixture) {
   await edit(browser, 1, "title", "Missing unsaved");
   unlinkSync(fixture.fixturePaths[1]);
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 1 track; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 1 track; 1 remains unsaved.");
   await waitForDocumentEdited(browser, true);
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Healthy saved");
   assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
@@ -31,7 +31,7 @@ export async function runExternalChange(browser, fixture) {
   const later = new Date(Date.now() + 2000);
   utimesSync(fixture.fixturePath, later, later);
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 1 track; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 1 track; 1 remains unsaved.");
   assert.match(await browser.text("#save-error-list"), /Remove and reopen/);
   assert.deepEqual(readFileSync(fixture.fixturePath), bytes);
   assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "External artist");
@@ -65,7 +65,7 @@ export async function runAuthoritativeSave(browser, fixture) {
   changeExternalArtist(fixture, c);
   unlinkSync(missing);
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 1 track; 4 files remain unsaved.");
+  await browser.waitForText("#status", "Saved 1 track; 4 remain unsaved.");
   await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id') === "close-save-errors", 5000, "The error dialog must focus Close after its scheduled frame");
   assert.equal(await browser.executeSync('return document.querySelectorAll("#save-error-list button").length'), 3);
   assert.equal(await browser.attribute("#save-error-modal", "aria-describedby"), "save-error-summary save-overwrite-warning");
@@ -84,7 +84,7 @@ export async function runAuthoritativeSave(browser, fixture) {
   // Every retry accepts only the revision previously reported to the dialog.
   const changedAgain = changeExternalArtist(fixture, a, "F");
   await browser.click(retrySelector);
-  await browser.waitForText("#status", "Saved 0 tracks; 4 files remain unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 4 remain unsaved.");
   assert.deepEqual(readFileSync(a), changedAgain);
   // Exercise long-content layout without changing the values the retry submits.
   if (fixture.extension === "mp3") {
@@ -92,12 +92,12 @@ export async function runAuthoritativeSave(browser, fixture) {
     await assertSaveDialogLayout(browser, fixture, "multiple-failures");
   }
   await browser.click(retrySelector);
-  await browser.waitForText("#status", "Saved 1 track; 3 files remain unsaved.");
+  await browser.waitForText("#status", "Saved 1 track; 3 remain unsaved.");
   assert.equal(fixture.read(a).tags.TPE1, originals[0].tags.TPE1);
   assert.equal(fixture.read(a).tags.TIT2, "Vauta title 0");
   assert.equal(await browser.text("#save-vauta-values-all"), "Save Vauta values for all 2 files");
   await browser.click("#save-vauta-values-all");
-  await browser.waitForText("#status", "Saved 2 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 2 tracks; 1 remains unsaved.");
   assert.equal(await browser.executeSync('return document.querySelectorAll("#save-error-list button").length'), 0);
   assert.equal(await browser.attribute("#save-error-modal", "aria-describedby"), "save-error-summary");
   assert.match(await browser.text("#save-error-list"), /could not find imported file/i);
@@ -129,7 +129,7 @@ export async function runAuthoritativeRemove(browser, fixture) {
   await browser.click('tr[data-row="0"] td[data-key="title"]');
   await browser.click("#remove-rows");
   await browser.click("#save-and-remove");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 remains unsaved.");
   await browser.click("#save-error-list button");
   await browser.waitForText("#track-count", "0 tracks");
   await browser.waitForText("#status", "Removed 1 track from the list.");

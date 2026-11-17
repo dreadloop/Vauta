@@ -63,7 +63,7 @@ test("cover art can be previewed from its context menu at an 80% window fit", as
   assert.match(html, /id="extract-cover-preview"[^>]*title="Save cover art…"[^>]*aria-label="Save cover art…"[^>]*disabled/);
   assert.match(styles, /\.cover-preview-card \{[^}]*width:\s*80vmin;[^}]*height:\s*80vmin;/);
   assert.match(styles, /\.cover-preview-image \{[^}]*object-fit:\s*contain;/);
-  assert.match(styles, /\.cover-preview-close svg,\s*\.cover-preview-action svg \{[^}]*width:\s*17px;[^}]*height:\s*17px;[^}]*fill:\s*none;[^}]*stroke:\s*currentColor;/);
+  assert.match(styles, /\.cover-preview-close svg,\s*\.cover-preview-action svg \{[^}]*width:\s*var\(--icon-size\);[^}]*height:\s*var\(--icon-size\);[^}]*fill:\s*none;[^}]*stroke:\s*currentColor;/);
 });
 
 test("the preview loads the track's cover, shows it, and enables Save cover art", async () => {

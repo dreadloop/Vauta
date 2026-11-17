@@ -70,7 +70,7 @@ export function changeExternalArtist(fixture, file, fill = "E") {
 
 export async function assertSaveDialogLayout(browser, fixture, name) {
   if (process.platform !== "darwin") return;
-  await invoke(browser, "set_e2e_zoom_window_size", {width: 760, height: 480});
+  await invoke(browser, "set_e2e_zoom_window_size", {width: 960, height: 480});
   const directory = process.env.VAUTA_E2E_SCREENSHOT_DIR
     ? path.resolve(process.env.VAUTA_E2E_SCREENSHOT_DIR) : path.join(fixture.directory, "save-dialog-qa");
   mkdirSync(directory, {recursive: true});

@@ -70,12 +70,21 @@ export async function runUnsavedClose(browser, fixture, { app }) {
 
   assert.equal(await browser.text("#close-cancel"), "Continue editing");
   await browser.waitUntil(
-    async () => await browser.executeSync("return document.activeElement?.id === 'close-cancel'"),
+    async () => await browser.executeSync("return document.activeElement?.id === 'close-save'"),
     5000,
-    "Continue editing must receive initial keyboard focus",
+    "Save and close must receive initial keyboard focus",
   );
   // The driver dispatches synthetic key events, which do not activate buttons.
   await browser.click("#close-cancel");
+  await waitForModalState(browser, false);
+  assert.equal(await browser.text(titleSelector), "Unsaved title");
+  assert.equal(app.exitCode, null);
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
+
+  // Save and close is the default, so Escape must be the way out that changes nothing.
+  await requestAppExit(browser);
+  await waitForModalState(browser, true);
+  await browser.pressEscape();
   await waitForModalState(browser, false);
   assert.equal(await browser.text(titleSelector), "Unsaved title");
   assert.equal(app.exitCode, null);

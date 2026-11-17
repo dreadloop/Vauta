@@ -349,7 +349,7 @@ test("the settings stylesheet marks the chosen theme and suspends transitions wh
   assert.match(stylesheet, /html\.theme-changing \*[\s\S]+?transition:\s*none !important;/);
   // The chosen theme is marked by a raised tile and a heavier label, not by color alone.
   assert.match(stylesheet, /\.theme-segment input:checked \+ span \{[^}]*background:\s*var\(--surface-strong\);[^}]*font-weight:\s*600;[^}]*box-shadow:/);
-  assert.match(stylesheet, /\.theme-segment input:focus-visible \+ span \{[^}]*outline:\s*2px solid var\(--accent\);/);
+  assert.match(stylesheet, /\.theme-segment input:focus-visible \+ span \{[^}]*outline:\s*var\(--focus-ring\);/);
 });
 
 test("Settings exposes a labeled Zoom select with exactly the supported presets", () => {

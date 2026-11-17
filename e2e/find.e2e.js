@@ -140,7 +140,7 @@ export async function runFind(browser, fixture) {
   if (fixture.seedDistinctBatchMetadata) await seedDistinctBatchMetadata(browser);
   await browser.click("#find-menu-action");
   assert.equal(await browser.attribute("#find-menu-action", "aria-expanded"), "true");
-  assert.match(await browser.text('#find-menu [data-find-mode="replace"] kbd'), /⇧F$/);
+  assert.match(await browser.text('#find-menu [data-find-mode="replace"] kbd'), /^⇧⌘F$|Shift\+F$/);
   assert.equal(await browser.executeSync(`
     const menu = document.querySelector("#find-menu");
     const rect = menu.getBoundingClientRect();
@@ -164,7 +164,7 @@ export async function runFind(browser, fixture) {
       viewportWidth: innerWidth,
     };
   `);
-  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(150, findLayout.viewportWidth * 0.276 - 56))) < 1);
+  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(138, findLayout.viewportWidth * 0.276 - (findLayout.viewportWidth <= 820 ? 60 : 80)))) < 1);
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
   assert(Math.abs(findLayout.contentCenter - findLayout.viewportCenter) < 1);

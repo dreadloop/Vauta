@@ -111,6 +111,34 @@ test("an unreadable track replaces its row number with a labelled warning symbol
   assert.equal(rowNumber.attributes["aria-label"], undefined);
 });
 
+test("a track whose save failed keeps a labelled warning until it saves or its edits are reverted", () => {
+  const context = gridContext();
+  context.state.saveErrors = new Map([[1, "The file changed outside Vauta."]]);
+  const classes = new Set();
+  const row = { dataset: {}, attributes: {}, classList: { add: name => classes.add(name), remove: name => classes.delete(name) }, cells: [new FakeElement()],
+    setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; delete this[name]; } };
+  const [rowNumber] = row.cells;
+
+  context.updateTrackRow(row, track({ dirty: true }), 2, []);
+  assert.deepEqual([...classes], ["save-error"]);
+  assert.deepEqual(rowNumber.children.map(child => child.symbol), ["warning"]);
+  assert.equal(rowNumber.attributes["aria-label"], "Row 3, not saved");
+  assert.equal(row.title, "Not saved: The file changed outside Vauta.");
+  assert.equal(rowNumber.className, "row-number row-dirty", "the gutter also flags the unsaved row");
+
+  // Reverting the edits leaves nothing unsaved, so the warning goes without another save.
+  context.updateTrackRow(row, track({ dirty: false }), 2, []);
+  assert.deepEqual([...classes], []);
+  assert.equal(rowNumber.text, "3");
+  assert.equal(rowNumber.className, "row-number");
+  assert.equal(row.title, undefined);
+
+  // Unreadable metadata is the stronger fact about a row and keeps its own label.
+  context.updateTrackRow(row, track({ dirty: true, tagError: "Could not read ID3 tags" }), 2, []);
+  assert.deepEqual([...classes], ["load-error"]);
+  assert.equal(rowNumber.attributes["aria-label"], "Row 3, unreadable metadata");
+});
+
 test("Save is marked as holding unsaved changes only while a track is dirty", () => {
   const classes = new Map();
   const control = () => ({ disabled: false, textContent: "", setAttribute() {}, classList: { toggle() {} } });
@@ -148,4 +176,33 @@ test("Save is marked as holding unsaved changes only while a track is dirty", ()
   context.dirtyTracks = 0;
   context.updateControls();
   assert.equal(classes.get("has-unsaved-changes"), false);
+});
+
+test("a multi-cell edit previews the typed text in the other selected text cells only", () => {
+  const cell = (key, { selected = true, editor = false } = {}) => ({
+    dataset: { key }, firstElementChild: editor ? {} : null,
+    classList: { contains: name => name === "selected" && selected },
+  });
+  const cells = [cell("title", { editor: true }), cell("artist"), cell("coverPath"), cell("album", { selected: false })];
+  const context = {
+    state: { editing: { trackId: 1, key: "title" } },
+    body: { querySelectorAll: selector => selector === "td.cell" ? cells : cells.filter(each => "preview" in each.dataset) },
+  };
+  vm.createContext(context);
+  vm.runInContext(`${sourceSection(source, "let editPreview = null;", "function forEachRenderedCell(")}
+    this.type = text => { editPreview = text; refreshEditPreview(); };`, context);
+  const previews = () => cells.map(each => each.dataset.preview);
+
+  context.refreshEditPreview();
+  assert.deepEqual(previews(), [undefined, undefined, undefined, undefined], "nothing is drawn before an edit sets a preview");
+  context.type("Batch value");
+  assert.deepEqual(previews(), [undefined, "Batch value", undefined, undefined], "the editor, artwork, and unselected cells keep their own content");
+  context.type("");
+  assert.deepEqual(previews(), [undefined, "", undefined, undefined], "cleared text previews as an empty cell");
+
+  // Leaving the edit by Enter or Escape re-renders the grid; the next refresh removes every preview.
+  context.state.editing = null;
+  context.refreshEditPreview();
+  assert.deepEqual(previews(), [undefined, undefined, undefined, undefined]);
+  assert.equal(cells.some(each => "preview" in each.dataset), false);
 });

@@ -700,7 +700,7 @@ pub(crate) fn set_e2e_zoom_window_size(
 ) -> Result<(), String> {
     validate_window(window.label())?;
     let (min_width, min_height) = if window.label() == "main" {
-        (760, 480)
+        (960, 480)
     } else {
         (800, 600)
     };

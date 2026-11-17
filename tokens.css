@@ -23,9 +23,42 @@
   --warn-soft: #fff0dc;
   --danger: #b33b35;
   --success: #317657;
+  /* Spacing steps for gaps, padding, and margins. Use the step, not a new pixel value. */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  /* Type: system fonts in five sizes. Weights are 400 and 600 only. */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-caption: 11px;
+  --text-small: 12px;
+  --text-body: 13px;
+  --text-title: 15px;
+  --text-display: 20px;
+  /* Controls: one regular height, one compact height for controls inside a group or a dense row. */
+  --control-height: 30px;
+  --control-height-compact: 26px;
+  --control-padding: 10px;
+  --icon-size: 15px;
+  --icon-size-small: 12px;
+  --icon-stroke: 1.8;
+  --disabled-opacity: 0.5;
+  --focus-ring: 2px solid var(--accent);
+  /* Motion: state changes use the fast step, moving parts the base step. */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
   --radius-control: 6px;
   --radius-panel: 10px;
   --radius-dialog: 14px;
+  --backdrop: rgb(12 14 12 / 0.48);
+  --scroll-shadow: rgb(25 27 24 / 0.14);
+  --shadow-control: 0 1px 2px rgb(25 27 24 / 0.08);
   --shadow-soft: 0 10px 30px rgb(35 37 33 / 0.12), 0 2px 8px rgb(35 37 33 / 0.06);
   --shadow-modal: 0 24px 70px rgb(25 27 24 / 0.24), 0 4px 14px rgb(25 27 24 / 0.10);
 }
@@ -55,6 +88,9 @@
   --warn-soft: #3b2b1b;
   --danger: #ff928b;
   --success: #74cea0;
+  --backdrop: rgb(0 0 0 / 0.62);
+  --scroll-shadow: rgb(0 0 0 / 0.5);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.32);
   --shadow-soft: 0 14px 36px rgb(0 0 0 / 0.42), 0 2px 8px rgb(0 0 0 / 0.28);
   --shadow-modal: 0 28px 80px rgb(0 0 0 / 0.58), 0 5px 18px rgb(0 0 0 / 0.34);
 }

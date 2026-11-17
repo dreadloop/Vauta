@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { tagFieldDefinitions } from "../track-state.js";
-import { declared, declaredPixels } from "./helpers/css.js";
+import { declared, declaredPixels, parseRules } from "./helpers/css.js";
 import { createFormatterHarness } from "./helpers/formatter.js";
+import { runMainSlices } from "./helpers/main-slices.js";
 
 const [html, source, tokensStylesheet, stylesheet, formatterHtml, formatterStylesheet, labelArtwork] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
@@ -88,6 +89,35 @@ test("tokens.css defines the shared visual vocabulary for both themes", () => {
   }
 });
 
+test("tokens.css defines the spacing, type, control, and motion scales", () => {
+  const tokens = rootVariables(tokensStylesheet);
+  assert.deepEqual([2, 4, 6, 8, 12, 16, 20, 24, 32].map(step => tokens[`--space-${step}`]), ["2px", "4px", "6px", "8px", "12px", "16px", "20px", "24px", "32px"]);
+  assert.deepEqual(["caption", "small", "body", "title", "display"].map(size => tokens[`--text-${size}`]), ["11px", "12px", "13px", "15px", "20px"]);
+  for (const token of ["--font-ui", "--font-mono", "--control-height", "--control-height-compact", "--control-padding", "--icon-size", "--icon-size-small", "--icon-stroke", "--disabled-opacity", "--focus-ring", "--motion-fast", "--motion-base", "--shadow-control"]) {
+    assert(tokens[token], `${token} is missing from tokens.css`);
+  }
+});
+
+test("window stylesheets take type sizes, focus rings, and durations from the tokens", () => {
+  for (const [name, css] of [["styles.css", stylesheet], ["formatter.css", formatterStylesheet]]) {
+    for (const [, size] of css.matchAll(/font-size:\s*([^;]+);/g)) assert.match(size, /^(?:var\(--text-(?:caption|small|body|title|display)\)|0)$/, `${name} uses font-size ${size}`);
+    for (const [, outline] of css.matchAll(/[\s;{]outline:\s*([^;]+);/g)) assert.match(outline, /^(?:var\(--focus-ring\)|none)$/, `${name} uses outline ${outline}`);
+    for (const [, transition] of css.matchAll(/transition:\s*([^;]+);/g)) assert.doesNotMatch(transition, /\d(?:ms|s)\b/, `${name} uses a literal duration in ${transition}`);
+    for (const [, family] of css.matchAll(/font-family:\s*([^;]+);/g)) assert.match(family, /^(?:var\(--font-(?:ui|mono)\)|inherit)$/, `${name} uses font-family ${family}`);
+  }
+});
+
+test("the two windows declare their shared controls and dialog parts identically", () => {
+  const declarations = (css, selector) => {
+    const rules = parseRules(css).filter(each => each.selectors.includes(selector));
+    assert(rules.length > 0, `${selector} is missing`);
+    return Object.fromEntries([...rules[0].declarations].sort(([left], [right]) => left.localeCompare(right)));
+  };
+  for (const selector of ["button", "button:hover:not(:disabled)", "button:active:not(:disabled)", "button:disabled", "button.primary", "button.primary:hover:not(:disabled)", "button.primary:disabled", ".modal-card h2", ".modal-card p", ".modal-actions", ".modal-actions button"]) {
+    assert.deepEqual(declarations(formatterStylesheet, selector), declarations(stylesheet, selector), selector);
+  }
+});
+
 test("neither window stylesheet redefines a token that tokens.css defines", () => {
   const shared = Object.keys({ ...rootVariables(tokensStylesheet, ":root"), ...rootVariables(tokensStylesheet, ":root.dark") });
   assert(shared.length > 0, "tokens.css defines no tokens");
@@ -131,7 +161,8 @@ test("small labels keep AA contrast on the backgrounds they sit on, including ho
       ["row number on a hovered row", declaration(rowNumber, "color"), declaration(rowHover, "background")],
       ["header label", declaration(header, "color"), declaration(header, "background")],
       ["shortcut hint", declaration(shortcut, "color"), declaration(menu, "background")],
-      ["shortcut hint on a highlighted menu item", declaration(shortcut, "color"), declaration(menuHighlight, "background")],
+      // A highlighted item takes the accent fill, and its shortcut inherits the label color.
+      ["shortcut hint on a highlighted menu item", declaration(menuHighlight, "color"), declaration(menuHighlight, "background")],
     ]) {
       const ratio = contrast(resolve(foreground), resolve(background));
       assert(ratio >= 4.5, `${label} is ${ratio.toFixed(2)}:1 in the ${theme} theme`);
@@ -218,25 +249,37 @@ test("row and header heights match the constants that virtual scrolling uses", (
   assert.equal(declared(stylesheet, ".cover-placeholder", "border"), undefined, "the placeholder is a filled tile, not a dashed box");
 });
 test("a selected range has one outline with thinner seams between its cells", () => {
-  // Engines without :has() keep a complete outline on every selected cell.
-  const fallback = stylesheet.slice(0, stylesheet.indexOf("@supports selector(:has(*))"));
-  assert.match(rule(fallback, "td.cell.selected"), /background:\s*var\(--selected\);\s*box-shadow:\s*inset 0 0 0 2px var\(--accent\);/);
-  const refined = stylesheet.match(/@supports selector\(:has\(\*\)\) \{([\s\S]+?)\n\}\n/)?.[1];
-  assert(refined, "the range outline must be gated on :has() support");
-  assert.match(refined, /td\.cell\.selected \{[^}]*--edge-top:\s*2px;[^}]*--edge-bottom:\s*2px;[^}]*--edge-left:\s*1px;[^}]*--edge-right:\s*1px;[^}]*border-right-color:\s*var\(--accent\);/);
-  // Horizontal neighbours: the 1px grid line between two selected cells is the seam.
-  assert.match(refined, /td:has\(\+ td\.cell\.selected:not\(\.artwork-drop-target\)\) \{\s*border-right-color:\s*var\(--accent\);/);
-  assert.match(refined, /td\.cell\.selected \+ td\.cell\.selected \{\s*--edge-left:\s*0px;/);
-  assert.match(refined, /td\.cell\.selected:has\(\+ td\.cell\.selected\) \{\s*--edge-right:\s*0px;/);
+  const selected = rule(stylesheet, "td.cell.selected");
+  assert.match(selected, /--edge-top:\s*2px;\s*--edge-bottom:\s*2px;\s*--edge-left:\s*1px;\s*--edge-right:\s*1px;/);
+  assert.match(selected, /border-right-color:\s*var\(--accent\);\s*background:\s*var\(--selected\);/);
+  // The grid line before a selected cell completes its left edge or the seam between two cells.
+  assert.equal(declared(stylesheet, "td.before-selected", "border-right-color"), "var(--accent)");
+  for (const [join, edge, width] of [["left", "left", "0px"], ["right", "right", "0px"], ["above", "top", "0px"], ["below", "bottom", "1px"]]) {
+    assert.equal(declared(stylesheet, `td.cell.selected.joins-${join}`, `--edge-${edge}`), width, `joins-${join}`);
+  }
   // An artwork drop target swaps the whole outline for its green treatment.
   assert.match(stylesheet, /td\.cell\[data-key="coverPath"\]\.artwork-drop-target \{\s*border-right-color:\s*color-mix\(in srgb, var\(--line\) 76%, transparent\);/);
-  // Vertical neighbours are matched per column, so every field needs both selectors.
-  const below = refined.match(/((?:\s*tr:has\(td\.selected\[data-key="\w+"\]\) \+ tr td\.selected\[data-key="\w+"\],?)+) \{\s*--edge-top:\s*0px;/)?.[1] || "";
-  const above = refined.match(/((?:\s*tr:has\(\+ tr td\.selected\[data-key="\w+"\]\) td\.selected\[data-key="\w+"\],?)+) \{\s*--edge-bottom:\s*1px;/)?.[1] || "";
-  for (const field of Object.keys(tagFieldDefinitions)) {
-    assert(below.includes(`tr:has(td.selected[data-key="${field}"]) + tr td.selected[data-key="${field}"]`), `${field} lacks the selector that joins it to the selected cell above`);
-    assert(above.includes(`tr:has(+ tr td.selected[data-key="${field}"]) td.selected[data-key="${field}"]`), `${field} lacks the selector that joins it to the selected cell below`);
-  }
+  // :has() made every re-render of a large selection take about 200 ms, so the joins are classes.
+  assert.doesNotMatch(stylesheet.replace(/\/\*[\s\S]*?\*\//g, ""), /\b(?:td|tr)\b[^{}]*:has\(|:has\([^{}]*\b(?:td|tr)\b/);
+});
+
+test("main.js marks which selected cells join their neighbours", () => {
+  const cell = (...names) => { const classes = new Set(names); return { classes, classList: { contains: name => classes.has(name), toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } } }; };
+  const row = (...cells) => ({ dataset: { trackId: "1" }, cells: [cell("row-number"), ...cells] });
+  const rows = [
+    { dataset: {}, cells: [cell()] },
+    row(cell("selected"), cell("selected"), cell()),
+    row(cell("selected"), cell(), cell("selected", "artwork-drop-target")),
+    { dataset: {}, cells: [cell()] },
+  ];
+  const context = { body: { children: rows } };
+  runMainSlices(context, ["// Selected neighbours share a thin seam", "function forEachRenderedCell("]);
+  context.refreshSelectionJoins();
+  const joins = rows.slice(1, 3).map(each => [...each.cells].map(({ classes }) => [...classes].filter(name => /^(joins-|before-|row-selected)/.test(name)).sort().join(" ")));
+  assert.deepEqual(joins, [
+    ["before-selected row-selected", "before-selected joins-below joins-right", "joins-left", ""],
+    ["before-selected row-selected", "joins-above", "", ""],
+  ]);
 });
 
 test("find matches are yellow so they cannot be mistaken for unsaved edits", () => {
@@ -292,7 +335,7 @@ test("dialogs share one action row with the confirming action last", () => {
 
   // Actions that discard work sit apart at the leading edge and are never the default.
   for (const [dialog, discarding, initial] of [
-    ["close-modal", "close-discard", "close-cancel"],
+    ["close-modal", "close-discard", "close-save"],
     ["remove-modal", "confirm-remove", "save-and-remove"],
     ["replace-undo-modal", null, "cancel-replace-without-undo"],
     ["save-error-modal", null, "close-save-errors"],

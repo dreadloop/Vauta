@@ -36,7 +36,7 @@ function pinHarness({ stored = {}, fields = state.fieldsForTagLayout("appleMusic
     pinCoversColumns: state.pinCoversColumns, pinPlacement: state.pinPlacement, pinnableColumns: state.pinnableColumns,
     togglePinnedColumn: state.togglePinnedColumn, tagFieldDefinitions: state.tagFieldDefinitions,
     pinnedRevealScrollLeft: state.pinnedRevealScrollLeft, columnLayout: state.columnLayout,
-    measureFilenameContentWidth: () => 0, adjustableColumnWidths: {}, columnElements: new Map(), columnResizers: new Map(),
+    measureFilenameContentWidth: () => 0, adjustableColumnWidths: {}, columnElements: new Map(), columnResizers: new Map(), state: { tracks: [] },
   };
   table.style = {};
   runMainSlices(context, pinStateRange, revealRange, ["function applyColumnWidths()", "function persistColumnWidths()"]);

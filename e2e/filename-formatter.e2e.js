@@ -135,7 +135,7 @@ export async function runFilenameFormatter(browser, fixture) {
       status: document.querySelector(".result-status").textContent,
       problems: document.querySelector("#count-failed").textContent,
       renameDisabled: document.querySelector("#rename-files").disabled};
-  `), {invalid: "true", exampleHidden: true, status: "Waiting", problems: "0", renameDisabled: true},
+  `), {invalid: "true", exampleHidden: true, status: "No preview", problems: "–", renameDisabled: true},
   "A pattern error stays at the field instead of marking every file as a problem");
 
   const occupiedPath = path.join(fixture.directory, `Original title.${fixture.extension}`);
@@ -151,7 +151,7 @@ export async function runFilenameFormatter(browser, fixture) {
   assert.equal(await browser.executeSync('return document.querySelector("#retry-problems").classList.contains("hidden");'), true, "Retry stays hidden until a rename has run");
   const rowReason = await browser.attribute(".proposal", "title");
   assert.match(rowReason, /already exists/i);
-  assert.equal(await browser.executeSync('return document.querySelector(".result-row").getBoundingClientRect().height;'), 54, "Problem details preserve the virtual row height");
+  assert.equal(await browser.executeSync('return document.querySelector(".result-row").getBoundingClientRect().height;'), 40, "Problem details preserve the virtual row height");
   await captureCopyReview(browser, "formatter-problem-preview", fixture);
   await browser.click(".row-details");
   await browser.waitForText("#error-details-title", "File details");
@@ -253,10 +253,10 @@ export async function runFilenameFormatter(browser, fixture) {
   assert.equal(await browser.text("#warning-description"), "This changes filenames on disk. Vauta cannot undo these changes.");
   assert.deepEqual(await browser.executeSync('return [document.activeElement.id, document.querySelector("#formatter-app").inert];'), ["cancel-warning", true]);
   assert.equal(await browser.executeSync(`
-    const previous = new KeyboardEvent("keydown", {key: "Tab", shiftKey: true, bubbles: true, cancelable: true});
+    const previous = new KeyboardEvent("keydown", {key: "Tab", bubbles: true, cancelable: true});
     document.activeElement.dispatchEvent(previous);
     const reachedAccept = previous.defaultPrevented && document.activeElement.id === "accept-warning";
-    const next = new KeyboardEvent("keydown", {key: "Tab", bubbles: true, cancelable: true});
+    const next = new KeyboardEvent("keydown", {key: "Tab", shiftKey: true, bubbles: true, cancelable: true});
     document.activeElement.dispatchEvent(next);
     return reachedAccept && next.defaultPrevented && document.activeElement.id === "cancel-warning";
   `), true, "Confirmation keyboard focus stays within its actions");

@@ -58,7 +58,7 @@ export function errorPresentation(error, fallback = "An unexpected error occurre
 
 export function shortcutLabel(key, platform, { shift = false } = {}) {
   return /Mac|iPhone|iPad/.test(platform)
-    ? `⌘${shift ? "⇧" : ""}${key === "-" ? "−" : key}`
+    ? `${shift ? "⇧" : ""}⌘${key === "-" ? "−" : key}`
     : `Ctrl+${shift ? "Shift+" : ""}${key}`;
 }
 
@@ -208,6 +208,8 @@ export function filenameSchemeError(scheme) {
     const end = value.indexOf("}", index + 1);
     if (end === -1) return "Close the field with }, or type {{ for a literal brace.";
     const token = value.slice(index + 1, end);
+    // A second { before the } means the first field was never closed.
+    if (token.includes("{")) return "Close the field with }, or type {{ for a literal brace.";
     if (!token) return `Enter ${filenameSchemeFieldList} inside the braces.`;
     if (!filenameSchemeFields.includes(token)) return `Unknown field {${token}}. Use ${filenameSchemeFieldList}.`;
     fields++;
@@ -217,7 +219,7 @@ export function filenameSchemeError(scheme) {
 }
 
 export function formatterStatusLabel(status) {
-  return ({ ready: "Ready", renamed: "Renamed", unchanged: "Unchanged", failed: "Problem", pending: "Updating", waiting: "Waiting" })[status] || status;
+  return ({ ready: "Ready", renamed: "Renamed", unchanged: "Unchanged", failed: "Problem", pending: "Updating", waiting: "No preview" })[status] || status;
 }
 
 export function formatterEntryMatchesFilter(entry, filter) {
@@ -366,11 +368,17 @@ export function sanitizeAdjustableColumnWidths(saved) {
   }));
 }
 
-export function columnLayout({ adjustableWidths = {}, availableWidth = 0, fields = editableTrackFields, filenameContentWidth = 0 } = {}) {
+// Room for the widest row number: tabular 11px digits are 7px wide, plus the
+// gutter's 6px padding on each side and its grid line.
+export function rowNumberWidth(rowCount) {
+  return String(Math.max(0, Math.trunc(Number(rowCount) || 0))).length * 7 + 13;
+}
+
+export function columnLayout({ adjustableWidths = {}, availableWidth = 0, fields = editableTrackFields, filenameContentWidth = 0, rowCount = 0 } = {}) {
   const columns = fields.map(field => tagFieldDefinitions[field]?.column).filter(Boolean);
-  const widths = { row: Number.isFinite(adjustableWidths.row)
+  const widths = { row: Math.max(rowNumberWidth(rowCount), Number.isFinite(adjustableWidths.row)
     ? Math.max(columnWidthMinimums.row, adjustableWidths.row)
-    : columnWidthDefaults.row };
+    : columnWidthDefaults.row) };
   if (columns.includes("cover_path")) widths.cover_path = columnWidthDefaults.cover_path;
   for (const column of adjustableColumnNames.filter(column => column !== "row" && columns.includes(column))) {
     const requested = adjustableWidths[column];

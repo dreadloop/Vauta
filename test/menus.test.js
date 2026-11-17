@@ -342,14 +342,14 @@ test("the column menu labels its item for the column's state and focuses it", ()
   const h = columnMenuHarness();
   h.api.show({ field: "title", pinned: false }, 900, 690, h.grid);
   assert.equal(h.isOpen(), true);
-  assert.equal(h.label.textContent, "Pin Column");
+  assert.equal(h.label.textContent, "Pin column");
   assert.equal(h.menu.style.left, "794px");
   assert.equal(h.menu.style.top, "654px");
   h.dom.runFrames();
   assert.equal(h.dom.document.activeElement, h.item);
   h.api.close();
   h.api.show({ field: "title", pinned: true }, 10, 10, h.grid);
-  assert.equal(h.label.textContent, "Unpin Column");
+  assert.equal(h.label.textContent, "Unpin column");
 });
 
 test("choosing the column menu item closes it, returns focus, then toggles the remembered column", () => {

@@ -251,7 +251,7 @@ test("Revert failures expose diagnostics and release the operation without chang
   const context = {
     ...model, state: { selected, tracksById: new Map([[1, current]]) },
     editable: ["title"], savingChanges: false, saveWaiting: false, revertingSelection: false,
-    statusEl: { textContent: "", title: "" }, importIssueReport: null, statusErrorReport: null,
+    statusEl: { textContent: "", title: "", dataset: {} }, importIssueReport: null, statusErrorReport: null,
     importDetailsButton: { classList: { add: key => classes.add(key), remove: key => classes.delete(key) } },
     updateSelectionControls() {}, updateControls() {}, continueQueuedClose() { closed++; },
     updateTracks() { throw new Error("Permission denied (os error 13)"); },
@@ -259,7 +259,7 @@ test("Revert failures expose diagnostics and release the operation without chang
     applyColumnWidths() { assert.fail("A rejected revert must not refresh columns"); },
   };
   vm.createContext(context);
-  vm.runInContext(section("const status = (text)", "function appendErrorDetail(")
+  vm.runInContext(section("const status = (text, tone = \"\")", "function appendErrorDetail(")
     + section("async function revertSelection()", "function clearSelection()"), context);
   await context.revertSelection();
   assert.equal(context.statusEl.textContent, "Could not revert selected values.");

@@ -103,7 +103,9 @@ layout orders Artwork, Title, Artist, Album, and Filename. The Apple Music layou
 orders Artwork, Title, Artist, Album Artist, Album, Genre, Track #, and Filename.
 Use:
 
-- **Enter**, double-click, typing, or the context menu to edit a text cell;
+- **Enter**, double-click, typing, or the context menu to edit a text cell. With
+  several cells selected, the edit applies to all of them, and the other selected
+  cells preview the typed text in gray italics until you press **Enter** or **Escape**;
 - arrow keys to move between cells, or **Shift+Arrow** to extend the selection.
   With nothing selected, the first arrow key or **Enter** selects the first
   visible cell once the grid has focus;
@@ -200,7 +202,8 @@ For example, `{TrackNumber} - {Title}` produces `01 - Example Title.mp3`, and
 `{AlbumArtist} - {Album} - {TrackNumber} - {Title}` includes the album details.
 Use `{Genre}` to include the genre. If the pattern is invalid, such as `{Year}` or
 an unclosed brace, the reason replaces the example after you pause typing. Files
-show Waiting until the pattern is fixed.
+show No preview until the pattern is fixed, the filter counts show a dash, and
+**Refresh preview** is unavailable.
 
 The preview lists **Status**, **Current filename**, and **New filename**, with
 Ready, Unchanged, and Problem statuses. A file whose name already matches the new
@@ -223,7 +226,7 @@ saving tag changes in Vauta or changing files on disk.
 
 Choose **Rename _n_ files** to open the confirmation **Rename _n_ files?** with
 the warning **This changes filenames on disk. Vauta cannot undo these changes.**
-Cancel has initial focus. **Cancel** or Escape returns to the preview without
+Cancel is the default button and has initial focus. **Cancel** or Escape returns to the preview without
 renaming anything. Only confirming starts the rename. Vauta does not rename while an import is
 still running; it reports "Finish importing before renaming files." Wait for the
 import to finish, then try again. Vauta revalidates the
@@ -409,8 +412,9 @@ Unicode-normalized, case-folded comparisons. Filename swaps among files in the
 same save batch are supported.
 
 Closing with unsaved changes offers **Save and close**, **Close without saving**,
-and **Continue editing**. **Continue editing** receives initial keyboard focus;
-pressing Enter dismisses the prompt and keeps the unsaved edits in the editor.
+and **Continue editing**. **Save and close** is the default button and receives
+initial keyboard focus, so pressing Enter saves and then closes. Escape or
+**Continue editing** dismisses the prompt and keeps the unsaved edits in the editor.
 A close request received during a save or automatic filename
 transaction waits for it to finish and surfaces any errors before asking again.
 
@@ -427,11 +431,11 @@ transaction waits for it to finish and surfaces any errors before asking again.
   minimum width, after which the grid scrolls horizontally. Adjustable
   widths are saved locally.
 - Right-click the **Title** or **Filename** header, or press the **Menu** key or
-  **Shift+F10** while its sort button has focus, and choose **Pin Column** to keep
+  **Shift+F10** while its sort button has focus, and choose **Pin column** to keep
   that column at the edge of the grid while the others scroll sideways. Title stays
   at the left edge and Filename at the right edge. Only one column is pinned at a
   time, so pinning one unpins the other. A pinned header shows a pin icon at its right edge. Choose
-  **Unpin Column** from the same menu to undo it. The pinned column is saved locally
+  **Unpin column** from the same menu to undo it. The pinned column is saved locally
   and used in both tag layouts. When the pinned column is within 110 pixels of the
   grid's width, it scrolls with the others until the window is wider.
 - Open **Settings** from the gear at the right edge of the toolbar to choose the

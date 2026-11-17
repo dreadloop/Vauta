@@ -145,7 +145,7 @@ function saveHarness() {
   const forgotten = [];
   let submitted;
   const context = {
-    ...state, structuredClone, state: { tracks: [live], tracksById: new Map([[live.id, live]]) }, startupRecoveryBlocked: false,
+    ...state, structuredClone, state: { tracks: [live], tracksById: new Map([[live.id, live]]), saveErrors: new Map() }, startupRecoveryBlocked: false,
     saveFailureRecords: [], saveRemovalIds: new Set(), saveErrorModal: {},
     queueTempCoverCleanup() {}, forgetTrackCoverLoads: id => forgotten.push(id), removeTracks() {}, showSaveErrors() {},
     savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
@@ -154,7 +154,7 @@ function saveHarness() {
     updateControls() {}, showModal() {}, hideModal() {}, status() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false,
     releaseActiveTempCoverPath() {}, invalidateCells() {}, dirtyCounter: { bump() {} },
-    progressModal: {}, progressText: {}, progressBar: { style: {} },
+    progressModal: {}, progressText: {}, progressBar: { style: {}, classList: { add() {}, toggle() {} } },
     flushSaveProgress() {}, continueQueuedClose() {},
     enforceHistoryBudget() {},
     invoke: async (_command, args) => {

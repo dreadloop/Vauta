@@ -97,9 +97,13 @@ test("import details split not-loaded items from loaded-with-warning tracks and 
   assert.equal(h.element("#import-details-title").textContent, "Import details");
   assert.equal(h.element("#import-details-summary").textContent, "1 item was not loaded; 1 track was loaded with warnings.");
   const [notLoaded] = h.element("#not-loaded-list").children;
-  assert.equal(notLoaded.children[0].textContent, hostile, "the file path is assigned as text, never as markup");
+  // The filename leads and the folder follows the reason; both are assigned as text, never as markup.
+  assert.equal(notLoaded.children[0].textContent, hostile.slice(hostile.lastIndexOf("/") + 1));
+  assert.equal(notLoaded.children[0].title, hostile);
+  assert.equal(notLoaded.children[2].textContent, `\u200e${hostile.slice(0, hostile.lastIndexOf("/"))}`);
   const [warning] = h.element("#loaded-warning-list").children;
-  assert.equal(warning.children[0].textContent, "/music/bad.mp3");
+  assert.equal(warning.children[0].textContent, "bad.mp3");
+  assert.equal(warning.children[2].textContent, "\u200e/music");
   assert.equal(h.element("#loaded-warning-title").textContent, "Loaded with warnings (1)");
   assert.equal(h.element("#loaded-warning-omitted").classList.contains("hidden"), true);
 
@@ -115,6 +119,11 @@ test("ordinary status changes clear the previous import report", () => {
   assert.deepEqual(h.reports(), [null, null]);
   assert.equal(h.importDetailsButton.classList.contains("hidden"), true);
   assert.equal(h.statusEl.textContent, "Saved 1 track.");
+  // A finished save is marked as a success, and the next ordinary message clears the mark.
+  h.status("Saved 1 track.", "success");
+  assert.equal(h.statusEl.dataset.tone, "success");
+  h.status("Ready.");
+  assert.equal(h.statusEl.dataset.tone, undefined);
 });
 
 // Pressing Escape, closing the dialog, and returning focus to Show details… run

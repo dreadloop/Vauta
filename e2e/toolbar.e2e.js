@@ -43,8 +43,7 @@ async function toolbarSnapshot(browser, width) {
         selectionVisible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),
         selectionDisabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
         removeCompact: getComputedStyle(document.querySelector(".toolbar-remove .button-label")).display === "none",
-        compactLabels: getComputedStyle(document.querySelector(".toolbar-open .button-label")).display === "none"
-          && getComputedStyle(document.querySelector("#save-label")).display === "none",
+        compactLabels: getComputedStyle(document.querySelector(".find-toolbar-main .button-label")).display === "none",
       });
     }));
   `);
@@ -128,6 +127,8 @@ export async function runResponsiveToolbar(browser) {
   assert.equal(defaultLayout?.removeCompact, false);
   assert.equal(snapshots.find(snapshot => snapshot.width === 1040)?.removeCompact, true);
   assert.equal(snapshots.at(-1).compactLabels, true);
+  // Open and Save all keep their labels at the minimum window width.
+  assert.deepEqual(await browser.executeSync(`return [".toolbar-open .button-label", "#save-label"].map(selector => getComputedStyle(document.querySelector(selector)).display !== "none");`), [true, true]);
 
   const emptySelectionRect = await browser.executeSync(`return document.querySelector("#selection-toolbar").getBoundingClientRect().toJSON();`);
   await browser.click('tbody td.cell[data-key="title"]');
@@ -177,7 +178,7 @@ export async function runResponsiveToolbar(browser) {
     disabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
   };`);
   assert.equal(clearedSelection.visible, true);
-  assert.equal(clearedSelection.count, "0 cells");
+  assert.equal(clearedSelection.count, "No selection");
   assert.equal(clearedSelection.disabled, true);
 
   await browser.click("#settings-action");
@@ -309,7 +310,7 @@ export async function runResponsiveToolbar(browser) {
   assert(Math.abs(findLayout.closeRightInset - findLayout.expectedRightInset) < 1, JSON.stringify(findLayout));
   assert(Math.abs(findLayout.closeTop - findLayout.controlsTop) < 1, JSON.stringify(findLayout));
   assert(findLayout.closeGap >= 12, "Close must stay separate from the Find controls");
-  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(150, findLayout.viewportWidth * 0.276 - 56))) < 1);
+  assert(Math.abs(findLayout.findWidth - Math.min(336, Math.max(138, findLayout.viewportWidth * 0.276 - (findLayout.viewportWidth <= 820 ? 60 : 80)))) < 1);
   assert(Math.abs(findLayout.findLeft - findLayout.replaceLeft) < 1);
   assert(Math.abs(findLayout.findWidth - findLayout.replaceWidth) < 1);
   // Find stays centered unless that would leave too little room for its result count.
@@ -330,8 +331,8 @@ export async function runResponsiveToolbar(browser) {
   assert.deepEqual(wideColumns.handles, ["row", "title", "artist", "album"]);
   assert.equal(wideColumns.widths.cover_path, 45);
   assert.deepEqual(wideColumns.artwork, {
-    width: 36, height: 36, rowHeight: 44, insets: [4, 4, 4, 4], headerFits: true,
-  }, "artwork keeps four pixels of room on every side without clipping its header");
+    width: 24, height: 24, rowHeight: 32, insets: [10, 10, 4, 4], headerFits: true,
+  }, "artwork sits centered with room on every side without clipping its header");
   assert.equal(wideColumns.widths.filename, wideColumns.viewportWidth - 407);
   assert.equal(wideColumns.tableWidth, wideColumns.viewportWidth);
   assert(wideColumns.albumHandleRight < wideColumns.windowWidth, "Album's resize handle should remain inside the window edge");

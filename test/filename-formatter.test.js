@@ -37,7 +37,7 @@ test("the formatter previews automatically and reserves its warning for disk cha
   assert.match(html, /id="use-open-files"[^>]*>Use files open in Vauta</);
   assert.match(html, /id="add-files"[^>]*>Add files…</);
   assert.match(html, /id="add-folders"[^>]*>Add folders…</);
-  assert.match(html, /id="clear-sources"[^>]*>Clear</);
+  assert.match(html, /id="clear-sources"[^>]*>Clear list</);
   assert.match(html, /Preview filenames/);
   assert.match(html, /Uses tags saved on disk\./);
   assert.match(html, /id="retry-problems"/);

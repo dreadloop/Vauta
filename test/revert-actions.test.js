@@ -21,7 +21,7 @@ function controlsHarness({ cells = ["title"], tracks = [track({ title: "Edited",
   for (const cell of cells) selected.addCell(1, cell);
   const elements = new Map();
   const element = selector => {
-    if (!elements.has(selector)) elements.set(selector, { disabled: null, textContent: "" });
+    if (!elements.has(selector)) elements.set(selector, { disabled: null, textContent: "", classList: { toggle() {} }, toggleAttribute() {} });
     return elements.get(selector);
   };
   const context = {

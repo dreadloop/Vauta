@@ -8,7 +8,7 @@ if (!tauri) throw new Error("Automatic Filename Formatter must run inside Vauta.
 const { invoke } = tauri.core;
 const appWindow = tauri.window.getCurrentWindow();
 const $ = selector => document.querySelector(selector);
-const ROW_HEIGHT = 54;
+const ROW_HEIGHT = 40;
 const OVERSCAN = 7;
 const MAX_FILES = 50_000;
 const PREVIEW_DELAY = 250;
@@ -90,7 +90,9 @@ $("#close-error-details").onclick = closeDetails;
 function updateControls() {
   const blocked = locked();
   for (const id of ["#add-files", "#add-folders", "#use-open-files", "#retry-problems"]) $(id).disabled = blocked;
-  for (const id of ["#clear-sources", "#refresh-preview"]) $(id).disabled = blocked || !state.entries.length;
+  $("#clear-sources").disabled = blocked || !state.entries.length;
+  // Reading tags again cannot produce a preview until the pattern is valid.
+  $("#refresh-preview").disabled = blocked || !state.entries.length || Boolean(filenameSchemeError(schemeInput.value));
   schemeInput.disabled = blocked;
   document.querySelectorAll("[data-field]").forEach(button => { button.disabled = blocked; });
   document.querySelectorAll(".row-remove").forEach(button => { button.disabled = blocked; });
@@ -111,16 +113,20 @@ function updateControls() {
 
 function refreshCounts() {
   const current = formatterCounts(state.entries);
+  // Files without a preview belong to no group yet, so a zero would be a false count.
+  const count = value => current.waiting ? "–" : value.toLocaleString();
   $("#count-all").textContent = state.entries.length.toLocaleString();
-  $("#count-ready").textContent = (current.ready + current.renamed).toLocaleString();
-  $("#count-unchanged").textContent = current.unchanged.toLocaleString();
-  $("#count-failed").textContent = current.failed.toLocaleString();
+  $("#count-ready").textContent = count(current.ready + current.renamed);
+  $("#count-unchanged").textContent = count(current.unchanged);
+  $("#count-failed").textContent = count(current.failed);
   $("#ready-label").textContent = state.completed ? "Renamed" : "Ready";
   $("#action-summary").textContent = !state.entries.length ? "No files to rename"
     : updating() ? fileCountText(state.entries.length)
       : current.waiting ? `Fix the filename pattern to preview ${fileCountText(current.waiting)}`
       : state.completed ? `${current.renamed.toLocaleString()} renamed · ${current.unchanged.toLocaleString()} unchanged · ${current.failed.toLocaleString()} not renamed`
-        : `${current.ready.toLocaleString()} ready · ${current.unchanged.toLocaleString()} unchanged · ${current.failed.toLocaleString()} problem${current.failed === 1 ? "" : "s"}`;
+        // The filters above carry the counts; this line adds only what the rename will leave out.
+        : current.failed ? (current.ready ? `${current.failed.toLocaleString()} problem file${current.failed === 1 ? "" : "s"} will be skipped` : "No files can be renamed")
+          : current.ready ? "" : "Every filename already matches the pattern";
 }
 
 let renderedEntries = null;
@@ -160,6 +166,7 @@ function renderRows() {
     const main = document.createElement("span");
     main.className = "filename";
     main.textContent = entry.proposedFilename || "—";
+    if (!entry.proposedFilename) main.classList.add("placeholder");
     proposal.append(main);
     const guidance = errorDetails(entry.reason).split(": ", 1)[0];
     const explanation = entry.reason
@@ -190,7 +197,13 @@ function renderRows() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "row-remove";
-    remove.textContent = "×";
+    const removeIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    removeIcon.setAttribute("viewBox", "0 0 24 24");
+    removeIcon.setAttribute("aria-hidden", "true");
+    const removePath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    removePath.setAttribute("d", "m7 7 10 10M17 7 7 17");
+    removeIcon.append(removePath);
+    remove.append(removeIcon);
     remove.title = "Remove from preview";
     remove.setAttribute("aria-label", `Remove ${entry.currentFilename || entry.sourcePath} from preview`);
     remove.dataset.rowAction = "remove";
@@ -604,7 +617,7 @@ document.addEventListener("keydown", event => {
   }
   if (state.confirming) {
     if (event.key === "Escape") { event.preventDefault(); cancelConfirmation(); }
-    else trapFocus(event, [$("#cancel-warning"), $("#accept-warning")]);
+    else trapFocus(event, [$("#accept-warning"), $("#cancel-warning")]);
     return;
   }
   if (contextPath) {

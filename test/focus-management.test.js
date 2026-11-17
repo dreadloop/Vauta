@@ -8,9 +8,9 @@ import { sourceSection } from "./helpers/source-section.js";
 const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 function functionSource(start, end) { return sourceSection(source, start, end); }
 
-test("close prompt focuses Continue editing while other modals keep their first control", () => {
+test("close prompt focuses Save and close while other modals keep their first control", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /<button id="close-cancel"[^>]*data-initial-focus[^>]*>Continue editing<\/button>/);
+  assert.match(html, /<button id="close-save"[^>]*data-initial-focus[^>]*>Save and close<\/button>/);
   let focused;
   const first = { getClientRects: () => [{}], hasAttribute: () => false, focus() { focused = "first"; } };
   const continuation = { getClientRects: () => [{}], hasAttribute: () => true, focus() { focused = "continue"; } };

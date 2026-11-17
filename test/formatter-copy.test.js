@@ -317,9 +317,9 @@ test("rename confirmation supports Cancel, Escape and focus trapping, then appli
   assert.equal(ui.state.confirming, true);
   assert.equal(ui.$("#formatter-app").inert, true);
   assert.equal(ui.document.activeElement, ui.$("#cancel-warning"));
-  assert.equal(ui.key("Tab", true).prevented, true);
-  assert.equal(ui.document.activeElement, ui.$("#accept-warning"));
   assert.equal(ui.key("Tab").prevented, true);
+  assert.equal(ui.document.activeElement, ui.$("#accept-warning"));
+  assert.equal(ui.key("Tab", true).prevented, true);
   assert.equal(ui.document.activeElement, ui.$("#cancel-warning"));
   ui.$("#cancel-warning").onclick();
   assert.equal(ui.state.confirming, false);
@@ -431,10 +431,11 @@ test("an invalid pattern is explained at the field while files wait without a na
   await ui.drain();
   assert.deepEqual(commands(ui), ["collect_filename_sources", "plan_filename_renames"]);
   assert.equal(ui.state.entries[0].status, "waiting");
-  assert.equal(ui.$("#result-rows").children[0].children[0].textContent, "Waiting");
-  assert.equal(ui.$("#count-failed").textContent, "0", "Files do not report the pattern's problem");
+  assert.equal(ui.$("#result-rows").children[0].children[0].textContent, "No preview");
+  assert.equal(ui.$("#count-failed").textContent, "–", "Files do not report the pattern's problem, and no group shows a false zero");
   assert.equal(ui.$("#action-summary").textContent, "Fix the filename pattern to preview 1 file");
   assert.equal(ui.$("#rename-files").disabled, true);
+  assert.equal(ui.$("#refresh-preview").disabled, true, "Reading tags again cannot help until the pattern is valid");
 
   ui.pattern("{Artist} - {Year}");
   assert.equal(ui.$("#scheme-error").textContent, "Unknown field {Year}. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber.", "A visible error tracks each edit");

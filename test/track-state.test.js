@@ -1233,7 +1233,7 @@ test("formatter status labels map known statuses and pass through unknown", () =
   assert.equal(formatterStatusLabel("renamed"), "Renamed");
   assert.equal(formatterStatusLabel("unchanged"), "Unchanged");
   assert.equal(formatterStatusLabel("failed"), "Problem");
-  assert.equal(formatterStatusLabel("waiting"), "Waiting");
+  assert.equal(formatterStatusLabel("waiting"), "No preview");
   assert.equal(formatterStatusLabel("custom"), "custom");
   assert.equal(formatterStatusLabel(""), "");
   assert.equal(formatterStatusLabel(null), null);
@@ -1286,6 +1286,8 @@ test("filename pattern errors say how to fix each pattern", () => {
   for (const [scheme, message] of [
     ["", "Enter a filename pattern."],
     ["{Artist", "Close the field with }, or type {{ for a literal brace."],
+    // A field left open before the next one is a missing brace, not an unknown field.
+    ["{Artist - {Title}", "Close the field with }, or type {{ for a literal brace."],
     ["Artist}", "Remove the extra }, or type }} for a literal brace."],
     ["{}", "Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces."],
     ["{Artist} - {Year}", "Unknown field {Year}. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber."],
@@ -1467,4 +1469,12 @@ test("append-only width measurement is linear and invalidation can shrink the ma
   assert.equal(cache.widthOf(tracks), 46);
   cache.invalidate();
   assert.equal(cache.widthOf([{ filename: "A.mp3" }]), 25);
+});
+
+test("the row-number column widens so the largest row number is never cut off", () => {
+  assert.equal(columnLayout({ availableWidth: 1240, rowCount: 999 }).widths.row, 42, "the default width holds three digits");
+  const wide = columnLayout({ availableWidth: 1240, rowCount: 50_000 });
+  assert.equal(wide.widths.row, 5 * 7 + 13);
+  assert.equal(wide.tableWidth, 1240, "the filename column gives up the extra room");
+  assert.equal(columnLayout({ availableWidth: 1240, rowCount: 50_000, adjustableWidths: { row: 80 } }).widths.row, 80, "a wider saved width still wins");
 });

@@ -193,14 +193,14 @@ function saveContext(result) {
   Object.assign(live, trackState.trackPatch(live, { title: "Edited" }));
   const counter = spyCounter();
   const context = {
-    ...trackState, structuredClone, console, state: { tracks: [live], tracksById: new Map([[live.id, live]]), undo: [], redo: [] },
+    ...trackState, structuredClone, console, state: { tracks: [live], tracksById: new Map([[live.id, live]]), undo: [], redo: [], saveErrors: new Map() },
     startupRecoveryBlocked: false, saveFailureRecords: [], saveRemovalIds: new Set(), saveErrorModal: {},
     queueTempCoverCleanup() {}, forgetTrackCoverLoads() {}, removeTracks() {}, showSaveErrors() {},
     savingChanges: false, revertingSelection: false, filenameRenameInProgress: false, activeSaveJob: null, saveProgressFrame: null,
     selectionControlsCacheValid: true, closeRequestedAfterSave: false, crypto: { randomUUID: () => "job" },
     updateControls() {}, showModal() {}, hideModal() {}, status() {}, statusError() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false, releaseActiveTempCoverPath() {}, invalidateCells() {},
-    dirtyCounter: counter, progressModal: {}, progressText: {}, progressBar: { style: {} }, flushSaveProgress() {}, continueQueuedClose() {},
+    dirtyCounter: counter, progressModal: {}, progressText: {}, progressBar: { style: {}, classList: { add() {}, toggle() {} } }, flushSaveProgress() {}, continueQueuedClose() {},
     enforceHistoryBudget() {}, invoke: async () => result(live),
   };
   run(context, ["const pendingEditOperations =", "function clearCells("], ["async function saveAll(", "\nsaveButton.onclick"]);
@@ -217,4 +217,17 @@ test("a save invalidates the cached dirty count only when a file was saved", asy
   await failed.context.saveAll();
   assert.equal(failed.live.dirty, true);
   assert.equal(failed.counter.bumps, 0, "a failed save changes no track values");
+});
+
+test("a failed save is remembered for its row and forgotten once the track saves", async () => {
+  let fail = true;
+  const { context, live } = saveContext(track => fail
+    ? { successful: [], failed: [{ index: 0, path: track.path, error: "Disk full" }] }
+    : { successful: [{ index: 0, path: track.path }], failed: [] });
+  context.state.saveErrors.set(99, "A removed track");
+  await context.saveAll();
+  assert.deepEqual([...context.state.saveErrors], [[live.id, context.errorPresentation("Disk full", "This file could not be saved.").message]], "records for tracks no longer open are dropped");
+  fail = false;
+  assert.equal(await context.saveAll(), true);
+  assert.equal(context.state.saveErrors.size, 0);
 });

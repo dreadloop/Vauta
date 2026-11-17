@@ -105,7 +105,7 @@ export async function runArtworkDropTarget(browser, fixture) {
     await browser.waitUntil(async () => await browser.executeSync('const cells=[...document.querySelectorAll(".artwork-drop-target")];return cells.length===1 && cells[0].dataset.row===String(arguments[0]);', [row]), 5000, "Expected only the cursor artwork cell to be highlighted");
   };
   const mac = await browser.executeSync('return navigator.platform.startsWith("Mac");');
-  for (const [width, height, zoom] of [[1240, 720, 1], [900, 540, 1], [1240, 720, 1.5], [1240, 720, 0.8], ...(mac ? [[1240, 720, 1.25]] : [])]) {
+  for (const [width, height, zoom] of [[1240, 720, 1], [960, 540, 1], [1240, 720, 1.5], [1240, 720, 0.8], ...(mac ? [[1240, 720, 1.25]] : [])]) {
     {
       const error = await browser.executeAsync(`
         const done = arguments[arguments.length - 1];
@@ -557,7 +557,7 @@ export async function runAuthoritativeArtwork(browser, fixture) {
   } finally { removeFixtureDirectory(external.directory); }
   await edit(browser, 0, "title", "Keep Vauta text");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 remains unsaved.");
   await browser.click("#save-error-list button");
   await browser.waitForText("#status", "Saved 1 track.");
   assert.equal(fixture.read(fixture.fixturePath).artwork.length, 0);
@@ -605,7 +605,7 @@ export async function runAuthoritativeArtworkReplacement(browser, fixture) {
   utimesSync(fixture.fixturePath, later, later);
   await edit(browser, 0, "title", "Keep text with new disk artwork");
   await browser.click("#save-all");
-  await browser.waitForText("#status", "Saved 0 tracks; 1 file remains unsaved.");
+  await browser.waitForText("#status", "Saved 0 tracks; 1 remains unsaved.");
   await browser.click("#save-error-list button");
   await browser.waitForText("#status", "Saved 1 track.");
   const result = fixture.read(fixture.fixturePath);

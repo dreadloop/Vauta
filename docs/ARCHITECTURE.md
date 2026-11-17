@@ -46,7 +46,7 @@ controls do not depend on duplicated height calculations.
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation, plus the drop wiring: native and macOS browser drop listeners, the 50,000-item drop bound, routing of image drops to artwork and other drops to import, and the drag-state hooks |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
-| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), and the column header menu with its single Pin Column or Unpin Column item |
+| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), and the column header menu with its single Pin column or Unpin column item |
 | `settings-panel.js` | The Settings panel (open, close, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` and `vauta-pinned-column` settings |
 | `find-replace.js` | The Find bar, the Find menu, and Replace: the Find state (query, field, case, matches, current match and anchor), the folded search index, result text and control states, match navigation, Replace and next, Replace all, the oversized-replacement dialog, and their keyboard handling including the IME guards. Pure scans and plans stay in `track-state.js` |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
@@ -157,8 +157,14 @@ undoable action. Saved cover art is re-extracted from the track on disk with the
 bounded priority artwork queue, while its saved identity remains the dirty-state
 comparison key; this avoids depending on an expired temporary path.
 
-The table is virtualized at a fixed 44-pixel row height beneath a 36-pixel sticky
-header. Only the visible range plus overscan is mounted. Cell invalidation allows
+The table is virtualized at a fixed 32-pixel row height beneath a 28-pixel sticky
+header. Only the visible range plus overscan is mounted. The row-number column
+widens with the track count so the largest row number is never cut off. A
+selected range draws one outline with thin seams between its cells; `main.js`
+marks each mounted cell's selected neighbours with classes from a
+`MutationObserver` on the table body, because matching the cell above in CSS
+needs `:has()`, which took about 200 milliseconds per re-render with a whole
+library selected. Cell invalidation allows
 small edits to patch mounted rows without rebuilding the table. Pending renders,
 selection-toolbar refreshes, and drag-selection painting are coalesced onto
 `requestAnimationFrame`, raced against a 100-millisecond watchdog timeout (a
@@ -878,7 +884,7 @@ list and rescans only rows whose discovery failed.
 
 `filenameSchemeError` in `track-state.js` mirrors native `parse_scheme` so a bad
 pattern is reported at the pattern field. While the pattern is invalid, the
-frontend skips native planning and marks files Waiting rather than Problem. A new
+frontend skips native planning and marks files No preview rather than Problem. A new
 error appears after the typing pause; a visible error updates or clears on each
 edit. Native parsing stays authoritative, and
 `src-tauri/test-fixtures/filename-schemes.json` holds both parsers to the same
@@ -1025,7 +1031,9 @@ File and transaction contents are flushed on every platform. Parent directories
 are also flushed: macOS and Linux use the standard file API, while Windows opens a
 directory handle with `FILE_FLAG_BACKUP_SEMANTICS` and calls `FlushFileBuffers`.
 Failure to open or flush any directory is reported as a transaction error.
-It opens at 1240×720 logical pixels and can shrink to 760×480. On macOS, the main
+It opens at 1240×720 logical pixels and can shrink to 960×480, the narrowest width
+at which Find and Tools keep their labels at 100% zoom. Zoom above 100% still gives
+narrower CSS viewports, so the compact toolbar rules stay. On macOS, the main
 window uses an overlay title bar with its visible title hidden. Standard native
 traffic lights sit at the left of the fixed 48-CSS-pixel toolbar. The main-window
 configuration override lives in the macOS branch of `run()`; Windows and Linux
@@ -1059,8 +1067,12 @@ the operating system's appearance live while Auto is selected. The Automatic
 Filename Formatter window follows the stored theme and appearance changes while
 it is open. The canonical resolution (`resolveTheme` / `isDarkTheme`) lives in
 `track-state.js`; `theme-init.js` keeps a minimal synchronous copy to guarantee
-the theme class is applied before `styles.css` paints. Theme colors, radii, and
-shadows are defined in `tokens.css`, which both windows load after `theme-init.js`.
+the theme class is applied before `styles.css` paints. Theme colors, radii,
+shadows, the spacing steps, the five type sizes, control heights, icon sizes, the
+focus ring, and motion durations are defined in `tokens.css`, which both windows
+load after `theme-init.js`. Window stylesheets use those tokens instead of new
+pixel values, and `test/visual-system.test.js` checks that the control and dialog
+rules the two windows share stay identical.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

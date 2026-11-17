@@ -65,7 +65,7 @@ export function installFindReplace({
     const blocked = fillBlocked();
     replaceCurrent.disabled = isBusy() || findState.currentIndex < 0 || blocked;
     replaceAll.disabled = isBusy() || !hasMatches || blocked;
-    const count = hasMatches ? ` (${findState.matches.length})` : "";
+    const count = hasMatches ? ` (${findState.matches.length.toLocaleString()})` : "";
     replaceCurrent.querySelector("span").textContent = emptyMode ? "Fill and next" : "Replace and next";
     replaceAll.querySelector("span").textContent = `${emptyMode ? "Fill all" : "Replace all"}${count}`;
     replaceLabel.textContent = emptyMode ? "Fill" : "Replace";
@@ -77,12 +77,12 @@ export function installFindReplace({
     else replaceAll.removeAttribute("title");
     if (emptyMode) {
       if (!hasMatches) findResults.textContent = "No empty fields";
-      else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} empty field${findState.matches.length === 1 ? "" : "s"}`;
-      else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
+      else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length.toLocaleString()} empty field${findState.matches.length === 1 ? "" : "s"}`;
+      else findResults.textContent = `${(findState.currentIndex + 1).toLocaleString()} of ${findState.matches.length.toLocaleString()}`;
     } else if (!findState.query) findResults.textContent = "";
     else if (!hasMatches) findResults.textContent = "No matching fields";
-    else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length} matching field${findState.matches.length === 1 ? "" : "s"}`;
-    else findResults.textContent = `${findState.currentIndex + 1} of ${findState.matches.length}`;
+    else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length.toLocaleString()} matching field${findState.matches.length === 1 ? "" : "s"}`;
+    else findResults.textContent = `${(findState.currentIndex + 1).toLocaleString()} of ${findState.matches.length.toLocaleString()}`;
   }
   function refreshFindHighlights(clear = false) {
     // While Find is closed no highlight classes exist; closeFind performs the
