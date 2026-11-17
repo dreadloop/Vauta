@@ -17,6 +17,8 @@
   --accent-fill-hover: var(--accent-hover);
   --on-accent: #ffffff;
   --selected: #e8effc;
+  /* The outline of a selected range and the underline of a sorted column. */
+  --selection-edge: var(--accent);
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
   --warn: #b86c1e;
   --warn-text: #935210;
@@ -60,9 +62,20 @@
   --radius-dialog: 14px;
   --backdrop: rgb(12 14 12 / 0.48);
   --scroll-shadow: rgb(25 27 24 / 0.14);
+  --header-shadow: rgb(25 27 24 / 0.13);
   --shadow-control: 0 1px 2px rgb(25 27 24 / 0.08);
   --shadow-soft: 0 10px 30px rgb(35 37 33 / 0.12), 0 2px 8px rgb(35 37 33 / 0.06);
   --shadow-modal: 0 24px 70px rgb(25 27 24 / 0.24), 0 4px 14px rgb(25 27 24 / 0.10);
+}
+
+/* While another window is in front, selections, sorted columns, focus rings, and
+   the default button turn gray, as in other Mac apps. theme-init.js sets the
+   class from the window's focus and blur events. Find, unsaved, and error
+   colors keep their meaning and stay. */
+:root.window-inactive {
+  --selected: #ebebe7;
+  --selection-edge: #a4a69f;
+  --focus-ring: 2px solid #a4a69f;
 }
 
 :root.dark {
@@ -92,7 +105,14 @@
   --success: #74cea0;
   --backdrop: rgb(0 0 0 / 0.62);
   --scroll-shadow: rgb(0 0 0 / 0.5);
+  --header-shadow: rgb(0 0 0 / 0.72);
   --shadow-control: 0 1px 2px rgb(0 0 0 / 0.32);
   --shadow-soft: 0 14px 36px rgb(0 0 0 / 0.42), 0 2px 8px rgb(0 0 0 / 0.28);
   --shadow-modal: 0 28px 80px rgb(0 0 0 / 0.58), 0 5px 18px rgb(0 0 0 / 0.34);
+}
+
+:root.dark.window-inactive {
+  --selected: #33362f;
+  --selection-edge: #6f7269;
+  --focus-ring: 2px solid #6f7269;
 }

@@ -10,6 +10,10 @@
   --find-mark-current: #ffd23f;
 }
 
+:root.window-inactive {
+  --selected-strong: #e2e2dd;
+}
+
 :root.dark {
   --selected-strong: #2d4263;
   --find: #e8bf3a;
@@ -18,6 +22,10 @@
   --find-strong: #5e5014;
   --find-mark: #574812;
   --find-mark-current: #7a6312;
+}
+
+:root.dark.window-inactive {
+  --selected-strong: #3b3e37;
 }
 
 html {
@@ -110,6 +118,13 @@ button.primary:hover:not(:disabled) {
 /* A disabled filled button drops its fill, as the system default button does,
    so its label keeps the contrast of every other disabled control. */
 button.primary:disabled {
+  border-color: var(--line);
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+/* A background window's default button looks like any other button. */
+:root.window-inactive button.primary:not(:disabled) {
   border-color: var(--line);
   background: var(--surface-strong);
   color: var(--text);
@@ -357,6 +372,19 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   border-color: var(--accent-fill);
   background: var(--accent-fill);
   color: var(--on-accent);
+}
+
+/* In a background window Save all drops its fill like any default button; the
+   amber unsaved count and cell marks still show that edits are waiting. The
+   other toolbar commands dim slightly, as native toolbars do. */
+:root.window-inactive .toolbar-save.has-unsaved-changes:not(:disabled) {
+  border-color: var(--line);
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+:root.window-inactive .toolbar :is(.toolbar-leading, .toolbar-center, .toolbar-actions) {
+  opacity: 0.7;
 }
 
 .toolbar-save.has-unsaved-changes:hover:not(:disabled) {
@@ -1142,6 +1170,18 @@ table {
   background: var(--surface-strong);
 }
 
+/* While rows sit beneath the header, it casts a soft shadow onto them. */
+.grid-wrap.scrolled-down thead th::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -7px;
+  left: 0;
+  height: 6px;
+  background: linear-gradient(var(--header-shadow), transparent);
+  pointer-events: none;
+}
+
 th {
   position: sticky;
   top: 0;
@@ -1212,20 +1252,20 @@ td.cell.selected {
   --edge-bottom: 2px;
   --edge-left: 1px;
   --edge-right: 1px;
-  --edge-bottom-color: var(--accent);
-  --seam: color-mix(in srgb, var(--accent) 22%, var(--selected));
+  --edge-bottom-color: var(--selection-edge);
+  --seam: color-mix(in srgb, var(--selection-edge) 22%, var(--selected));
   z-index: 0;
-  border-right-color: var(--accent);
+  border-right-color: var(--selection-edge);
   background: var(--selected);
   box-shadow:
-    inset 0 var(--edge-top) 0 0 var(--accent),
+    inset 0 var(--edge-top) 0 0 var(--selection-edge),
     inset 0 calc(-1 * var(--edge-bottom)) 0 0 var(--edge-bottom-color),
-    inset var(--edge-left) 0 0 0 var(--accent),
-    inset calc(-1 * var(--edge-right)) 0 0 0 var(--accent);
+    inset var(--edge-left) 0 0 0 var(--selection-edge),
+    inset calc(-1 * var(--edge-right)) 0 0 0 var(--selection-edge);
 }
 
 td.before-selected {
-  border-right-color: var(--accent);
+  border-right-color: var(--selection-edge);
 }
 
 /* The selection outline is the cell's focus indicator, so the browser's own ring would double it. */
@@ -1311,7 +1351,7 @@ td.cell.selected.joins-below {
 
 .pin-title.pin-covering th[data-column="title"][aria-sort],
 .pin-filename.pin-covering th[data-column="filename"][aria-sort] {
-  box-shadow: inset 0 -2px 0 var(--accent), var(--pin-edge);
+  box-shadow: inset 0 -2px 0 var(--selection-edge), var(--pin-edge);
 }
 
 .pin-title.pin-covering td.cell[data-key="title"]:not(.selected),
@@ -1660,7 +1700,7 @@ th[aria-sort="ascending"],
 th[aria-sort="descending"] {
   background: var(--selected);
   color: var(--text);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -2px 0 var(--selection-edge);
 }
 
 th[data-column][aria-sort="ascending"] .sort-indicator,

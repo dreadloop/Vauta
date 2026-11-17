@@ -1218,7 +1218,16 @@ function handleVirtualScroll() {
   virtualRenderFrame = null;
   render();
 }
-grid.addEventListener("scroll", () => { updatePinDivider(); handleVirtualScroll(); }, { passive: true });
+// The header casts a soft shadow only while rows sit beneath it. The class
+// changes only when the list leaves or returns to its top.
+let gridScrolledDown = false;
+function updateHeaderShadow() {
+  const scrolledDown = grid.scrollTop > 0;
+  if (scrolledDown === gridScrolledDown) return;
+  gridScrolledDown = scrolledDown;
+  grid.classList.toggle("scrolled-down", scrolledDown);
+}
+grid.addEventListener("scroll", () => { updatePinDivider(); updateHeaderShadow(); handleVirtualScroll(); }, { passive: true });
 new ResizeObserver(() => {
   cachedViewportHeight = grid.clientHeight;
   applyColumnWidths();

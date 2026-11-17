@@ -1078,7 +1078,15 @@ shadows, the spacing steps, the five type sizes, control heights, icon sizes, th
 focus ring, and motion durations are defined in `tokens.css`, which both windows
 load after `theme-init.js`. Window stylesheets use those tokens instead of new
 pixel values, and `test/visual-system.test.js` checks that the control and dialog
-rules the two windows share stay identical.
+rules the two windows share stay identical. `theme-init.js` also adds the
+`window-inactive` class on the window's `blur` event and removes it on `focus`;
+a window starts without it. Under that class `tokens.css` turns the selection
+fill, the selection outline (`--selection-edge`), and the focus ring gray, and
+both stylesheets draw the default button like a plain button. Find, unsaved, and
+error colors do not change. While the grid is scrolled down, `main.js` sets
+`scrolled-down` on it, and the header casts a short gradient (`--header-shadow`)
+onto the rows beneath; the class changes only when the list leaves or returns
+to its top.
 The Vauta toolbar's Tools dropdown invokes the native command that creates or
 focuses one 940×680 Automatic Filename Formatter window. The secondary window
 uses the same CSP and narrowly extended window-label capability.

@@ -13,7 +13,11 @@ export function themeInitHarness({ invoke = async () => ({ blocked: false, issue
   const timers = [];
   const dispatched = [];
   const errors = [];
-  const documentElement = { classList: { toggle() {} }, dataset: {} };
+  const classes = new Set();
+  const documentElement = {
+    classes, dataset: {},
+    classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), add: name => classes.add(name), remove: name => classes.delete(name) },
+  };
   const window = {
     matchMedia: () => ({ matches: false }),
     addEventListener: (name, handler) => listeners.set(name, handler),
@@ -33,6 +37,7 @@ export function themeInitHarness({ invoke = async () => ({ blocked: false, issue
   return {
     calls, dispatched, errors, documentElement, timers,
     hasLoadListener: () => listeners.has("load"),
+    fire: name => listeners.get(name)(),
     fireLoad: () => listeners.get("load")(),
     // Runs timers (earliest first) until none remain.
     async runTimers() {

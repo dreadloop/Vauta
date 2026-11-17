@@ -79,6 +79,13 @@ button.primary:disabled {
   color: var(--text);
 }
 
+/* A background window's default button looks like any other button. */
+:root.window-inactive button.primary:not(:disabled) {
+  border-color: var(--line);
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
 .hidden {
   display: none !important;
 }

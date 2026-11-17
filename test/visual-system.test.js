@@ -5,6 +5,8 @@ import { tagFieldDefinitions } from "../track-state.js";
 import { declared, declaredPixels, parseRules } from "./helpers/css.js";
 import { createFormatterHarness } from "./helpers/formatter.js";
 import { runMainSlices } from "./helpers/main-slices.js";
+import { sourceSection } from "./helpers/source-section.js";
+import vm from "node:vm";
 
 const [html, source, tokensStylesheet, stylesheet, formatterHtml, formatterStylesheet, labelArtwork] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
@@ -254,9 +256,9 @@ test("row and header heights match the constants that virtual scrolling uses", (
 test("a selected range has one outline with thinner seams between its cells", () => {
   const selected = rule(stylesheet, "td.cell.selected");
   assert.match(selected, /--edge-top:\s*2px;\s*--edge-bottom:\s*2px;\s*--edge-left:\s*1px;\s*--edge-right:\s*1px;/);
-  assert.match(selected, /border-right-color:\s*var\(--accent\);\s*background:\s*var\(--selected\);/);
+  assert.match(selected, /border-right-color:\s*var\(--selection-edge\);\s*background:\s*var\(--selected\);/);
   // The grid line before a selected cell completes its left edge or the seam between two cells.
-  assert.equal(declared(stylesheet, "td.before-selected", "border-right-color"), "var(--accent)");
+  assert.equal(declared(stylesheet, "td.before-selected", "border-right-color"), "var(--selection-edge)");
   for (const [join, edge, width] of [["left", "left", "0px"], ["right", "right", "0px"], ["above", "top", "0px"], ["below", "bottom", "1px"]]) {
     assert.equal(declared(stylesheet, `td.cell.selected.joins-${join}`, `--edge-${edge}`), width, `joins-${join}`);
   }
@@ -414,4 +416,32 @@ test("the formatter reports each file's status as a labelled dot", async () => {
   assert.equal(declared(formatterStylesheet, ".status-renamed::before", "background"), "var(--success)");
   assert.equal(declared(formatterStylesheet, ".status-failed::before", "background"), "var(--danger)");
   assert.doesNotMatch(formatterStylesheet, /text-transform:\s*uppercase/);
+});
+
+test("a background window grays its selection, focus ring, and default buttons but keeps meaning colors", () => {
+  const active = rootVariables(tokensStylesheet, ":root");
+  assert.equal(active["--selection-edge"], "var(--accent)", "the outline follows the accent while the window is in front");
+  for (const selector of [":root.window-inactive", ":root.dark.window-inactive"]) {
+    const inactive = rootVariables(tokensStylesheet, selector);
+    for (const token of ["--selected", "--selection-edge", "--focus-ring"]) assert(inactive[token], `${selector} must set ${token}`);
+    for (const token of ["--warn", "--danger", "--success", "--accent-fill"]) assert.equal(inactive[token], undefined, `${selector} must keep ${token}`);
+  }
+  for (const css of [stylesheet, formatterStylesheet]) {
+    assert.match(css, /:root\.window-inactive button\.primary:not\(:disabled\) \{\s*border-color:\s*var\(--line\);\s*background:\s*var\(--surface-strong\);\s*color:\s*var\(--text\);/);
+  }
+  assert.match(stylesheet, /:root\.window-inactive \.toolbar-save\.has-unsaved-changes:not\(:disabled\) \{[^}]*background:\s*var\(--surface-strong\);/);
+});
+
+test("the column header casts a shadow only while rows are scrolled beneath it", () => {
+  assert.match(stylesheet, /\.grid-wrap\.scrolled-down thead th::after \{[^}]*bottom:\s*-7px;[^}]*background:\s*linear-gradient\(var\(--header-shadow\), transparent\);[^}]*pointer-events:\s*none;/);
+  for (const selector of [":root", ":root.dark"]) assert(rootVariables(tokensStylesheet, selector)["--header-shadow"], selector);
+  const classes = new Set();
+  const context = { grid: { scrollTop: 0, classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); context.toggles += 1; } } }, toggles: 0 };
+  vm.createContext(context);
+  vm.runInContext(`${sourceSection(source, "let gridScrolledDown = false;", "grid.addEventListener(\"scroll\"")}; this.update = updateHeaderShadow;`, context);
+  for (const top of [0, 32, 400, 9000]) { context.grid.scrollTop = top; context.update(); }
+  assert.deepEqual([...classes], ["scrolled-down"]);
+  assert.equal(context.toggles, 1, "scrolling within the list does not touch the class again");
+  context.grid.scrollTop = 0; context.update();
+  assert.deepEqual([...classes], []);
 });

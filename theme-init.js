@@ -17,6 +17,12 @@ try {
 } catch {
   // Keep the automatic theme if storage is unavailable during startup.
 }
+// While another window or app is in front, the page grays its selection, focus
+// ring, and default button as Mac windows do. A window starts active, because a
+// hidden window that is about to be revealed has no focus yet.
+window.addEventListener("blur", () => document.documentElement.classList.add("window-inactive"));
+window.addEventListener("focus", () => document.documentElement.classList.remove("window-inactive"));
+
 const darkModeEnabled = theme === "dark"
   || (theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
 document.documentElement.classList.toggle("dark", darkModeEnabled);

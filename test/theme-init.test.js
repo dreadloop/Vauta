@@ -114,3 +114,14 @@ test("theme-init tolerates unavailable storage like the canonical fallback", asy
   const bootstrappedLight = await bootstrapDarkEnabled({ stored: "dark", legacy: "true", prefersDark: false, throwsOnStorage: true });
   assert.equal(bootstrappedLight, false);
 });
+
+test("a window grays while another window is in front and starts active", async () => {
+  const { themeInitHarness } = await import("./helpers/theme-init.js");
+  const harness = themeInitHarness();
+  const classes = harness.documentElement.classes;
+  assert.equal(classes.has("window-inactive"), false, "a window about to be revealed has no focus yet but must not start gray");
+  harness.fire("blur");
+  assert.equal(classes.has("window-inactive"), true);
+  harness.fire("focus");
+  assert.equal(classes.has("window-inactive"), false);
+});

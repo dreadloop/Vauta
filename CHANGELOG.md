@@ -57,6 +57,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   to its widest value.
 - A file that was moved, renamed, or deleted outside Vauta now says how to recover:
   put it back where it was, then try again.
+- While another window or app is in front, selections, sorted column headers, focus
+  rings, and the filled default button turn gray and the toolbar dims slightly, as
+  in other Mac apps. Find, unsaved, and error colors stay.
+- The column headers cast a soft shadow onto the rows while the list is scrolled
+  down.
 - A partly failed save reads "Saved 2 tracks; 2 remain unsaved", and the save error
   dialog says "tracks" throughout.
 - A completed save is confirmed with a green check and green text.
