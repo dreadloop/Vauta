@@ -174,7 +174,13 @@ export async function runCoverPreview(browser, fixture) {
   assert.equal(shown.height, LARGE_SIZE);
   assert.equal(sha256(readFileSync(shownFile)), embedded.hash, "The dialog shows the track's embedded artwork bytes");
   assert.match(shown.alt, /^Cover art for \S/);
-  assert.equal(shown.focus, "close-cover-preview", "The dialog focuses its close button");
+  // The dialog moves focus on the next animation frame, which a cached image can
+  // beat, so wait for the focus instead of reading it with the loaded image.
+  await browser.waitUntil(
+    async () => (await previewState(browser)).focus === "close-cover-preview",
+    5_000,
+    "Expected the dialog to focus its close button",
+  );
   await browser.pressTab();
   assert.equal((await previewState(browser)).focus, "extract-cover-preview", "Save cover art is reachable by keyboard");
   await browser.click("#cover-preview-image");
