@@ -3,23 +3,29 @@
 Notable user-visible changes to Vauta. Entries for a release move here from
 `Unreleased` when the version is prepared.
 
-## Unreleased
+## 1.2.0
+
+See [Vauta 1.2.0](docs/releases/1.2.0.md) for highlights and download instructions.
+
+### Added
+
+- Double-click a column's edge, or press Enter on a focused edge, to fit the column
+  to its widest value.
+- Find marks the matched text inside each matching cell, and the current match's
+  text is marked more strongly. Matching cells keep a lighter fill.
+- While you type into one cell of a multi-cell selection, the other selected cells
+  preview the typed text in gray italics until you press Enter or Escape.
 
 ### Changed
 
 - Rows are more compact: about a third more tracks fit in the same window, and the
   Automatic Filename Formatter preview shows more files at once.
-- Scrolling with a large selection, such as after Select All in a 10,000-track
-  list, no longer stutters.
 - Track, selection, and match counts group thousands, as in "10,000 tracks".
-- Row numbers above 999 are shown in full instead of being cut off.
-- The find count no longer cuts off "No matching fields".
 - The save error list grows with the window instead of stopping at a few lines.
 - Buttons, dialogs, menus, and text sizes match between the main window and the
   Automatic Filename Formatter.
 - Menus highlight the pointed-at or focused item with the accent fill, and the cell
   menu shows the Return shortcut next to Edit.
-- Open and Save all keep their labels at the minimum window width.
 - The row-number gutter marks rows that hold a selected cell.
 - A multi-cell edit says how many cells typing will change, and how many changed.
 - A completed save shows a green mark in the status bar, and the save dialog shows
@@ -45,16 +51,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - A selected range shows one outline with faint lines between its cells.
 - Disabled buttons are easier to read, and a disabled filled button drops its fill.
 - With nothing selected, the toolbar reads "No selection" instead of "0 cells".
-- The amber corner of an edited cell sits inside the selection outline instead of on it.
-- A selected cell no longer shows a second, thicker focus ring after a save.
 - The main window's minimum width is 960 points instead of 760, so Find and Tools keep
   their labels at every window size at 100% zoom.
-- While you type into one cell of a multi-cell selection, the other selected cells
-  preview the typed text in gray italics until you press Enter or Escape.
-- Find marks the matched text inside each matching cell, and the current match's
-  text is marked more strongly. Matching cells keep a lighter fill.
-- Double-click a column's edge, or press Enter on a focused edge, to fit the column
-  to its widest value.
 - A file that was moved, renamed, or deleted outside Vauta now says how to recover:
   put it back where it was, then try again.
 - While another window or app is in front, selections, sorted column headers, focus
@@ -75,6 +73,16 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Settings explains what Tag layout changes.
 - Importing large folders is faster. Each file's path is resolved once instead of
   twice; reading 20,000 tracks took about 18% less time on macOS APFS.
+
+### Fixed
+
+- Scrolling with a large selection, such as after Select All in a 10,000-track
+  list, no longer stutters.
+- Row numbers above 999 are shown in full instead of being cut off.
+- The find count no longer cuts off "No matching fields".
+- Open and Save all keep their labels at the minimum window width.
+- The amber corner of an edited cell sits inside the selection outline instead of on it.
+- A selected cell no longer shows a second, thicker focus ring after a save.
 
 ## 1.1.0
 
