@@ -208,7 +208,7 @@ export async function runResponsiveToolbar(browser) {
   }
   assert.equal(selectionLayout.findVisible, true);
   assert.equal(selectionLayout.selectionVisible, true);
-  assert.equal(selectionLayout.count, "1 cell");
+  assert.equal(selectionLayout.count, "1 cell selected");
   assert(selectionLayout.stripInside, `selection actions left the primary toolbar: ${JSON.stringify(selectionLayout)}`);
   assert(selectionLayout.actionsInside, `selection actions overflowed: ${JSON.stringify(selectionLayout)}`);
   assert.equal(selectionLayout.enabled["copy-selected"], true);

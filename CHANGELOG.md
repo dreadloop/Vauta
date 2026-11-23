@@ -8,8 +8,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 ### Changed
 
 - The selected-cell count moved from the toolbar to the status bar, beside the
-  track count. It shows only while cells are selected, and it stays visible at
-  every window size and zoom.
+  track count, and now reads "N cells selected". It shows only while cells are
+  selected, and it stays visible at every window size and zoom.
+- The unsaved-tracks badge moved to the right end of the status bar, below
+  Save all.
 - Settings no longer shows a hint under Tag layout.
 - Settings no longer has a close button. Press Escape, click Settings again, or
   click outside the panel to close it.

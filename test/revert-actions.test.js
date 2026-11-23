@@ -59,7 +59,7 @@ test("the toolbar and the context menu enable Revert, Clear, and Remove together
   assert.equal(edited.element("clear-menu").disabled, false);
   assert.equal(edited.element("#remove-rows").disabled, false);
   assert.equal(edited.element("remove-menu").disabled, false);
-  assert.equal(edited.element("count").textContent, "1 cell");
+  assert.equal(edited.element("count").textContent, "1 cell selected");
 
   const clean = controlsHarness({ tracks: [track()] });
   assert.equal(clean.element("#revert-selected").disabled, true);

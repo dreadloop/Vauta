@@ -53,7 +53,7 @@ test("Clear selection is enabled only with a selection and while no edit or save
     context.updateSelectionControls();
     const label = JSON.stringify({ selectedCells, editing, ...blockers });
     assert.equal(context.buttons.get("#clear-selection-action").disabled, expected, label);
-    assert.equal(context.selectionCount.textContent, selectedCells ? `${selectedCells} cell${selectedCells === 1 ? "" : "s"}` : "", label);
+    assert.equal(context.selectionCount.textContent, selectedCells ? `${selectedCells} cell${selectedCells === 1 ? "" : "s"} selected` : "", label);
     assert.equal(context.selectionCount.hidden, selectedCells === 0, "the status bar shows the count only for a selection");
     // A selection is the grid's focus indicator, so the grid drops its own focus ring.
     assert.equal(context.buttons.get("#grid-wrap").classes.has("has-selection"), selectedCells > 0, label);
@@ -64,7 +64,7 @@ test("large counts are grouped so they can be read at a glance", () => {
   const context = selectionControlsContext();
   for (let id = 0; id < 1234; id += 1) context.state.selected.addCell(id, "title");
   context.updateSelectionControls();
-  assert.equal(context.selectionCount.textContent, `${(1234).toLocaleString()} cells`);
+  assert.equal(context.selectionCount.textContent, `${(1234).toLocaleString()} cells selected`);
 });
 
 test("Clear selection button clears the selection and cancels a drag in progress", () => {

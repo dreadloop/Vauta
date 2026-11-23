@@ -2389,7 +2389,7 @@ function updateSelectionControls() {
   const revertEnabled = controls.revertable && !blocked;
   const clearEnabled = controls.clearable && !blocked;
   const removeEnabled = controls.removable && !blocked;
-  selectionCount.textContent = selectedCount ? `${selectedCount.toLocaleString()} cell${selectedCount === 1 ? "" : "s"}` : "";
+  selectionCount.textContent = selectedCount ? `${selectedCount.toLocaleString()} cell${selectedCount === 1 ? "" : "s"} selected` : "";
   selectionCount.classList.toggle("hidden", !selectedCount);
   $("#grid-wrap").classList.toggle("has-selection", selectedCount > 0);
   $("#copy-selected").disabled = !copyEnabled;

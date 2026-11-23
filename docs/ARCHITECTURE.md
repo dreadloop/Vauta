@@ -1059,9 +1059,10 @@ interactive controls and owns double-click maximization without a second DOM
 handler.
 In the toolbar, Open aligns left,
 selection actions permanently occupy the flexible center, while history, Find,
-Tools, save, and settings actions align right. The selected-cell count is in the
-status bar, before the unsaved and track counts, and appears only while cells
-are selected. It still describes the selection group through
+Tools, save, and settings actions align right. The status bar's right side shows
+the selected-cell count ("N cells selected", only while cells are selected), the
+track count, and then the unsaved-tracks badge, which takes the corner below
+Save all. It still describes the selection group through
 `aria-describedby`. The toolbar holds only fixed-width buttons, so nothing in it
 changes width while you edit.
 The Save button uses the same font weight when enabled and disabled so its text

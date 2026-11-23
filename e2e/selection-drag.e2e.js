@@ -130,7 +130,7 @@ export async function runSelectionDrag(browser) {
     true,
     `auto-scroll should reach the bottom: ${JSON.stringify(drag)}`,
   );
-  assert.equal(drag.selectionCount, "40 cells", "drag auto-scroll should select the full column range");
+  assert.equal(drag.selectionCount, "40 cells selected", "drag auto-scroll should select the full column range");
   assert(drag.selectedCellsRendered >= 2, `expected a multi-row selection, saw ${drag.selectedCellsRendered} rendered cells`);
   assert.equal(drag.maxSelectedRow, 39, "the selection should extend to the last track");
   assert.equal(drag.lastRowSelected, true, "the last track should be selected after the auto-scrolled drag");
@@ -146,7 +146,7 @@ export async function runSelectionDrag(browser) {
   assert(drag.click, "clicking a cell after the auto-scrolled drag did not resolve to a cell");
   assert.equal(drag.click.row, 39, "click after the drag should land on the last row");
   assert.equal(drag.click.key, "title");
-  assert.equal(drag.click.count, "1 cell", "click after the drag should select exactly one cell");
+  assert.equal(drag.click.count, "1 cell selected", "click after the drag should select exactly one cell");
 
   const keyboard = await browser.executeSync(`
     const grid = document.querySelector("#grid-wrap");
@@ -189,7 +189,7 @@ export async function runSelectionDrag(browser) {
   const editingInput = await browser.waitForElement("td.cell input");
   await browser.sendKeys(editingInput, "Cancelled text");
   await browser.pressEscape();
-  assert.equal((await selectionSnapshot()).count, "1 cell", "cancelling an edit preserves selection");
+  assert.equal((await selectionSnapshot()).count, "1 cell selected", "cancelling an edit preserves selection");
   assert.equal(await browser.executeSync('return !!document.querySelector("td.cell input");'), false);
   await browser.pressEscape();
   assert.deepEqual(await selectionSnapshot(), { count: "", highlighted: 0, accessible: 0, clearDisabled: true });
@@ -209,11 +209,11 @@ export async function runSelectionDrag(browser) {
   assert.equal((await selectionSnapshot()).count, "", "Escape clears the keyboard-entry selection");
 
   await browser.pressShortcut("a");
-  await browser.waitForText("#selection-count", "200 cells");
+  await browser.waitForText("#selection-count", "200 cells selected");
   await browser.click("#find-action");
   assert.equal(await browser.attribute("#find-action", "aria-expanded"), "true");
   await browser.pressEscape();
-  assert.equal((await selectionSnapshot()).count, "200 cells", "closing Find preserves selection");
+  assert.equal((await selectionSnapshot()).count, "200 cells selected", "closing Find preserves selection");
   await browser.executeSync('document.querySelector("#find-action").focus();');
   await browser.pressEscape();
   assert.equal((await selectionSnapshot()).count, "", "Escape clears selection with toolbar focus");

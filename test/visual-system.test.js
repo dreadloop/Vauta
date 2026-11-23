@@ -240,7 +240,8 @@ test("below the native minimum width every Find control stays on one centered ro
 });
 test("the selection count sits in the status bar and still describes the selection group", () => {
   assert.match(html, /id="selection-toolbar"[^>]*aria-describedby="selection-count"/);
-  assert.match(html, /<footer>[\s\S]*?class="footer-meta"><span id="selection-count" class="selection-count hidden"><\/span>/);
+  // The two list counts sit together; the unsaved badge takes the corner below Save all.
+  assert.match(html, /<footer>[\s\S]*?class="footer-meta"><span id="selection-count" class="selection-count hidden"><\/span><span id="track-count">[^<]*<\/span><span id="dirty-count"/);
   assert.doesNotMatch(html.slice(html.indexOf('<header id="app-toolbar"'), html.indexOf("</header>")), /id="selection-count"/);
 });
 test("row and header heights match the constants that virtual scrolling uses", () => {
