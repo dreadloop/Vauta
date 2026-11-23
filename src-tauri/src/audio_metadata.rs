@@ -545,7 +545,7 @@ impl FlacMetadata {
                     TagField::DiscTotal
                 })
                 .1;
-                match parsed_number(field, value)? {
+                match requested_number(field, value)? {
                     Some(number) => {
                         // Keep a total written as number/total in the same comment.
                         let formatted = flac_slash_total(self.first_value(aliases))
@@ -566,7 +566,7 @@ impl FlacMetadata {
                     TagField::DiscNumber
                 };
                 let (number_key, number_aliases) = flac_keys(number_field);
-                let total = parsed_number(field, value)?;
+                let total = requested_number(field, value)?;
                 let Some(number) = parse_flac_number(self.first_value(number_aliases)) else {
                     if total.is_some() {
                         return Err(needs_number(field, number_field));
@@ -595,7 +595,7 @@ impl FlacMetadata {
                 }
             }
             TagField::Bpm => {
-                let number = parsed_number(field, value)?.map(|number| number.to_string());
+                let number = requested_number(field, value)?.map(|number| number.to_string());
                 let values: Vec<&str> = number.as_deref().into_iter().collect();
                 self.set_values(key, aliases, &values);
             }
@@ -691,12 +691,8 @@ fn written_values(value: &str) -> Vec<&str> {
     }
 }
 
-fn parsed_number(field: TagField, value: &str) -> Result<Option<u32>, String> {
-    requested_number(field, value)
-}
-
 fn m4a_number(field: TagField, value: &str) -> Result<Option<u16>, String> {
-    parsed_number(field, value)?
+    requested_number(field, value)?
         .map(|number| {
             u16::try_from(number).map_err(|_| {
                 format!(
@@ -764,11 +760,11 @@ fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
             .into_iter()
             .find(|value| !value.is_empty())
             .unwrap_or_default(),
-        TagField::TrackNumber => number_text(tag.track()),
+        TagField::TrackNumber => number_text(mp3_number_pair(tag, "TRCK").0),
         // A total is shown even when the number is blank or 0, like every format.
-        TagField::TrackTotal => number_text(tag.total_tracks()),
-        TagField::DiscNumber => number_text(tag.disc()),
-        TagField::DiscTotal => number_text(tag.total_discs()),
+        TagField::TrackTotal => number_text(mp3_number_pair(tag, "TRCK").1),
+        TagField::DiscNumber => number_text(mp3_number_pair(tag, "TPOS").0),
+        TagField::DiscTotal => number_text(mp3_number_pair(tag, "TPOS").1),
         // Taggers disagree: iTunes, Apple Music, and Mp3tag use GRP1 and treat
         // TIT1 as Work, while the ID3 standard, MusicBrainz Picard, and
         // foobar2000 use TIT1. A file keeps the frame it already uses; a file
@@ -796,6 +792,36 @@ fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
         TagField::Lyrics => joined(tag.lyrics().map(|lyrics| lyrics.text.as_str())),
         _ => unreachable!("every ID3 text field has a frame"),
     }
+}
+
+/// `TRCK` or `TPOS` as a number and a total. The id3 crate's helpers read
+/// nothing when the number part does not parse, so a total stored without its
+/// number (`/12`) would show blank and be dropped when a number is added. Like
+/// the crate, a NUL separates the two as well as a slash.
+fn mp3_number_pair(tag: &Id3Tag, frame: &str) -> (Option<u32>, Option<u32>) {
+    let text = tag
+        .get(frame)
+        .and_then(|frame| frame.content().text())
+        .unwrap_or_default();
+    let (number, total) = text
+        .split_once(['/', '\0'])
+        .map_or((text, None), |(number, total)| (number, Some(total)));
+    let parse = |value: &str| value.trim().parse::<u32>().ok().filter(|value| *value > 0);
+    (parse(number), total.and_then(parse))
+}
+
+fn set_mp3_number_pair(
+    tag: &mut Option<Id3Tag>,
+    frame: &str,
+    number: Option<u32>,
+    total: Option<u32>,
+) {
+    let text = match (number, total) {
+        (Some(number), Some(total)) => format!("{number}/{total}"),
+        (Some(number), None) => number.to_string(),
+        (None, _) => String::new(),
+    };
+    set_mp3_text(tag, frame, written_values(&text));
 }
 
 fn set_mp3_text(tag: &mut Option<Id3Tag>, frame: &str, values: Vec<&str>) {
@@ -827,43 +853,32 @@ fn set_mp3_field(tag: &mut Option<Id3Tag>, field: TagField, value: &str) -> Resu
             }
             set_mp3_text(tag, frame, written_values(value));
         }
+        // Clearing a number clears its total too, as in every format.
         TagField::TrackNumber | TagField::DiscNumber => {
-            let number = parsed_number(field, value)?;
-            let track = field == TagField::TrackNumber;
-            match (number, tag.as_mut()) {
-                (Some(number), _) if track => AudioMetadata::mp3_tag(tag).set_track(number),
-                (Some(number), _) => AudioMetadata::mp3_tag(tag).set_disc(number),
-                (None, Some(tag)) if track => tag.remove_track(),
-                (None, Some(tag)) => tag.remove_disc(),
-                (None, None) => {}
-            }
+            let number = requested_number(field, value)?;
+            let frame = if field == TagField::TrackNumber {
+                "TRCK"
+            } else {
+                "TPOS"
+            };
+            let total = tag.as_ref().and_then(|tag| mp3_number_pair(tag, frame).1);
+            set_mp3_number_pair(tag, frame, number, total);
         }
         TagField::TrackTotal | TagField::DiscTotal => {
-            let total = parsed_number(field, value)?;
-            let track = field == TagField::TrackTotal;
-            let number_field = if track {
-                TagField::TrackNumber
+            let total = requested_number(field, value)?;
+            let (frame, number_field) = if field == TagField::TrackTotal {
+                ("TRCK", TagField::TrackNumber)
             } else {
-                TagField::DiscNumber
+                ("TPOS", TagField::DiscNumber)
             };
-            let Some(existing) = tag.as_mut() else {
-                return match total {
-                    Some(_) => Err(needs_number(field, number_field)),
-                    None => Ok(()),
-                };
-            };
-            let has_number = if track {
-                existing.track()
-            } else {
-                existing.disc()
-            }
-            .is_some_and(|number| number > 0);
-            match total {
-                Some(_) if !has_number => return Err(needs_number(field, number_field)),
-                Some(total) if track => existing.set_total_tracks(total),
-                Some(total) => existing.set_total_discs(total),
-                None if track => existing.remove_total_tracks(),
-                None => existing.remove_total_discs(),
+            let (number, stored_total) = tag
+                .as_ref()
+                .map_or((None, None), |tag| mp3_number_pair(tag, frame));
+            match (number, total) {
+                (None, Some(_)) => return Err(needs_number(field, number_field)),
+                // A total stored without its number stays until the number is set.
+                (None, None) if stored_total.is_none() => {}
+                _ => set_mp3_number_pair(tag, frame, number, total),
             }
         }
         TagField::Grouping => {
@@ -879,7 +894,7 @@ fn set_mp3_field(tag: &mut Option<Id3Tag>, field: TagField, value: &str) -> Resu
             }
         }
         TagField::Bpm => {
-            let number = parsed_number(field, value)?.map(|number| number.to_string());
+            let number = requested_number(field, value)?.map(|number| number.to_string());
             set_mp3_text(tag, "TBPM", number.as_deref().into_iter().collect());
         }
         TagField::Compilation => {

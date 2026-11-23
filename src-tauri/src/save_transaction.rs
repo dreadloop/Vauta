@@ -1911,6 +1911,43 @@ mod tests {
     }
 
     #[test]
+    fn an_mp3_total_without_a_parsable_number_is_shown_and_kept() {
+        let root = TestDirectory::new();
+        for (index, stored) in ["/12", " / 12", "x/12"].into_iter().enumerate() {
+            let name = format!("total-{index}.mp3");
+            let path = root.0.join(&name);
+            write_tagged_mp3(&path, Vec::new());
+            let mut tag = Tag::read_from_path(&path).unwrap();
+            tag.set_text("TRCK", stored);
+            tag.set_text("TPOS", stored);
+            tag.write_to_path(&path, Version::Id3v24).unwrap();
+            let imported = track_info(path.clone());
+            assert_eq!(imported.tags[TagField::TrackNumber], "", "{stored:?}");
+            assert_eq!(imported.tags[TagField::TrackTotal], "12", "{stored:?}");
+            assert_eq!(imported.tags[TagField::DiscTotal], "12", "{stored:?}");
+
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::TrackNumber] = "3".to_string();
+            track.tags[TagField::DiscNumber] = "1".to_string();
+            let prepared =
+                prepare_save(index, &track).unwrap_or_else(|error| panic!("{stored:?}: {error}"));
+            let staged = Tag::read_from_path(&prepared.staged).unwrap();
+            assert_eq!(staged.get("TRCK").unwrap().content().text(), Some("3/12"));
+            assert_eq!(staged.get("TPOS").unwrap().content().text(), Some("1/12"));
+
+            // Clearing the shown total removes the frame.
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::TrackTotal].clear();
+            let prepared = prepare_save(10 + index, &track)
+                .unwrap_or_else(|error| panic!("{stored:?}: {error}"));
+            assert!(Tag::read_from_path(&prepared.staged)
+                .unwrap()
+                .get("TRCK")
+                .is_none());
+        }
+    }
+
+    #[test]
     fn lyrics_keep_their_lines_and_mp3_timed_lyrics_are_untouched() {
         let root = TestDirectory::new();
         let path = root.0.join("lyrics.mp3");
