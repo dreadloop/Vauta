@@ -42,3 +42,37 @@ test("overlapping save modals retain the original focus target until the last cl
   context.showModal(second); context.hideModal(first);
   assert.equal(focused, 0); context.hideModal(second); assert.equal(focused, 1);
 });
+
+test("a drop-down picked with the mouse hides its ring until a navigation key or focus leaves", () => {
+  const listeners = {};
+  const target = { addEventListener(type, handler, capture) { assert.equal(capture, true); listeners[type] = handler; } };
+  const element = tag => {
+    const node = { dataset: {}, matches: selector => selector === tag };
+    node.closest = selector => selector === tag ? node : null;
+    return node;
+  };
+  const select = element("select");
+  const button = element("button");
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(functionSource("function installSelectPointerFocus(", "installSelectPointerFocus(document);"), context);
+  context.installSelectPointerFocus(target);
+  const marked = node => Object.hasOwn(node.dataset, "pointerFocus");
+
+  listeners.pointerdown({ target: button });
+  assert.equal(marked(button), false, "only drop-downs are marked");
+  listeners.pointerdown({ target: select });
+  assert.equal(marked(select), true, "a mouse press marks the drop-down");
+  listeners.keydown({ target: select, key: "s", metaKey: true });
+  listeners.keydown({ target: select, key: "f", ctrlKey: true });
+  assert.equal(marked(select), true, "shortcuts do not bring the ring back");
+  listeners.keydown({ target: select, key: "ArrowDown" });
+  assert.equal(marked(select), false, "a navigation key brings the ring back");
+  listeners.pointerdown({ target: select });
+  listeners.focusout({ target: select });
+  assert.equal(marked(select), false, "leaving the drop-down clears the mark");
+
+  const stylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  assert.match(stylesheet, /select\[data-pointer-focus\]:focus-visible \{\s*outline:\s*none;/);
+  assert.match(stylesheet, /\.find-bar select:focus:not\(\[data-pointer-focus\]\) \{/);
+});

@@ -23,6 +23,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - At high zoom in a narrow window, the Find bar keeps every control on one
   centered row instead of wrapping Replace onto a second line.
 - Clicking a setting's title no longer draws a focus ring around its drop-down.
+- Choosing from a drop-down with the mouse no longer leaves a focus ring on it.
+  The ring returns when you use the keyboard.
 - Focus rings on Settings controls are no longer cut off at the panel's edge.
 - The Settings panel opens directly under the Settings button, with the same gap
   as the Find and Tools menus.

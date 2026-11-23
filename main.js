@@ -2780,6 +2780,23 @@ function handleSelectionEscape(event) {
   clearUserSelection();
 }
 document.addEventListener("keydown", handleSelectionEscape);
+// WebKit draws the keyboard focus ring on a drop-down picked with the mouse,
+// unlike native pop-up menus. Focus stays on the drop-down; the ring returns
+// with the next navigation key and the mark clears when focus leaves.
+function installSelectPointerFocus(target) {
+  target.addEventListener("pointerdown", event => {
+    const select = event.target.closest?.("select");
+    if (select) select.dataset.pointerFocus = "";
+  }, true);
+  target.addEventListener("keydown", event => {
+    if (event.metaKey || event.ctrlKey || !event.target.matches?.("select")) return;
+    delete event.target.dataset.pointerFocus;
+  }, true);
+  target.addEventListener("focusout", event => {
+    if (event.target.matches?.("select")) delete event.target.dataset.pointerFocus;
+  }, true);
+}
+installSelectPointerFocus(document);
 // Reserve Escape for editor actions even when there is no selection to clear.
 // Keep this separate: preventing default before document handlers would mask
 // whether an edit, menu, or dialog has already consumed the event.
