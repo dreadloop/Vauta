@@ -61,7 +61,8 @@ export async function runZoom(browser, fixture, context) {
   if (macMenus) {
     assert.equal(await invoke(browser, "dispatch_e2e_menu_key", {key: ","}), true, "AppKit must handle Cmd+,");
     await waitSettingsOpen(browser, true);
-    assert.equal(await browser.executeSync('return document.activeElement.id;'), "settings-panel");
+    // The panel takes focus on the animation frame after it opens.
+    await browser.waitUntil(async () => await browser.executeSync('return document.activeElement.id;') === "settings-panel", 3000, "Cmd+, must focus the Settings panel");
     assert.equal(await invoke(browser, "dispatch_e2e_menu_key", {key: ","}), true);
     await waitSettingsOpen(browser, false);
     assert.equal(await browser.executeSync('return document.activeElement.id;'), "settings-action");
