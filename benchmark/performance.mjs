@@ -70,8 +70,10 @@ const taggedTracks = tracks.map(track => ({
   year: "1997", trackNumber: String(track.id % 20 + 1), compilation: "", bpm: "120",
   lyrics: track.id % 10 === 0 ? lyrics : "",
 }));
+// Built before measuring, like searchTracks, so the timing covers only the scan.
+const fullSearchTracks = taggedTracks.map(track => Object.fromEntries(Object.entries(track).map(([key, value]) => [key, key === "id" ? value : "a"])));
 const fullMatches = measure(`maximum Find match scan, all ${everyFieldSearchable.length} Custom fields`, () => (
-  findTrackMatches(taggedTracks.map(track => Object.fromEntries(Object.entries(track).map(([key, value]) => [key, key === "id" ? value : "a"]))), "a", { searchableFields: everyFieldSearchable })
+  findTrackMatches(fullSearchTracks, "a", { searchableFields: everyFieldSearchable })
 ));
 measure("compact Find membership, all Custom fields", () => createFieldMaskIndex(fullMatches, everyFieldSearchable));
 for (const [label, fields] of [["Apple Music", appleMusicSearchableFields], [`all ${everyFieldSearchable.length} Custom fields`, everyFieldSearchable]]) {

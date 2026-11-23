@@ -1842,7 +1842,16 @@ mod tests {
     #[test]
     fn a_total_needs_its_number_in_every_format() {
         let root = TestDirectory::new();
-        for extension in ["mp3", "m4a", "flac"] {
+        // A refused save leaves the file as it was and stages nothing.
+        let unchanged = |path: &Path, expected: &[u8], fixtures: usize, extension: &str| {
+            assert_eq!(fs::read(path).unwrap(), expected, "{extension}");
+            assert_eq!(
+                fs::read_dir(&root.0).unwrap().count(),
+                fixtures,
+                "{extension}"
+            );
+        };
+        for (index, extension) in ["mp3", "m4a", "flac"].into_iter().enumerate() {
             let name = format!("totals.{extension}");
             let path = root.0.join(&name);
             write_fixture(&path, extension);
@@ -1852,12 +1861,14 @@ mod tests {
             track.tags[TagField::DiscTotal] = "2".to_string();
             let error = prepare_save(0, &track).err().unwrap();
             assert_eq!(error, "Enter a Disc # before a Disc Total.", "{extension}");
+            unchanged(&path, &before, index + 1, extension);
 
             let mut track = track_matching_disk(&root.0, &name);
             track.tags[TagField::TrackNumber] = "5".to_string();
             track.tags[TagField::TrackTotal] = "9".to_string();
             let prepared = prepare_save(1, &track).unwrap();
             fs::rename(&prepared.staged, &path).unwrap();
+            let saved = fs::read(&path).unwrap();
             // Clearing Track # while keeping its total would leave the saved
             // baseline out of step with the file, so the save is refused.
             let mut track = track_matching_disk(&root.0, &name);
@@ -1867,7 +1878,7 @@ mod tests {
                 error, "Clearing Track # also clears Track Total. Clear both, or keep the Track #.",
                 "{extension}"
             );
-            assert_ne!(fs::read(&path).unwrap(), before);
+            unchanged(&path, &saved, index + 1, extension);
         }
     }
 
