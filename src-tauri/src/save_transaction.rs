@@ -554,6 +554,8 @@ fn apply_tag_values(metadata: &mut AudioMetadata, tags: &TagValues) -> Result<bo
     for field in &changed {
         metadata.set_field(*field, &tags[*field])?;
     }
+    // Before the check below, which confirms the move kept every shown value.
+    metadata.move_legacy_dates();
     for field in TagField::ALL {
         let expected = if changed.contains(&field) {
             canonical_value(field, &tags[field])?
@@ -1993,6 +1995,78 @@ mod tests {
                 assert_eq!(staged.field(TagField::Bpm), shown, "{extension} {stored:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_unrelated_save_moves_id3v23_dates_to_id3v24_frames() {
+        let root = TestDirectory::new();
+        // Stored frames, the shown Year, and the frames that stay.
+        type Case<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a [&'a str]);
+        let cases: [Case; 3] = [
+            (&[("TYER", "1997")], "1997", &[]),
+            (
+                &[("TYER", "1997"), ("TDAT", "1205"), ("TIME", "0730")],
+                "1997-05-12T07:30",
+                &[],
+            ),
+            // An invalid day and month is not part of the date and is kept.
+            (&[("TYER", "1997"), ("TDAT", "3102")], "1997", &["TDAT"]),
+        ];
+        for (index, (frames, shown, kept)) in cases.into_iter().enumerate() {
+            let name = format!("v23-{index}.mp3");
+            let path = root.0.join(&name);
+            write_tagged_mp3(&path, Vec::new());
+            let mut tag = Tag::read_from_path(&path).unwrap();
+            for (frame, value) in frames {
+                tag.set_text(*frame, *value);
+            }
+            tag.set_text("TORY", "1990");
+            tag.write_to_path(&path, Version::Id3v23).unwrap();
+            let imported = track_info(path.clone());
+            assert_eq!(imported.tags[TagField::Year], shown, "{frames:?}");
+            assert_eq!(imported.tags[TagField::OriginalYear], "1990");
+
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::Title] = "New title".to_string();
+            let prepared =
+                prepare_save(index, &track).unwrap_or_else(|error| panic!("{frames:?}: {error}"));
+            let staged = Tag::read_from_path(&prepared.staged).unwrap();
+            assert_eq!(
+                staged.get("TDRC").and_then(|frame| frame.content().text()),
+                Some(shown)
+            );
+            assert_eq!(
+                staged.get("TDOR").and_then(|frame| frame.content().text()),
+                Some("1990")
+            );
+            for frame in ["TYER", "TDAT", "TIME", "TORY"] {
+                assert_eq!(
+                    staged.get(frame).is_some(),
+                    kept.contains(&frame),
+                    "{frames:?} {frame}"
+                );
+            }
+        }
+
+        // A file that already has TDRC keeps its older frames.
+        let path = root.0.join("both.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.set_text("TDRC", "2001");
+        tag.set_text("TYER", "1997");
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        let mut track = track_matching_disk(&root.0, "both.mp3");
+        track.tags[TagField::Title] = "New title".to_string();
+        let prepared = prepare_save(9, &track).unwrap();
+        let staged = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(
+            staged.get("TDRC").and_then(|frame| frame.content().text()),
+            Some("2001")
+        );
+        assert_eq!(
+            staged.get("TYER").and_then(|frame| frame.content().text()),
+            Some("1997")
+        );
     }
 
     #[test]

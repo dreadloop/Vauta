@@ -780,7 +780,7 @@ grid value and `set_field` writes one; each maps a field to its format:
 | Album Artist | `TPE2` | `aART` | `ALBUMARTIST` (`ALBUM ARTIST`) |
 | Album | `TALB` | `©alb` | `ALBUM` |
 | Genre | `TCON` | `©gen`, or a `gnre` code read as its name | `GENRE` |
-| Year | `TDRC` (reads `TYER`) | `©day` | `DATE` (`YEAR`) |
+| Year | `TDRC` (reads `TYER` with a valid `TDAT` and `TIME`) | `©day` | `DATE` (`YEAR`) |
 | Track # / Track Total | `TRCK` | `trkn` | `TRACKNUMBER`, `TRACKTOTAL` (`TOTALTRACKS`) |
 | Disc # / Disc Total | `TPOS` | `disk` | `DISCNUMBER`, `DISCTOTAL` (`TOTALDISCS`) |
 | Composer | `TCOM` | `©wrt` | `COMPOSER` |
@@ -827,7 +827,11 @@ read from the file is always accepted back unchanged, even when it breaks its
 kind's rule (for example an iTunes `©day` timestamp), and fields hidden by the
 current layout remain preserved. ID3 Year and Original Year saves also remove the
 ID3v2.3 `TYER`, `TDAT`, `TIME`, `TRDA`, and `TORY` frames, which the pinned crate
-keeps unchanged in an ID3v2.4 rewrite. Comment shows every language's undescribed
+keeps unchanged in an ID3v2.4 rewrite. Any MP3 tag write also moves a recording
+date that has no `TDRC` from `TYER`, `TDAT`, and `TIME` into `TDRC`, and `TORY`
+into a missing `TDOR` (`move_legacy_mp3_dates`), so players that read only
+ID3v2.4 frames find the year. The shown value stays the same, and the read-back
+check confirms it. A rename-only save copies the file unchanged and moves nothing. Comment shows every language's undescribed
 ID3 comment joined, and a save replaces them all with one `COMM` frame in the first
 one's language, keeping described comments such as iTunes normalization data.
 

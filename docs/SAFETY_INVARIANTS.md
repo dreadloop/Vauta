@@ -61,8 +61,10 @@ when appropriate, and this document together.
     hidden values, saved baselines, dirty fields, or history. Hidden dirty fields
     remain part of Save all.
 14. A tag field is rewritten only when its requested value differs from the file,
-    so a value read from the file is always accepted back unchanged. Each field
-    kind's validation (number, date, flag) is repeated natively.
+    so a value read from the file is always accepted back unchanged. The one
+    exception keeps the shown value: an MP3 tag write moves ID3v2.3 date frames
+    that have no ID3v2.4 frame to it. Each field kind's validation (number, date,
+    flag) is repeated natively.
     Changing a track or disc number preserves an existing total, clearing it removes
     both number and total on every supported format, and a total without its number
     is refused. After applying the changes, a save reads every field back from the

@@ -1,6 +1,8 @@
 #[cfg(not(target_os = "windows"))]
 use crate::fs_durable::sync_directory;
-use crate::tag_fields::{canonical_value, requested_number, TagField, VALUE_SEPARATOR};
+use crate::tag_fields::{
+    canonical_value, is_valid_date, requested_number, TagField, VALUE_SEPARATOR,
+};
 use crate::{artwork::MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
@@ -470,6 +472,13 @@ impl AudioMetadata {
         }
     }
 
+    /// Prepares an MP3 tag that is about to be written as ID3v2.4.
+    pub(crate) fn move_legacy_dates(&mut self) {
+        if let Self::Mp3(Some(tag)) = self {
+            move_legacy_mp3_dates(tag);
+        }
+    }
+
     fn mp3_tag(tag: &mut Option<Id3Tag>) -> &mut Id3Tag {
         tag.get_or_insert_with(Id3Tag::new)
     }
@@ -763,10 +772,10 @@ fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
         return mp3_text(tag, frame);
     }
     match field {
-        TagField::Year => [mp3_text(tag, "TDRC"), mp3_text(tag, "TYER")]
-            .into_iter()
-            .find(|value| !value.is_empty())
-            .unwrap_or_default(),
+        TagField::Year => match mp3_text(tag, "TDRC") {
+            year if year.is_empty() => legacy_mp3_year(tag).0,
+            year => year,
+        },
         TagField::OriginalYear => [mp3_text(tag, "TDOR"), mp3_text(tag, "TORY")]
             .into_iter()
             .find(|value| !value.is_empty())
@@ -802,6 +811,61 @@ fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
         // alone: they are not shown, and editing by hand would break the timing.
         TagField::Lyrics => joined(tag.lyrics().map(|lyrics| lyrics.text.as_str())),
         _ => unreachable!("every ID3 text field has a frame"),
+    }
+}
+
+/// The ID3v2.3 recording date: `TYER`, then the day and month from `TDAT`
+/// (`DDMM`) and the time from `TIME` (`HHMM`) when they are valid, as one
+/// ID3v2.4 timestamp. Also returns the frames the value came from.
+fn legacy_mp3_year(tag: &Id3Tag) -> (String, Vec<&'static str>) {
+    let year = mp3_text(tag, "TYER");
+    if year.is_empty() {
+        return (year, Vec::new());
+    }
+    let four_digits =
+        |value: &str| value.len() == 4 && value.bytes().all(|byte| byte.is_ascii_digit());
+    let mut used = vec!["TYER"];
+    let mut value = year.clone();
+    if !four_digits(&year) {
+        return (value, used);
+    }
+    let date = mp3_text(tag, "TDAT");
+    let candidate = four_digits(&date).then(|| format!("{year}-{}-{}", &date[2..], &date[..2]));
+    if let Some(candidate) = candidate.filter(|candidate| is_valid_date(candidate)) {
+        value = candidate;
+        used.push("TDAT");
+        let time = mp3_text(tag, "TIME");
+        let valid_time = four_digits(&time)
+            && time[..2].parse::<u8>().is_ok_and(|hour| hour < 24)
+            && time[2..].parse::<u8>().is_ok_and(|minute| minute < 60);
+        if valid_time {
+            value = format!("{value}T{}:{}", &time[..2], &time[2..]);
+            used.push("TIME");
+        }
+    }
+    (value, used)
+}
+
+/// An ID3v2.3 tag is saved as ID3v2.4, which has no `TYER` or `TORY`. Their
+/// values move to `TDRC` and `TDOR`, so players that read only ID3v2.4 frames
+/// still find the year. The grid's value is unchanged. A file that already has
+/// the ID3v2.4 frame keeps its older frames as they are.
+fn move_legacy_mp3_dates(tag: &mut Id3Tag) {
+    if mp3_text(tag, "TDRC").is_empty() {
+        let (year, used) = legacy_mp3_year(tag);
+        if !year.is_empty() {
+            for frame in used {
+                tag.remove(frame);
+            }
+            tag.set_text("TDRC", year);
+        }
+    }
+    if mp3_text(tag, "TDOR").is_empty() {
+        let original = mp3_text(tag, "TORY");
+        if !original.is_empty() {
+            tag.remove("TORY");
+            tag.set_text("TDOR", original);
+        }
     }
 }
 

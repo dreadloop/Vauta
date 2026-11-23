@@ -202,7 +202,9 @@ when it saves.
   totals stored in `TRACKTOTAL`, `TOTALTRACKS`, `DISCTOTAL`, or `TOTALDISCS`.
 - **Year and Original Year.** Enter a year such as `1997`, or a date such as
   `1997-05` or `1997-05-12`. A date already in the file, such as iTunes's
-  `1997-05-12T07:00:00Z`, is shown and kept as written until you change it.
+  `1997-05-12T07:00:00Z`, is shown and kept as written until you change it. An
+  older MP3 tag's year, with its day and time when stored, is saved in the frame
+  newer players read, even when you edit a different field.
 - **Comment and Lyrics.** An MP3 can store a comment, and lyrics, per language.
   Vauta shows them all, joined with `; `, and saving a changed field replaces them
   with one. FLAC Lyrics also reads `UNSYNCEDLYRICS` when `LYRICS` is empty.

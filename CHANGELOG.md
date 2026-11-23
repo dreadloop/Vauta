@@ -45,6 +45,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- Saving any change to an MP3 with an older ID3v2.3 or ID3v1 tag kept its year
+  in the ID3v2.3 frame inside the ID3v2.4 tag Vauta writes, so some players
+  showed no year. The year, with its day and time when stored, now moves to the
+  ID3v2.4 frame, and so does Original Year.
 - A field with several stored values, such as two FLAC `ARTIST` comments or a
   multi-value ID3 frame, now shows every value. Before, Vauta showed only the first
   FLAC value, or ID3 values run together, and editing the field replaced the
