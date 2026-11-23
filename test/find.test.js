@@ -550,3 +550,20 @@ test("detached find navigation has deterministic fallbacks for removed anchors",
   assert.equal(findMatchIndexFromAnchor(matches, { trackId: 2, key: "title" }, rowsByTrackId, -1), 1);
   assert.equal(findMatchIndexFromAnchor([], { trackId: 2, key: "title" }, rowsByTrackId, 1), -1);
 });
+
+test("a fill blocked by one of several tracks names that track's file", () => {
+  const tracks = [
+    track(1, { trackNumber: "1", trackTotal: "", filename: "Numbered.mp3" }),
+    track(2, { trackNumber: "", trackTotal: "", filename: "Unnumbered.mp3" }),
+  ];
+  const plan = fillEmptyAction(tracks, [
+    { trackId: 1, key: "trackTotal" },
+    { trackId: 2, key: "trackTotal" },
+  ], "12", { searchableFields: ["trackTotal"] });
+  assert.equal(plan.error, "Enter a Track # before a Track Total (Unnumbered.mp3).");
+  assert.deepEqual(plan.action, { type: "patch", changes: [] });
+
+  // One track needs no filename to find it.
+  const single = fillEmptyAction(tracks.slice(1), [{ trackId: 2, key: "trackTotal" }], "12", { searchableFields: ["trackTotal"] });
+  assert.equal(single.error, "Enter a Track # before a Track Total.");
+});

@@ -380,6 +380,13 @@ const numberTotals = Object.freeze([["trackNumber", "trackTotal"], ["discNumber"
 // so reverting or reapplying a file's own value always works. A total needs
 // its number: clearing a number also clears its total, and a total cannot be
 // entered while the number is blank.
+// A value error from one of several tracks, with that track's filename, so
+// the user can find the track that blocked the whole action.
+function manyTrackValuesError(track, error, trackCount) {
+  if (!error || trackCount < 2 || error.includes("\n")) return error;
+  return `${error.replace(/\.$/, "")} (${track.filename}).`;
+}
+
 export function normalizeTrackValues(track, values) {
   const normalized = { ...values };
   for (const key of Object.keys(values)) {
@@ -864,7 +871,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
   let fieldCount = 0;
   for (const { track, values } of pendingByTrackId.values()) {
     const normalized = normalizeTrackValues(track, values);
-    if (normalized.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: normalized.error };
+    if (normalized.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: manyTrackValuesError(track, normalized.error, pendingByTrackId.size) };
     const change = createTrackChange(track, normalized.values);
     if (!change) continue;
     changes.push(change);
@@ -934,7 +941,7 @@ export function fillEmptyAction(tracks, matches, value, { tracksById = null, sea
   const changes = [];
   for (const { track, values } of pendingByTrackId.values()) {
     const normalized = normalizeTrackValues(track, values);
-    if (normalized.error) return emptyFillPlan(normalized.error);
+    if (normalized.error) return emptyFillPlan(manyTrackValuesError(track, normalized.error, pendingByTrackId.size));
     const change = createTrackChange(track, normalized.values);
     if (change) changes.push(change);
   }
@@ -1176,7 +1183,7 @@ export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
 export function pasteValueError(updates) {
   for (const { track, values } of updates) {
     const normalized = normalizeTrackValues(track, values);
-    if (normalized.error) return normalized.error;
+    if (normalized.error) return manyTrackValuesError(track, normalized.error, updates.length);
   }
   return "";
 }
