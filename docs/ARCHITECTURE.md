@@ -1055,32 +1055,48 @@ watchdog. Tauri's unrestricted built-in zoom shortcuts remain disabled.
 The preference is a JSON integer in `zoom-preference.json` in application data.
 Reads retain at most 1025 bytes and accept at most 1024; missing, unreadable, invalid,
 or unsupported values default to 100. Writes use a flushed sibling temporary file
-and atomic replacement. Write errors retain session zoom and return a warning;
-they never enter the audio transaction/recovery protocol. E2E builds use their
+and atomic replacement, then flushes the parent folder. Write errors retain
+session zoom and return a warning; they never enter the audio transaction/recovery
+protocol. E2E builds use their
 isolated application-data directory for this file too.
 
 ### Window geometry
 
 `window_geometry.rs` remembers the editor window's normal frame and whether it was
 maximized in `window-geometry.json` in application data, as
-`{x, y, width, height, maximized}`. Positions are desktop coordinates (points on
-macOS, physical pixels elsewhere) and sizes are logical. Fullscreen, visibility,
-and the formatter window are not remembered; the formatter still centers on open.
+`{x, y, width, height, maximized}`. Positions are the window's outer top-left corner in
+desktop coordinates (points on macOS, physical pixels elsewhere). Sizes are logical
+content (inner) sizes, like `tauri.conf.json`. Fullscreen, visibility, and the
+formatter window are not remembered; the formatter still centers on open.
 
 Setup applies the saved frame after zoom and before the frontend reveals the
-hidden window. The frame stays on the monitor work area it overlaps most and is
-moved and shrunk just enough to fit, never below the 960×480 minimum. With no
-overlapping display, the window keeps its size within its current display and is
-centered there. Missing, oversized (over 1024 bytes), non-regular, invalid, or
-out-of-range files keep the default centered placement.
+hidden window. It measures the frame's chrome (outer size minus inner size: the
+title bar, and Windows' invisible resize borders) and keeps the whole outer frame on
+the monitor work area it overlaps most, moved and shrunk just enough to fit. The
+960×480 minimum applies to the inner size, like `minWidth` and `minHeight`. It sets
+the position before the size, so a logical size uses the target monitor's scale.
+With no overlapping display, the window keeps its size within its current display
+and is centered there. A missing, oversized (over 1024 bytes), non-regular, invalid,
+or out-of-range file keeps the size from `tauri.conf.json` at the platform's
+default position.
+
+The remembered frame starts as the saved frame, not the fitted one, and changes
+only on real move, resize, and maximize events. A session without changes keeps
+the file as it was, such as a frame on a display that is unplugged for now. The
+events caused by the startup placement arrive after setup and are ignored until the
+window first differs from that placement. On macOS, a frame fitted to fill the
+work area reads as maximized, and that does not count as a change either. With no valid file, the remembered frame
+starts as the window's opening frame, so maximizing right away still keeps a
+normal frame to return to, but nothing is written until something changes.
 
 Move and resize events update the remembered frame on the main thread, except
 while the window is fullscreen or minimized. While maximized, the last normal
 frame is kept so unmaximizing after a restart returns to it. A writer thread
 saves the frame once events pause for 500 ms, through the same synced
 temporary-file replacement as zoom, and `RunEvent::Exit` writes any change still
-pending. Unchanged frames are not rewritten. Read, restore, and write failures
-are logged and never block startup or enter the audio transaction protocol.
+pending on the main thread, waiting for a write in progress. Unchanged frames are
+not rewritten. Read, restore, and write failures are logged and never block
+startup or enter the audio transaction protocol.
 
 `zoom-changed` broadcasts `{percent, revision, warning, nativeShortcuts}` after an
 applied change;

@@ -4,12 +4,16 @@
 //!
 //! Positions use desktop coordinates: points on macOS, where every display
 //! shares one point space even with mixed scale factors, and physical pixels
-//! elsewhere. Sizes are logical, like the sizes in `tauri.conf.json`.
+//! elsewhere. Sizes are logical, like the sizes in `tauri.conf.json`, and are
+//! the content (inner) size. A position is the window's outer top-left corner,
+//! so the title bar and any invisible resize borders count as part of the frame
+//! when it is fitted to a display.
 //!
-//! A saved frame is restored while the window is still hidden. It is pulled
-//! fully onto the work area it overlaps most, and the window is centered on its
-//! current display when no connected display overlaps it. A missing or invalid
-//! file keeps the platform's default placement and never blocks startup.
+//! A saved frame is restored while the window is still hidden. Its outer frame
+//! is pulled fully onto the work area it overlaps most, and the window is
+//! centered on its current display when no connected display overlaps it. A
+//! missing or invalid file keeps the size from `tauri.conf.json` at the
+//! platform's default position and never blocks startup.
 use crate::fs_durable::{read_small_file, replace_small_file};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,7 +25,7 @@ use tauri::Manager;
 
 const FILE_NAME: &str = "window-geometry.json";
 const MAX_FILE_BYTES: u64 = 1024;
-// Keep in sync with the main window's minimum size in tauri.conf.json.
+// Keep in sync with the main window's minimum (inner) size in tauri.conf.json.
 const MIN_WIDTH: f64 = 960.0;
 const MIN_HEIGHT: f64 = 480.0;
 const MAX_EXTENT: f64 = 100_000.0;
@@ -60,6 +64,14 @@ struct WorkArea {
     units_per_logical: f64,
 }
 
+/// The logical size the window frame adds around its inner size: the title bar
+/// and, on Windows, the invisible resize borders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Chrome {
+    width: f64,
+    height: f64,
+}
+
 #[derive(Debug, PartialEq)]
 struct Placement {
     x: f64,
@@ -72,20 +84,21 @@ fn overlap(start: f64, length: f64, area_start: f64, area_length: f64) -> f64 {
     ((start + length).min(area_start + area_length) - start.max(area_start)).max(0.0)
 }
 
-/// Chooses where a saved frame goes on the connected monitors. The frame stays
-/// on the work area it overlaps most, moved and shrunk just enough to fit. With
-/// no overlap, it keeps its size within `fallback` (the window's current
-/// monitor) and is centered there.
+/// Chooses where a saved frame goes on the connected monitors. The outer frame
+/// stays on the work area it overlaps most, moved and shrunk just enough to fit.
+/// With no overlap, it keeps its size within `fallback` (the window's current
+/// monitor) and is centered there. The returned size is the inner size.
 fn placement(
     saved: &Geometry,
+    chrome: Chrome,
     areas: &[WorkArea],
     fallback: Option<WorkArea>,
 ) -> Option<Placement> {
     let best = areas
         .iter()
         .map(|area| {
-            let width = saved.width * area.units_per_logical;
-            let height = saved.height * area.units_per_logical;
+            let width = (saved.width + chrome.width) * area.units_per_logical;
+            let height = (saved.height + chrome.height) * area.units_per_logical;
             let shared = overlap(saved.x, width, area.x, area.width)
                 * overlap(saved.y, height, area.y, area.height);
             (*area, shared)
@@ -100,13 +113,24 @@ fn placement(
     let scale = area.units_per_logical;
     let width = saved
         .width
-        .clamp(MIN_WIDTH, (area.width / scale).floor().max(MIN_WIDTH))
+        .clamp(
+            MIN_WIDTH,
+            (area.width / scale - chrome.width).floor().max(MIN_WIDTH),
+        )
         .round();
     let height = saved
         .height
-        .clamp(MIN_HEIGHT, (area.height / scale).floor().max(MIN_HEIGHT))
+        .clamp(
+            MIN_HEIGHT,
+            (area.height / scale - chrome.height)
+                .floor()
+                .max(MIN_HEIGHT),
+        )
         .round();
-    let (span_x, span_y) = (width * scale, height * scale);
+    let (span_x, span_y) = (
+        (width + chrome.width) * scale,
+        (height + chrome.height) * scale,
+    );
     let (x, y) = if keep_position {
         (
             saved
@@ -130,20 +154,72 @@ fn placement(
     })
 }
 
-fn work_area(monitor: &tauri::Monitor) -> WorkArea {
-    let scale = monitor.scale_factor();
-    let (to_desktop, units_per_logical) = if cfg!(target_os = "macos") {
+/// Desktop units per physical pixel and per logical unit. `points` is true where
+/// the desktop is measured in points (macOS) rather than physical pixels.
+fn desktop_units(scale: f64, points: bool) -> (f64, f64) {
+    if points {
         (1.0 / scale, 1.0)
     } else {
         (1.0, scale)
-    };
-    let area = monitor.work_area();
+    }
+}
+
+fn work_area_from_pixels(
+    position: (i32, i32),
+    size: (u32, u32),
+    scale: f64,
+    points: bool,
+) -> WorkArea {
+    let (to_desktop, units_per_logical) = desktop_units(scale, points);
     WorkArea {
-        x: f64::from(area.position.x) * to_desktop,
-        y: f64::from(area.position.y) * to_desktop,
-        width: f64::from(area.size.width) * to_desktop,
-        height: f64::from(area.size.height) * to_desktop,
+        x: f64::from(position.0) * to_desktop,
+        y: f64::from(position.1) * to_desktop,
+        width: f64::from(size.0) * to_desktop,
+        height: f64::from(size.1) * to_desktop,
         units_per_logical,
+    }
+}
+
+fn work_area(monitor: &tauri::Monitor) -> WorkArea {
+    let area = monitor.work_area();
+    work_area_from_pixels(
+        (area.position.x, area.position.y),
+        (area.size.width, area.size.height),
+        monitor.scale_factor(),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn chrome_from_pixels(outer: (u32, u32), inner: (u32, u32), scale: f64) -> Chrome {
+    Chrome {
+        width: f64::from(outer.0.saturating_sub(inner.0)) / scale,
+        height: f64::from(outer.1.saturating_sub(inner.1)) / scale,
+    }
+}
+
+fn window_chrome(window: &tauri::WebviewWindow) -> tauri::Result<Chrome> {
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    Ok(chrome_from_pixels(
+        (outer.width, outer.height),
+        (inner.width, inner.height),
+        window.scale_factor()?,
+    ))
+}
+
+/// Converts the window's outer position and inner size to the units the file
+/// stores.
+fn frame_from_pixels(
+    position: (i32, i32),
+    inner: (u32, u32),
+    scale: f64,
+    points: bool,
+) -> Placement {
+    let (to_desktop, _) = desktop_units(scale, points);
+    Placement {
+        x: (f64::from(position.0) * to_desktop).round(),
+        y: (f64::from(position.1) * to_desktop).round(),
+        width: (f64::from(inner.0) / scale).round(),
+        height: (f64::from(inner.1) / scale).round(),
     }
 }
 
@@ -158,16 +234,33 @@ fn desktop_position(x: f64, y: f64) -> tauri::Position {
 #[derive(Default)]
 struct Persisted {
     path: Option<PathBuf>,
-    written: Option<Geometry>,
+    /// The frame a restart would restore: the file's contents, or the window's
+    /// opening frame when there is no valid file. Only a different frame is
+    /// written, so a session without changes leaves the file as it was.
+    baseline: Option<Geometry>,
+}
+
+/// The frame startup put the window in. The window events this causes arrive
+/// after setup and must not count as changes by the user.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Startup {
+    geometry: Geometry,
+    /// macOS reports a window that fills its work area as maximized, even
+    /// though it was only fitted there.
+    may_report_maximized: bool,
 }
 
 /// `current` is the frame to remember; event handlers update it on the main
-/// thread. `persisted` serializes disk writes, so the main thread never waits
-/// on file I/O. Lock order is `persisted`, then `current`.
+/// thread. `persisted` serializes disk writes, so event handlers never wait on
+/// file I/O; only the flush on exit runs on the main thread and may wait for a
+/// write in progress. `restored` is how startup placed the window, until the
+/// first real change. Lock order is `persisted`, then `current`;
+/// `restored` is never held together with them.
 #[derive(Default)]
 pub(crate) struct WindowGeometryState {
     current: Mutex<Option<Geometry>>,
     persisted: Mutex<Persisted>,
+    restored: Mutex<Option<Startup>>,
     signal: Mutex<Option<mpsc::SyncSender<()>>>,
 }
 
@@ -191,37 +284,54 @@ fn persist(state: &WindowGeometryState) -> Result<(), String> {
     let Some(current) = *lock(&state.current) else {
         return Ok(());
     };
-    if persisted.written == Some(current) {
+    if persisted.baseline == Some(current) {
         return Ok(());
     }
     let Some(path) = persisted.path.clone() else {
         return Ok(());
     };
     write_geometry(&path, &current)?;
-    persisted.written = Some(current);
+    persisted.baseline = Some(current);
     Ok(())
 }
 
 /// Applies the saved frame to the hidden main window, then remembers later
 /// moves and resizes. Failures fall back to the default placement.
+///
+/// The remembered frame starts as the saved one, not the fitted one, so a
+/// session without changes keeps the file as it was (for example a frame on a
+/// display that is currently unplugged). With no saved frame it starts as the
+/// window's opening frame, so maximizing right away still has a normal frame to
+/// keep. The window events that the restore itself causes arrive after setup;
+/// `restored` lets `observe` skip them.
 pub(crate) fn initialize(app: &tauri::AppHandle, directory: &Path) {
     let path = directory.join(FILE_NAME);
     let saved = read_geometry(&path);
     let state = app.state::<WindowGeometryState>();
-    {
-        let mut persisted = lock(&state.persisted);
-        persisted.path = Some(path);
-        persisted.written = saved;
-    }
+    lock(&state.persisted).path = Some(path);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if let Some(saved) = saved {
-        match restore(&window, &saved) {
-            Ok(restored) => *lock(&state.current) = restored,
+    let mut opening = saved;
+    let mut applied = None;
+    match saved {
+        Some(saved) => match restore(&window, &saved) {
+            Ok(startup) => applied = startup,
             Err(error) => eprintln!("Could not restore the window size and position: {error}"),
+        },
+        None => {
+            if let Ok(Some((Some(frame), false))) = read_frame(&window) {
+                opening = next_geometry(None, Some(frame), false);
+                applied = opening.map(|geometry| Startup {
+                    geometry,
+                    may_report_maximized: false,
+                });
+            }
         }
     }
+    lock(&state.persisted).baseline = opening;
+    *lock(&state.current) = opening;
+    *lock(&state.restored) = applied;
     start_writer(app);
     let tracked = window.clone();
     window.on_window_event(move |event| {
@@ -234,28 +344,31 @@ pub(crate) fn initialize(app: &tauri::AppHandle, directory: &Path) {
     });
 }
 
-fn restore(window: &tauri::WebviewWindow, saved: &Geometry) -> tauri::Result<Option<Geometry>> {
+fn restore(window: &tauri::WebviewWindow, saved: &Geometry) -> tauri::Result<Option<Startup>> {
     let areas = window
         .available_monitors()?
         .iter()
         .map(work_area)
         .collect::<Vec<_>>();
     let fallback = window.current_monitor()?.as_ref().map(work_area);
-    let Some(place) = placement(saved, &areas, fallback) else {
+    let chrome = window_chrome(window)?;
+    let Some(place) = placement(saved, chrome, &areas, fallback) else {
         return Ok(None);
     };
-    window.set_size(tauri::LogicalSize::new(place.width, place.height))?;
+    // Move before resizing: a logical size uses the scale of the monitor the
+    // window is on, which must be the target monitor.
     window.set_position(desktop_position(place.x, place.y))?;
+    window.set_size(tauri::LogicalSize::new(place.width, place.height))?;
     if saved.maximized {
         window.maximize()?;
     }
-    Ok(Some(Geometry {
-        x: place.x,
-        y: place.y,
-        width: place.width,
-        height: place.height,
-        maximized: saved.maximized,
-    }))
+    let may_report_maximized = cfg!(target_os = "macos") && fills_work_area(&place, chrome, &areas);
+    Ok(
+        next_geometry(None, Some(place), saved.maximized).map(|geometry| Startup {
+            geometry,
+            may_report_maximized,
+        }),
+    )
 }
 
 fn start_writer(app: &tauri::AppHandle) {
@@ -289,21 +402,15 @@ fn read_frame(window: &tauri::WebviewWindow) -> tauri::Result<Option<(Option<Pla
     if maximized {
         return Ok(Some((None, true)));
     }
-    let scale = window.scale_factor()?;
     let position = window.outer_position()?;
-    let size = window.inner_size()?.to_logical::<f64>(scale);
-    let to_desktop = if cfg!(target_os = "macos") {
-        1.0 / scale
-    } else {
-        1.0
-    };
+    let inner = window.inner_size()?;
     Ok(Some((
-        Some(Placement {
-            x: (f64::from(position.x) * to_desktop).round(),
-            y: (f64::from(position.y) * to_desktop).round(),
-            width: size.width.round(),
-            height: size.height.round(),
-        }),
+        Some(frame_from_pixels(
+            (position.x, position.y),
+            (inner.width, inner.height),
+            window.scale_factor()?,
+            cfg!(target_os = "macos"),
+        )),
         false,
     )))
 }
@@ -330,11 +437,48 @@ fn next_geometry(
     }
 }
 
+/// Whether the outer frame covers a whole work area.
+fn fills_work_area(place: &Placement, chrome: Chrome, areas: &[WorkArea]) -> bool {
+    areas.iter().any(|area| {
+        let scale = area.units_per_logical;
+        place.x <= area.x + 1.0
+            && place.y <= area.y + 1.0
+            && place.x + (place.width + chrome.width) * scale >= area.x + area.width - 1.0
+            && place.y + (place.height + chrome.height) * scale >= area.y + area.height - 1.0
+    })
+}
+
+/// Whether an observed window state is just what startup applied, within the
+/// rounding a unit conversion can add.
+fn echoes_restore(startup: &Startup, frame: Option<&Placement>, maximized: bool) -> bool {
+    let applied = &startup.geometry;
+    match frame {
+        None => maximized && (applied.maximized || startup.may_report_maximized),
+        Some(frame) => {
+            !maximized
+                && !applied.maximized
+                && (frame.x - applied.x).abs() <= 1.0
+                && (frame.y - applied.y).abs() <= 1.0
+                && (frame.width - applied.width).abs() <= 1.0
+                && (frame.height - applied.height).abs() <= 1.0
+        }
+    }
+}
+
 fn observe(window: &tauri::WebviewWindow) {
     let Ok(Some((frame, maximized))) = read_frame(window) else {
         return;
     };
     let state = window.state::<WindowGeometryState>();
+    {
+        let mut restored = lock(&state.restored);
+        if let Some(applied) = *restored {
+            if echoes_restore(&applied, frame.as_ref(), maximized) {
+                return;
+            }
+            *restored = None;
+        }
+    }
     {
         let mut current = lock(&state.current);
         let next = next_geometry(*current, frame, maximized);
@@ -366,6 +510,9 @@ pub(crate) struct E2eWindowGeometry {
     y: f64,
     width: f64,
     height: f64,
+    /// The outer frame's size in desktop units, to compare with `work_areas`.
+    outer_width: f64,
+    outer_height: f64,
     maximized: bool,
     work_areas: Vec<[f64; 4]>,
 }
@@ -381,17 +528,23 @@ pub(crate) fn get_e2e_window_geometry(
     let error = |error: tauri::Error| error.to_string();
     let scale = window.scale_factor().map_err(error)?;
     let position = window.outer_position().map_err(error)?;
-    let size = window.inner_size().map_err(error)?.to_logical::<f64>(scale);
-    let to_desktop = if cfg!(target_os = "macos") {
-        1.0 / scale
-    } else {
-        1.0
-    };
+    let inner = window.inner_size().map_err(error)?;
+    let outer = window.outer_size().map_err(error)?;
+    let points = cfg!(target_os = "macos");
+    let frame = frame_from_pixels(
+        (position.x, position.y),
+        (inner.width, inner.height),
+        scale,
+        points,
+    );
+    let (to_desktop, _) = desktop_units(scale, points);
     Ok(E2eWindowGeometry {
-        x: (f64::from(position.x) * to_desktop).round(),
-        y: (f64::from(position.y) * to_desktop).round(),
-        width: size.width.round(),
-        height: size.height.round(),
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
+        outer_width: (f64::from(outer.width) * to_desktop).round(),
+        outer_height: (f64::from(outer.height) * to_desktop).round(),
         maximized: window.is_maximized().map_err(error)?,
         work_areas: window
             .available_monitors()
@@ -451,6 +604,21 @@ mod tests {
         height: 1415.0,
         units_per_logical: 1.0,
     };
+    const LEFT_ABOVE: WorkArea = WorkArea {
+        x: -1440.0,
+        y: -900.0,
+        width: 1440.0,
+        height: 875.0,
+        units_per_logical: 1.0,
+    };
+    const NO_CHROME: Chrome = Chrome {
+        width: 0.0,
+        height: 0.0,
+    };
+    const TITLE_BAR: Chrome = Chrome {
+        width: 0.0,
+        height: 28.0,
+    };
 
     fn saved(x: f64, y: f64, width: f64, height: f64) -> Geometry {
         Geometry {
@@ -475,7 +643,12 @@ mod tests {
     fn a_frame_on_a_connected_monitor_is_kept() {
         let areas = [PRIMARY, RIGHT];
         assert_eq!(
-            placement(&saved(2000.0, 200.0, 1300.0, 800.0), &areas, Some(PRIMARY)),
+            placement(
+                &saved(2000.0, 200.0, 1300.0, 800.0),
+                NO_CHROME,
+                &areas,
+                Some(PRIMARY)
+            ),
             Some(place(2000.0, 200.0, 1300.0, 800.0))
         );
     }
@@ -485,13 +658,111 @@ mod tests {
         let areas = [PRIMARY, RIGHT];
         // Mostly on the right monitor, hanging past its bottom-right corner.
         assert_eq!(
-            placement(&saved(3500.0, 1000.0, 1200.0, 700.0), &areas, Some(PRIMARY)),
+            placement(
+                &saved(3500.0, 1000.0, 1200.0, 700.0),
+                NO_CHROME,
+                &areas,
+                Some(PRIMARY)
+            ),
             Some(place(3088.0, 715.0, 1200.0, 700.0))
         );
         // Above the menu bar of the primary monitor.
         assert_eq!(
-            placement(&saved(100.0, -200.0, 1000.0, 600.0), &areas, Some(PRIMARY)),
+            placement(
+                &saved(100.0, -200.0, 1000.0, 600.0),
+                NO_CHROME,
+                &areas,
+                Some(PRIMARY)
+            ),
             Some(place(100.0, 25.0, 1000.0, 600.0))
+        );
+    }
+
+    #[test]
+    fn monitors_left_of_and_above_the_primary_use_negative_coordinates() {
+        let areas = [PRIMARY, LEFT_ABOVE];
+        // Entirely on the monitor left of and above the primary.
+        assert_eq!(
+            placement(
+                &saved(-1300.0, -800.0, 1000.0, 600.0),
+                NO_CHROME,
+                &areas,
+                Some(PRIMARY)
+            ),
+            Some(place(-1300.0, -800.0, 1000.0, 600.0))
+        );
+        // Hanging past its bottom-right corner, mostly on that monitor.
+        assert_eq!(
+            placement(
+                &saved(-1000.0, -500.0, 1100.0, 600.0),
+                NO_CHROME,
+                &areas,
+                Some(PRIMARY)
+            ),
+            Some(place(-1100.0, -625.0, 1100.0, 600.0))
+        );
+        // Wider than the monitor: shrunk to fit and pinned to its left edge.
+        assert_eq!(
+            placement(
+                &saved(-1500.0, -700.0, 2000.0, 400.0),
+                NO_CHROME,
+                &[LEFT_ABOVE],
+                None
+            ),
+            Some(place(-1440.0, -700.0, 1440.0, 480.0))
+        );
+        // With that monitor gone, the frame centers on the current one.
+        assert_eq!(
+            placement(
+                &saved(-1300.0, -800.0, 1000.0, 600.0),
+                NO_CHROME,
+                &[PRIMARY],
+                Some(PRIMARY)
+            ),
+            Some(place(364.0, 271.0, 1000.0, 600.0))
+        );
+    }
+
+    #[test]
+    fn the_whole_outer_frame_fits_the_work_area() {
+        // A saved frame near the bottom would put the title bar's height below the work area.
+        assert_eq!(
+            placement(
+                &saved(100.0, 600.0, 1000.0, 600.0),
+                TITLE_BAR,
+                &[PRIMARY],
+                None
+            ),
+            Some(place(100.0, 489.0, 1000.0, 600.0))
+        );
+        // Taller than the work area: the inner height leaves room for the title bar.
+        assert_eq!(
+            placement(
+                &saved(0.0, 25.0, 1000.0, 5000.0),
+                TITLE_BAR,
+                &[PRIMARY],
+                None
+            ),
+            Some(place(0.0, 25.0, 1000.0, 1064.0))
+        );
+        // Centering uses the outer height too.
+        assert_eq!(
+            placement(
+                &saved(-9000.0, 0.0, 1000.0, 600.0),
+                TITLE_BAR,
+                &[PRIMARY],
+                None
+            ),
+            Some(place(364.0, 257.0, 1000.0, 600.0))
+        );
+        // The minimum applies to the inner size, so a tiny work area still gets it.
+        let small = WorkArea {
+            height: 400.0,
+            ..PRIMARY
+        };
+        assert_eq!(
+            placement(&saved(0.0, 25.0, 1000.0, 600.0), TITLE_BAR, &[small], None),
+            Some(place(0.0, 25.0, 1000.0, MIN_HEIGHT))
         );
     }
 
@@ -500,13 +771,19 @@ mod tests {
         assert_eq!(
             placement(
                 &saved(2000.0, 200.0, 1300.0, 800.0),
+                NO_CHROME,
                 &[PRIMARY],
                 Some(PRIMARY)
             ),
             Some(place(214.0, 171.0, 1300.0, 800.0))
         );
         assert_eq!(
-            placement(&saved(-5000.0, 0.0, 1300.0, 800.0), &[PRIMARY], None),
+            placement(
+                &saved(-5000.0, 0.0, 1300.0, 800.0),
+                NO_CHROME,
+                &[PRIMARY],
+                None
+            ),
             Some(place(214.0, 171.0, 1300.0, 800.0))
         );
     }
@@ -521,11 +798,16 @@ mod tests {
             units_per_logical: 1.0,
         };
         assert_eq!(
-            placement(&saved(0.0, 0.0, 5000.0, 5000.0), &[PRIMARY], None),
+            placement(
+                &saved(0.0, 0.0, 5000.0, 5000.0),
+                NO_CHROME,
+                &[PRIMARY],
+                None
+            ),
             Some(place(0.0, 25.0, 1728.0, 1092.0))
         );
         assert_eq!(
-            placement(&saved(10.0, 10.0, 200.0, 100.0), &[small], None),
+            placement(&saved(10.0, 10.0, 200.0, 100.0), NO_CHROME, &[small], None),
             Some(place(0.0, 0.0, MIN_WIDTH, MIN_HEIGHT))
         );
     }
@@ -541,14 +823,69 @@ mod tests {
         };
         // 1600 logical units wide is 3200 pixels, so x = 3000 must move left.
         assert_eq!(
-            placement(&saved(3000.0, 100.0, 1600.0, 900.0), &[scaled], None),
+            placement(
+                &saved(3000.0, 100.0, 1600.0, 900.0),
+                NO_CHROME,
+                &[scaled],
+                None
+            ),
             Some(place(640.0, 100.0, 1600.0, 900.0))
+        );
+        // A 56 pixel title bar is 28 logical units at 2x.
+        let chrome = chrome_from_pixels((1600, 956), (1600, 900), 2.0);
+        assert_eq!(chrome, TITLE_BAR);
+        assert_eq!(
+            placement(
+                &saved(100.0, 1500.0, 1600.0, 900.0),
+                chrome,
+                &[scaled],
+                None
+            ),
+            Some(place(100.0, 244.0, 1600.0, 900.0))
         );
     }
 
     #[test]
     fn no_monitor_information_keeps_the_default_placement() {
-        assert_eq!(placement(&saved(0.0, 0.0, 1200.0, 700.0), &[], None), None);
+        assert_eq!(
+            placement(&saved(0.0, 0.0, 1200.0, 700.0), NO_CHROME, &[], None),
+            None
+        );
+    }
+
+    #[test]
+    fn point_desktops_convert_pixels_to_points_and_pixel_desktops_keep_them() {
+        // A Retina display left of and above the primary, in pixels.
+        let pixels = ((-2880, -1800), (2880, 1750));
+        assert_eq!(
+            work_area_from_pixels(pixels.0, pixels.1, 2.0, true),
+            WorkArea {
+                x: -1440.0,
+                y: -900.0,
+                width: 1440.0,
+                height: 875.0,
+                units_per_logical: 1.0,
+            }
+        );
+        assert_eq!(
+            work_area_from_pixels(pixels.0, pixels.1, 2.0, false),
+            WorkArea {
+                x: -2880.0,
+                y: -1800.0,
+                width: 2880.0,
+                height: 1750.0,
+                units_per_logical: 2.0,
+            }
+        );
+        // Positions are outer pixels; sizes are inner pixels divided by the scale.
+        assert_eq!(
+            frame_from_pixels((-2001, 60), (2481, 1200), 2.0, true),
+            place(-1001.0, 30.0, 1241.0, 600.0)
+        );
+        assert_eq!(
+            frame_from_pixels((-2001, 60), (2481, 1200), 2.0, false),
+            place(-2001.0, 60.0, 1241.0, 600.0)
+        );
     }
 
     #[test]
@@ -562,11 +899,89 @@ mod tests {
                 ..normal
             }
         );
+        // `initialize` seeds the previous frame from the window's opening frame,
+        // so a first maximize persists; without any frame there is nothing to keep.
         assert_eq!(next_geometry(None, None, true), None);
+        let opening = next_geometry(None, Some(place(40.0, 60.0, 1240.0, 720.0)), false);
+        assert_eq!(opening, Some(saved(40.0, 60.0, 1240.0, 720.0)));
+        assert_eq!(
+            next_geometry(opening, None, true),
+            Some(Geometry {
+                maximized: true,
+                ..saved(40.0, 60.0, 1240.0, 720.0)
+            })
+        );
         assert_eq!(
             next_geometry(Some(maximized), Some(place(1.0, 2.0, 1000.0, 600.0)), false),
             Some(saved(1.0, 2.0, 1000.0, 600.0))
         );
+    }
+
+    #[test]
+    fn only_the_startup_frame_is_ignored_as_a_restore_echo() {
+        let startup = |geometry, may_report_maximized| Startup {
+            geometry,
+            may_report_maximized,
+        };
+        let normal = startup(saved(100.0, 80.0, 1000.0, 600.0), false);
+        let frame = |x, y, width, height| Some(place(x, y, width, height));
+        assert!(echoes_restore(
+            &normal,
+            frame(100.0, 80.0, 1000.0, 600.0).as_ref(),
+            false
+        ));
+        assert!(echoes_restore(
+            &normal,
+            frame(101.0, 79.0, 999.0, 601.0).as_ref(),
+            false
+        ));
+        assert!(!echoes_restore(
+            &normal,
+            frame(103.0, 80.0, 1000.0, 600.0).as_ref(),
+            false
+        ));
+        assert!(!echoes_restore(&normal, None, true));
+        let maximized = startup(
+            Geometry {
+                maximized: true,
+                ..normal.geometry
+            },
+            false,
+        );
+        assert!(echoes_restore(&maximized, None, true));
+        assert!(!echoes_restore(
+            &maximized,
+            frame(100.0, 80.0, 1000.0, 600.0).as_ref(),
+            false
+        ));
+        // A frame fitted to fill the work area can read as maximized.
+        let filled = startup(normal.geometry, true);
+        assert!(echoes_restore(&filled, None, true));
+        assert!(echoes_restore(
+            &filled,
+            frame(100.0, 80.0, 1000.0, 600.0).as_ref(),
+            false
+        ));
+    }
+
+    #[test]
+    fn a_frame_fills_a_work_area_only_when_its_outer_frame_covers_it() {
+        let areas = [PRIMARY, RIGHT];
+        assert!(fills_work_area(
+            &place(0.0, 25.0, 1728.0, 1064.0),
+            TITLE_BAR,
+            &areas
+        ));
+        assert!(!fills_work_area(
+            &place(0.0, 25.0, 1728.0, 1000.0),
+            TITLE_BAR,
+            &areas
+        ));
+        assert!(!fills_work_area(
+            &place(100.0, 25.0, 1628.0, 1064.0),
+            TITLE_BAR,
+            &areas
+        ));
     }
 
     #[test]
@@ -616,5 +1031,30 @@ mod tests {
         fs::remove_file(&path).unwrap();
         persist(&state).unwrap();
         assert!(!path.exists(), "An unchanged frame must not be rewritten");
+    }
+
+    #[test]
+    fn an_untouched_startup_frame_is_not_written() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join(FILE_NAME);
+        let state = WindowGeometryState::default();
+        let opening = saved(10.0, 20.0, 1240.0, 720.0);
+        lock(&state.persisted).path = Some(path.clone());
+        lock(&state.persisted).baseline = Some(opening);
+        *lock(&state.current) = Some(opening);
+        persist(&state).unwrap();
+        assert!(!path.exists(), "A session without changes must not write");
+        *lock(&state.current) = Some(Geometry {
+            maximized: true,
+            ..opening
+        });
+        persist(&state).unwrap();
+        assert_eq!(
+            read_geometry(&path),
+            Some(Geometry {
+                maximized: true,
+                ..opening
+            })
+        );
     }
 }

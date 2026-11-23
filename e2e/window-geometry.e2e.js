@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { invoke } from "./journey-helpers.js";
@@ -18,9 +18,13 @@ function sameFrame(actual, expected) {
   return ["x", "y", "width", "height"].every(key => Math.abs(actual[key] - expected[key]) <= 1);
 }
 
+// The outer frame, including the title bar, must fit the work area. `width` and `height` are inner sizes.
 function inside(frame, [x, y, width, height]) {
-  return frame.x >= x && frame.y >= y && frame.x + frame.width <= x + width + 1 && frame.y + frame.height <= y + height + 1;
+  return frame.x >= x - 1 && frame.y >= y - 1
+    && frame.x + frame.outerWidth <= x + width + 1 && frame.y + frame.outerHeight <= y + height + 1;
 }
+
+const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 async function waitForWindow(browser, predicate, message) {
   let geometry;
@@ -76,11 +80,27 @@ export async function runWindowGeometry(browser, fixture, context) {
 
   // A frame on a display that is no longer connected is resized to fit and centered on a connected one.
   const file = path.join(appDataDirectory, FILE_NAME);
-  writeFileSync(file, JSON.stringify({ x: area[0] - 60_000, y: area[1] - 60_000, width: 50_000, height: 50_000, maximized: false }));
+  const disconnected = JSON.stringify({ x: area[0] - 60_000, y: area[1] - 60_000, width: 50_000, height: 50_000, maximized: false });
+  writeFileSync(file, disconnected);
   await restart();
   restored = await invoke(browser, "get_e2e_window_geometry");
   assert(restored.workAreas.some(candidate => inside(restored, candidate)),
-    `Expected the window inside a connected display, got ${JSON.stringify(restored)}`);
+    `Expected the outer frame inside a connected display, got ${JSON.stringify(restored)}`);
+
+  // Fitting the window to this display does not replace the saved frame when nothing changed.
+  await delay(1_500);
+  assert.equal(readFileSync(file, "utf8"), disconnected, "Expected an untouched session to keep the saved frame");
+
+  // Without a saved frame, maximizing right away still saves a normal frame to return to.
+  rmSync(file);
+  await restart();
+  const opening = await invoke(browser, "get_e2e_window_geometry");
+  await delay(1_500);
+  assert.equal(readSaved(appDataDirectory), null, "Expected an untouched first session to write nothing");
+  await invoke(browser, "set_e2e_window_geometry", { frame: null, maximized: true });
+  await waitForWindow(browser, geometry => geometry.maximized, "Expected the window to maximize");
+  await waitForSaved(browser, appDataDirectory, value => value?.maximized === true && sameFrame(value, opening),
+    "Expected a first maximize to be saved with the opening frame");
 
   // An unreadable file keeps the default size instead of blocking startup.
   writeFileSync(file, "{");

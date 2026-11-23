@@ -12,7 +12,8 @@
 //!   exist, using `renamex_np`, `renameat2`, or `MoveFileW`. Other platforms
 //!   fall back to a hard link followed by removing the source.
 //! - `read_small_file` and `replace_small_file` read and atomically replace
-//!   the small preference files (`zoom.rs`, `window_geometry.rs`).
+//!   the small preference files (`zoom.rs`, `window_geometry.rs`). Replacing
+//!   syncs the parent folder like the transactions do.
 
 use super::TEMP_FILE_COUNTER;
 use std::{
@@ -119,6 +120,9 @@ pub(crate) fn read_small_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 
 /// Replaces `path` with `bytes` through a synced temporary file and a rename,
 /// so a reader sees either the old or the new contents, never a partial write.
+/// A failed write or rename removes the temporary file. The rename is flushed
+/// with the parent folder, and a failure to flush is reported like any other
+/// failure, as the transactions do, even though the new contents are installed.
 pub(crate) fn replace_small_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let directory = path
         .parent()
@@ -137,11 +141,11 @@ pub(crate) fn replace_small_file(path: &Path, bytes: &[u8]) -> Result<(), String
         drop(file);
         fs::rename(&temporary, path)
     };
-    let result = write().map_err(|error| error.to_string());
-    if result.is_err() {
+    if let Err(error) = write() {
         let _ = fs::remove_file(&temporary);
+        return Err(error.to_string());
     }
-    result
+    sync_directory(directory)
 }
 
 pub(crate) fn remove_file_if_exists(path: &Path) -> Result<(), String> {
@@ -272,6 +276,69 @@ mod tests {
             .starts_with(&format!(".vauta-{}-", std::process::id())));
         assert_eq!(fs::read(first).unwrap(), b"occupied");
         assert!(!second.exists());
+    }
+
+    fn directory_entries(directory: &Path) -> Vec<String> {
+        let mut names = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn small_files_are_read_only_when_regular_and_within_the_limit() {
+        let root = TestDirectory::new();
+        let path = root.0.join("preference.json");
+        assert_eq!(read_small_file(&path, 8), None, "A missing file");
+        fs::write(&path, b"12345678").unwrap();
+        assert_eq!(read_small_file(&path, 8), Some(b"12345678".to_vec()));
+        fs::write(&path, b"123456789").unwrap();
+        assert_eq!(read_small_file(&path, 8), None, "One byte over the limit");
+        let directory = root.0.join("folder");
+        fs::create_dir(&directory).unwrap();
+        assert_eq!(read_small_file(&directory, 8), None, "A folder");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_at_the_path_is_rejected_without_blocking() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = TestDirectory::new();
+        let path = root.0.join("preference.json");
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        assert_eq!(read_small_file(&path, 8), None);
+    }
+
+    #[test]
+    fn replacing_a_small_file_installs_the_new_contents_and_leaves_no_temporary_file() {
+        let root = TestDirectory::new();
+        let path = root.0.join("nested").join("preference.json");
+        replace_small_file(&path, b"first").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        replace_small_file(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(
+            directory_entries(path.parent().unwrap()),
+            ["preference.json"]
+        );
+    }
+
+    #[test]
+    fn a_failed_replacement_removes_its_temporary_file() {
+        let root = TestDirectory::new();
+        let path = root.0.join("preference.json");
+        // A non-empty folder at the path makes the final rename fail.
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("kept"), b"kept").unwrap();
+
+        assert!(replace_small_file(&path, b"contents").is_err());
+
+        assert_eq!(directory_entries(&root.0), ["preference.json"]);
+        assert_eq!(fs::read(path.join("kept")).unwrap(), b"kept");
     }
 
     #[cfg(target_os = "windows")]
