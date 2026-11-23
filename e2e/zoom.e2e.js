@@ -25,11 +25,14 @@ async function chooseZoom(browser, percent) {
 async function zoomKey(browser, key) {
   const mac = await browser.executeSync('return navigator.platform.startsWith("Mac");');
   if (mac && (await invoke(browser, "get_zoom")).nativeShortcuts) {
-    const handled = await invoke(browser, "dispatch_e2e_zoom_key", {key});
+    const handled = await invoke(browser, "dispatch_e2e_menu_key", {key});
     if (key !== "+") { assert.equal(handled, true, `AppKit must handle Cmd+${key}`); return; }
     if (handled) return;
   }
   await browser.executeSync(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:arguments[0], bubbles:true, cancelable:true, ctrlKey:!arguments[1], metaKey:arguments[1], shiftKey:arguments[0] === "+"}));`, [key, mac]);
+}
+async function waitSettingsOpen(browser, open) {
+  await browser.waitUntil(async () => await browser.executeSync('return !document.querySelector("#settings-panel").classList.contains("hidden");') === open, 5000, `Expected Settings ${open ? "open" : "closed"}`);
 }
 async function openFormatter(browser, mainHandle) {
   await invoke(browser, "open_filename_formatter");
@@ -54,6 +57,15 @@ export async function runZoom(browser, fixture, context) {
   const {appDataDirectory, restart} = context;
   await browser.waitForText("#track-count", "6 tracks");
   await waitZoom(browser, 100);
+  const macMenus = await browser.executeSync('return navigator.platform.startsWith("Mac");');
+  if (macMenus) {
+    assert.equal(await invoke(browser, "dispatch_e2e_menu_key", {key: ","}), true, "AppKit must handle Cmd+,");
+    await waitSettingsOpen(browser, true);
+    assert.equal(await browser.executeSync('return document.activeElement.id;'), "settings-panel");
+    assert.equal(await invoke(browser, "dispatch_e2e_menu_key", {key: ","}), true);
+    await waitSettingsOpen(browser, false);
+    assert.equal(await browser.executeSync('return document.activeElement.id;'), "settings-action");
+  }
   assert.deepEqual(await browser.executeSync('return [...document.querySelector("#zoom-level").options].map(option => Number(option.value));'), [80,90,100,110,120,130,140,150]);
   const native = await nativeSize(browser);
   await browser.click("#settings-action");
@@ -94,7 +106,12 @@ export async function runZoom(browser, fixture, context) {
   const main = await browser.currentWindowHandle();
   await openFormatter(browser, main); await waitZoom(browser, 80);
   await zoomKey(browser, "="); await waitZoom(browser, 90);
+  if (macMenus) assert.equal(await invoke(browser, "dispatch_e2e_menu_key", {key: ","}), true, "Cmd+, from the formatter opens the editor's Settings");
   await browser.switchToWindow(main); await waitZoom(browser, 90);
+  if (macMenus) {
+    await waitSettingsOpen(browser, true);
+    await browser.pressEscape(); await waitSettingsOpen(browser, false);
+  }
   assert.equal(await browser.executeSync('return document.querySelector("#zoom-level").value;'), "90");
   await invoke(browser, "set_zoom", {percent: 120});
   const formatter = (await browser.windowHandles()).find(handle => handle !== main);
@@ -246,7 +263,7 @@ export async function runZoomMenuFallback(browser, fixture, context) {
   await waitZoom(browser, 100);
   const snapshot = await invoke(browser, "get_zoom");
   assert.equal(snapshot.nativeShortcuts, false);
-  if (mac) assert.equal(await invoke(browser, "dispatch_e2e_zoom_key", {key:"="}), false, "Failed setup leaves no native zoom accelerator");
+  if (mac) assert.equal(await invoke(browser, "dispatch_e2e_menu_key", {key:"="}), false, "Failed setup leaves no native zoom accelerator");
   await browser.click("#settings-action"); await chooseZoom(browser, 120); await browser.click("#settings-action");
   const cell = 'tbody tr[data-row="0"] td[data-key="title"]';
   await browser.executeSync(`document.querySelector(arguments[0]).dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));const input=document.querySelector(arguments[0]+" input"); input.value="Retained fallback edit";input.focus();input.setSelectionRange(3,8);window.__zoomInput=input;`,[cell]);

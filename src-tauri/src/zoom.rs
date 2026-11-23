@@ -606,13 +606,13 @@ mod tests {
 // DOM-only WebDriver key events do not exercise AppKit menu accelerators.
 #[cfg(all(feature = "e2e", target_os = "macos"))]
 #[tauri::command]
-pub(crate) fn dispatch_e2e_zoom_key(
+pub(crate) fn dispatch_e2e_menu_key(
     window: tauri::WebviewWindow,
     key: String,
 ) -> Result<bool, String> {
     validate_window(window.label())?;
-    if !matches!(key.as_str(), "=" | "-" | "0" | "+") {
-        return Err("Invalid test zoom key".into());
+    if !matches!(key.as_str(), "=" | "-" | "0" | "+" | ",") {
+        return Err("Invalid test menu key".into());
     }
     dispatch2::run_on_main(|marker| {
         use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};

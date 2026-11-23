@@ -396,6 +396,9 @@ Rust emits:
 - `zoom-error`: a string describing a failed native menu zoom action;
 - `open-paths`: paths received by the already-running single instance;
 - `open-paths-rejected`: the number of OS-open paths rejected by native queue limits;
+- `settings-requested`: on macOS, the app menu's Settings… item (Cmd+,) toggles the
+  editor's Settings panel; Rust focuses the main window first, so the shortcut also
+  works from the formatter window;
 - `exit-requested`: a native quit that must pass through the unsaved-change flow; and
 - `recovery-required`: a retained uncommitted transaction blocks further native
   mutations and shows recovery while retaining the current editing session.
@@ -999,10 +1002,10 @@ for later updates. If a candidate's native title differs from Tauri's title, it 
 ignored; when none can be linked, setup adds View with Full Screen and zoom actions.
 Menu installation errors are logged and leave `nativeShortcuts` false rather than
 aborting startup or recovery. Setup runs startup recovery before any cosmetic
-step. A failure restoring saved zoom, aligning the macOS window controls, or
-installing the macOS native file-drop handler is logged and startup continues;
-replacing the macOS Quit menu remains fatal because
-Cmd+Q would otherwise skip the unsaved-changes prompt. With that flag false, macOS handles Cmd−/=/+/0 in
+step. A failure restoring saved zoom, aligning the macOS window controls,
+installing the macOS native file-drop handler, or adding the macOS Settings… menu
+item is logged and startup continues. Replacing the macOS Quit menu
+remains fatal because Cmd+Q would otherwise skip the unsaved-changes prompt. With that flag false, macOS handles Cmd−/=/+/0 in
 the shared frontend handler; Settings and native zoom commands remain usable.
 The frontend reports that the native zoom menu is unavailable.
 Windows/Linux use frontend Ctrl−/=/+/0 without adding native menus.
@@ -1132,7 +1135,7 @@ On macOS, `set_e2e_drop_paths` seeds a bounded native snapshot through the test-
 named drag pasteboard for synthetic browser drops, and `set_e2e_artwork_zoom` sets bounded
 50–200% native page zoom. `set_e2e_artwork_drag_hint` classifies isolated pasteboard
 file URLs and emits production hover hints without creating drop snapshots.
-`dispatch_e2e_zoom_key` exercises the actual AppKit menu accelerator path and
+`dispatch_e2e_menu_key` exercises the actual AppKit menu accelerator path and
 `get_e2e_zoom_menu` reads its enabled actions, and
 `set_e2e_zoom_window_size` sets bounded logical sizes for fixed-window zoom tests.
 The E2E-only `VAUTA_E2E_ZOOM_MENU_CASE` startup faults (`localized`, `missing`,

@@ -245,9 +245,9 @@ export async function runResponsiveToolbar(browser) {
     assert(Math.abs(settingsGap[edge] - toolsGap[edge]) < 0.5, `Settings is not anchored like Tools: ${JSON.stringify({ toolsGap, settingsGap })}`);
   }
   await browser.waitUntil(
-    async () => await browser.executeSync(`return document.activeElement?.name === "theme";`),
+    async () => await browser.executeSync(`return document.activeElement?.id === "settings-panel";`),
     2_000,
-    "Expected the theme selector to receive focus when Settings opened",
+    "Expected the Settings panel to receive focus when it opened",
   );
   const initialSettings = await browser.executeSync(`
     const panel = document.querySelector("#settings-panel");
@@ -255,7 +255,8 @@ export async function runResponsiveToolbar(browser) {
     return {
       expanded: document.querySelector("#settings-action").getAttribute("aria-expanded"),
       hidden: panel.classList.contains("hidden"),
-      focused: document.activeElement?.name,
+      focused: document.activeElement?.id,
+      ring: getComputedStyle(panel).outlineStyle,
       theme: document.querySelector("#dark-mode input:checked")?.value,
       stored: localStorage.getItem("vauta-theme"),
       legacyStored: localStorage.getItem("vauta-dark-mode"),
@@ -264,7 +265,8 @@ export async function runResponsiveToolbar(browser) {
   `);
   assert.equal(initialSettings.expanded, "true");
   assert.equal(initialSettings.hidden, false);
-  assert.equal(initialSettings.focused, "theme");
+  assert.equal(initialSettings.focused, "settings-panel");
+  assert.equal(initialSettings.ring, "none", "opening Settings draws no focus ring");
   assert(initialSettings.withinViewport, "settings panel left the minimum-size viewport");
 
   async function chooseTheme(theme) {

@@ -17,7 +17,8 @@ const [html, source, stylesheet] = await Promise.all([
 test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.match(html, /id="settings-action"[^>]*aria-label="Settings"[^>]*aria-controls="settings-panel"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(html, /id="settings-action"[^>]*data-toolbar-(?:priority|mode)/);
-  assert.match(html, /id="settings-panel"[^>]*role="dialog"[^>]*aria-labelledby="settings-title"/);
+  assert.match(html, /id="settings-panel"[^>]*role="dialog"[^>]*aria-labelledby="settings-title"[^>]*tabindex="-1"/);
+  assert.match(stylesheet, /\.settings-panel:focus \{\s*outline:\s*none;/);
   assert.match(html, /id="dark-mode"[^>]*role="radiogroup"[^>]*aria-labelledby="dark-mode-label"/);
   assert.match(html, /<input type="radio" name="theme" value="auto"[^>]*><span>Auto<\/span>[\s\S]+?<input type="radio" name="theme" value="light"[^>]*><span>Light<\/span>[\s\S]+?<input type="radio" name="theme" value="dark"[^>]*><span>Dark<\/span>/);
   assert.doesNotMatch(html, /dark-mode-description|Use a dark appearance/);
@@ -82,7 +83,7 @@ function layoutHarness({ layout = "spotify", sort = { column: null, direction: 0
     saveTagLayout: (storage, value) => log.push(`save:${storage()}:${value}`), render: () => log.push("render"),
   };
   vm.createContext(context);
-  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel }"), context);
+  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel, toggle: toggleSettingsPanel }"), context);
   return { context, log };
 }
 
@@ -134,7 +135,7 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   let options;
   const context = { ...environment, installSettingsPanel: received => { options = received; return { close() {} }; } };
   vm.createContext(context);
-  vm.runInContext(sourceSection(source, "const { close: closeSettingsPanel } = installSettingsPanel(", "$(\"#confirm-cover-without-undo\")"), context);
+  vm.runInContext(sourceSection(source, "const { close: closeSettingsPanel, toggle: toggleSettingsPanel } = installSettingsPanel(", "$(\"#confirm-cover-without-undo\")"), context);
   assert.equal(options.getStorage, environment.settingsStorage);
   assert.equal(options.action, environment.settingsAction);
   assert.equal(options.panel, environment.settingsPanel);
@@ -178,7 +179,7 @@ test("choosing a tag layout asks main.js to apply and persist it, and the contro
   assert.deepEqual(h.log.layouts, [["spotify", { persist: true }]]);
 });
 
-test("the Settings button opens the panel, closes the menus, and focuses the selected theme", () => {
+test("the Settings button opens the panel, closes the menus, and focuses the panel itself", () => {
   const h = settingsHarness({ storage: memoryStorage({ "vauta-theme": "light" }) });
   assert.equal(h.expanded(), "false");
   assert.equal(h.click().stopped, true);
@@ -187,15 +188,7 @@ test("the Settings button opens the panel, closes the menus, and focuses the sel
   assert.deepEqual([h.log.closedFind, h.log.closedTools], [1, 1]);
   assert.equal(h.dom.document.activeElement, null, "focus waits for the next frame");
   h.dom.runFrames();
-  assert.equal(h.dom.document.activeElement, h.radios.light);
-});
-
-test("with no theme checked the panel focuses the first theme radio", () => {
-  const h = settingsHarness();
-  h.radios.auto.checked = false;
-  h.click();
-  h.dom.runFrames();
-  assert.equal(h.dom.document.activeElement, h.radios.auto);
+  assert.equal(h.dom.document.activeElement, h.panel, "no control takes focus, so none shows a ring");
 });
 
 test("the Settings panel does not open over a dialog", () => {
@@ -216,6 +209,38 @@ test("the Settings button closes the panel and returns focus to Settings", () =>
   assert.equal(h.expanded(), "false");
   assert.equal(h.action.focusCount, 1);
   assert.equal(h.dom.document.activeElement, h.action);
+});
+
+test("toggle opens Settings like its button and closes it with focus returned to Settings", () => {
+  const h = settingsHarness();
+  h.api.toggle();
+  assert.equal(h.isOpen(), true);
+  assert.equal(h.expanded(), "true");
+  assert.deepEqual([h.log.closedFind, h.log.closedTools], [1, 1]);
+  h.api.toggle();
+  assert.equal(h.isOpen(), false);
+  assert.equal(h.dom.document.activeElement, h.action);
+
+  const blocked = settingsHarness();
+  blocked.dom.document.modalOpen = true;
+  blocked.api.toggle();
+  assert.equal(blocked.isOpen(), false, "the menu shortcut does not open Settings over a dialog");
+});
+
+test("the macOS Settings menu item toggles the panel unless startup recovery blocks the editor", () => {
+  const section = sourceSection(source, 'void listenWithRetry("settings-requested"', 'void listenWithRetry("formatter-paths-request"');
+  for (const [blocked, expected] of [[false, 1], [true, 0]]) {
+    let toggles = 0;
+    let handler;
+    const context = {
+      startupRecoveryBlocked: blocked, toggleSettingsPanel: () => { toggles += 1; }, statusError() {},
+      listenWithRetry: (name, received) => { assert.equal(name, "settings-requested"); handler = received; return Promise.resolve(); },
+    };
+    vm.createContext(context);
+    vm.runInContext(section, context);
+    handler();
+    assert.equal(toggles, expected, `startupRecoveryBlocked=${blocked}`);
+  }
 });
 
 test("closing a Settings panel that is already closed does not take focus", () => {
@@ -400,7 +425,7 @@ test("layout switching retains invalid active input and restores the selected la
     rebuildGridColumns() { changed = true; } };
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
-  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel }"), context);
+  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel, toggle: toggleSettingsPanel }"), context);
   context.applyTagLayout("spotify", { persist: true });
   assert.equal(context.tagLayoutControl.value, "appleMusic");
   assert.equal(context.tagLayout, "appleMusic");

@@ -924,6 +924,11 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   user-select: none;
 }
 
+/* Opening focuses the panel itself, so no control shows a ring until Tab reaches it. */
+.settings-panel:focus {
+  outline: none;
+}
+
 /* The scroll container clips outlines, so pad it by the focus ring's reach
    (2px offset + 2px stroke) and pull it back out to keep the layout. */
 .settings-content {

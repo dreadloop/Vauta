@@ -119,7 +119,8 @@ Use:
 - **Ctrl/Cmd+Shift+F** to find and replace track values;
 - **Ctrl/Cmd+A** to select all editable cells;
 - **Ctrl/Cmd+R** to revert selected cells to their latest saved values;
-- **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo; and
+- **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo;
+- **Cmd+,** on macOS to open or close Settings; and
 - a column-heading button to cycle ascending, descending, and original import
   order. Hovering over or focusing a sortable heading reveals its upward arrow.
   The active heading is highlighted and shows the current direction; focus the
@@ -445,7 +446,8 @@ transaction waits for it to finish and surfaces any errors before asking again.
   **Unpin column** from the same menu to undo it. The pinned column is saved locally
   and used in both tag layouts. When the pinned column is within 110 pixels of the
   grid's width, it scrolls with the others until the window is wider.
-- Open **Settings** from the gear at the right edge of the toolbar to choose the
+- Open **Settings** from the gear at the right edge of the toolbar, or with
+  **Vauta > Settings…** or **Cmd+,** on macOS, to choose the
   **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify** or **Apple
   Music** tag layout. Auto follows the operating system's appearance as it changes.
   Switching layouts preserves hidden unsaved

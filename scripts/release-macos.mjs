@@ -9,7 +9,7 @@ import { assertReleasePrivacy } from "./publication-privacy.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const e2eCommands = Object.freeze([
-  "dispatch_e2e_zoom_key",
+  "dispatch_e2e_menu_key",
   "force_activate_window",
   "get_e2e_document_edited",
   "get_e2e_zoom_menu",

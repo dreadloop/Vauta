@@ -118,6 +118,43 @@ fn replace_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     app_menu.append(&quit)
 }
 
+// Adds the standard macOS "Settings…" item (Cmd+,) after About and its separator.
+#[cfg(target_os = "macos")]
+fn install_settings_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{MenuItem, PredefinedMenuItem};
+
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let menu_items = menu.items()?;
+    let Some(app_menu) = menu_items.first().and_then(|item| item.as_submenu()) else {
+        return Ok(());
+    };
+    let position = app_menu.items()?.len().min(2);
+    let settings = MenuItem::with_id(
+        app,
+        "open-settings",
+        "Settings\u{2026}",
+        true,
+        Some("Command+,"),
+    )?;
+    app_menu.insert(&settings, position)?;
+    app_menu.insert(&PredefinedMenuItem::separator(app)?, position + 1)
+}
+
+// The main window owns the Settings panel, so a request from the formatter
+// window brings the editor forward first.
+#[cfg(target_os = "macos")]
+fn request_settings(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    if let Err(error) = app.emit_to("main", "settings-requested", ()) {
+        eprintln!("Could not open Settings: {error}");
+    }
+}
+
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "e2e")]
 static E2E_COMMIT_FAILURE: AtomicU64 = AtomicU64::new(0);
@@ -610,8 +647,12 @@ pub fn run() {
         .on_menu_event(|app, event| {
             zoom::handle_menu(app, event.id().as_ref());
             #[cfg(target_os = "macos")]
-            if event.id() == "request-quit" {
-                let _ = app.emit("exit-requested", ());
+            match event.id().as_ref() {
+                "request-quit" => {
+                    let _ = app.emit("exit-requested", ());
+                }
+                "open-settings" => request_settings(app),
+                _ => {}
             }
         })
         .setup(|app| {
@@ -669,6 +710,10 @@ pub fn run() {
                 // Unlike the cosmetic steps above, this stays fatal. Without the
                 // replacement, Cmd+Q would skip the unsaved-changes prompt.
                 replace_quit_menu(app.handle())?;
+                // The toolbar button still opens Settings without the menu item.
+                if let Err(error) = install_settings_menu(app.handle()) {
+                    eprintln!("Could not install Settings menu: {error}");
+                }
             }
             Ok(())
         })
@@ -697,7 +742,7 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             zoom::set_e2e_zoom_window_size,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
-            zoom::dispatch_e2e_zoom_key,
+            zoom::dispatch_e2e_menu_key,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             zoom::get_e2e_zoom_menu,
             set_document_edited,
@@ -822,6 +867,7 @@ mod tests {
         assert!(!setup.contains("zoom::current_percent(app.handle())?"));
         assert!(setup.contains("let aligned = zoom::current_percent("));
         assert!(setup.contains("replace_quit_menu(app.handle())?;"));
+        assert!(setup.contains("if let Err(error) = install_settings_menu("));
     }
 
     #[test]

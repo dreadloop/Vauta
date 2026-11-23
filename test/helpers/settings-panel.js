@@ -34,8 +34,6 @@ export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotif
       const input = radios[match[1]];
       return match[2] && !input.checked ? null : input;
     }
-    if (selector === "input:checked") return Object.values(radios).find(input => input.checked) ?? null;
-    if (selector === "input") return radios.auto;
     throw new Error(`Unexpected selector ${selector}`);
   };
   const action = fakeElement(dom, { name: "settings-action" });

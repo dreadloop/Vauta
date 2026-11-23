@@ -5,6 +5,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Added
+
+- On macOS, **Vauta > Settings…** and **Cmd+,** open or close Settings, including
+  from the Automatic Filename Formatter window.
+
 ### Changed
 
 - The selected-cell count moved from the toolbar to the status bar, beside the
@@ -13,6 +18,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The unsaved-tracks badge moved to the right end of the status bar, below
   Save all.
 - Settings no longer shows a hint under Tag layout.
+- Opening Settings focuses the panel instead of the theme control, so no focus
+  ring appears until you press Tab.
 - Settings no longer has a close button. Press Escape, click Settings again, or
   click outside the panel to close it.
 - Escape also removes focus from a toolbar button, such as Settings after its

@@ -73,15 +73,18 @@ export function installSettingsPanel({
     place();
     panel.classList.remove("hidden");
     action.setAttribute("aria-expanded", "true");
-    window.requestAnimationFrame(() => {
-      const selected = themeGroup.querySelector("input:checked") ?? themeGroup.querySelector("input");
-      selected?.focus();
-    });
+    // Focus the panel, not a control, so opening it draws no focus ring.
+    // Escape and outside-focus close still apply, and Tab reaches the theme.
+    window.requestAnimationFrame(() => panel.focus());
+  }
+  // The Settings button and the macOS Settings menu item (Cmd+,) both toggle.
+  function toggle() {
+    if (panel.classList.contains("hidden")) open();
+    else close({ returnFocus: true });
   }
   action.onclick = event => {
     event.stopPropagation();
-    if (panel.classList.contains("hidden")) open();
-    else close({ returnFocus: true });
+    toggle();
   };
   panel.addEventListener("focusout", event => {
     const nextFocus = event.relatedTarget;
@@ -115,5 +118,5 @@ export function installSettingsPanel({
   systemDarkTheme.addEventListener("change", () => {
     if (themeGroup.querySelector('input[value="auto"]:checked')) applyTheme("auto");
   });
-  return { open, close };
+  return { open, close, toggle };
 }

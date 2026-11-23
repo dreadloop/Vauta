@@ -191,6 +191,7 @@ async function listenWithRetry(eventName, handler) {
         "recovery-required": "recovery", "artwork-drag-hint": "artwork drag",
         "exit-requested": "Quit", "formatter-paths-request": "open-file list",
         "filename-rename-started": "filename rename", "filename-rename-finished": "filename rename",
+        "settings-requested": "Settings",
       };
       const label = labels[eventName] || "app";
       throw new Error(`Could not receive ${label} updates: ${errorDetails(error || firstError)}`);
@@ -1161,7 +1162,7 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
   render();
 }
 find.rebuildFieldOptions();
-const { close: closeSettingsPanel } = installSettingsPanel({
+const { close: closeSettingsPanel, toggle: toggleSettingsPanel } = installSettingsPanel({
   document, window, getStorage: settingsStorage,
   action: settingsAction, panel: settingsPanel, themeGroup: darkMode,
   tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu: find.closeMenu, closeToolsMenu,
@@ -2810,6 +2811,9 @@ getCurrentWindow().onCloseRequested(async event => {
 });
 void listenWithRetry("exit-requested", requestAppClose)
   .catch(error => statusError("Could not handle Quit from the app menu.", error));
+void listenWithRetry("settings-requested", () => {
+  if (!startupRecoveryBlocked) toggleSettingsPanel();
+}).catch(error => statusError("Could not handle Settings from the app menu.", error));
 void listenWithRetry("formatter-paths-request", event => {
   const requestId = event.payload?.requestId;
   if (!requestId) return;
