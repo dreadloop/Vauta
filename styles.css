@@ -1013,11 +1013,6 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   flex-direction: column;
 }
 
-.settings-hint {
-  color: var(--muted);
-  font-size: var(--text-caption);
-}
-
 .theme-segmented {
   display: inline-flex;
   gap: var(--space-2);

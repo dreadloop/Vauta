@@ -5,6 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Changed
+
+- Settings no longer shows a hint under Tag layout.
+
 ### Fixed
 
 - Clicking a setting's title no longer draws a focus ring around its drop-down.
