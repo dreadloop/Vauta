@@ -49,3 +49,25 @@ test("invalid offscreen edit returns the viewport to its retained input", () => 
   vm.runInContext(functionSource("function render()", "function refreshSelection()"), context);
   context.render(); assert.equal(revealed, 0);
 });
+
+test("a multi-line edit refuses one-line cells in the same selection", () => {
+  const live = track({ comment: "", savedValues: undefined });
+  live.savedValues = state.savedValues(live);
+  const input = { value: "one\ntwo", attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, focus() {} };
+  const editing = { trackId: live.id, key: "comment" };
+  let message = "";
+  const context = { ...state, state: { tracks: [live], editing }, savingChanges: false,
+    editingTarget: () => ({ row: 0, key: "comment" }), displayValue: (item, key) => item[key] || "",
+    selectedCells: () => [{ trackId: live.id, key: "comment" }, { trackId: live.id, key: "title" }],
+    targetForTrackId: () => ({ row: 0 }), body: { querySelector: () => input },
+    updateTracks() { assert.fail("A refused edit must not change tracks"); },
+    scheduleUiCallback: callback => callback(), status: value => { message = value; },
+    stopEditing() { assert.fail("Refused input was discarded"); }, render() { assert.fail("Refused input was replaced"); } };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function commitEdit(", "function nextCellInRowOrder("), context);
+  assert.equal(context.commitEdit(input.value), false);
+  assert.equal(message, "Title cannot hold line breaks. Remove them, or select only Comment or Lyrics cells.");
+  assert.equal(live.title, "Original");
+  assert.equal(live.comment, "");
+  assert.equal(input.attributes["aria-invalid"], "true");
+});

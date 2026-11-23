@@ -1378,7 +1378,13 @@ function commitEdit(value, focusGrid = true) {
   if (tagFieldDefinitions[key]?.multiline) value = editedText(displayValue(state.tracks[row], key), value);
   const targets = selectedCells().filter(cell => cell.key !== "coverPath");
   const fallback = { trackId: state.tracks[row].id, key };
+  // Shift+Enter in a Comment or Lyrics editor types into every selected cell,
+  // and a one-line field cannot open a value with line breaks once saved.
+  const hasLineBreak = /[\r\n]/.test(value);
   const valueError = (targets.length ? targets : [fallback]).map(target => {
+    if (hasLineBreak && !tagFieldDefinitions[target.key]?.multiline) {
+      return `${tagFieldDefinitions[target.key]?.label ?? "This field"} cannot hold line breaks. Remove them, or select only Comment or Lyrics cells.`;
+    }
     const track = state.tracks[targetForTrackId(target.trackId, target.key)?.row ?? row];
     return target.key === "filename" || !track ? "" : normalizeTrackValues(track, { [target.key]: value }).error;
   }).find(Boolean);
