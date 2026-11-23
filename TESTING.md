@@ -323,6 +323,7 @@ pins which journeys must keep all three formats.
 | Find/replace and sorting | M4A | All three |
 | Row copy with its cover, pasted with text as one undo step, then saved (macOS) | MP3 | MP3 |
 | Tag layouts, the Custom layout, extended fields, and track-total preservation | All three | All three |
+| Lyrics editor visibility at the grid's bottom and beside a pinned column, and the Custom layout dialog at 150% zoom | MP3 | MP3 |
 | Explicit authoritative retries, including the save dialog layout | MP3 | All three |
 | External artwork removal and replacement with explicit retries | All three | All three |
 | Uncertain commit recovery restores swap identities | FLAC | All three |

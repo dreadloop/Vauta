@@ -1473,19 +1473,30 @@ function editCell(row, key, preserveSelection = false, { replacing = false } = {
   const input = document.createElement(multiline ? "textarea" : "input");
   input.className = "cell-editor";
   input.value = displayValue(track, key);
+  let fit = () => {};
   if (multiline) {
     input.setAttribute("aria-label", `${tagFieldDefinitions[key].label}. Shift+Enter adds a line.`);
+    // An editor that grows past the grid's bottom edge scrolls the grid just
+    // enough to show it, without pushing its own cell under the header.
+    const reveal = () => {
+      const gridBottom = grid.getBoundingClientRect().top + grid.clientHeight;
+      const overflow = input.getBoundingClientRect().bottom - gridBottom;
+      const room = td.getBoundingClientRect().top - selectionViewportTop();
+      if (overflow > 0 && room > 0) grid.scrollTop += Math.min(overflow, room);
+    };
     // Starts at the cell's height and grows with its lines, up to the field's
     // limit, then scrolls, so a one-line value edits like any other cell.
-    const fit = () => {
+    fit = () => {
       input.rows = Math.min(maxLines, input.value.split("\n").length);
       input.toggleAttribute("data-expanded", input.rows > 1);
+      if (input.isConnected) reveal();
     };
-    fit();
     input.addEventListener("input", fit);
   }
   td.classList.toggle("multiline-editing", multiline);
-  td.replaceChildren(input); input.focus(); input.select();
+  td.replaceChildren(input);
+  if (multiline) fit();
+  input.focus(); input.select();
   if (editTargets > 1) {
     const showPreview = () => { editPreview = input.value; refreshEditPreview(); };
     input.addEventListener("input", showPreview);

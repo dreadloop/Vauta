@@ -33,6 +33,7 @@ import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runReimportUndo, runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runAuthoritativeClose, runAuthoritativeCloseDismiss, runCloseDuringSave, runInvalidInput, runPendingInput, runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
+import { runCustomLayoutGeometry } from "./custom-layout.e2e.js";
 import { runWebviewFocus } from "./webview-focus.e2e.js";
 import { stopApp } from "./app-process.js";
 
@@ -361,6 +362,11 @@ await runJourney(
   "Vauta reported unsupported files and unreadable tags without blocking supported tracks.",
   runImportDetails,
   { withImportDetails: true },
+);
+await runJourney(
+  "Vauta kept the Lyrics editor visible at the grid's bottom and beside a pinned column, and fit the Custom layout dialog at 150% zoom.",
+  runCustomLayoutGeometry,
+  { batchSize: 30 },
 );
 await runFormatMatrix(
   "Vauta switched metadata layouts, preserved hidden edits, and saved Apple Music tags without changing audio.",

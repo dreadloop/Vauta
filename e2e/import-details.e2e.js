@@ -52,6 +52,26 @@ export async function runImportDetails(browser) {
   `);
   assert.deepEqual(closedState, { hidden: true, focused: "import-details" });
 
+  // In the smallest window at 150% zoom the dialog still fits centered inside
+  // the backdrop's padding.
+  const resize = (command, args) => browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.core.invoke(arguments[0], arguments[1])
+      .then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))), error => done(String(error)));
+  `, [command, args]);
+  assert.equal(await resize("set_e2e_zoom_window_size", { width: 960, height: 480 }), null);
+  assert.equal(await resize("set_zoom", { percent: 150 }), null);
+  await browser.click("#import-details");
+  await browser.waitForText("#import-details-title", "Import details");
+  const margins = await browser.executeSync(`
+    const card = document.querySelector("#import-details-modal .modal-card").getBoundingClientRect();
+    return { left: Math.round(card.left), right: Math.round(innerWidth - card.right) };
+  `);
+  assert.deepEqual(margins, { left: 24, right: 24 }, "The dialog must stay centered in a narrow, zoomed window");
+  await browser.pressEscape();
+  assert.equal(await resize("set_zoom", { percent: 100 }), null);
+  assert.equal(await resize("set_e2e_zoom_window_size", { width: 1240, height: 720 }), null);
+
   const rawError = "Could not change zoom: diagnostic <not markup> & original detail";
   const emitted = await browser.executeAsync(`
     const done = arguments[arguments.length - 1];

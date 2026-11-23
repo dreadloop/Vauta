@@ -47,6 +47,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   hidden values without showing them.
 - A value with line breaks in a field other than Comment can no longer be
   flattened by opening it in the one-line cell editor.
+- The Import details dialog stays centered in a narrow window at high zoom
+  instead of overflowing to the right.
 - The toolbar keeps its labels whenever they fit, at any window size and zoom.
   When space runs short, labels turn into icons in a fixed order (selection
   actions first, then Remove, Find, and Tools, then Open and Save all), and no

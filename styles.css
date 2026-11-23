@@ -1966,8 +1966,10 @@ body > footer #track-count {
   color: var(--muted);
 }
 
+/* The backdrop pads 24px on each side, so the card fits inside that padding
+   and stays centered in the narrowest, most zoomed window. */
 .custom-layout-card {
-  width: min(620px, calc(100vw - 32px));
+  width: min(620px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
   overflow: auto;
 }
@@ -2007,8 +2009,9 @@ body > footer #track-count {
   accent-color: var(--accent-fill);
 }
 
+/* Fits inside the backdrop's 24px padding, as the Custom layout card does. */
 .import-details-card {
-  width: min(680px, calc(100vw - 32px));
+  width: min(680px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
   overflow: auto;
 }
