@@ -208,7 +208,7 @@ when it saves.
   Vauta shows them all, joined with `; `, and saving a changed field replaces them
   with one. FLAC Lyrics also reads `UNSYNCEDLYRICS` when `LYRICS` is empty.
 - **Compilation.** Shows `Yes` or blank. Typing `yes`, `y`, `true`, `1`, or `x`
-  sets it; `no`, `false`, `0`, or a blank value clears it.
+  sets it; `no`, `n`, `false`, `0`, or a blank value clears it.
 - **Line breaks.** In Comment and Lyrics, **Shift+Enter** starts a new line, and
   **Enter** saves, as in other cells. The editor starts one line tall and grows over
   the rows below as you add lines, up to 8 lines for Comment and 15 for Lyrics

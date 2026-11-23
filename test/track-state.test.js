@@ -83,7 +83,7 @@ test("field values follow their kind, and a value read from the file is kept as 
   }
   for (const yes of ["Yes", "y", "TRUE", "1", "x"]) assert.deepEqual(normalizeFieldValue("compilation", yes), { valid: true, value: "Yes" });
   for (const no of ["", "No", "false", "0"]) assert.deepEqual(normalizeFieldValue("compilation", no), { valid: true, value: "" });
-  assert.equal(normalizeFieldValue("compilation", "maybe").error, "Compilation must be Yes or blank.");
+  assert.equal(normalizeFieldValue("compilation", "maybe").error, "Compilation must be Yes, No, or blank.");
 
   const track = { bpm: "120.5", year: "2001-05-12T07:00:00Z", savedValues: { bpm: "120.5", year: "2001-05-12T07:00:00Z" } };
   assert.deepEqual(normalizeTrackValues(track, { bpm: "120.5", year: "2001-05-12T07:00:00Z" }).values, { bpm: "120.5", year: "2001-05-12T07:00:00Z" });

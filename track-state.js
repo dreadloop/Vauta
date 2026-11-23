@@ -365,7 +365,7 @@ export function normalizeFieldValue(field, value) {
     case "flag": {
       const flag = flagValues.get(text.trim().toLowerCase());
       return flag === undefined
-        ? { valid: false, error: `${definition.label} must be Yes or blank.` }
+        ? { valid: false, error: `${definition.label} must be Yes, No, or blank.` }
         : { valid: true, value: flag };
     }
     default:
