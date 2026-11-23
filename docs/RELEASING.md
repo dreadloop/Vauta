@@ -2,7 +2,7 @@
 
 ## Current distribution
 
-Vauta 1.2.0 targets Apple Silicon Macs. It is ad hoc signed, not Apple
+Vauta 1.3.0 targets Apple Silicon Macs. It is ad hoc signed, not Apple
 Developer ID signed or notarized. Windows, Linux, Intel Macs, and older macOS
 versions still need release verification. The application identifier remains
 `com.vauta`, preserving its existing application-data and recovery location.
@@ -111,13 +111,13 @@ pull requests; dependency updates are not merged automatically.
 Run a maintained secret scanner over the repository history and check
 the npm and Rust lockfiles before release. Keep one-off audit evidence local.
 
-`cargo audit` reports advisories only for crates absent from the
+As of 1.3.0, `cargo audit` reports advisories only for crates absent from the
 normal macOS graph: `quick-xml` 0.39.4 denial-of-service advisories through
 Linux's `wayland-scanner`, `event-listener` 5.4.1, `glib` 0.18.5, and `zvariant`,
 `zvariant_derive`, and `zbus_names` unsoundness notices in the Linux stack, plus
 unmaintained `chrono` (Linux) and `proc-macro-error` (build time). The macOS graph
 includes `quick-xml` 0.41.0, which has no advisory, and unmaintained `unic-*`
-dependencies. The patched `cookie`, `url`, and `tokio` releases are in use. Review the current advisory database and the
+dependencies. 1.3.0 took the patched `cookie`, `url`, and `tokio` releases. Review the current advisory database and the
 affected target's normal/build dependencies before each release. Do not describe
 the full Rust lockfile as free of advisories or claim Linux support from macOS checks.
 
