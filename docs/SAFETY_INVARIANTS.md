@@ -62,11 +62,12 @@ when appropriate, and this document together.
     remain part of Save all.
 14. A tag field is rewritten only when its requested value differs from the file,
     so a value read from the file is always accepted back unchanged. Each field
-    kind's validation (number, date, flag, multi-value) is repeated natively.
+    kind's validation (number, date, flag) is repeated natively.
     Changing a track or disc number preserves an existing total, clearing it removes
     both number and total on every supported format, and a total without its number
-    is refused. After applying the changes, a save reads every field back and refuses
-    the file unless each equals the value the frontend will record as saved.
+    is refused. After applying the changes, a save reads every field back from the
+    prepared metadata, before writing the staged file, and refuses the file unless
+    each equals the value the frontend will record as saved.
     A number of `0` read from a source file or requested on save is treated as a
     blank field (the format's unset sentinel) rather than rejected.
 15. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
@@ -76,9 +77,12 @@ when appropriate, and this document together.
 17. FLAC saves change only supported Vorbis Comments and, when requested, PICTURE
     blocks. Encoded frames, STREAMINFO, vendor text, unrelated comments, seek
     tables, cue sheets, application/unknown blocks, and padding remain intact.
-18. Every format displays all of a field's stored values, joined with `; `, so no
-    value is hidden from the user. Untouched multi-value fields keep their values
-    and form. Editing a field saves one value exactly as typed. A line break
+18. Every format displays all of a text field's stored values, joined with `; `, so
+    no value is hidden from the user. A FLAC field stored under two spellings of
+    its key reads the first spelling that holds a value. Number fields and
+    Compilation show their first stored value. Untouched multi-value fields keep
+    their values and form. Editing a text field saves one value exactly as typed;
+    number, date, and flag fields save their normalized value. A line break
     survives editing: only a multi-line field opens a value that contains one.
     Track and disc totals survive number changes and are removed when their number
     is cleared.
@@ -183,7 +187,8 @@ Automatic Filename Formatter also calls.
    removed the current match.
 10. Find and replace must prepare a complete stable-ID patch before mutation,
     preserve selection, move the viewport only for explicit navigation, insert
-    replacement or fill text exactly as typed, and never partially apply Replace
+    replacement or fill text exactly as typed (number, date, and flag fields take
+    its normalized value), and never partially apply Replace
     all or Fill all. An empty-field fill must recheck every target against the
     current session before planning it.
 11. An undoable replacement or fill is one patch. A replacement or fill beyond the

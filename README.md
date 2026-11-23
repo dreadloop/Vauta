@@ -27,8 +27,8 @@ telemetry, or network-backed product features.
 
 The default Spotify tag layout keeps the original compact Title, Artist, and Album
 grid. An Apple Music layout adds Album Artist, Genre, and Track #, and a Custom
-layout shows any of the 25 supported fields. Switching layouts never changes or
-discards metadata.
+layout shows Title plus any of the other 25 fields. Switching layouts never
+changes or discards metadata.
 Spotify and Apple Music are field layouts; Vauta does not connect to either service.
 
 ## Start here

@@ -131,8 +131,8 @@ Use:
 
 Escape first cancels an active cell edit or dismisses an open menu, panel, Find
 bar, or dialog, preserving the selection. Press it again to clear selection.
-When a toolbar button has focus, such as the button whose menu or panel you just
-closed, the same press also removes that focus.
+That second press also removes focus from a toolbar button, such as the one whose
+menu or panel you just closed.
 Clearing selection leaves values, unsaved changes, and undo history intact.
 Escape never exits the main editor's fullscreen mode, even with no selection;
 use the normal window fullscreen controls instead.
@@ -143,9 +143,8 @@ Find, Tools, Save, and Settings remain at the right. Selection actions stay
 visible even when no cells are selected and are enabled only when the corresponding action is
 available, and opening Find does not hide them. Revert restores only the selected
 values that differ from their latest successful save. It is recorded as one
-action, so the entire revert can itself be undone. The number of selected cells
-appears just left of the selection actions; very narrow or heavily zoomed
-windows hide it to keep every action visible.
+action, so the entire revert can itself be undone. While cells are selected, the
+status bar shows how many, such as "12 cells selected", beside the track count.
 
 On macOS, the window controls share the toolbar row. Open moves to the left edge
 in fullscreen and moves back beside the window controls when fullscreen ends.

@@ -135,7 +135,7 @@ A separate window handler prevents the default fullscreen-exit behavior even whe
 selection clearing is ineligible. Explicit user selection clearing cancels scheduled drag work before
 resetting selection state and controls.
 
-The supported editable fields are `coverPath`, the 25 tag fields of
+The supported editable fields are `coverPath`, the 26 tag fields of
 `TagField::ALL` (see [Tag fields](#tag-fields)), and `filename`, in the grid order of
 `tagFieldDefinitions`. The global Spotify preset exposes the original five-field
 order and Apple Music exposes eight. Custom always shows Art, Title, and Filename,
@@ -252,8 +252,8 @@ flag and the full scan runs once when Find is opened again, so editing, sorting,
 and incremental imports never pay for an invisible result. Folded search text is
 cached per track and field in a search index that is invalidated on every
 searchable field change, so repeated scans skip the NFKC + case-fold pass;
-case-sensitive queries bypass the cache. The index is bounded by the session
-track count.
+case-sensitive queries bypass the cache. The index is capped at 32 MiB
+(`maxSearchIndexBytes`); see [Runtime limits](#runtime-limits).
 
 Mutation-driven refreshes do not navigate automatically. If an edit makes the
 current cell stop matching, its stable track ID and field remain as a detached

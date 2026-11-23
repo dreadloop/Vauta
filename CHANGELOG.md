@@ -32,13 +32,16 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   selected, and it stays visible at every window size and zoom.
 - The unsaved-tracks badge moved to the right end of the status bar, below
   Save all.
+- When a file stores several Artist values, the Automatic Filename Formatter
+  uses all of them, joined with `; `, instead of only the first.
 - Settings no longer shows a hint under Tag layout.
 - Opening Settings focuses the panel instead of the theme control, so no focus
   ring appears until you press Tab.
 - Settings no longer has a close button. Press Escape, click Settings again, or
   click outside the panel to close it.
-- Escape also removes focus from a toolbar button, such as Settings after its
-  panel closes, so its focus ring no longer stays until you click elsewhere.
+- With nothing open, Escape also removes focus from a toolbar button, such as
+  Settings after its panel closes, so its focus ring no longer stays until you
+  click elsewhere.
 
 ### Fixed
 
