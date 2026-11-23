@@ -1491,10 +1491,12 @@ function editCell(row, key, preserveSelection = false, { replacing = false } = {
       const room = td.getBoundingClientRect().top - selectionViewportTop();
       if (overflow > 0 && room > 0) grid.scrollTop += Math.min(overflow, room);
     };
-    // Starts at the cell's height and grows with its lines, up to the field's
-    // limit, then scrolls, so a one-line value edits like any other cell.
+    // Starts at the cell's height and grows with its lines, wrapped lines
+    // included, up to the field's limit, then scrolls, so a short one-line
+    // value edits like any other cell.
     fit = () => {
       input.rows = Math.min(maxLines, input.value.split("\n").length);
+      while (input.rows < maxLines && input.scrollHeight > input.clientHeight) input.rows++;
       input.toggleAttribute("data-expanded", input.rows > 1);
       if (input.isConnected) reveal();
     };

@@ -37,7 +37,7 @@ export async function runCustomLayoutGeometry(browser) {
   await browser.click("#custom-layout-done");
 
   const lyrics = Array.from({ length: 12 }, (_, index) => `Line ${index + 1}`).join("\n");
-  const openLyrics = async row => {
+  const openLyrics = async (row, value = lyrics) => {
     const selector = `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="lyrics"]`;
     await browser.click(selector);
     await browser.pressEnter();
@@ -46,7 +46,7 @@ export async function runCustomLayoutGeometry(browser) {
       const editor = document.querySelector(arguments[0] + " textarea");
       editor.value = arguments[1];
       editor.dispatchEvent(new Event("input", { bubbles: true }));
-    `, [selector, lyrics]);
+    `, [selector, value]);
     await settle(browser);
     return browser.executeSync(`
       const editor = document.querySelector("textarea.cell-editor");
@@ -55,7 +55,7 @@ export async function runCustomLayoutGeometry(browser) {
       const g = grid.getBoundingClientRect();
       // Header cells are sticky; the header row itself scrolls away.
       const header = document.querySelector("#track-grid thead th").getBoundingClientRect();
-      return { rows: editor.rows, top: r.top, bottom: r.bottom, left: r.left, right: r.right,
+      return { rows: editor.rows, fits: editor.scrollHeight <= editor.clientHeight + 1, top: r.top, bottom: r.bottom, left: r.left, right: r.right,
         gridBottom: g.top + grid.clientHeight, headerBottom: header.bottom };
     `);
   };
@@ -67,6 +67,11 @@ export async function runCustomLayoutGeometry(browser) {
   assert.equal(bottom.rows, 12);
   assert(bottom.bottom <= bottom.gridBottom + 1, `The last row's editor must be fully visible: ${JSON.stringify(bottom)}`);
   assert(bottom.top >= bottom.headerBottom - 1, `Revealing the editor must not push its cell under the header: ${JSON.stringify(bottom)}`);
+  await browser.pressEscape();
+  // A long value without line breaks grows with its wrapped lines too.
+  const wrapped = await openLyrics(lastRow, "word ".repeat(120).trim());
+  assert(wrapped.rows > 1, `A wrapped value must open taller than one row: ${JSON.stringify(wrapped)}`);
+  assert(wrapped.fits || wrapped.rows === 15, `The editor must grow to show its wrapped lines: ${JSON.stringify(wrapped)}`);
   await browser.pressEscape();
 
   await invoke(browser, "set_e2e_zoom_window_size", { width: 960, height: 600 });
