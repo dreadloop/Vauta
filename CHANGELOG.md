@@ -12,6 +12,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 ### Fixed
 
 - Clicking a setting's title no longer draws a focus ring around its drop-down.
+- Focus rings on Settings controls are no longer cut off at the panel's edge.
 - The Settings panel opens directly under the Settings button, with the same gap
   as the Find and Tools menus.
 

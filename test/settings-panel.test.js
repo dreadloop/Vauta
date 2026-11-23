@@ -352,6 +352,13 @@ test("the settings stylesheet marks the chosen theme and suspends transitions wh
   assert.match(stylesheet, /\.theme-segment input:focus-visible \+ span \{[^}]*outline:\s*var\(--focus-ring\);/);
 });
 
+test("the Settings scroll area leaves room for focus rings at its edges", () => {
+  // Focus rings reach 4px outside a control (2px offset + 2px stroke); the
+  // scroll container would clip them at the panel's right edge without padding.
+  assert.match(stylesheet, /button:focus-visible,[\s\S]*?\{[^}]*outline-offset:\s*2px;/);
+  assert.match(stylesheet, /\.settings-content \{[^}]*margin:\s*-4px;[^}]*padding:\s*4px;[^}]*overflow:\s*auto;/);
+});
+
 test("Settings exposes a labeled Zoom select with exactly the supported presets", () => {
   assert.match(html, /<div class="settings-copy"><span class="settings-label">Zoom<\/span><\/div>/);
   const select = html.match(/<select id="zoom-level"[^>]*>[\s\S]*?<\/select>/)?.[0];

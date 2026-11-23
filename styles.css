@@ -941,8 +941,12 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   user-select: none;
 }
 
+/* The scroll container clips outlines, so pad it by the focus ring's reach
+   (2px offset + 2px stroke) and pull it back out to keep the layout. */
 .settings-content {
-  max-height: calc(100vh - 129px);
+  max-height: calc(100vh - 121px);
+  margin: -4px;
+  padding: 4px;
   overflow: auto;
 }
 
