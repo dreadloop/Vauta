@@ -310,7 +310,7 @@ without Tauri or a DOM.
 12. Live session text, folded search strings, and deferred open paths have separate
     aggregate byte budgets. Import rejection must not register a frontend row.
     Edit/replacement/replay rejection must not apply part of a patch or discard
-    history. Search cache eviction must not truncate search results. Text
+    history. A full search cache must not truncate search results. Text
     reservations must cover current values and earlier submitted save baselines.
 
 ## Native lifecycle and security

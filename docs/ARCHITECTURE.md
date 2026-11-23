@@ -786,7 +786,7 @@ grid value and `set_field` writes one; each maps a field to its format:
 | Composer | `TCOM` | `©wrt` | `COMPOSER` |
 | Conductor | `TPE3` | `----:com.apple.iTunes:CONDUCTOR` | `CONDUCTOR` |
 | Lyricist | `TEXT` | `----:com.apple.iTunes:LYRICIST` | `LYRICIST` |
-| Grouping | `TIT1` | `©grp` | `GROUPING` |
+| Grouping | The frame the file already uses: `GRP1` (iTunes, Apple Music, Mp3tag; `TIT1` is then Work and stays untouched) or `TIT1` (ID3 standard, MusicBrainz Picard, foobar2000). A file with neither gets `GRP1`. | `©grp` | `GROUPING` |
 | Comment | `COMM` with an empty description, in any language | `©cmt` | `COMMENT` |
 | Lyrics | `USLT` in any language (`SYLT` is left untouched) | `©lyr` | `LYRICS` (`UNSYNCEDLYRICS`) |
 | Compilation | `TCMP` = `1` | `cpil` | `COMPILATION` = `1` |
@@ -1344,8 +1344,13 @@ issue. Patches, paste, replacement, and undo/redo pass atomic admission before
 mutating tracks or history. Rejected history replay keeps its action available.
 Artwork references follow their separate bounded ownership/cache protocols.
 
-The folded search cache evicts complete entries when its byte budget is full.
-Search still visits every admitted track and computes uncached fields as needed.
+The folded search cache stops adding entries when its byte budget is full and
+keeps the ones it holds; invalidating an entry frees room for another. Find
+scans tracks in the same order each time, so evicting the oldest entry would drop
+the one the next scan needs first: with every Custom column shown, that made
+each repeat scan of 50,000 tracks slower than the first (about 1 s against 0.13 s
+now, in `npm run benchmark:performance`). Search still visits every admitted
+track and computes uncached fields as needed.
 Replacement checks its projected field length before constructing expanded text
 and bounds accumulated result text before planning more changes.
 

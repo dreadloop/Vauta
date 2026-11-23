@@ -182,8 +182,11 @@ export function createBoundedSearchIndex(limit = maxSearchIndexBytes) {
     set(id, value) {
       const bytes = Object.values(value).reduce((total, text) => total + String(text).length * 2, 64);
       cache.delete(id);
-      if (bytes > limit) return cache;
-      while (entries.size && retainedBytes + bytes > limit) cache.delete(entries.keys().next().value);
+      // A full cache keeps what it holds instead of evicting. Find scans tracks
+      // in the same order every time, so evicting the oldest entry would drop
+      // exactly the one the next scan needs first, and every scan would refold
+      // and discard entries without a single hit.
+      if (retainedBytes + bytes > limit) return cache;
       entries.set(id, { value: Object.freeze({ ...value }), bytes });
       retainedBytes += bytes;
       return cache;

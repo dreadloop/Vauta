@@ -48,7 +48,7 @@ handoff. No test should read or write a personal music library.
 | A complete user or native workflow | A desktop journey plus a focused lower-layer test |
 | Release admission, local-build and release compiler path, compiler path privacy, or artwork metadata | `test/release.test.js` |
 | Test artwork dimensions, format consistency, or embedded FLAC fixture preservation | `test/artwork-fixtures.test.js` |
-| Session text admission, search-cache eviction, or deferred open path bounds | `test/resource-limits.test.js` and native `resource_` tests |
+| Session text admission, the search-cache bound, or deferred open path bounds | `test/resource-limits.test.js` and native `resource_` tests |
 | Startup recovery screen, recovery actions, OS-open queue draining, or startup readiness | `test/startup-recovery.test.js`, `test/open-flow.test.js`, and `test/recovery-copy.test.js`, which import `startup-open.js` |
 | Artwork drop routing, the 50,000-item drop bound, drop blockers, or the drag highlight | `test/artwork-drop.test.js`, which imports `artwork-drop.js` |
 | Cover load queue bounds, embedded and preview cover loads, original-cover preservation, or saved-cover restore | `test/cover-load-queue.test.js`, which imports `cover-store.js` |
@@ -232,7 +232,7 @@ chapter/contents frames, unsynchronisation, forged lengths, and excessive nestin
 One fixture streams output over the production decoded-data budget without
 constructing the expanded data in the test. It asserts that rejection leaves the
 source bytes unchanged. Session-limit tests check atomic rejection, save-baseline
-reservations, history preservation, complete search results after cache eviction,
+reservations, history preservation, complete search results once the search cache is full,
 and deferred-path release only after successful import admission. Desktop journeys
 reject oversized paste and typed input, retain an earlier edit,
 and verify undo/redo and a subsequent save without changing audio bytes.

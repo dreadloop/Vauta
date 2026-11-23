@@ -1914,6 +1914,59 @@ mod tests {
     }
 
     #[test]
+    fn mp3_grouping_follows_the_frame_the_file_already_uses() {
+        let root = TestDirectory::new();
+        let save = |name: &str, frames: &[(&str, &str)], grouping: &str| {
+            let path = root.0.join(name);
+            write_tagged_mp3(&path, Vec::new());
+            let mut tag = Tag::read_from_path(&path).unwrap();
+            for (id, text) in frames {
+                tag.set_text(*id, *text);
+            }
+            tag.write_to_path(&path, Version::Id3v24).unwrap();
+            let before = track_info(path.clone()).tags[TagField::Grouping].clone();
+            let mut track = track_matching_disk(&root.0, name);
+            track.tags[TagField::Grouping] = grouping.to_string();
+            let staged = Tag::read_from_path(&prepare_save(0, &track).unwrap().staged).unwrap();
+            let text = |id| {
+                staged
+                    .get(id)
+                    .and_then(|frame| frame.content().text())
+                    .map(str::to_string)
+            };
+            (before, text("TIT1"), text("GRP1"))
+        };
+        // No grouping yet: GRP1, as Mp3tag and Apple Music show it.
+        assert_eq!(
+            save("none.mp3", &[], "Set"),
+            (String::new(), None, Some("Set".into()))
+        );
+        // Picard- or foobar2000-style TIT1 stays where those apps read it.
+        assert_eq!(
+            save("tit1.mp3", &[("TIT1", "Old")], "Set"),
+            ("Old".into(), Some("Set".into()), None)
+        );
+        assert_eq!(
+            save("tit1-cleared.mp3", &[("TIT1", "Old")], ""),
+            ("Old".into(), None, None)
+        );
+        // iTunes-style GRP1: Grouping stays in GRP1 and TIT1 (Work) is kept.
+        assert_eq!(
+            save("grp1.mp3", &[("GRP1", "Old"), ("TIT1", "Work")], "Set"),
+            ("Old".into(), Some("Work".into()), Some("Set".into()))
+        );
+        // Clearing it keeps Work from reading as Grouping.
+        assert_eq!(
+            save("cleared.mp3", &[("GRP1", "Old"), ("TIT1", "Work")], ""),
+            ("Old".into(), Some("Work".into()), Some(String::new()))
+        );
+        assert_eq!(
+            save("grp1-only.mp3", &[("GRP1", "Old")], ""),
+            ("Old".into(), None, None)
+        );
+    }
+
+    #[test]
     fn mp3_comments_in_every_language_are_shown_and_replaced_together() {
         let root = TestDirectory::new();
         let path = root.0.join("languages.mp3");

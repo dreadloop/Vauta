@@ -703,7 +703,7 @@ fn m4a_number(field: TagField, value: &str) -> Result<Option<u16>, String> {
 // also read the ID3v2.3 TYER and TORY frames, which the pinned crate keeps
 // unchanged in an ID3v2.4 rewrite, and a save removes those so a stale year
 // cannot reappear.
-const MP3_TEXT_FRAMES: [(TagField, &str); 16] = [
+const MP3_TEXT_FRAMES: [(TagField, &str); 15] = [
     (TagField::Title, "TIT2"),
     (TagField::Artist, "TPE1"),
     (TagField::AlbumArtist, "TPE2"),
@@ -712,7 +712,6 @@ const MP3_TEXT_FRAMES: [(TagField, &str); 16] = [
     (TagField::Composer, "TCOM"),
     (TagField::Conductor, "TPE3"),
     (TagField::Lyricist, "TEXT"),
-    (TagField::Grouping, "TIT1"),
     (TagField::Label, "TPUB"),
     (TagField::Copyright, "TCOP"),
     (TagField::Isrc, "TSRC"),
@@ -761,6 +760,18 @@ fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
         TagField::TrackTotal => number_text(tag.total_tracks()),
         TagField::DiscNumber => number_text(tag.disc()),
         TagField::DiscTotal => number_text(tag.total_discs()),
+        // Taggers disagree: iTunes, Apple Music, and Mp3tag use GRP1 and treat
+        // TIT1 as Work, while the ID3 standard, MusicBrainz Picard, and
+        // foobar2000 use TIT1. A file keeps the frame it already uses; a file
+        // with neither gets GRP1 on save.
+        TagField::Grouping => match tag.get("GRP1") {
+            Some(frame) => frame
+                .content()
+                .text_values()
+                .map(joined)
+                .unwrap_or_default(),
+            None => mp3_text(tag, "TIT1"),
+        },
         TagField::Bpm => mp3_text(tag, "TBPM"),
         TagField::Compilation => {
             if mp3_text(tag, "TCMP").trim() == "1" {
@@ -844,6 +855,18 @@ fn set_mp3_field(tag: &mut Option<Id3Tag>, field: TagField, value: &str) -> Resu
                 Some(total) => existing.set_total_discs(total),
                 None if track => existing.remove_total_tracks(),
                 None => existing.remove_total_discs(),
+            }
+        }
+        TagField::Grouping => {
+            let has = |frame| tag.as_ref().is_some_and(|tag| tag.get(frame).is_some());
+            if !has("GRP1") && has("TIT1") {
+                set_mp3_text(tag, "TIT1", written_values(value));
+            } else if value.is_empty() && has("TIT1") {
+                // TIT1 is this file's Work. An empty GRP1 keeps it from reading
+                // as Grouping once Grouping is cleared.
+                AudioMetadata::mp3_tag(tag).set_text("GRP1", "");
+            } else {
+                set_mp3_text(tag, "GRP1", written_values(value));
             }
         }
         TagField::Bpm => {

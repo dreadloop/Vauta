@@ -5,6 +5,7 @@ import {
   createCellSelection,
   createFilenameContentWidthCache,
   createFieldMaskIndex,
+  customLayoutFields,
   editableTrackFields,
   findTrackMatches,
   mergeSortedTracks,
@@ -57,6 +58,27 @@ measure("cold Find first scan", () => {
   const index = createBoundedSearchIndex();
   return findTrackMatches(tracks, "track", { searchableFields: appleMusicSearchableFields }, index);
 });
+
+// A Custom layout showing every field searches 27 fields per track, the most
+// any layout can. Realistic values include lyrics on one track in ten, so the
+// folded search index reaches its 32 MiB bound and some fields are refolded.
+const everyFieldSearchable = searchableFieldsForTagLayout("custom", customLayoutFields);
+const lyrics = Array.from({ length: 40 }, (_, line) => `Lyric line ${line} with a few more words`).join("\n");
+const taggedTracks = tracks.map(track => ({
+  ...track,
+  ...Object.fromEntries(customLayoutFields.map(field => [field, `${field} value ${track.id % 997}`])),
+  year: "1997", trackNumber: String(track.id % 20 + 1), compilation: "", bpm: "120",
+  lyrics: track.id % 10 === 0 ? lyrics : "",
+}));
+const fullMatches = measure(`maximum Find match scan, all ${everyFieldSearchable.length} Custom fields`, () => (
+  findTrackMatches(taggedTracks.map(track => Object.fromEntries(Object.entries(track).map(([key, value]) => [key, key === "id" ? value : "a"]))), "a", { searchableFields: everyFieldSearchable })
+));
+measure("compact Find membership, all Custom fields", () => createFieldMaskIndex(fullMatches, everyFieldSearchable));
+for (const [label, fields] of [["Apple Music", appleMusicSearchableFields], [`all ${everyFieldSearchable.length} Custom fields`, everyFieldSearchable]]) {
+  const index = createBoundedSearchIndex();
+  measure(`cold Find first scan of tagged tracks, ${label}`, () => findTrackMatches(taggedTracks, "value 5", { searchableFields: fields }, index));
+  measure(`warm Find repeat scan of tagged tracks, ${label}`, () => findTrackMatches(taggedTracks, "value 6", { searchableFields: fields }, index));
+}
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 const compare = (left, right) => collator.compare(left.title, right.title) || left.originalIndex - right.originalIndex;

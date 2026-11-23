@@ -52,15 +52,24 @@ test("session reservations protect save baselines and release only on removal", 
   assert.equal(budget.admit([current]), null);
 });
 
-test("bounded folded cache evicts entries without truncating search results", () => {
+test("bounded folded cache stops growing at its limit without truncating search results", () => {
   const tracks = Array.from({ length: 50 }, (_, index) => track(index, `Track ${index} \ufdfa`));
   const cache = model.createBoundedSearchIndex(200);
   const options = { searchableFields: ["title"] };
+  let cached = null;
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(model.findTrackMatches(tracks, "Track", options, cache), model.findTrackMatches(tracks, "Track", options));
     assert(cache.retainedBytes <= 200);
-    assert(cache.size < tracks.length);
+    assert(cache.size > 0 && cache.size < tracks.length);
+    // Repeat scans reuse the same entries instead of evicting and refolding them.
+    const kept = tracks.filter(item => cache.get(item.id)).map(item => item.id);
+    if (cached) assert.deepEqual(kept, cached);
+    cached = kept;
   }
+  // Invalidating an entry frees room for another track.
+  cache.delete(cached[0]);
+  model.findTrackMatches(tracks, "Track", options, cache);
+  assert(cache.size >= cached.length);
   cache.set(99, { title: "x".repeat(1000) });
   assert.equal(cache.get(99), undefined);
   cache.clear();
