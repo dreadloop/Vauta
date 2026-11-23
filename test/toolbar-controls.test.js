@@ -30,7 +30,7 @@ function selectionControlsContext(overrides = {}) {
     saveWaiting: false, savingChanges: false, revertingSelection: false,
     selectionClipboardKind: () => "text",
     selectionControls: () => ({ revertable: true, clearable: true, removable: true }),
-    selectionCount: { textContent: "", toggleAttribute(name, on) { this[name] = on; } },
+    selectionCount: { textContent: "", hidden: null, classList: { toggle(name, on) { if (name === "hidden") context.selectionCount.hidden = on; } } },
     copyContextAction: {}, pasteContextAction: {}, revertContextAction: {}, clearContextAction: {}, removeContextAction: {},
     ...overrides,
   };
@@ -53,8 +53,8 @@ test("Clear selection is enabled only with a selection and while no edit or save
     context.updateSelectionControls();
     const label = JSON.stringify({ selectedCells, editing, ...blockers });
     assert.equal(context.buttons.get("#clear-selection-action").disabled, expected, label);
-    assert.equal(context.selectionCount.textContent, selectedCells ? `${selectedCells} cell${selectedCells === 1 ? "" : "s"}` : "No selection", label);
-    assert.equal(context.selectionCount["data-empty"], selectedCells === 0, "a narrow toolbar hides only the empty label");
+    assert.equal(context.selectionCount.textContent, selectedCells ? `${selectedCells} cell${selectedCells === 1 ? "" : "s"}` : "", label);
+    assert.equal(context.selectionCount.hidden, selectedCells === 0, "the status bar shows the count only for a selection");
     // A selection is the grid's focus indicator, so the grid drops its own focus ring.
     assert.equal(context.buttons.get("#grid-wrap").classes.has("has-selection"), selectedCells > 0, label);
   }

@@ -7,6 +7,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Changed
 
+- The selected-cell count moved from the toolbar to the status bar, beside the
+  track count. It shows only while cells are selected, and it stays visible at
+  every window size and zoom.
 - Settings no longer shows a hint under Tag layout.
 - Settings no longer has a close button. Press Escape, click Settings again, or
   click outside the panel to close it.
@@ -18,8 +21,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The toolbar keeps its labels whenever they fit, at any window size and zoom.
   When space runs short, labels turn into icons in a fixed order (selection
   actions first, then Remove, Find, and Tools, then Open and Save all), and no
-  control moves. Zooming in no longer clips the selection count or drops labels
-  early.
+  control moves. Zooming in no longer drops labels early.
 - At high zoom in a narrow window, the Find bar keeps every control on one
   centered row instead of wrapping Replace onto a second line.
 - Clicking a setting's title no longer draws a focus ring around its drop-down.

@@ -72,23 +72,15 @@ const groupWidths = {
   "selection secondary primary": { leading: 62, actions: 208, selection: 138 },
 };
 
-function fakeToolbar(width, countText = "No selection") {
+function fakeToolbar(width) {
   const observers = [];
   const listeners = {};
   const toolbar = { dataset: {}, clientWidth: width, ownerDocument: { documentElement: {} } };
   const widths = () => groupWidths[toolbar.dataset.compact];
-  const padding = 12 + 72;
-  const centerLeft = () => padding - 12 + widths().leading + 8;
-  const centerWidth = () => width - padding - widths().leading - widths().actions - 16;
   const elements = {
     ".toolbar-leading": { getBoundingClientRect: () => ({ width: widths().leading }) },
     ".toolbar-actions": { getBoundingClientRect: () => ({ width: widths().actions }) },
-    ".toolbar-center": { getBoundingClientRect: () => ({ left: centerLeft() }) },
-    ".selection-toolbar": {
-      get scrollWidth() { return widths().selection; },
-      getBoundingClientRect: () => ({ left: centerLeft() + Math.max(0, (centerWidth() - widths().selection) / 2) }),
-    },
-    ".selection-count": { style: {}, get scrollWidth() { return countText.length * 7 + 8; } },
+    ".selection-toolbar": { get scrollWidth() { return widths().selection; } },
   };
   toolbar.querySelector = selector => elements[selector];
   const fit = installToolbarFit({
@@ -99,11 +91,10 @@ function fakeToolbar(width, countText = "No selection") {
     getComputedStyle: () => ({ paddingLeft: "84px", paddingRight: "12px", columnGap: "8px" }),
   });
   return {
-    toolbar, fit, count: elements[".selection-count"],
-    resize(next, notify = observers[0]) { width = next; toolbar.clientWidth = next; notify(); },
+    toolbar, fit,
+    resize(next, notify = observers[0]) { toolbar.clientWidth = next; notify(); },
     windowResize: () => listeners.resize,
     rootChange: () => observers[1],
-    setCount(text) { countText = text; observers.at(-1)(); },
   };
 }
 
@@ -116,17 +107,6 @@ test("the toolbar keeps every label that fits and collapses tiers in one order",
     assert.equal(h.toolbar.dataset.compact, density, `${width}px`);
   }
   assert.deepEqual(TOOLBAR_DENSITIES, ["", "selection", "selection secondary", "selection secondary primary"]);
-});
-
-test("the selection count hides without changing labels when its text has no room", () => {
-  const h = fakeToolbar(1400);
-  assert.equal(h.toolbar.dataset.compact, "");
-  assert.equal(h.count.style.visibility, "");
-  h.setCount("12,345 cells in 6,789 tracks");
-  assert.equal(h.count.style.visibility, "hidden");
-  assert.equal(h.toolbar.dataset.compact, "", "a longer count never collapses labels");
-  h.setCount("1 cell");
-  assert.equal(h.count.style.visibility, "");
 });
 
 test("a hidden toolbar keeps its last density", () => {

@@ -43,7 +43,7 @@ controls do not depend on duplicated height calculations.
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
-| `toolbar-fit.js` | Measured toolbar label collapse and selection-count fit; see [Native lifecycle and security](#native-lifecycle-and-security) |
+| `toolbar-fit.js` | Measured toolbar label collapse; see [Native lifecycle and security](#native-lifecycle-and-security) |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation, plus the drop wiring: native and macOS browser drop listeners, the 50,000-item drop bound, routing of image drops to artwork and other drops to import, and the drag-state hooks |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
@@ -1059,9 +1059,11 @@ interactive controls and owns double-click maximization without a second DOM
 handler.
 In the toolbar, Open aligns left,
 selection actions permanently occupy the flexible center, while history, Find,
-Tools, save, and settings actions align right. The selected-cell count sits in
-the center's left track, outside the selection group, so count changes never
-move the group.
+Tools, save, and settings actions align right. The selected-cell count is in the
+status bar, before the unsaved and track counts, and appears only while cells
+are selected. It still describes the selection group through
+`aria-describedby`. The toolbar holds only fixed-width buttons, so nothing in it
+changes width while you edit.
 The Save button uses the same font weight when enabled and disabled so its text
 does not resize the toolbar when its state changes. Find's chevron menu opens
 either Find or Find and replace without displacing the selection controls.
@@ -1074,9 +1076,7 @@ selection group: all labels, then selection actions as icons, then Remove, Find,
 and Tools too, then Open and Save all too, with tighter padding. Controls never
 move or disappear, and a collapsed label stays in the accessibility tree as the
 button's name. The density depends only on the toolbar's size, so selecting
-cells never changes labels. The selected-cell count is checked separately when
-its text changes and becomes invisible when it has no room beside the group; it
-still describes the group. Below 760 CSS pixels the Find bar puts its count in a
+cells never changes labels. Below 760 CSS pixels the Find bar puts its count in a
 slot after the field, shows Replace as an icon, and narrows the field with the
 viewport so every Find control stays on one centered row. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark

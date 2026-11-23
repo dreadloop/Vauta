@@ -338,10 +338,9 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 
 .toolbar-center {
   min-width: 0;
-  display: grid;
-  /* Equal side tracks keep the selection group centered while the count grows leftward. */
-  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  display: flex;
   align-items: center;
+  justify-content: center;
 }
 
 .toolbar-actions {
@@ -503,7 +502,6 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 }
 
 .selection-toolbar {
-  grid-column: 2;
   min-width: 0;
   max-width: 100%;
   display: flex;
@@ -515,19 +513,6 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   border: 1px solid var(--line);
   border-radius: calc(var(--radius-control) + 2px);
   background: var(--surface-muted);
-}
-
-.selection-count {
-  justify-self: end;
-  min-width: 0;
-  max-width: 100%;
-  padding-right: var(--space-8);
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .selection-toolbar button {
@@ -1775,8 +1760,13 @@ body > footer #track-count {
 .footer-meta {
   display: flex;
   align-items: center;
-  gap: var(--space-8);
+  gap: var(--space-12);
   flex: none;
+}
+
+.selection-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .dirty-count {

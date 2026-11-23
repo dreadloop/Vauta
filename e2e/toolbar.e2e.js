@@ -9,7 +9,7 @@ export const TOOLBAR_FIT_REPORT = `
   const leading = rect(document.querySelector(".toolbar-leading"));
   const actions = rect(document.querySelector(".toolbar-actions"));
   const strip = document.querySelector("#selection-toolbar");
-  const count = document.querySelector("#selection-count");
+  const footer = document.querySelector("body > footer");
   const tokens = (toolbar.dataset.compact || "").split(" ").filter(Boolean);
   const collapsed = label => rect(label).width <= 1;
   const tiers = {
@@ -25,8 +25,8 @@ export const TOOLBAR_FIT_REPORT = `
     unclipped: [...toolbar.querySelectorAll("button")].filter(button => button.offsetParent)
       .every(button => button.scrollWidth <= button.clientWidth + 1) && strip.scrollWidth <= strip.clientWidth + 1,
     separated: leading.right + 15.5 <= rect(strip).left && rect(strip).right + 15.5 <= actions.left,
-    countClear: getComputedStyle(count).visibility === "hidden"
-      || (count.scrollWidth <= count.clientWidth + 1 && rect(count).left >= leading.right && rect(count).right <= rect(strip).left),
+    statusFits: footer.scrollWidth <= footer.clientWidth + 1
+      && rect(document.querySelector(".footer-meta")).right <= rect(footer).right,
     findOneRow: document.querySelector("#find-bar").classList.contains("hidden")
       || findRow.every(node => Math.abs(rect(node).top + rect(node).height / 2 - (rect(findRow[0]).top + rect(findRow[0]).height / 2)) < 1),
   };
@@ -37,7 +37,7 @@ export function assertToolbarFits(report, context) {
   assert(report.tiersConsistent, `a label tier collapsed partly: ${detail}`);
   assert(report.unclipped, `a toolbar control clipped its content: ${detail}`);
   assert(report.separated, `the selection group crowded its neighbors: ${detail}`);
-  assert(report.countClear, `the selection count overlapped or clipped: ${detail}`);
+  assert(report.statusFits, `the status bar overflowed: ${detail}`);
   assert(report.findOneRow, `Find controls wrapped: ${detail}`);
 }
 
@@ -172,6 +172,7 @@ export async function runResponsiveToolbar(browser) {
   assert.deepEqual(snapshots.at(-1).fit.compact, ["selection", "secondary"]);
 
   const emptySelectionRect = await browser.executeSync(`return document.querySelector("#selection-toolbar").getBoundingClientRect().toJSON();`);
+  const emptySelectionLabels = await browser.executeSync(`return document.querySelector("#app-toolbar").dataset.compact;`);
   await browser.click('tbody td.cell[data-key="title"]');
   const selectionLayout = await browser.executeSync(`
     const toolbar = document.querySelector("#app-toolbar").getBoundingClientRect();
@@ -194,14 +195,16 @@ export async function runResponsiveToolbar(browser) {
       removeEnabled: !remove.disabled,
       removeOutsideSelection: !selection.contains(remove),
       selectionRect: selectionRect.toJSON(),
-      countRight: document.querySelector("#selection-count").getBoundingClientRect().right,
-      countOutside: !selection.contains(document.querySelector("#selection-count")),
+      countInStatusBar: !!document.querySelector("#selection-count").closest("body > footer"),
+      countShown: !document.querySelector("#selection-count").classList.contains("hidden"),
+      labels: document.querySelector("#app-toolbar").dataset.compact,
     };
   `);
-  assert.equal(selectionLayout.countOutside, true);
-  assert(selectionLayout.countRight <= selectionLayout.selectionRect.left, `the count overlapped its group: ${JSON.stringify(selectionLayout)}`);
+  assert.equal(selectionLayout.countInStatusBar, true);
+  assert.equal(selectionLayout.countShown, true);
+  assert.equal(selectionLayout.labels, emptySelectionLabels, "selecting cells changed toolbar labels");
   for (const edge of ["left", "width"]) {
-    assert(Math.abs(selectionLayout.selectionRect[edge] - emptySelectionRect[edge]) < 0.5, `the selection group moved when its count changed: ${JSON.stringify({ emptySelectionRect, selectionLayout })}`);
+    assert(Math.abs(selectionLayout.selectionRect[edge] - emptySelectionRect[edge]) < 0.5, `the selection group moved when cells were selected: ${JSON.stringify({ emptySelectionRect, selectionLayout })}`);
   }
   assert.equal(selectionLayout.findVisible, true);
   assert.equal(selectionLayout.selectionVisible, true);
@@ -216,10 +219,12 @@ export async function runResponsiveToolbar(browser) {
   const clearedSelection = await browser.executeSync(`return {
     visible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),
     count: document.querySelector("#selection-count").textContent,
+    countHidden: document.querySelector("#selection-count").classList.contains("hidden"),
     disabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
   };`);
   assert.equal(clearedSelection.visible, true);
-  assert.equal(clearedSelection.count, "No selection");
+  assert.equal(clearedSelection.count, "");
+  assert.equal(clearedSelection.countHidden, true);
   assert.equal(clearedSelection.disabled, true);
 
   // Settings hangs under its button with the same gap and right edge as Tools.

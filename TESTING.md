@@ -358,7 +358,7 @@ Zoom checks include both windows, both themes, minimum/default sizes, both tag
 layouts, menu fallback, persistence failure, and supported percentage bounds.
 At 80, 100, 120, and 150% in both main-window sizes they also run the toolbar fit
 checks from `e2e/toolbar.e2e.js`: no clipped control, no partly collapsed label
-tier, 16 pixels beside the selection group, a count that never overlaps, and one
+tier, 16 pixels beside the selection group, a status bar that fits, and one
 Find row.
 Resize journeys wait for the exact native content dimensions before checking
 layout or drop targets. A resize acknowledgement or rendered frame alone does not

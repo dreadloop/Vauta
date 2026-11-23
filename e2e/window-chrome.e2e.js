@@ -108,7 +108,7 @@ export async function runRecoveryChrome(browser) {
 export async function runWindowChrome(browser) {
   if (process.platform !== "darwin") return;
   await browser.waitForText("#track-count", "1 track");
-  await checkDragRegion(browser, "#selection-count");
+  await checkDragRegion(browser, ".toolbar-center");
   await doubleClickRegion(browser, "#open-directory");
   assert.equal(await browser.executeAsync(`const done = arguments[arguments.length - 1];
     window.__TAURI__.window.getCurrentWindow().isMaximized().then(done);`), false,

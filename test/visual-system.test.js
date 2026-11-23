@@ -238,10 +238,10 @@ test("below the native minimum width every Find control stays on one centered ro
   assert.match(narrow, /\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*56px;/, "the count follows the field in a stable slot");
   assert.doesNotMatch(stylesheet, /\.find-row \{ flex-wrap: wrap; \}/);
 });
-test("the selection count stays outside its group and is described by it", () => {
+test("the selection count sits in the status bar and still describes the selection group", () => {
   assert.match(html, /id="selection-toolbar"[^>]*aria-describedby="selection-count"/);
-  // toolbar-fit.js hides the count when it has no room; test/toolbar-responsive.test.js covers that,
-  // and e2e/toolbar.e2e.js checks that the count sits left of the group without moving it.
+  assert.match(html, /<footer>[\s\S]*?class="footer-meta"><span id="selection-count" class="selection-count hidden"><\/span>/);
+  assert.doesNotMatch(html.slice(html.indexOf('<header id="app-toolbar"'), html.indexOf("</header>")), /id="selection-count"/);
 });
 test("row and header heights match the constants that virtual scrolling uses", () => {
   const [, rowHeight, headerHeight] = source.match(/const ROW_HEIGHT = (\d+);\s*const HEADER_HEIGHT = (\d+);/) || [];
