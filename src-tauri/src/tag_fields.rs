@@ -172,6 +172,19 @@ impl TagField {
         }
     }
 
+    /// Comment and Lyrics edit in a multi-line editor and allow longer text.
+    pub(crate) fn multiline(self) -> bool {
+        matches!(self, Self::Comment | Self::Lyrics)
+    }
+
+    pub(crate) fn max_code_units(self) -> usize {
+        if self.multiline() {
+            crate::MAX_MULTILINE_FIELD_CODE_UNITS
+        } else {
+            crate::MAX_TRACK_FIELD_CODE_UNITS
+        }
+    }
+
     pub(crate) fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|field| field.key() == key)
     }
@@ -386,7 +399,12 @@ mod tests {
                 let start = rest.find(&marker)? + marker.len();
                 Some(rest[start..start + rest[start..].find('"')?].to_string())
             };
-            frontend.push((key.to_string(), quoted("label"), quoted("kind")));
+            frontend.push((
+                key.to_string(),
+                quoted("label"),
+                quoted("kind"),
+                rest.contains("multiline:"),
+            ));
         }
         let native: Vec<_> = TagField::ALL
             .into_iter()
@@ -401,12 +419,13 @@ mod tests {
                     field.key().to_string(),
                     Some(field.label().to_string()),
                     Some(kind.to_string()),
+                    field.multiline(),
                 )
             })
             .collect();
         let frontend_tags: Vec<_> = frontend
             .into_iter()
-            .filter(|(key, _, _)| key != "coverPath" && key != "filename")
+            .filter(|(key, ..)| key != "coverPath" && key != "filename")
             .collect();
         assert_eq!(frontend_tags, native);
     }

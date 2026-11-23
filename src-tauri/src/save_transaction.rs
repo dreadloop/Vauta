@@ -659,7 +659,7 @@ fn prepare_save_at(
     staged: PathBuf,
     backup: PathBuf,
 ) -> Result<PreparedSave, SavePreparationError> {
-    validate_track_text(track.tags.strs())?;
+    validate_track_text(TagField::ALL.into_iter().zip(track.tags.strs()))?;
     let original = PathBuf::from(&track.path);
     let parent = original
         .parent()
@@ -1272,8 +1272,8 @@ mod tests {
         write_tagged_mp3, TestDirectory,
     };
     use crate::{
-        retained_audio_metadata_bytes, MAX_STARTUP_RECOVERY_MESSAGE_BYTES,
-        MAX_TRACK_FIELD_CODE_UNITS,
+        retained_audio_metadata_bytes, MAX_MULTILINE_FIELD_CODE_UNITS,
+        MAX_STARTUP_RECOVERY_MESSAGE_BYTES, MAX_TRACK_FIELD_CODE_UNITS,
     };
     use id3::{
         frame::{Picture, PictureType},
@@ -1296,10 +1296,19 @@ mod tests {
     #[test]
     fn resource_track_text_checks_utf16_and_rejects_save_before_staging() {
         let maximum = "😀".repeat(MAX_TRACK_FIELD_CODE_UNITS / 2);
-        assert!(super::validate_track_text([maximum.as_str()]).is_ok());
+        let title = |value: &str| super::validate_track_text([(TagField::Title, value)]);
+        assert!(title(&maximum).is_ok());
         assert_eq!(
-            super::validate_track_text([format!("{maximum}x").as_str()]).unwrap_err(),
-            "A tag field is too long.\nLimit: 65,536 UTF-16 code units."
+            title(&format!("{maximum}x")).unwrap_err(),
+            "Title is too long.\nLimit: 65,536 UTF-16 code units."
+        );
+        // Comment and Lyrics allow a longer value.
+        let lyrics = |value: &str| super::validate_track_text([(TagField::Lyrics, value)]);
+        assert!(lyrics(&format!("{maximum}x")).is_ok());
+        assert!(lyrics(&"x".repeat(MAX_MULTILINE_FIELD_CODE_UNITS)).is_ok());
+        assert_eq!(
+            lyrics(&"x".repeat(MAX_MULTILINE_FIELD_CODE_UNITS + 1)).unwrap_err(),
+            "Lyrics is too long.\nLimit: 262,144 UTF-16 code units."
         );
         let root = TestDirectory::new();
         let path = root.0.join("track.mp3");
@@ -1317,9 +1326,40 @@ mod tests {
         tag.set_album_artist(&track.tags[TagField::Title]);
         tag.write_to_path(&path, Version::Id3v24).unwrap();
         let imported = track_info(path);
-        assert!(imported.tag_error.unwrap().contains("65,536"));
+        assert!(imported
+            .tag_error
+            .unwrap()
+            .starts_with("Album Artist is too long."));
         assert!(imported.tags[TagField::AlbumArtist].is_empty());
         assert!(imported.source_revision.is_none());
+    }
+
+    #[test]
+    fn lyrics_longer_than_a_one_line_field_import_and_save() {
+        let root = TestDirectory::new();
+        let path = root.0.join("lyrics.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let long = "la ".repeat(MAX_TRACK_FIELD_CODE_UNITS);
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.add_frame(id3::frame::Lyrics {
+            lang: "eng".to_string(),
+            description: String::new(),
+            text: long.clone(),
+        });
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+
+        let imported = track_info(path.clone());
+        assert_eq!(imported.tag_error, None);
+        assert_eq!(imported.tags[TagField::Lyrics], long);
+        let mut track = track_matching_disk(&root.0, "lyrics.mp3");
+        track.tags[TagField::Title] = "New title".to_string();
+        let prepared = prepare_save(0, &track).expect("a file with long lyrics should save");
+        let staged = Tag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged.title(), Some("New title"));
+        assert_eq!(
+            staged.lyrics().next().map(|lyrics| lyrics.text.as_str()),
+            Some(long.as_str())
+        );
     }
 
     fn decode_hex_fixture(contents: &str) -> Vec<u8> {
@@ -2303,6 +2343,49 @@ mod tests {
         assert!(cleared.get_vorbis("TRACKNUMBER").is_none());
         assert!(cleared.get_vorbis("TRACKTOTAL").is_none());
         assert!(cleared.get_vorbis("TOTALTRACKS").is_none());
+    }
+
+    #[test]
+    fn flac_values_under_two_spellings_read_once_and_save_under_one() {
+        let root = TestDirectory::new();
+        let path = root.0.join("spellings.flac");
+        let original_audio = write_flac_fixture(&path);
+        let mut source = FlacTag::read_from_path(&path).unwrap();
+        source.set_vorbis("ALBUMARTIST", vec!["Same artist"]);
+        source.set_vorbis("ALBUM ARTIST", vec!["Same artist"]);
+        source.set_vorbis("DATE", vec!["1997"]);
+        source.set_vorbis("YEAR", vec!["1997"]);
+        source.set_vorbis("LYRICS", vec![""]);
+        source.set_vorbis("UNSYNCEDLYRICS", vec!["Only here"]);
+        source.write_to_path(&path).unwrap();
+
+        let metadata = AudioMetadata::read_from_path(&path).unwrap();
+        assert_eq!(metadata.field(TagField::AlbumArtist), "Same artist");
+        assert_eq!(metadata.field(TagField::Year), "1997");
+        // An empty value under the first spelling does not hide a later one.
+        assert_eq!(metadata.field(TagField::Lyrics), "Only here");
+
+        // Unchanged fields keep both spellings.
+        let mut track = track_matching_disk(&root.0, "spellings.flac");
+        track.tags[TagField::Title] = "New title".to_string();
+        let prepared = prepare_save(0, &track).expect("an unrelated edit should save");
+        let staged = FlacTag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(staged.get_vorbis("YEAR").unwrap().next(), Some("1997"));
+        assert_eq!(
+            staged.get_vorbis("ALBUM ARTIST").unwrap().next(),
+            Some("Same artist")
+        );
+
+        // An edited field is saved once, under its first spelling.
+        track.tags[TagField::Year] = "2001".to_string();
+        let prepared = prepare_save(1, &track).expect("a Year edit should save");
+        assert_eq!(flac_audio_payload(&prepared.staged), original_audio);
+        let staged = FlacTag::read_from_path(&prepared.staged).unwrap();
+        assert_eq!(
+            staged.get_vorbis("DATE").unwrap().collect::<Vec<_>>(),
+            ["2001"]
+        );
+        assert!(staged.get_vorbis("YEAR").is_none());
     }
 
     #[test]

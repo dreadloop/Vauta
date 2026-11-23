@@ -12,6 +12,8 @@ export const e2eCommands = Object.freeze([
   "dispatch_e2e_menu_key",
   "force_activate_window",
   "get_e2e_document_edited",
+  "get_e2e_window_controls",
+  "get_e2e_window_geometry",
   "get_e2e_zoom_menu",
   "set_e2e_artwork_drag_hint",
   "set_e2e_artwork_zoom",
@@ -19,7 +21,9 @@ export const e2eCommands = Object.freeze([
   "set_e2e_cover_export_path",
   "set_e2e_drop_paths",
   "set_e2e_file_clipboard",
+  "set_e2e_fullscreen",
   "set_e2e_save_delay",
+  "set_e2e_window_geometry",
   "set_e2e_zoom_window_size",
 ]);
 

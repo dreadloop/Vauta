@@ -467,16 +467,34 @@ async fn set_e2e_file_clipboard(paths: Vec<String>, app: tauri::AppHandle) -> Re
 
 const MAX_NATIVE_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TRACK_FIELD_CODE_UNITS: usize = 65_536;
+// Comment and Lyrics often hold a whole lyric sheet, cue sheet, or rip log.
+const MAX_MULTILINE_FIELD_CODE_UNITS: usize = 262_144;
 
-fn validate_track_text<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
-    for value in values {
-        if value
-            .encode_utf16()
-            .take(MAX_TRACK_FIELD_CODE_UNITS + 1)
-            .count()
-            > MAX_TRACK_FIELD_CODE_UNITS
-        {
-            return Err("A tag field is too long.\nLimit: 65,536 UTF-16 code units.".to_string());
+fn grouped_thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+/// Checks each field against its limit and names the first field that exceeds
+/// it, so the user can tell which of a file's fields to shorten.
+fn validate_track_text<'a>(
+    values: impl IntoIterator<Item = (tag_fields::TagField, &'a str)>,
+) -> Result<(), String> {
+    for (field, value) in values {
+        let limit = field.max_code_units();
+        if value.encode_utf16().take(limit + 1).count() > limit {
+            return Err(format!(
+                "{} is too long.\nLimit: {} UTF-16 code units.",
+                field.label(),
+                grouped_thousands(limit)
+            ));
         }
     }
     Ok(())

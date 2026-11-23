@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as state from "../track-state.js";
 
-import { clipboardCell, clipboardMatrix, customLayoutFields, customLayoutGroups, defaultCustomLayoutFields, normalizeTrackValues, sanitizeCustomLayoutFields, tagFieldDefinitions, artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeFieldValue, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex, pinCoversColumns, pinPlacement, pinnableColumns, pinnedRevealScrollLeft, sanitizePinnedColumn, togglePinnedColumn } from "../track-state.js";
+import { clipboardCell, clipboardMatrix, customLayoutFields, customLayoutGroups, defaultCustomLayoutFields, normalizeTrackValues, sanitizeCustomLayoutFields, tagFieldDefinitions, artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, editedText, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeFieldValue, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex, pinCoversColumns, pinPlacement, pinnableColumns, pinnedRevealScrollLeft, sanitizePinnedColumn, togglePinnedColumn } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -1577,4 +1577,15 @@ test("multi-line text pasted only into multi-line cells stays one value", () => 
   assert.deepEqual(clipboardMatrix("A\nB", ["lyrics", "title"]), [["A"], ["B"]]);
   assert.deepEqual(clipboardMatrix("A\tB\nC\tD", ["lyrics"]), [["A", "B"], ["C", "D"]]);
   assert.deepEqual(clipboardMatrix(clipboardCell("x\ny"), ["lyrics"]), [["x\ny"]], "a cell copied from Vauta loses its quotes");
+
+  // A column of cells copied from a spreadsheet pastes back one cell per row.
+  const column = [clipboardCell("a\nb"), clipboardCell("c\nd"), "plain"].join("\n");
+  assert.deepEqual(clipboardMatrix(column, ["comment", "comment", "comment"]), [["a\nb"], ["c\nd"], ["plain"]]);
+});
+
+test("an unchanged multi-line value keeps its stored line breaks", () => {
+  assert.equal(editedText("a\r\nb\rc", "a\nb\nc"), "a\r\nb\rc");
+  assert.equal(editedText("a\r\nb", "a\nb!"), "a\nb!", "an edited value is saved as typed");
+  assert.equal(editedText("a\nb", "a\nb"), "a\nb");
+  assert.equal(editedText(undefined, ""), "");
 });

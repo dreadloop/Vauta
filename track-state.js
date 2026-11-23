@@ -59,8 +59,16 @@ export const maxReplacementLength = 256;
 export const maxFindReplaceUndoBytes = 32 * 1024 * 1024;
 export const maxSessionTextBytes = 128 * 1024 * 1024;
 export const maxTrackFieldLength = 65_536;
+// Comment and Lyrics often hold a whole lyric sheet, cue sheet, or rip log.
+export const maxMultilineFieldLength = 262_144;
 export const maxSearchIndexBytes = 32 * 1024 * 1024;
 export const maxDeferredOpenPathBytes = 4 * 1024 * 1024;
+
+// The longest value a field accepts, in UTF-16 code units. The native
+// `TagField::max_code_units` uses the same limits.
+export function fieldLengthLimit(key) {
+  return tagFieldDefinitions[key]?.multiline ? maxMultilineFieldLength : maxTrackFieldLength;
+}
 
 export function errorDetails(error) {
   const value = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : String(error ?? "");
@@ -140,7 +148,8 @@ export function createSessionTextBudget(limit = maxSessionTextBytes) {
         for (const key of supportedEditableTrackFields.filter(key => key !== "coverPath")) {
           const current = String(track[key] ?? "").length;
           const saved = String(track.savedValues?.[key] ?? "").length;
-          if (Math.max(current, saved) > maxTrackFieldLength) return `A tag field is too long. This change was not applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.`;
+          const limit = fieldLengthLimit(key);
+          if (Math.max(current, saved) > limit) return `A tag field is too long. This change was not applied.\nLimit: ${limit.toLocaleString("en-US")} UTF-16 code units.`;
           lengths[key] = Math.max(previous?.lengths[key] || 0, current, saved, key === "filename" ? 255 : 0);
         }
         let bytes = Object.values(lengths).reduce((total, length) => total + length * 4, 0);
@@ -803,13 +812,13 @@ export function findTextSpans(value, query, { caseSensitive = false, limit = Inf
   return spans;
 }
 
-export function replaceLiteralText(value, query, replacement, { caseSensitive = false } = {}) {
+export function replaceLiteralText(value, query, replacement, { caseSensitive = false, maxLength = maxTrackFieldLength } = {}) {
   const source = String(value ?? "");
   if (!normalizedFindText(query, caseSensitive).slice(0, maxFindQueryLength)) return { value: source, replacements: 0 };
   const inserted = String(replacement ?? "").slice(0, maxReplacementLength);
   const spans = findTextSpans(source, query, { caseSensitive });
   const projectedLength = spans.reduce((length, span) => length + inserted.length - (span.end - span.start), source.length);
-  if (projectedLength > maxTrackFieldLength) return { value: source, replacements: 0, error: `The replacement would make a tag field too long. Use shorter text. No changes were applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.` };
+  if (projectedLength > maxLength) return { value: source, replacements: 0, error: `The replacement would make a tag field too long. Use shorter text. No changes were applied.\nLimit: ${maxLength.toLocaleString("en-US")} UTF-16 code units.` };
   if (!spans.length) return { value: source, replacements: 0 };
   let result = "";
   let cursor = 0;
@@ -833,7 +842,7 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     const track = trackIndex.get(match.trackId);
     if (!track) continue;
     const source = match.key === "filename" ? filenameStem(track.filename || "") : track[match.key];
-    const result = replaceLiteralText(source, query, replacement, { caseSensitive });
+    const result = replaceLiteralText(source, query, replacement, { caseSensitive, maxLength: fieldLengthLimit(match.key) });
     if (result.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: result.error };
     const filenameError = match.key === "filename" ? filenameStemError(result.value) : null;
     if (filenameError) {
@@ -910,8 +919,8 @@ export function fillEmptyAction(tracks, matches, value, { tracksById = null, sea
     if (!normalized.valid) return emptyFillPlan(normalized.error);
     if (!normalized.value) return emptyFillPlan(emptyFillError(match.key));
     const nextValue = normalized.value;
-    if (nextValue.length > maxTrackFieldLength) {
-      return emptyFillPlan(`The fill text is too long. Use shorter text. No changes were applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.`);
+    if (nextValue.length > fieldLengthLimit(match.key)) {
+      return emptyFillPlan(`The fill text is too long. Use shorter text. No changes were applied.\nLimit: ${fieldLengthLimit(match.key).toLocaleString("en-US")} UTF-16 code units.`);
     }
     plannedBytes += nextValue.length * 2;
     if (plannedBytes > maxPlanBytes) {
@@ -994,6 +1003,12 @@ export function clipboardCell(value) {
 }
 
 export function parseClipboardText(text) {
+  return readClipboardCells(text).rows;
+}
+
+// The parsed rows, and whether any cell was quoted: only a copy of cells, from
+// Vauta or a spreadsheet, quotes a cell.
+function readClipboardCells(text) {
   if (typeof text !== "string") throw new Error("The clipboard does not contain text.");
   if (text.length > maxClipboardTextBytes || utf8ByteLength(text) > maxClipboardTextBytes) {
     throw new Error("Clipboard text exceeds 4 MiB. Copy less text and try again.");
@@ -1035,12 +1050,14 @@ export function parseClipboardText(text) {
     return null;
   };
   const rows = [[]];
+  let anyQuoted = false;
   for (let index = 0; ;) {
     const quoted = content[index] === '"' ? quotedCell(index) : null;
     let end = quoted?.end ?? index;
     if (!quoted) while (!atFieldEnd(end)) end++;
     rows.at(-1).push(quoted ? quoted.value : content.slice(index, end));
-    if (end >= content.length) return rows;
+    if (quoted) anyQuoted = true;
+    if (end >= content.length) return { rows, quoted: anyQuoted };
     const separator = content[end];
     index = end + (separator === "\r" && content[end + 1] === "\n" ? 2 : 1);
     if (separator !== "\t") rows.push([]);
@@ -1049,11 +1066,12 @@ export function parseClipboardText(text) {
 
 // Text pasted only into multi-line cells, such as lyrics copied from a web
 // page, is one value: its line breaks belong to the value, not to new rows.
-// Tabs still separate cells, and a quoted cell copied from Vauta still parses.
+// Tabs still separate cells, and quoted cells copied from a spreadsheet still
+// parse into their rows. Vauta copies one row, so its own copy is one row.
 export function clipboardMatrix(text, targetKeys) {
-  const matrix = parseClipboardText(text);
+  const { rows, quoted } = readClipboardCells(text);
   const multilineOnly = targetKeys.length > 0 && targetKeys.every(key => tagFieldDefinitions[key]?.multiline);
-  if (!multilineOnly || text.includes("\t") || matrix.length === 1) return matrix;
+  if (!multilineOnly || text.includes("\t") || quoted || rows.length === 1) return rows;
   return [[withoutFinalLineBreak(text)]];
 }
 
@@ -1721,6 +1739,14 @@ export function trimHistory(undo, redo, maxBytes = maxHistoryBytes, maxActions =
 }
 export function trimUndoHistory(actions, maxBytes = maxHistoryBytes, maxActions = 50) {
   return trimHistory(actions, [], maxBytes, maxActions);
+}
+
+// A text area reads CRLF and CR line breaks back as LF. When that is the only
+// difference, the edit keeps the stored value, so opening and leaving a
+// Comment saved with CRLF line breaks does not mark its track as changed.
+export function editedText(original, edited) {
+  const stored = String(original ?? "");
+  return edited === stored.replace(/\r\n?/g, "\n") ? stored : edited;
 }
 
 // WebKit may deliver the composition-confirming keydown after compositionend,

@@ -132,7 +132,8 @@ of irreplaceable music.
   recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
 - One session: at most 50,000 unique tracks and 32 queued import requests.
 - Session text: a 128 MiB reservation budget and at most 65,536 UTF-16 code units
-  per editable field. An oversized edit applies no changes.
+  per editable field, or 262,144 for Comment and Lyrics. An oversized edit
+  applies no changes.
 - Encoded artwork files and embedded images: at most 32 MiB. Decoded clipboard
   images: at most 40 megapixels and 160 MB. Accepted user-supplied images are
   normalized to JPEG and resized to fit within 3000×3000.

@@ -77,8 +77,10 @@ test("local builds reuse the release icon compiler wrapper on macOS", async () =
 
 test("production binary checks cover every e2e-gated native command", async () => {
   const commands = [];
-  for (const module of ["lib", "save_transaction", "zoom", "file_drop_macos", "artwork"]) {
-    const source = await readFile(new URL(`../src-tauri/src/${module}.rs`, import.meta.url), "utf8");
+  // Scan every native module, so a command added in a new module is covered.
+  const directory = new URL("../src-tauri/src/", import.meta.url);
+  for (const module of (await readdir(directory)).filter(name => name.endsWith(".rs"))) {
+    const source = await readFile(new URL(module, directory), "utf8");
     for (const match of source.matchAll(/((?:#\[[^\n]+\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(/g)) {
       if (match[1].includes('#[tauri::command]') && /#\[cfg\([^\n]*feature = "e2e"/.test(match[1])) commands.push(match[2]);
     }

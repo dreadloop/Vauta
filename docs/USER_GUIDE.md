@@ -206,7 +206,7 @@ when it saves.
   `1997-05-12T07:00:00Z`, is shown and kept as written until you change it.
 - **Comment and Lyrics.** An MP3 can store a comment, and lyrics, per language.
   Vauta shows them all, joined with `; `, and saving a changed field replaces them
-  with one. FLAC Lyrics also reads `UNSYNCEDLYRICS`.
+  with one. FLAC Lyrics also reads `UNSYNCEDLYRICS` when `LYRICS` is empty.
 - **Compilation.** Shows `Yes` or blank. Typing `yes`, `y`, `true`, `1`, or `x`
   sets it; `no`, `false`, `0`, or a blank value clears it.
 - **Line breaks.** In Comment and Lyrics, **Shift+Enter** starts a new line, and
@@ -400,7 +400,9 @@ text only. Pasting onto selected cover cells alone also sets the cover and fills
 cells to their right from the copied text, as any paste fills from its first cell.
 
 Clipboard text is limited to 4 MiB and 250,000 tab-separated cells.
-Each editable text field is limited to 65,536 characters (UTF-16 code units).
+Each editable text field is limited to 65,536 characters (UTF-16 code units),
+and Comment and Lyrics to 262,144. A file with a longer value loads as unreadable
+metadata, and **Loaded with warnings** names the field.
 The session also has a 128 MiB text budget. An oversized paste or replacement
 applies no changes. Over-budget imports appear in the import details.
 Removing tracks frees their text reservations; shrinking an edited field keeps

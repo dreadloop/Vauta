@@ -797,6 +797,11 @@ grid value and `set_field` writes one; each maps a field to its format:
 | ISRC | `TSRC` | `----:com.apple.iTunes:ISRC` | `ISRC` |
 | Title, Artist, Album, Album Artist Sort | `TSOT`, `TSOP`, `TSOA`, `TSO2` | `sonm`, `soar`, `soal`, `soaa` | `TITLESORT`, `ARTISTSORT`, `ALBUMSORT`, `ALBUMARTISTSORT` |
 
+A FLAC field reads only the first of its keys that holds a nonempty value,
+because taggers often store one value under both spellings, such as `DATE` and
+`YEAR`. The other spelling stays untouched until the field is edited, and a save
+then writes only the first key.
+
 Each field has a kind with one rule set, implemented by `canonical_value` natively
 and `normalizeFieldValue` in `track-state.js`:
 
@@ -1299,7 +1304,7 @@ build. The production capability stays active in both builds.
 | Replacement text length | 256 UTF-16 code units |
 | Retained find matches | 200,000 in Spotify, 350,000 in Apple Music, or up to 1,350,000 in a Custom layout showing every field (visible searchable fields × 50,000 tracks) |
 | Quoted clipboard cell scanning | 4 characters scanned per clipboard character, after which quotes read as plain text |
-| Editable tag field length | 65,536 UTF-16 code units, validated on native metadata reads and before save staging |
+| Editable tag field length | 65,536 UTF-16 code units; 262,144 for Comment and Lyrics. Validated on native metadata reads and before save staging, and an import error names the field |
 | Live session text reservations | 128 MiB for current/saved tag values and source paths |
 | Folded find search index | 32 MiB estimated strings and entry overhead; uncached fields still searched |
 | Planned replacement result text | 128 MiB before atomic session admission |

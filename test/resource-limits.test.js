@@ -17,6 +17,19 @@ test("session, search, path, and field budgets retain their documented limits", 
   assert.equal(model.maxSearchIndexBytes, 32 * 1024 * 1024);
   assert.equal(model.maxDeferredOpenPathBytes, 4 * 1024 * 1024);
   assert.equal(model.maxTrackFieldLength, 65_536);
+  assert.equal(model.maxMultilineFieldLength, 262_144);
+});
+
+test("Comment and Lyrics accept longer text than one-line fields", () => {
+  assert.equal(model.fieldLengthLimit("title"), model.maxTrackFieldLength);
+  assert.equal(model.fieldLengthLimit("filename"), model.maxTrackFieldLength);
+  assert.equal(model.fieldLengthLimit("comment"), model.maxMultilineFieldLength);
+  assert.equal(model.fieldLengthLimit("lyrics"), model.maxMultilineFieldLength);
+  const long = "x".repeat(model.maxTrackFieldLength + 1);
+  const budget = model.createSessionTextBudget();
+  assert.equal(budget.admit([{ ...track(1), lyrics: long, savedValues: { ...track(1).savedValues, lyrics: long } }]), null);
+  assert.match(budget.admit([{ ...track(2), lyrics: "x".repeat(model.maxMultilineFieldLength + 1) }]), /Limit: 262,144/);
+  assert.equal(model.replaceLiteralText("ab", "a", "x".repeat(10), { maxLength: 5 }).error?.includes("Limit: 5 "), true);
 });
 
 test("session text admission is atomic across hidden fields and multiple tracks", () => {

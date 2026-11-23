@@ -19,7 +19,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   columns; choose Custom in **Settings**, then **Custom layout → Edit…** to tick
   fields. Each change applies at once. Spotify and Apple Music are unchanged.
 - Comment and Lyrics edit in a multi-line editor. Press Shift+Enter for a new line
-  and Enter to save; a cell shows each line break as `↵`.
+  and Enter to save; a cell shows each line break as `↵`. They hold up to 262,144
+  characters, four times the limit of other fields.
 - Copying a cell with line breaks quotes it as spreadsheets do, so it pastes back
   as one cell. Multi-line text pasted into Comment or Lyrics cells stays one value.
 - The Automatic Filename Formatter adds `{DiscNumber}` and `{Year}`.
@@ -44,7 +45,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - A field with several stored values, such as two FLAC `ARTIST` comments or a
   multi-value ID3 frame, now shows every value. Before, Vauta showed only the first
   FLAC value, or ID3 values run together, and editing the field replaced the
-  hidden values without showing them.
+  hidden values without showing them. A FLAC value stored under two spellings of
+  its key, such as `DATE` and `YEAR`, still shows once.
 - A value with line breaks in a field other than Comment can no longer be
   flattened by opening it in the one-line cell editor.
 - The Import details dialog stays centered in a narrow window at high zoom

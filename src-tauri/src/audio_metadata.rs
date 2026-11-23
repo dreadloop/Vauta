@@ -279,11 +279,12 @@ impl AudioMetadata {
         if retained > MAX_PARSED_TAG_CACHE_BYTES {
             return Err("Decoded metadata exceeds the 128 MiB limit.".to_string());
         }
-        let values: Vec<String> = TagField::ALL
-            .into_iter()
-            .map(|field| metadata.field(field))
-            .collect();
-        crate::validate_track_text(values.iter().map(String::as_str))?;
+        let values = TagField::ALL.map(|field| metadata.field(field));
+        crate::validate_track_text(
+            TagField::ALL
+                .into_iter()
+                .zip(values.iter().map(String::as_str)),
+        )?;
         Ok(metadata)
     }
 
@@ -481,14 +482,22 @@ impl FlacMetadata {
         metadata
     }
 
+    /// The values under the first of `keys` that holds a nonempty value. Taggers
+    /// often write a value under both spellings, such as `DATE` and `YEAR`, so
+    /// reading every spelling would show it twice and save it doubled.
     fn values(&self, keys: &'static [&'static str]) -> impl Iterator<Item = &str> {
-        self.comments
+        let entries = self
+            .comments
+            .as_ref()
+            .map_or(&[][..], |comments| comments.entries.as_slice());
+        let chosen = keys.iter().find(|candidate| {
+            entries
+                .iter()
+                .any(|(key, value)| key.eq_ignore_ascii_case(candidate) && !value.is_empty())
+        });
+        entries
             .iter()
-            .flat_map(|comments| comments.entries.iter())
-            .filter(|(key, _)| {
-                keys.iter()
-                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
-            })
+            .filter(move |(key, _)| chosen.is_some_and(|chosen| key.eq_ignore_ascii_case(chosen)))
             .map(|(_, value)| value.as_str())
     }
 
