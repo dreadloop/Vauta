@@ -11,7 +11,7 @@ use super::{
         replace_registered_files_after_commit, FileMutationCoordinator, FileMutationGuard,
         FileMutationKind, SessionFileRegistry,
     },
-    tag_fields::TagField,
+    tag_fields::{trim_like_js, TagField},
     transaction_data_dir, ImportCoordinator, MAX_IMPORTED_TRACKS,
 };
 use crate::filename_rules::{
@@ -127,8 +127,10 @@ fn pattern_value(field: TagField, metadata: &AudioMetadata) -> String {
     let value = metadata.field(field);
     match field {
         TagField::TrackNumber if !value.is_empty() => format!("{value:0>2}"),
+        // Trimmed like the grid's values, which also drops a leading U+FEFF
+        // that would otherwise stay in the filename.
         TagField::Year => {
-            let year = value.trim();
+            let year = trim_like_js(&value);
             match year.get(..4) {
                 Some(digits)
                     if digits.bytes().all(|byte| byte.is_ascii_digit())
@@ -1567,6 +1569,13 @@ mod tests {
         assert_eq!(
             render_scheme(&parse_scheme("{Year}").unwrap(), &metadata).unwrap(),
             "Spring 97"
+        );
+        let mut tag = Tag::new();
+        tag.set_text("TDRC", "\u{feff}1997-05-12");
+        let metadata = AudioMetadata::Mp3(Some(tag));
+        assert_eq!(
+            render_scheme(&parse_scheme("{Year}").unwrap(), &metadata).unwrap(),
+            "1997"
         );
         assert_eq!(
             render_scheme(&parse_scheme("{DiscNumber}").unwrap(), &metadata).unwrap_err(),
