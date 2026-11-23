@@ -1,5 +1,6 @@
 import { installZoomControls } from "./zoom.js";
 import { createWindowChrome } from "./window-chrome.js";
+import { installToolbarFit } from "./toolbar-fit.js";
 import { artworkDropTarget, createArtworkDropPreview, installArtworkDrop, resolveArtworkDragCoordinates } from "./artwork-drop.js";
 import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
@@ -2838,6 +2839,7 @@ void Promise.all([filenameRenameStartedListenerReady, filenameRenameFinishedList
 
 const windowChrome = createWindowChrome({ appWindow, document, platform: navigator.platform });
 void windowChrome.ready.catch(error => console.error("Could not initialize window controls:", error));
+installToolbarFit({ toolbar: $("#app-toolbar"), view: window, ResizeObserver, MutationObserver, getComputedStyle, fonts: document.fonts });
 void installZoomControls({
   tauri, document, platform: navigator.platform, control: $("#zoom-level"),
   onChange(percent) {

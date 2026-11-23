@@ -15,6 +15,13 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- The toolbar keeps its labels whenever they fit, at any window size and zoom.
+  When space runs short, labels turn into icons in a fixed order (selection
+  actions first, then Remove, Find, and Tools, then Open and Save all), and no
+  control moves. Zooming in no longer clips the selection count or drops labels
+  early.
+- At high zoom in a narrow window, the Find bar keeps every control on one
+  centered row instead of wrapping Replace onto a second line.
 - Clicking a setting's title no longer draws a focus ring around its drop-down.
 - Focus rings on Settings controls are no longer cut off at the panel's edge.
 - The Settings panel opens directly under the Settings button, with the same gap

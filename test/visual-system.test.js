@@ -230,15 +230,18 @@ test("the remaining toolbar commands are quiet until hovered", () => {
   // Find and its options arrow share one fill while Find is open, as they do on hover.
   assert.equal(declared(stylesheet, '.find-toolbar-main[aria-expanded="true"] + .find-toolbar-menu-action', "background"), "var(--hover)");
 });
-test("below the native minimum width the find result count follows the field in a stable slot", () => {
-  // Zooming in shrinks the CSS width below the native minimum. At wider widths, find.e2e.js and
-  // e2e/toolbar.e2e.js measure that the count hangs left of the field and the controls stay put.
-  assert.match(stylesheet, /@media \(max-width: 759px\) \{[\s\S]*?\.find-bar \{ grid-template-columns: minmax\(0, 1fr\) 30px; column-gap: 12px; \}[\s\S]*?\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*64px;/);
+test("below the native minimum width every Find control stays on one centered row", () => {
+  // Zooming in shrinks the CSS width below the native minimum. e2e/zoom.e2e.js checks the row
+  // at 150% zoom; at wider widths find.e2e.js and e2e/toolbar.e2e.js measure the hanging count.
+  const narrow = stylesheet.slice(stylesheet.indexOf("@media (max-width: 759px)"));
+  assert.match(narrow, /\.find-bar \{ grid-template-columns: 30px minmax\(0, 1fr\) 30px;/, "equal side tracks keep the row centered beside Close");
+  assert.match(narrow, /\.find-results \{[^}]*position:\s*static;[^}]*min-width:\s*56px;/, "the count follows the field in a stable slot");
+  assert.doesNotMatch(stylesheet, /\.find-row \{ flex-wrap: wrap; \}/);
 });
 test("the selection count stays outside its group and is described by it", () => {
   assert.match(html, /id="selection-toolbar"[^>]*aria-describedby="selection-count"/);
-  // e2e/toolbar.e2e.js checks that the count sits left of the group and that changing it never moves the group.
-  assert.match(stylesheet, /@media \(max-width: 650px\) \{[^}]*\}[\s\S]*?\.selection-count \{ display: none; \}/);
+  // toolbar-fit.js hides the count when it has no room; test/toolbar-responsive.test.js covers that,
+  // and e2e/toolbar.e2e.js checks that the count sits left of the group without moving it.
 });
 test("row and header heights match the constants that virtual scrolling uses", () => {
   const [, rowHeight, headerHeight] = source.match(/const ROW_HEIGHT = (\d+);\s*const HEADER_HEIGHT = (\d+);/) || [];

@@ -43,6 +43,7 @@ controls do not depend on duplicated height calculations.
 | `formatter.html` / `formatter.css` | Accessible Automatic Filename Formatter window and its independent responsive layout |
 | `zoom.js` | Shared native zoom event reconciliation, bounded shortcut/Settings requests, and window refresh hooks |
 | `window-chrome.js` | macOS toolbar inset, zoom compensation, and coalesced native fullscreen queries |
+| `toolbar-fit.js` | Measured toolbar label collapse and selection-count fit; see [Native lifecycle and security](#native-lifecycle-and-security) |
 | `artwork-drop.js` | Bounded transient artwork destination preview, hover classification, scheduling, and cancellation, plus the drop wiring: native and macOS browser drop listeners, the 50,000-item drop bound, routing of image drops to artwork and other drops to import, and the drag-state hooks |
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
@@ -52,7 +53,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
-| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, `settings-panel.js`, and `find-replace.js` to the editor; it also keeps the code that applies a tag layout and the cell highlight classes applied while rows render |
+| `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `toolbar-fit.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, `settings-panel.js`, and `find-replace.js` to the editor; it also keeps the code that applies a tag layout and the cell highlight classes applied while rows render |
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window, text clipboard, and clipboard change-count commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
@@ -1038,9 +1039,8 @@ File and transaction contents are flushed on every platform. Parent directories
 are also flushed: macOS and Linux use the standard file API, while Windows opens a
 directory handle with `FILE_FLAG_BACKUP_SEMANTICS` and calls `FlushFileBuffers`.
 Failure to open or flush any directory is reported as a transaction error.
-It opens at 1240×720 logical pixels and can shrink to 960×480, the narrowest width
-at which Find and Tools keep their labels at 100% zoom. Zoom above 100% still gives
-narrower CSS viewports, so the compact toolbar rules stay. On macOS, the main
+It opens at 1240×720 logical pixels and can shrink to 960×480. Zoom above 100%
+gives narrower CSS viewports, down to 640 CSS pixels at 960 points and 150%. On macOS, the main
 window uses an overlay title bar with its visible title hidden. Standard native
 traffic lights sit at the left of the fixed 48-CSS-pixel toolbar. The main-window
 configuration override lives in the macOS branch of `run()`; Windows and Linux
@@ -1064,8 +1064,21 @@ the center's left track, outside the selection group, so count changes never
 move the group.
 The Save button uses the same font weight when enabled and disabled so its text
 does not resize the toolbar when its state changes. Find's chevron menu opens
-either Find or Find and replace without displacing the selection controls. Narrow
-widths hide labels but not interaction points. The
+either Find or Find and replace without displacing the selection controls.
+
+`toolbar-fit.js` chooses toolbar labels by measurement, not viewport breakpoints,
+because zoom, the window-control inset, fullscreen, and label text all change the
+room the buttons need. A `ResizeObserver` on the toolbar sets `data-compact` to
+the first entry of a fixed list that fits with 16 CSS pixels on each side of the
+selection group: all labels, then selection actions as icons, then Remove, Find,
+and Tools too, then Open and Save all too, with tighter padding. Controls never
+move or disappear, and a collapsed label stays in the accessibility tree as the
+button's name. The density depends only on the toolbar's size, so selecting
+cells never changes labels. The selected-cell count is checked separately when
+its text changes and becomes invisible when it has no room beside the group; it
+still describes the group. Below 760 CSS pixels the Find bar puts its count in a
+slot after the field, shows Replace as an icon, and narrows the field with the
+viewport so every Find control stays on one centered row. The
 fixed settings action opens a non-modal appearance panel; the Auto/Light/Dark
 theme selector uses the pre-paint `vauta-theme` storage contract, falls back to
 the legacy boolean `vauta-dark-mode` key when `vauta-theme` is absent or

@@ -525,13 +525,6 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   white-space: nowrap;
 }
 
-/* A narrow toolbar has no room for the empty label; a real count still shows. */
-@media (max-width: 900px) {
-  .selection-count[data-empty] {
-    display: none;
-  }
-}
-
 .selection-toolbar button {
   min-height: var(--control-height-compact);
   padding: var(--space-4) var(--space-8);
@@ -2061,70 +2054,55 @@ body > footer #track-count {
   overflow-wrap: anywhere;
 }
 
-/* Compact toolbar presentation */
+/* Compact toolbar presentation
 
-@media (max-width: 1100px) {
-  .toolbar-remove .button-label,
-  .selection-toolbar .button-label {
-    display: none;
-  }
+   toolbar-fit.js measures the toolbar and sets data-compact to the first set
+   of label collapses that fits: selection actions first, then Remove, Find,
+   and Tools, then Open and Save. Controls never move or disappear. A collapsed
+   label stays in the accessibility tree as the button's name. */
 
-  .toolbar-remove .button-icon,
-  .selection-toolbar .button-icon {
-    margin-right: 0;
-  }
-
-  .toolbar-remove,
-  .selection-toolbar button {
-    width: 28px;
-    padding-right: 0;
-    padding-left: 0;
-  }
+.toolbar[data-compact~="selection"] .selection-toolbar .button-label,
+.toolbar[data-compact~="secondary"] :is(.toolbar-remove, .find-toolbar-main, .tools-toolbar > button) .button-label,
+.toolbar[data-compact~="primary"] :is(.toolbar-open .button-label, #save-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-@media (max-width: 940px) {
-  .toolbar {
-    gap: var(--space-8);
-  }
-
-  .find-toolbar-main .button-label,
-  .tools-toolbar .button-label,
-  .tools-toolbar .menu-chevron {
-    display: none;
-  }
-
-  .find-toolbar-main,
-  .tools-toolbar > button {
-    width: 30px;
-    padding-right: 0;
-    padding-left: 0;
-  }
-
-  .find-toolbar-main .button-icon,
-  .tools-toolbar .button-icon {
-    margin-right: 0;
-  }
+.toolbar[data-compact~="selection"] .selection-toolbar .button-icon,
+.toolbar[data-compact~="secondary"] :is(.toolbar-remove, .find-toolbar-main, .tools-toolbar > button) .button-icon,
+.toolbar[data-compact~="primary"] :is(.toolbar-open, .toolbar-save) .button-icon {
+  margin-right: 0;
 }
 
-/* Open and Save keep their labels down to the minimum window width; only page
-   zoom makes the viewport narrower than this. */
-@media (max-width: 700px) {
-  .toolbar-open .button-label,
-  .toolbar-save #save-label {
-    display: none;
-  }
+.toolbar[data-compact~="selection"] .selection-toolbar button {
+  position: relative;
+  width: var(--control-height-compact);
+  padding-right: 0;
+  padding-left: 0;
+}
 
-  .toolbar-open,
-  .toolbar-save {
-    width: 30px;
-    padding-right: 0;
-    padding-left: 0;
-  }
+.toolbar[data-compact~="secondary"] :is(.toolbar-remove, .find-toolbar-main, .tools-toolbar > button),
+.toolbar[data-compact~="primary"] :is(.toolbar-open, .toolbar-save) {
+  position: relative;
+  width: var(--control-height);
+  padding-right: 0;
+  padding-left: 0;
+}
 
-  .toolbar-open .button-icon,
-  .toolbar-save .button-icon {
-    margin-right: 0;
-  }
+.toolbar[data-compact~="secondary"] .tools-toolbar .menu-chevron {
+  display: none;
+}
+
+.toolbar[data-compact~="primary"] {
+  --toolbar-padding: var(--space-6);
+}
+
+.toolbar[data-compact~="primary"] :is(.toolbar-leading, .toolbar-actions) {
+  gap: var(--space-2);
 }
 
 /* Cover preview */
@@ -2214,32 +2192,37 @@ body > footer #track-count {
   .find-bar input { width: clamp(138px, calc(27.6vw - 60px), 336px); }
 }
 
-/* Page zoom can make the CSS viewport narrower than the native minimum. */
+/* Page zoom can make the CSS viewport narrower than the native minimum. Below
+   it the count follows the field in a stable slot, Replace shows only its
+   icon, and the field gives up exactly the width the viewport loses, so every
+   control stays on one centered row down to 640 pixels (150% zoom). */
 @media (max-width: 759px) {
-  /* No room beside the field; the count follows it with a stable slot. */
-  .find-bar { grid-template-columns: minmax(0, 1fr) 30px; column-gap: 12px; }
-  .find-content { grid-column: 1; }
-  #close-find { grid-column: 2; }
+  .find-bar { grid-template-columns: 30px minmax(0, 1fr) 30px; column-gap: 12px; }
+  .find-bar input { width: clamp(116px, calc(100vw - 524px), 260px); }
+  .find-bar select { width: 112px; }
   .find-results {
     position: static;
-    min-width: 64px;
+    min-width: 56px;
     max-width: none;
     padding: 0 var(--space-2);
     transform: none;
   }
+  .find-replace-toggle {
+    position: relative;
+    width: var(--control-height);
+    padding: 0;
+  }
+  .find-replace-toggle span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 650px) {
-  .toolbar { --toolbar-padding: 6px; gap: 3px; }
-  .toolbar-leading, .toolbar-actions { gap: 2px; }
-  /* No room beside the group; the toolbar still exposes the count as its description. */
-  .selection-count { display: none; }
-  .selection-toolbar button { width: 24px; }
-  .selection-toolbar .clear-selection-action { width: 24px; }
-  .find-row { flex-wrap: wrap; }
-  .find-content { width: 100%; }
-  .find-field { flex: 1; min-width: 100px; }
-  .find-bar input { flex: 1; min-width: 0; width: 120px; }
   .startup-recovery { padding: 12px; overflow: auto; align-items: start; }
   .startup-recovery-card { padding: 16px; }
 }

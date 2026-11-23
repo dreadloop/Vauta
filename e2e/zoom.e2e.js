@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import path from "node:path";
+import { assertToolbarFits, TOOLBAR_FIT_REPORT } from "./toolbar.e2e.js";
 
 async function invoke(browser, command, args = {}) {
   const result = await browser.executeAsync(`
@@ -143,7 +144,7 @@ export async function runZoomLayout(browser, fixture) {
     await invoke(browser,"set_e2e_zoom_window_size",{width,height});
     await browser.waitForNativeWindowSize(width, height); await waitZoom(browser,100);
     const size = await nativeSize(browser);
-    for (const percent of [80,100,150]) {
+    for (const percent of [80,100,120,150]) {
       await invoke(browser, "set_zoom", {percent}); await waitZoom(browser,percent);
       assert.deepEqual(await nativeSize(browser),size,"Zoom must not resize the native window");
       for (const theme of ["light","dark"]) for (const layout of ["spotify","appleMusic"]) {
@@ -180,6 +181,7 @@ export async function runZoomLayout(browser, fixture) {
           && Math.abs(closeLayout.topOffset) < 1, JSON.stringify({percent,width,closeLayout}));
         assert(findView.children.every(control => control.left >= -1 && control.right <= findView.width + 1),
           JSON.stringify({percent,width,findView}));
+        assertToolbarFits(await browser.executeSync(TOOLBAR_FIT_REPORT), {percent,width,theme,layout});
         await capture(`find-${width}-${percent}-${theme}-${layout}`);
         await browser.click("#close-find");
         await browser.executeSync('document.querySelector("#grid-wrap").scrollTop=1200;');

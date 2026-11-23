@@ -1,5 +1,46 @@
 import assert from "node:assert/strict";
 
+// Measures what the toolbar and Find bar show at the current size and zoom.
+// toolbar-fit.js collapses labels in one order; this checks that the result
+// fits without clipping, overlap, or a partly collapsed tier.
+export const TOOLBAR_FIT_REPORT = `
+  const toolbar = document.querySelector("#app-toolbar");
+  const rect = element => element.getBoundingClientRect();
+  const leading = rect(document.querySelector(".toolbar-leading"));
+  const actions = rect(document.querySelector(".toolbar-actions"));
+  const strip = document.querySelector("#selection-toolbar");
+  const count = document.querySelector("#selection-count");
+  const tokens = (toolbar.dataset.compact || "").split(" ").filter(Boolean);
+  const collapsed = label => rect(label).width <= 1;
+  const tiers = {
+    selection: [...strip.querySelectorAll(".button-label")],
+    secondary: ["#remove-rows", "#find-action", "#tools-menu-action"].map(id => document.querySelector(id + " .button-label")),
+    primary: [document.querySelector("#open-directory .button-label"), document.querySelector("#save-label")],
+  };
+  const findRow = [...document.querySelectorAll("#find-bar .find-row:not(.hidden) > *")].filter(node => node.offsetParent);
+  return {
+    width: innerWidth,
+    compact: tokens,
+    tiersConsistent: Object.entries(tiers).every(([tier, labels]) => labels.every(label => collapsed(label) === tokens.includes(tier))),
+    unclipped: [...toolbar.querySelectorAll("button")].filter(button => button.offsetParent)
+      .every(button => button.scrollWidth <= button.clientWidth + 1) && strip.scrollWidth <= strip.clientWidth + 1,
+    separated: leading.right + 15.5 <= rect(strip).left && rect(strip).right + 15.5 <= actions.left,
+    countClear: getComputedStyle(count).visibility === "hidden"
+      || (count.scrollWidth <= count.clientWidth + 1 && rect(count).left >= leading.right && rect(count).right <= rect(strip).left),
+    findOneRow: document.querySelector("#find-bar").classList.contains("hidden")
+      || findRow.every(node => Math.abs(rect(node).top + rect(node).height / 2 - (rect(findRow[0]).top + rect(findRow[0]).height / 2)) < 1),
+  };
+`;
+
+export function assertToolbarFits(report, context) {
+  const detail = JSON.stringify({ ...context, report });
+  assert(report.tiersConsistent, `a label tier collapsed partly: ${detail}`);
+  assert(report.unclipped, `a toolbar control clipped its content: ${detail}`);
+  assert(report.separated, `the selection group crowded its neighbors: ${detail}`);
+  assert(report.countClear, `the selection count overlapped or clipped: ${detail}`);
+  assert(report.findOneRow, `Find controls wrapped: ${detail}`);
+}
+
 async function setCssViewportWidth(browser, width) {
   let driverScale = 1;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -42,8 +83,7 @@ async function toolbarSnapshot(browser, width) {
         leadingOrder: ["open-directory", "remove-rows"].map(id => document.querySelector("#" + id).getBoundingClientRect().left),
         selectionVisible: !document.querySelector("#selection-toolbar").classList.contains("hidden"),
         selectionDisabled: [...document.querySelectorAll("#selection-toolbar button")].every(button => button.disabled),
-        removeCompact: getComputedStyle(document.querySelector(".toolbar-remove .button-label")).display === "none",
-        compactLabels: getComputedStyle(document.querySelector(".find-toolbar-main .button-label")).display === "none",
+        fit: (() => { ${TOOLBAR_FIT_REPORT} })(),
       });
     }));
   `);
@@ -120,15 +160,16 @@ export async function runResponsiveToolbar(browser) {
     assert(snapshot.leadingOrder[0] < snapshot.leadingOrder[1], `Remove did not follow Open at ${snapshot.width}px: ${JSON.stringify(snapshot)}`);
     assert(snapshot.selectionVisible, `selection tools disappeared without a selection at ${snapshot.width}px`);
     assert(snapshot.selectionDisabled, `a selection action was enabled without a selection at ${snapshot.width}px`);
+    assertToolbarFits(snapshot.fit, { width: snapshot.width });
   }
 
-  const defaultLayout = snapshots.find(snapshot => snapshot.width === 1240);
-  assert.equal(defaultLayout?.compactLabels, false);
-  assert.equal(defaultLayout?.removeCompact, false);
-  assert.equal(snapshots.find(snapshot => snapshot.width === 1040)?.removeCompact, true);
-  assert.equal(snapshots.at(-1).compactLabels, true);
-  // Open and Save all keep their labels at the minimum window width.
-  assert.deepEqual(await browser.executeSync(`return [".toolbar-open .button-label", "#save-label"].map(selector => getComputedStyle(document.querySelector(selector)).display !== "none");`), [true, true]);
+  // Labels collapse in one order as the window narrows and never return early.
+  const ladder = ["", "selection", "selection secondary", "selection secondary primary"];
+  const levels = snapshots.map(snapshot => ladder.indexOf(snapshot.fit.compact.join(" ")));
+  assert(levels.every((level, index) => level >= 0 && (index === 0 || level >= levels[index - 1])), `labels collapsed out of order: ${JSON.stringify(snapshots.map(snapshot => [snapshot.width, snapshot.fit.compact]))}`);
+  assert.deepEqual(snapshots.find(snapshot => snapshot.width === 1240)?.fit.compact, []);
+  // Open and Save all keep their labels at the narrowest width measured here.
+  assert.deepEqual(snapshots.at(-1).fit.compact, ["selection", "secondary"]);
 
   const emptySelectionRect = await browser.executeSync(`return document.querySelector("#selection-toolbar").getBoundingClientRect().toJSON();`);
   await browser.click('tbody td.cell[data-key="title"]');
