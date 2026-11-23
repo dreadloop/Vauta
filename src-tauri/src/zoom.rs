@@ -1,14 +1,10 @@
 //! Application-wide, bounded page zoom. Native menu and IPC changes run on the
 //! main thread so WebView dispatch and preference ordering cannot deadlock.
+use crate::fs_durable::{read_small_file, replace_small_file};
 use serde::Serialize;
 use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
-    },
+    sync::Mutex,
 };
 use tauri::{Emitter, Manager};
 
@@ -17,7 +13,6 @@ const MAX: u16 = 150;
 const DEFAULT: u16 = 100;
 const FILE_NAME: &str = "zoom-preference.json";
 const MAX_PREFERENCE_BYTES: u64 = 1024;
-static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,56 +52,14 @@ fn validate(percent: u16) -> Result<u16, String> {
 }
 
 fn read_preference(path: &Path) -> u16 {
-    let read = || -> Result<u16, Box<dyn std::error::Error>> {
-        let mut bytes = Vec::new();
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK);
-        }
-        let file = options.open(path)?;
-        if !file.metadata()?.is_file() {
-            return Ok(DEFAULT);
-        }
-        file.take(MAX_PREFERENCE_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_PREFERENCE_BYTES {
-            return Ok(DEFAULT);
-        }
-        Ok(validate(serde_json::from_slice(&bytes)?).unwrap_or(DEFAULT))
-    };
-    read().unwrap_or(DEFAULT)
+    read_small_file(path, MAX_PREFERENCE_BYTES)
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|percent| validate(percent).ok())
+        .unwrap_or(DEFAULT)
 }
 
 fn write_preference(path: &Path, percent: u16) -> Result<(), String> {
-    let directory = path
-        .parent()
-        .ok_or("The zoom settings file has no parent folder.")?;
-    let temporary = directory.join(format!(
-        ".zoom-preference-{}-{}.tmp",
-        std::process::id(),
-        NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
-    // Create exclusively so a stale file or symlink can never be truncated.
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temporary)
-        .map_err(|error| error.to_string())?;
-    let write = || -> std::io::Result<()> {
-        file.write_all(percent.to_string().as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)
-    };
-    let result = write().map_err(|error| error.to_string());
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    replace_small_file(path, percent.to_string().as_bytes())
 }
 
 pub(crate) fn initialize(app: &tauri::AppHandle, directory: &Path) -> Result<(), String> {
@@ -505,6 +458,7 @@ pub(crate) fn handle_menu(app: &tauri::AppHandle, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn zoom_values_steps_and_reset_are_bounded() {
         for percent in [80, 90, 100, 110, 120, 130, 140, 150] {
@@ -688,7 +642,7 @@ fn zoom_preference_rejects_a_fifo_without_waiting_for_a_writer() {
     // SAFETY: valid, terminated pathname; this isolated test owns the FIFO.
     assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
     assert_eq!(read_preference(&path), DEFAULT);
-    fs::remove_file(path).unwrap();
+    std::fs::remove_file(path).unwrap();
 }
 
 #[cfg(feature = "e2e")]

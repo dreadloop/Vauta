@@ -28,6 +28,7 @@ import { runMixedSave } from "./mixed-save.e2e.js";
 import { runZoom, runZoomLayout, runZoomMenuFallback } from "./zoom.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runWindowChrome, runRecoveryChrome } from "./window-chrome.e2e.js";
+import { runWindowGeometry } from "./window-geometry.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runReimportUndo, runUndoRedoSave } from "./undo-redo.e2e.js";
 import { runAuthoritativeClose, runAuthoritativeCloseDismiss, runCloseDuringSave, runInvalidInput, runPendingInput, runUnsavedClose } from "./unsaved-close.e2e.js";
@@ -427,6 +428,7 @@ await runJourney("Uncertain ordinary rename recovery retains edits and save auth
 await runJourney("Uncertain formatter commit recovery restores the retained editing session.", runUncertainFormatterRecovery);
 
 await runJourney("[Window chrome] Native controls align across zoom and Open returns to the left edge in fullscreen", runWindowChrome);
+await runJourney("[Window geometry] The editor window reopens at its saved size, position, and maximized state", runWindowGeometry, {batchSize: 2});
 await runJourney("[Zoom] Shared controls, native shortcuts, and persisted application zoom", runZoom, {batchSize: 6, zoomMenuCase: "localized"});
 await runJourney("[Zoom] Layouts remain reachable across zoom, themes, and tag layouts", runZoomLayout, {batchSize: 80, zoomMenuCase: "missing"});
 await runJourney("[Zoom] Divergent native titles and unavailable menus preserve startup and zoom controls", runZoomMenuFallback, {zoomMenuCases: ["divergent", "unavailable"]});

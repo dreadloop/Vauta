@@ -51,6 +51,7 @@ controls do not depend on duplicated height calculations.
 | `settings-panel.js` | The Settings panel (open, close, placement under the Settings button, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` and `vauta-pinned-column` settings |
 | `find-replace.js` | The Find bar, the Find menu, and Replace: the Find state (query, field, case, matches, current match and anchor), the folded search index, result text and control states, match navigation, Replace and next, Replace all, the oversized-replacement dialog, and their keyboard handling including the IME guards. Pure scans and plans stay in `track-state.js` |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
+| `src-tauri/src/window_geometry.rs` | The editor window's remembered size, position, and maximized state: bounded reads, placement onto connected displays, delayed atomic writes, and the end-to-end frame commands |
 | `src-tauri/src/window_chrome_macos.rs` | Native traffic-light alignment against the zoomed toolbar; leaves fullscreen controls to AppKit |
 | `theme-init.js` | Pre-paint theme initialization and post-paint native window reveal (synchronous plain script before `styles.css`; mirrors canonical resolution in `track-state.js` without importing) |
 | `main.js` | UI orchestration, Tauri integration, track session, rendering, selection, history, clipboard, imports, saves, and close flow; it connects `zoom.js`, `window-chrome.js`, `toolbar-fit.js`, `artwork-drop.js`, `startup-open.js`, `cover-store.js`, `menus.js`, `settings-panel.js`, and `find-replace.js` to the editor; it also keeps the code that applies a tag layout and the cell highlight classes applied while rows render |
@@ -59,7 +60,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window, text clipboard, and clipboard change-count commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
 | `src-tauri/src/save_transaction.rs` | The save protocol: request and result types, `admit_save_tracks`, `SaveSourceFingerprint`, the preparation manifest, `prepare_save_at`, `save_tracks_blocking`, the journal record types, rollback, committed cleanup, the save half of startup recovery (`recover_save_transactions_with_decisions` and `recover_save_preparations`), the `save_tracks` command (registered in `lib.rs` as `save_transaction::save_tracks`), and the end-to-end save delay. Imports and the parsed-tag cache read `SaveSourceFingerprint` from it, and its tests cover preparation in every format, source revisions, journals, rollback, cleanup, and recovery |
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
-| `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal |
+| `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal. It also reads and atomically replaces the small preference files for zoom and window geometry |
 | `src-tauri/src/filename_rules.rs` | Filename rules shared by saves and the formatter: portable path identity keys, filename problem reasons, extension preservation, destination inspection, and the destination conflict queue |
 | `src-tauri/src/artwork.rs` | Artwork limits and decoding, JPEG normalization, the per-session temporary cover folder and its cleanup, grid thumbnails and their cache, clipboard images, cover export, and the artwork-only IPC commands (registered in `lib.rs` as `artwork::<name>`). Saves call its file reader and session-folder check; the save protocol itself is in `save_transaction.rs` |
 | `src-tauri/src/import.rs` | The FIFO import queue and its coordinator, folder and file scanning, the parallel tag-read workers (`track_info`), progress events, and the file and folder pickers (registered in `lib.rs` as `import::<name>`). Imports reach `is_ignored_discovered_entry` and `MAX_IMPORTED_TRACKS` in `lib.rs`, `SaveSourceFingerprint` in `save_transaction.rs`, and the session file registry in `session.rs`; `FileMutationCoordinator::enqueue_import` stays in `session.rs` so it can hold the mutation lifecycle lock while it enqueues |
@@ -986,6 +987,29 @@ or unsupported values default to 100. Writes use a flushed sibling temporary fil
 and atomic replacement. Write errors retain session zoom and return a warning;
 they never enter the audio transaction/recovery protocol. E2E builds use their
 isolated application-data directory for this file too.
+
+### Window geometry
+
+`window_geometry.rs` remembers the editor window's normal frame and whether it was
+maximized in `window-geometry.json` in application data, as
+`{x, y, width, height, maximized}`. Positions are desktop coordinates (points on
+macOS, physical pixels elsewhere) and sizes are logical. Fullscreen, visibility,
+and the formatter window are not remembered; the formatter still centers on open.
+
+Setup applies the saved frame after zoom and before the frontend reveals the
+hidden window. The frame stays on the monitor work area it overlaps most and is
+moved and shrunk just enough to fit, never below the 960×480 minimum. With no
+overlapping display, the window keeps its size within its current display and is
+centered there. Missing, oversized (over 1024 bytes), non-regular, invalid, or
+out-of-range files keep the default centered placement.
+
+Move and resize events update the remembered frame on the main thread, except
+while the window is fullscreen or minimized. While maximized, the last normal
+frame is kept so unmaximizing after a restart returns to it. A writer thread
+saves the frame once events pause for 500 ms, through the same synced
+temporary-file replacement as zoom, and `RunEvent::Exit` writes any change still
+pending. Unchanged frames are not rewritten. Read, restore, and write failures
+are logged and never block startup or enter the audio transaction protocol.
 
 `zoom-changed` broadcasts `{percent, revision, warning, nativeShortcuts}` after an
 applied change;

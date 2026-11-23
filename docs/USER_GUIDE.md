@@ -456,6 +456,10 @@ transaction waits for it to finish and surfaces any errors before asking again.
   The saved theme,
   tag layout, and column widths live in the desktop webview's local storage. Music
   metadata does not.
+- Vauta reopens the editor window at the size and position it had when you last
+  moved or resized it, and maximized if it was. If that position is on a display
+  that is no longer connected, the window opens centered on the current display.
+  Full screen is not remembered.
 
 ## Zoom
 

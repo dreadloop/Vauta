@@ -9,6 +9,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - On macOS, **Vauta > Settings…** and **Cmd+,** open or close Settings, including
   from the Automatic Filename Formatter window.
+- Vauta reopens the editor window at its last size and position, and maximized
+  if it was. A window last placed on a display that is no longer connected opens
+  centered on the current display instead.
 
 ### Changed
 

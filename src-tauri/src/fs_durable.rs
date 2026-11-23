@@ -11,11 +11,13 @@
 //! - `rename_without_replace` installs a file only if the target does not
 //!   exist, using `renamex_np`, `renameat2`, or `MoveFileW`. Other platforms
 //!   fall back to a hard link followed by removing the source.
+//! - `read_small_file` and `replace_small_file` read and atomically replace
+//!   the small preference files (`zoom.rs`, `window_geometry.rs`).
 
 use super::TEMP_FILE_COUNTER;
 use std::{
-    fs,
-    io::ErrorKind,
+    fs::{self, OpenOptions},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{atomic::Ordering, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
@@ -93,6 +95,53 @@ pub(crate) fn sync_directory(path: &Path) -> Result<(), String> {
         }
         Ok(())
     }
+}
+
+/// Reads a regular file of at most `max_bytes`. Returns `None` when the file
+/// is missing, unreadable, not a regular file, or too large. On Unix the open
+/// does not block, so a FIFO planted at the path cannot stall startup.
+pub(crate) fn read_small_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= max_bytes).then_some(bytes)
+}
+
+/// Replaces `path` with `bytes` through a synced temporary file and a rename,
+/// so a reader sees either the old or the new contents, never a partial write.
+pub(crate) fn replace_small_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let directory = path
+        .parent()
+        .ok_or("The settings file has no parent folder.")?;
+    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let temporary = transaction_path(directory, ".preference.tmp")?;
+    // Create exclusively so a stale file or symlink can never be truncated.
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)
+        .map_err(|error| error.to_string())?;
+    let write = || -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    };
+    let result = write().map_err(|error| error.to_string());
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 pub(crate) fn remove_file_if_exists(path: &Path) -> Result<(), String> {

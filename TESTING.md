@@ -250,7 +250,7 @@ The harness starts the actual native application with synthetic audio, activates
 each window, and runs journeys sequentially. Each journey has its own transaction
 and zoom-preference directory and nonpersistent webview storage. Tests never read
 real recovery records or change the normal app's saved preferences. Native zoom
-persistence is tested by restarting with the same isolated directory; ordinary
+and window geometry persistence are tested by restarting with the same isolated directory; ordinary
 frontend storage persistence across launches is not covered by these disposable
 webviews.
 

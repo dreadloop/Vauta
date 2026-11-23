@@ -33,6 +33,7 @@ mod tag_cache;
 mod test_support;
 #[cfg(target_os = "macos")]
 mod window_chrome_macos;
+mod window_geometry;
 mod zoom;
 
 /// AppKit pasteboard tests create boards from parallel test threads, and
@@ -637,6 +638,7 @@ pub fn run() {
     let result = builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(zoom::ZoomState::default())
+        .manage(window_geometry::WindowGeometryState::default())
         .manage(OpenPathState::default())
         .manage(ImportCoordinator::default())
         .manage(SessionFileRegistry::default())
@@ -666,6 +668,8 @@ pub fn run() {
             if let Err(error) = zoom::initialize(app.handle(), &app_data_dir) {
                 eprintln!("Could not restore saved zoom: {error}");
             }
+            // Before the frontend reveals the window, so it appears in place.
+            window_geometry::initialize(app.handle(), &app_data_dir);
             if let Err(error) = zoom::install_menu(app.handle()) {
                 // Zoom menu failures must not withhold file opening or recovery.
                 // get_zoom reports nativeShortcuts=false so macOS can use DOM keys.
@@ -745,6 +749,10 @@ pub fn run() {
             zoom::dispatch_e2e_menu_key,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             zoom::get_e2e_zoom_menu,
+            #[cfg(feature = "e2e")]
+            window_geometry::get_e2e_window_geometry,
+            #[cfg(feature = "e2e")]
+            window_geometry::set_e2e_window_geometry,
             set_document_edited,
             artwork::save_temp_image_from_path,
             #[cfg(target_os = "macos")]
@@ -794,6 +802,10 @@ pub fn run() {
                     // unapproved exits and let the frontend show its normal save prompt.
                     api.prevent_exit();
                     let _ = app.emit("exit-requested", ());
+                    return;
+                }
+                if let tauri::RunEvent::Exit = event {
+                    window_geometry::flush(app);
                     return;
                 }
                 #[cfg(target_os = "macos")]
