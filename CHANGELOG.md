@@ -8,6 +8,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 ### Changed
 
 - Settings no longer shows a hint under Tag layout.
+- Settings no longer has a close button. Press Escape, click Settings again, or
+  click outside the panel to close it.
+- Escape also removes focus from a toolbar button, such as Settings after its
+  panel closes, so its focus ring no longer stays until you click elsewhere.
 
 ### Fixed
 

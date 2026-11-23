@@ -144,7 +144,7 @@ export async function runInvalidInput(browser, fixture, { app }) {
   await browser.waitForText("#track-count", "100 tracks");
   await browser.click("#settings-action");
   await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'appleMusic'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
-  await browser.click("#close-settings");
+  await browser.click("#settings-action");
   try {
     await edit(browser, 0, "trackNumber", "invalid", false);
     await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'spotify'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
@@ -169,7 +169,7 @@ export async function runInvalidInput(browser, fixture, { app }) {
   } finally {
     await browser.click("#settings-action");
     await browser.executeSync(`const layout = document.querySelector('#tag-layout'); layout.value = 'spotify'; layout.dispatchEvent(new Event('change', { bubbles: true }));`);
-    await browser.click("#close-settings");
+    await browser.click("#settings-action");
   }
 }
 

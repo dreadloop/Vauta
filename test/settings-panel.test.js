@@ -32,7 +32,8 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
     assert.match(html, new RegExp(`<span class="select-field">\\s*<select id="${id}"[\\s\\S]+?</select>\\s*<svg class="select-chevron"[^>]*aria-hidden="true">`), `${id} must use the shared select field`);
   }
   assert.match(stylesheet, /\.select-field select \{[^}]*appearance:\s*none;/);
-  assert.match(html, /id="close-settings"[^>]*aria-label="Close settings"><svg[^>]*aria-hidden="true">/);
+  // Escape, the Settings button, and clicking outside close the panel, as with the toolbar menus.
+  assert.doesNotMatch(html, /close-settings|Close settings/);
 });
 
 function startupLayout(storedValue) {
@@ -137,7 +138,7 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   assert.equal(options.getStorage, environment.settingsStorage);
   assert.equal(options.action, environment.settingsAction);
   assert.equal(options.panel, environment.settingsPanel);
-  assert.deepEqual(options.closeButton, { selector: "#close-settings" });
+  assert.equal("closeButton" in options, false);
   assert.equal(options.themeGroup, environment.darkMode);
   assert.equal(options.tagLayoutControl, environment.tagLayoutControl);
   assert.equal(options.tagLayout, "appleMusic");
@@ -207,18 +208,13 @@ test("the Settings panel does not open over a dialog", () => {
   assert.equal(h.dom.pendingFrames(), 0);
 });
 
-test("the Settings button and Close button close the panel and return focus to Settings", () => {
+test("the Settings button closes the panel and returns focus to Settings", () => {
   const h = settingsHarness();
   h.click();
   h.click();
   assert.equal(h.isOpen(), false);
   assert.equal(h.expanded(), "false");
   assert.equal(h.action.focusCount, 1);
-  h.click();
-  h.closeButton.onclick();
-  assert.equal(h.isOpen(), false);
-  assert.equal(h.expanded(), "false");
-  assert.equal(h.action.focusCount, 2);
   assert.equal(h.dom.document.activeElement, h.action);
 });
 

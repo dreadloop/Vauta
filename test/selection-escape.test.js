@@ -64,7 +64,7 @@ test("Escape leaves selection intact when another interaction owns it", () => {
     (c, e) => { e.defaultPrevented = true; },
     (c, e) => { e.repeat = true; },
     (c, e) => { e.key = "Enter"; },
-    (c, e) => { e.target.closest = () => ({}); },
+    (c, e) => { e.target.closest = selector => selector.startsWith("input") ? {} : null; },
     ...["startupRecoveryBlocked", "nativePickerOpen", "saveWaiting", "savingChanges", "revertingSelection"].map(key => c => { c[key] = true; }),
     c => { c.state.editing = {}; },
     c => { c.find.state.open = true; },
@@ -77,6 +77,29 @@ test("Escape leaves selection intact when another interaction owns it", () => {
     context.handleSelectionEscape(event);
     assert.equal(context.state.selected.size, 4);
     assert.deepEqual(cancelled, []);
+  }
+});
+
+test("one Escape on a toolbar button drops its focus and clears the selection", () => {
+  for (const count of [0, 2]) {
+    const { context, event } = harness(count);
+    let blurred = false;
+    const button = { blur() { blurred = true; } };
+    event.target.closest = selector => selector === "#app-toolbar button" ? button : null;
+    context.handleSelectionEscape(event);
+    assert.equal(blurred, true);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(context.state.selected.size, 0);
+  }
+  // A menu or panel opened from the toolbar takes Escape before the toolbar does.
+  for (const name of ["findMenu", "toolsMenu", "settingsPanel"]) {
+    const { context, event } = harness();
+    let blurred = false;
+    event.target.closest = selector => selector === "#app-toolbar button" ? { blur() { blurred = true; } } : null;
+    context[name].classList.contains = () => false;
+    context.handleSelectionEscape(event);
+    assert.equal(blurred, false, name);
+    assert.equal(event.defaultPrevented, false, name);
   }
 });
 

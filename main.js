@@ -1162,7 +1162,7 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
 find.rebuildFieldOptions();
 const { close: closeSettingsPanel } = installSettingsPanel({
   document, window, getStorage: settingsStorage,
-  action: settingsAction, panel: settingsPanel, closeButton: $("#close-settings"), themeGroup: darkMode,
+  action: settingsAction, panel: settingsPanel, themeGroup: darkMode,
   tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu: find.closeMenu, closeToolsMenu,
 });
 $("#confirm-cover-without-undo").onclick = () => settleCoverConfirmation(true);
@@ -2762,10 +2762,18 @@ document.addEventListener("keydown", event => {
 });
 function handleSelectionEscape(event) {
   if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
-  if (startupRecoveryBlocked || nativePickerOpen || state.editing || saveWaiting || savingChanges || revertingSelection) return;
-  if (!state.selected.size || find.state.open || !findMenu.classList.contains("hidden")
+  if (startupRecoveryBlocked || nativePickerOpen || find.state.open || !findMenu.classList.contains("hidden")
     || !toolsMenu.classList.contains("hidden") || !contextMenu.classList.contains("hidden")
     || !settingsPanel.classList.contains("hidden") || document.querySelector(".modal:not(.hidden)")) return;
+  // Closing a menu or Settings returns focus to its toolbar button, and that
+  // ring would otherwise stay until a click. The same press also clears the
+  // selection below, so Escape never spends a press on focus alone.
+  const toolbarControl = event.target.closest?.("#app-toolbar button");
+  if (toolbarControl) {
+    event.preventDefault();
+    toolbarControl.blur();
+  }
+  if (state.editing || saveWaiting || savingChanges || revertingSelection || !state.selected.size) return;
   if (event.target.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
   event.preventDefault();
   clearUserSelection();

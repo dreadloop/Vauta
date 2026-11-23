@@ -128,6 +128,8 @@ Use:
 
 Escape first cancels an active cell edit or dismisses an open menu, panel, Find
 bar, or dialog, preserving the selection. Press it again to clear selection.
+When a toolbar button has focus, such as the button whose menu or panel you just
+closed, the same press also removes that focus.
 Clearing selection leaves values, unsaved changes, and undo history intact.
 Escape never exits the main editor's fullscreen mode, even with no selection;
 use the normal window fullscreen controls instead.

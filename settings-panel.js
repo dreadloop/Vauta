@@ -30,7 +30,7 @@ export function savePinnedColumn(getStorage, column, warn = console.warn) {
 // Applying a tag layout rewrites the grid, selection, and Find state, so main.js
 // keeps applyTagLayout and the Find and Tools menus; the panel receives them.
 export function installSettingsPanel({
-  document, window, getStorage, action, panel, closeButton, themeGroup, tagLayoutControl, tagLayout,
+  document, window, getStorage, action, panel, themeGroup, tagLayoutControl, tagLayout,
   applyTagLayout, closeFindMenu, closeToolsMenu, warn = console.warn,
 }) {
   const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -83,7 +83,6 @@ export function installSettingsPanel({
     if (panel.classList.contains("hidden")) open();
     else close({ returnFocus: true });
   };
-  closeButton.onclick = () => close({ returnFocus: true });
   panel.addEventListener("focusout", event => {
     const nextFocus = event.relatedTarget;
     if (nextFocus && !panel.contains(nextFocus) && nextFocus !== action) close();

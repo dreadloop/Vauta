@@ -59,7 +59,7 @@ export async function runZoom(browser, fixture, context) {
   await chooseZoom(browser, 120);
   assert.deepEqual(await nativeSize(browser), native);
   assert.equal(JSON.parse(readFileSync(path.join(appDataDirectory, "zoom-preference.json"))), 120);
-  await browser.click("#close-settings");
+  await browser.click("#settings-action");
   const cell = 'tbody tr[data-row="0"] td[data-key="title"]';
   await browser.executeSync(`const cell = document.querySelector(arguments[0]); cell.dispatchEvent(new MouseEvent("dblclick", {bubbles:true})); const input = cell.querySelector("input"); input.value = "Pending zoom edit"; input.focus(); input.setSelectionRange(2, 7); window.__zoomInput = input;`, [cell]);
   await zoomKey(browser, "="); await waitZoom(browser, 130);
@@ -162,7 +162,7 @@ export async function runZoomLayout(browser, fixture) {
         await browser.click("#settings-action");
         assert(await browser.executeSync('const panel=document.querySelector("#settings-panel").getBoundingClientRect();const zoom=document.querySelector("#zoom-level").getBoundingClientRect();const viewport=document.documentElement.getBoundingClientRect();return panel.right<=viewport.right && panel.bottom<=viewport.bottom && zoom.right<=viewport.right && zoom.bottom<=viewport.bottom;'));
         await capture(`main-${width}-${percent}-${theme}-${layout}`);
-        await browser.click("#close-settings");
+        await browser.click("#settings-action");
         await browser.click("#find-action");
         const findView = await browser.executeSync('const r=document.querySelector("#find-bar").getBoundingClientRect();const viewport=document.documentElement.getBoundingClientRect(); return {right:r.right,bottom:r.bottom,width:viewport.right,height:viewport.bottom,children:[...document.querySelectorAll("#find-bar input, #find-bar button, #find-bar select")].filter(n=>n.offsetParent).map(n=>({id:n.id,left:n.getBoundingClientRect().left,right:n.getBoundingClientRect().right}))};');
         if (!(findView.right <= findView.width && findView.bottom < findView.height)) await capture("find-failure");
@@ -245,7 +245,7 @@ export async function runZoomMenuFallback(browser, fixture, context) {
   const snapshot = await invoke(browser, "get_zoom");
   assert.equal(snapshot.nativeShortcuts, false);
   if (mac) assert.equal(await invoke(browser, "dispatch_e2e_zoom_key", {key:"="}), false, "Failed setup leaves no native zoom accelerator");
-  await browser.click("#settings-action"); await chooseZoom(browser, 120); await browser.click("#close-settings");
+  await browser.click("#settings-action"); await chooseZoom(browser, 120); await browser.click("#settings-action");
   const cell = 'tbody tr[data-row="0"] td[data-key="title"]';
   await browser.executeSync(`document.querySelector(arguments[0]).dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));const input=document.querySelector(arguments[0]+" input"); input.value="Retained fallback edit";input.focus();input.setSelectionRange(3,8);window.__zoomInput=input;`,[cell]);
   for (const [key, percent] of [["=",130],["+",140],["-",130],["0",100]]) {

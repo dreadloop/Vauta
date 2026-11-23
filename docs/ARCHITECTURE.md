@@ -123,11 +123,12 @@ at the active cell. The Find menu (in `find-replace.js`), Tools menu, and cell c
 `installMenuKeyboard` from `menus.js`, which handles Arrow, Home, End, and Escape.
 The column header menu in `menus.js` (`installColumnContextMenu`) shares it too.
 
-The main editor reserves Escape for editing cancellation, surface dismissal, and
-selection clearing. A document handler clears selection only after existing
-handlers have had the opportunity to consume the event; a separate window handler
-prevents the default fullscreen-exit behavior even when selection clearing is
-ineligible. Explicit user selection clearing cancels scheduled drag work before
+The main editor reserves Escape for editing cancellation, surface dismissal,
+toolbar focus release, and selection clearing. A document handler runs only after
+existing handlers have had the opportunity to consume the event. It clears
+selection, and when a toolbar button has focus the same press blurs that button.
+A separate window handler prevents the default fullscreen-exit behavior even when
+selection clearing is ineligible. Explicit user selection clearing cancels scheduled drag work before
 resetting selection state and controls.
 
 The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,

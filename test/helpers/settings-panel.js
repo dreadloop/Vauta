@@ -45,19 +45,18 @@ export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotif
   const panel = fakeElement(dom, { hidden: true, name: "panel" });
   // Nodes that carry insidePanel stand for the panel's own controls.
   panel.contains = node => node === panel || node?.insidePanel === true;
-  const closeButton = fakeElement(dom, { name: "close-settings" });
   const tagLayoutControl = fakeElement(dom, { name: "tag-layout" });
   const log = { closedFind: 0, closedTools: 0, layouts: [], warnings: [] };
   const api = installSettingsPanel({
     document: dom.document, window: dom.window, getStorage: () => { env.getStorageCalls += 1; return env.storage; },
-    action, panel, closeButton, themeGroup, tagLayoutControl, tagLayout,
+    action, panel, themeGroup, tagLayoutControl, tagLayout,
     applyTagLayout: (layout, options) => log.layouts.push([layout, options]),
     closeFindMenu: () => { log.closedFind += 1; },
     closeToolsMenu: () => { log.closedTools += 1; },
     warn: (message, error) => log.warnings.push([message, error?.message]),
   });
   return {
-    dom, env, radios, themeGroup, action, panel, closeButton, tagLayoutControl, log, api,
+    dom, env, radios, themeGroup, action, panel, tagLayoutControl, log, api,
     isOpen: () => !panel.classes.has("hidden"),
     expanded: () => action.getAttribute("aria-expanded"),
     checkedTheme: () => Object.entries(radios).find(([, input]) => input.checked)?.[0] ?? null,
