@@ -95,13 +95,15 @@ export function readFlacFixture(filePath) {
   const { blocks, audioOffset } = metadataBlocks(contents);
   const comments = blocks.find(block => block.type === 4);
   const values = comments ? readVorbisComments(contents, comments) : new Map();
-  const first = key => values.get(key)?.[0];
+  // Tags use ID3 frame IDs so journeys compare every format the same way.
+  // Several values join with NUL, as ID3v2.4 stores them.
   const tags = {};
   for (const [key, target] of [
     ["TITLE", "TIT2"], ["ARTIST", "TPE1"], ["ALBUMARTIST", "TPE2"],
     ["ALBUM", "TALB"], ["GENRE", "TCON"], ["TRACKNUMBER", "TRCK"],
+    ["DATE", "TDRC"], ["COMPOSER", "TCOM"], ["COMPILATION", "TCMP"],
   ]) {
-    const value = first(key);
+    const value = values.get(key)?.join("\0");
     if (value !== undefined) tags[target] = value;
   }
   return {

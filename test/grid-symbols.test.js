@@ -14,7 +14,7 @@ class FakeElement {
     this.attributes = {};
     this.children = [];
     this.text = "";
-    this.classList = { add() {} };
+    this.classList = { add() {}, remove() {} };
   }
   get firstElementChild() { return this.children[0] || null; }
   get textContent() { return this.text; }

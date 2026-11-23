@@ -11,6 +11,7 @@ use super::{
         replace_registered_files_after_commit, FileMutationCoordinator, FileMutationGuard,
         FileMutationKind, SessionFileRegistry,
     },
+    tag_fields::TagField,
     transaction_data_dir, ImportCoordinator, MAX_IMPORTED_TRACKS,
 };
 use crate::filename_rules::{
@@ -19,7 +20,6 @@ use crate::filename_rules::{
 use crate::fs_durable::{rename_without_replace, sync_directory, transaction_path};
 use serde::{Deserialize, Serialize};
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     fs,
     io::ErrorKind,
@@ -106,40 +106,40 @@ enum PatternPart {
     Field(TagField),
 }
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-enum TagField {
-    Artist,
-    Title,
-    Album,
-    AlbumArtist,
-    Genre,
-    TrackNumber,
-}
+/// Each `{Token}` a filename pattern accepts and the tag field it reads.
+const PATTERN_FIELDS: [(&str, TagField); 8] = [
+    ("Artist", TagField::Artist),
+    ("Title", TagField::Title),
+    ("Album", TagField::Album),
+    ("AlbumArtist", TagField::AlbumArtist),
+    ("Genre", TagField::Genre),
+    ("TrackNumber", TagField::TrackNumber),
+    ("DiscNumber", TagField::DiscNumber),
+    ("Year", TagField::Year),
+];
+const PATTERN_FIELD_LIST: &str =
+    "Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year";
 
-impl TagField {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Artist => "Artist",
-            Self::Title => "Title",
-            Self::Album => "Album",
-            Self::AlbumArtist => "Album Artist",
-            Self::Genre => "Genre",
-            Self::TrackNumber => "Track #",
+/// The text a field contributes to a filename: the grid's value, except that
+/// track numbers are padded to two digits so files sort in order and Year
+/// keeps only the year of a full date.
+fn pattern_value(field: TagField, metadata: &AudioMetadata) -> String {
+    let value = metadata.field(field);
+    match field {
+        TagField::TrackNumber if !value.is_empty() => format!("{value:0>2}"),
+        TagField::Year => {
+            let year = value.trim();
+            match year.get(..4) {
+                Some(digits)
+                    if digits.bytes().all(|byte| byte.is_ascii_digit())
+                        && !year[4..].starts_with(|character: char| character.is_ascii_digit()) =>
+                {
+                    digits.to_string()
+                }
+                _ => value,
+            }
         }
-    }
-
-    fn value(self, metadata: &AudioMetadata) -> Cow<'_, str> {
-        match self {
-            Self::Artist => Cow::Borrowed(metadata.artist()),
-            Self::Title => Cow::Borrowed(metadata.title()),
-            Self::Album => Cow::Borrowed(metadata.album()),
-            Self::AlbumArtist => Cow::Borrowed(metadata.album_artist()),
-            Self::Genre => Cow::Borrowed(metadata.genre()),
-            Self::TrackNumber => metadata
-                .track_number()
-                .map(|number| Cow::Owned(format!("{number:02}")))
-                .unwrap_or(Cow::Borrowed("")),
-        }
+        _ => value,
     }
 }
 
@@ -327,19 +327,14 @@ fn parse_scheme(scheme: &str) -> Result<Vec<PatternPart>, String> {
                     return Err("The filename pattern contains an unmatched '{'".to_string());
                 };
                 let token = &remainder[..relative_end];
-                let field = match token {
-                    "Artist" => TagField::Artist,
-                    "Title" => TagField::Title,
-                    "Album" => TagField::Album,
-                    "AlbumArtist" => TagField::AlbumArtist,
-                    "Genre" => TagField::Genre,
-                    "TrackNumber" => TagField::TrackNumber,
-                    "" => {
-                        return Err("Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces.".to_string())
+                let field = match PATTERN_FIELDS.iter().find(|(name, _)| *name == token) {
+                    Some((_, field)) => *field,
+                    None if token.is_empty() => {
+                        return Err(format!("Enter {PATTERN_FIELD_LIST} inside the braces."))
                     }
-                    _ => {
+                    None => {
                         return Err(format!(
-                            "Unknown field '{{{token}}}'. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber"
+                            "Unknown field '{{{token}}}'. Use {PATTERN_FIELD_LIST}"
                         ))
                     }
                 };
@@ -391,7 +386,7 @@ fn render_scheme(parts: &[PatternPart], metadata: &AudioMetadata) -> Result<Stri
         match part {
             PatternPart::Literal(value) => rendered.push_str(value),
             PatternPart::Field(field) => {
-                let value = field.value(metadata);
+                let value = pattern_value(*field, metadata);
                 if value.trim().is_empty() {
                     if !missing.contains(field) {
                         missing.push(*field);
@@ -1550,6 +1545,36 @@ mod tests {
     }
 
     #[test]
+    fn disc_and_year_tokens_render_the_disc_and_the_year_of_a_date() {
+        let root = TempDir::new();
+        let source = root.0.join("Original.mp3");
+        tagged_mp3(&source, "One", "Title", "Album");
+        let mut metadata = AudioMetadata::read_from_path(&source).unwrap();
+        metadata.set_field(TagField::Artist, "One; Two").unwrap();
+        metadata.set_field(TagField::Year, "1997-05-12").unwrap();
+        metadata.set_field(TagField::DiscNumber, "2").unwrap();
+        metadata.set_field(TagField::TrackNumber, "4").unwrap();
+        let parts = parse_scheme("{Artist} ({Year}) {DiscNumber}-{TrackNumber} {Title}").unwrap();
+        assert_eq!(
+            render_scheme(&parts, &metadata).unwrap(),
+            "One; Two (1997) 2-04 Title"
+        );
+
+        // A year that does not start a date is used as written.
+        let mut tag = Tag::new();
+        tag.set_text("TDRC", "Spring 97");
+        let metadata = AudioMetadata::Mp3(Some(tag));
+        assert_eq!(
+            render_scheme(&parse_scheme("{Year}").unwrap(), &metadata).unwrap(),
+            "Spring 97"
+        );
+        assert_eq!(
+            render_scheme(&parse_scheme("{DiscNumber}").unwrap(), &metadata).unwrap_err(),
+            "Disc # is empty"
+        );
+    }
+
+    #[test]
     fn extended_patterns_read_saved_tags_without_modifying_any_audio_format() {
         let root = TempDir::new();
         let parts =
@@ -1569,16 +1594,22 @@ mod tests {
                 _ => unreachable!(),
             }
             let mut metadata = AudioMetadata::read_from_path(&source).unwrap();
-            metadata.set_album_artist("Album Artist");
-            metadata.set_album("Album");
-            metadata.set_title("Title");
-            metadata.set_genre("Jazz/Funk");
-            metadata.set_track_number(Some(7)).unwrap();
+            metadata
+                .set_field(TagField::AlbumArtist, "Album Artist")
+                .unwrap();
+            metadata.set_field(TagField::Album, "Album").unwrap();
+            metadata.set_field(TagField::Title, "Title").unwrap();
+            metadata.set_field(TagField::Genre, "Jazz/Funk").unwrap();
+            metadata.set_field(TagField::TrackNumber, "7").unwrap();
             metadata.write_to_path(&source).unwrap();
             // Planning must read the saved values, even if an editor has pending edits.
-            metadata.set_album_artist("Unsaved Album Artist");
-            metadata.set_genre("Unsaved Genre");
-            metadata.set_track_number(Some(99)).unwrap();
+            metadata
+                .set_field(TagField::AlbumArtist, "Unsaved Album Artist")
+                .unwrap();
+            metadata
+                .set_field(TagField::Genre, "Unsaved Genre")
+                .unwrap();
+            metadata.set_field(TagField::TrackNumber, "99").unwrap();
             let before = fs::read(&source).unwrap();
             let candidate = plan_one(source.clone(), &parts, 0);
             assert_eq!(candidate.preview.status, "ready");
@@ -1591,13 +1622,13 @@ mod tests {
             assert!(candidate.planned.is_some());
             assert_eq!(fs::read(&source).unwrap(), before);
             let saved = AudioMetadata::read_from_path(&source).unwrap();
-            assert_eq!(saved.album_artist(), "Album Artist");
-            assert_eq!(saved.genre(), "Jazz/Funk");
-            assert_eq!(saved.track_number(), Some(7));
+            assert_eq!(saved.field(TagField::AlbumArtist), "Album Artist");
+            assert_eq!(saved.field(TagField::Genre), "Jazz/Funk");
+            assert_eq!(saved.field(TagField::TrackNumber), "7");
 
-            metadata.set_album_artist("");
-            metadata.set_genre("");
-            metadata.set_track_number(None).unwrap();
+            metadata.set_field(TagField::AlbumArtist, "").unwrap();
+            metadata.set_field(TagField::Genre, "").unwrap();
+            metadata.set_field(TagField::TrackNumber, "").unwrap();
             metadata.write_to_path(&source).unwrap();
             let before = fs::read(&source).unwrap();
             let candidate = plan_one(source.clone(), &parts, 0);
@@ -1617,10 +1648,13 @@ mod tests {
             ("", "Enter a filename pattern"),
             ("{Artist", "The filename pattern contains an unmatched '{'"),
             ("Title}", "The filename pattern contains an unmatched '}'"),
-            ("{}", "Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces."),
+            (
+                "{}",
+                "Enter Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year inside the braces.",
+            ),
             (
                 "{Unknown}",
-                "Unknown field '{Unknown}'. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber",
+                "Unknown field '{Unknown}'. Use Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year",
             ),
             (
                 "literal",
@@ -1807,9 +1841,10 @@ mod tests {
         let candidate = plan_one(path.clone(), &parts, 0);
 
         assert_eq!(candidate.preview.status, "ready");
+        // The fixture stores two ARTIST comments, shown as the grid shows them.
         assert_eq!(
             candidate.preview.proposed_filename.as_deref(),
-            Some("Original artist - Original title.FLAC")
+            Some("Original artist; Second artist - Original title.FLAC")
         );
         assert!(candidate.planned.is_some());
         assert_eq!(fs::read(path).unwrap(), original);

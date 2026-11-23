@@ -78,7 +78,7 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
   Node tests.
 - Keep DOM wiring, Tauri calls, and session orchestration in `main.js`. Cohesive
   UI controllers such as `zoom.js`, `toolbar-fit.js`, `artwork-drop.js`, `startup-open.js`, `menus.js`,
-  `settings-panel.js`, and `find-replace.js`, and the temporary cover ownership and load queue in
+  `settings-panel.js`, `custom-layout.js`, and `find-replace.js`, and the temporary cover ownership and load queue in
   `cover-store.js`, may
   own their bounded interaction state; `main.js` connects them to the editor and
   native events. Each exports a factory or installer that receives `invoke`, event
@@ -89,6 +89,11 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
   and planning, reject stale results, and gate apply behind confirmation.
 - Put filesystem, native dialog, format-specific metadata, image, clipboard, lifecycle, and durable
   recovery behavior in Rust.
+- To add a tag field, add it to `TagField::ALL` in `src-tauri/src/tag_fields.rs`,
+  map it in `AudioMetadata::field` and `set_field` for every format, and add its
+  entry to `tagFieldDefinitions` in `track-state.js` at the same position. The
+  registry test fails until the keys, labels, and kinds match. Leave out fields
+  that other software computes, such as ReplayGain or MusicBrainz IDs.
 - Do not duplicate filename, artwork, or save safety validation only in JavaScript.
   The native boundary must reject unsafe input independently.
 

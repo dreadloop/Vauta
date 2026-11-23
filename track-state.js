@@ -1,20 +1,56 @@
+// Columns in grid order. Tag fields match `TagField::ALL` in
+// `src-tauri/src/tag_fields.rs`, which checks the keys, labels, and kinds here.
+// `group` places a field in the Custom layout dialog; Art, Title, and Filename
+// are always shown. Widths are the column's default and minimum. A `multiline`
+// field edits in a text area where Shift+Enter adds a line break; the number is
+// the most lines it shows before scrolling.
 export const tagFieldDefinitions = Object.freeze({
   coverPath: Object.freeze({ label: "Art", column: "cover_path", searchable: false }),
-  title: Object.freeze({ label: "Title", column: "title", searchable: true }),
-  artist: Object.freeze({ label: "Artist", column: "artist", searchable: true }),
-  albumArtist: Object.freeze({ label: "Album Artist", column: "album_artist", searchable: true }),
-  album: Object.freeze({ label: "Album", column: "album", searchable: true }),
-  genre: Object.freeze({ label: "Genre", column: "genre", searchable: true }),
-  trackNumber: Object.freeze({ label: "Track #", column: "track_number", searchable: true }),
+  title: Object.freeze({ label: "Title", column: "title", searchable: true, kind: "text", width: 240, minWidth: 110 }),
+  artist: Object.freeze({ label: "Artist", column: "artist", searchable: true, kind: "text", group: "General", width: 200, minWidth: 110 }),
+  albumArtist: Object.freeze({ label: "Album Artist", column: "album_artist", searchable: true, kind: "text", group: "General", width: 200, minWidth: 110 }),
+  album: Object.freeze({ label: "Album", column: "album", searchable: true, kind: "text", group: "General", width: 200, minWidth: 110 }),
+  genre: Object.freeze({ label: "Genre", column: "genre", searchable: true, kind: "text", group: "General", width: 180, minWidth: 110 }),
+  year: Object.freeze({ label: "Year", column: "year", searchable: true, kind: "date", group: "General", width: 100, minWidth: 70 }),
+  trackNumber: Object.freeze({ label: "Track #", column: "track_number", searchable: true, kind: "number", group: "Numbering", width: 100, minWidth: 70 }),
+  trackTotal: Object.freeze({ label: "Track Total", column: "track_total", searchable: true, kind: "number", group: "Numbering", width: 110, minWidth: 70 }),
+  discNumber: Object.freeze({ label: "Disc #", column: "disc_number", searchable: true, kind: "number", group: "Numbering", width: 90, minWidth: 70 }),
+  discTotal: Object.freeze({ label: "Disc Total", column: "disc_total", searchable: true, kind: "number", group: "Numbering", width: 110, minWidth: 70 }),
+  composer: Object.freeze({ label: "Composer", column: "composer", searchable: true, kind: "text", group: "Credits", width: 200, minWidth: 110 }),
+  conductor: Object.freeze({ label: "Conductor", column: "conductor", searchable: true, kind: "text", group: "Credits", width: 200, minWidth: 110 }),
+  lyricist: Object.freeze({ label: "Lyricist", column: "lyricist", searchable: true, kind: "text", group: "Credits", width: 200, minWidth: 110 }),
+  grouping: Object.freeze({ label: "Grouping", column: "grouping", searchable: true, kind: "text", group: "General", width: 180, minWidth: 110 }),
+  comment: Object.freeze({ label: "Comment", column: "comment", searchable: true, kind: "text", group: "General", width: 240, minWidth: 110, multiline: 8 }),
+  lyrics: Object.freeze({ label: "Lyrics", column: "lyrics", searchable: true, kind: "text", group: "General", width: 240, minWidth: 110, multiline: 15 }),
+  compilation: Object.freeze({ label: "Compilation", column: "compilation", searchable: true, kind: "flag", group: "General", width: 120, minWidth: 90 }),
+  bpm: Object.freeze({ label: "BPM", column: "bpm", searchable: true, kind: "number", group: "Numbering", width: 80, minWidth: 60 }),
+  originalYear: Object.freeze({ label: "Original Year", column: "original_year", searchable: true, kind: "date", group: "Release", width: 130, minWidth: 90 }),
+  label: Object.freeze({ label: "Label", column: "label", searchable: true, kind: "text", group: "Release", width: 180, minWidth: 110 }),
+  copyright: Object.freeze({ label: "Copyright", column: "copyright", searchable: true, kind: "text", group: "Release", width: 200, minWidth: 110 }),
+  isrc: Object.freeze({ label: "ISRC", column: "isrc", searchable: true, kind: "text", group: "Release", width: 140, minWidth: 90 }),
+  titleSort: Object.freeze({ label: "Title Sort", column: "title_sort", searchable: true, kind: "text", group: "Sorting", width: 200, minWidth: 110 }),
+  artistSort: Object.freeze({ label: "Artist Sort", column: "artist_sort", searchable: true, kind: "text", group: "Sorting", width: 200, minWidth: 110 }),
+  albumSort: Object.freeze({ label: "Album Sort", column: "album_sort", searchable: true, kind: "text", group: "Sorting", width: 200, minWidth: 110 }),
+  albumArtistSort: Object.freeze({ label: "Album Artist Sort", column: "album_artist_sort", searchable: true, kind: "text", group: "Sorting", width: 200, minWidth: 110 }),
   filename: Object.freeze({ label: "Filename", column: "filename", searchable: true }),
 });
 export const tagLayoutPresets = Object.freeze({
   spotify: Object.freeze(["coverPath", "title", "artist", "album", "filename"]),
   appleMusic: Object.freeze(["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]),
 });
+export const tagLayouts = Object.freeze([...Object.keys(tagLayoutPresets), "custom"]);
+export const customLayoutGroups = Object.freeze(["General", "Numbering", "Credits", "Release", "Sorting"]);
+// Fields the Custom layout can show or hide, in grid order.
+export const customLayoutFields = Object.freeze(Object.keys(tagFieldDefinitions).filter(field => tagFieldDefinitions[field].group));
+// Custom starts from the Apple Music columns.
+export const defaultCustomLayoutFields = Object.freeze(tagLayoutPresets.appleMusic.filter(field => customLayoutFields.includes(field)));
 export const supportedEditableTrackFields = Object.freeze(Object.keys(tagFieldDefinitions));
+// Tag text fields, excluding Art and Filename.
+export const tagTextFields = Object.freeze(supportedEditableTrackFields.filter(field => tagFieldDefinitions[field].kind));
 export const editableTrackFields = tagLayoutPresets.spotify;
 export const searchableTrackFields = Object.freeze(editableTrackFields.filter(field => tagFieldDefinitions[field].searchable));
+// Cell selection and Find keep one bit per column in a 32-bit mask.
+if (supportedEditableTrackFields.length > 31) throw new Error("Too many grid columns for a field mask.");
 export const embeddedArtworkKey = "embedded-artwork";
 export const maxClipboardTextBytes = 4 * 1024 * 1024;
 export const maxClipboardCells = 250_000;
@@ -155,11 +191,20 @@ export function createBoundedSearchIndex(limit = maxSearchIndexBytes) {
   };
   return cache;
 }
-export const filenameSchemeFields = ["Artist", "Title", "Album", "AlbumArtist", "Genre", "TrackNumber"];
-const filenameSchemeFieldList = "Artist, Title, Album, AlbumArtist, Genre, or TrackNumber";
-export const adjustableColumnNames = ["row", "title", "artist", "album_artist", "album", "genre", "track_number"];
-export const columnWidthDefaults = Object.freeze({ row: 42, cover_path: 45, title: 240, artist: 200, album_artist: 200, album: 200, genre: 180, track_number: 100, filename: 255 });
-export const columnWidthMinimums = Object.freeze({ row: 32, title: 110, artist: 110, album_artist: 110, album: 110, genre: 110, track_number: 70, filename: 110 });
+export const filenameSchemeFields = ["Artist", "Title", "Album", "AlbumArtist", "Genre", "TrackNumber", "DiscNumber", "Year"];
+const filenameSchemeFieldList = "Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year";
+const tagColumnDefinitions = tagTextFields.map(field => tagFieldDefinitions[field]);
+export const adjustableColumnNames = ["row", ...tagColumnDefinitions.map(definition => definition.column)];
+export const columnWidthDefaults = Object.freeze({
+  row: 42, cover_path: 45,
+  ...Object.fromEntries(tagColumnDefinitions.map(definition => [definition.column, definition.width])),
+  filename: 255,
+});
+export const columnWidthMinimums = Object.freeze({
+  row: 32,
+  ...Object.fromEntries(tagColumnDefinitions.map(definition => [definition.column, definition.minWidth])),
+  filename: 110,
+});
 export const columnWidthMaximums = Object.freeze({ filename: 2000 });
 
 export const themeValues = Object.freeze(["auto", "light", "dark"]);
@@ -183,6 +228,7 @@ export function formatSchemeExample(scheme) {
   const examples = {
     Artist: "Example Artist", Title: "Example Title", Album: "Example Album",
     AlbumArtist: "Example Album Artist", Genre: "Rock", TrackNumber: "01",
+    DiscNumber: "1", Year: "1997",
   };
   // Scan once so escaped braces cannot hide a field inside {{{Title}}}.
   const example = String(scheme ?? "").replace(/{{|}}|\{([^{}]*)\}/g, (token, field) => {
@@ -239,29 +285,109 @@ export function formatterCounts(entries) {
 }
 
 export function sanitizeTagLayout(value) {
-  return Object.hasOwn(tagLayoutPresets, value) ? value : "spotify";
+  return tagLayouts.includes(value) ? value : "spotify";
 }
 
-export function fieldsForTagLayout(layout) {
-  return tagLayoutPresets[sanitizeTagLayout(layout)];
+// The Custom layout's chosen fields in grid order, or null when nothing valid
+// was stored, so the caller can tell a first use from an empty choice.
+export function sanitizeCustomLayoutFields(value) {
+  if (!Array.isArray(value)) return null;
+  return customLayoutFields.filter(field => value.includes(field));
 }
 
-export function searchableFieldsForTagLayout(layout) {
-  return fieldsForTagLayout(layout).filter(field => tagFieldDefinitions[field].searchable);
+export function fieldsForTagLayout(layout, customFields = defaultCustomLayoutFields) {
+  const sanitized = sanitizeTagLayout(layout);
+  if (sanitized !== "custom") return tagLayoutPresets[sanitized];
+  const chosen = sanitizeCustomLayoutFields(customFields) ?? defaultCustomLayoutFields;
+  return ["coverPath", "title", ...chosen, "filename"];
 }
 
-export function normalizeTrackNumber(value) {
-  const text = String(value ?? "").trim();
-  if (!text) return { valid: true, value: "" };
-  if (!/^[0-9]+$/.test(text)) return { valid: false, error: "Track # must be blank or a positive whole number. Entering 0 clears it." };
-  const significant = text.replace(/^0+/, "");
-  if (significant.length > 10) return { valid: false, error: "Track # must be 4,294,967,295 or less." };
-  const number = BigInt(significant || "0");
-  if (number < 1n) return { valid: true, value: "" };
-  if (number > 4_294_967_295n) {
-    return { valid: false, error: "Track # must be 4,294,967,295 or less." };
+export function searchableFieldsForTagLayout(layout, customFields) {
+  return fieldsForTagLayout(layout, customFields).filter(field => tagFieldDefinitions[field].searchable);
+}
+
+const flagValues = new Map([
+  ...["yes", "y", "true", "1", "x"].map(value => [value, "Yes"]),
+  ...["", "no", "n", "false", "0"].map(value => [value, ""]),
+]);
+
+// Matches `is_valid_date` in `src-tauri/src/tag_fields.rs`.
+export function isValidTagDate(value) {
+  const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  if (year === 0) return false;
+  if (match[2] === undefined) return true;
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return false;
+  if (match[3] === undefined) return true;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  const day = Number(match[3]);
+  return day >= 1 && day <= days;
+}
+
+// The value a field saves as, or why it cannot be saved. Native saves apply
+// the same rules (`canonical_value` in `tag_fields.rs`) and read the result
+// back, so the saved baseline always matches the file.
+export function normalizeFieldValue(field, value) {
+  const definition = tagFieldDefinitions[field];
+  const text = String(value ?? "");
+  switch (definition?.kind) {
+    case "number": {
+      const trimmed = text.trim();
+      if (!trimmed) return { valid: true, value: "" };
+      if (!/^[0-9]+$/.test(trimmed)) return { valid: false, error: `${definition.label} must be blank or a positive whole number. Entering 0 clears it.` };
+      const significant = trimmed.replace(/^0+/, "");
+      if (significant.length > 10 || BigInt(significant || "0") > 4_294_967_295n) {
+        return { valid: false, error: `${definition.label} must be 4,294,967,295 or less.` };
+      }
+      return { valid: true, value: significant };
+    }
+    case "date": {
+      const trimmed = text.trim();
+      return !trimmed || isValidTagDate(trimmed)
+        ? { valid: true, value: trimmed }
+        : { valid: false, error: `${definition.label} must be blank, a year such as 1997, or a date such as 1997-05-12.` };
+    }
+    case "flag": {
+      const flag = flagValues.get(text.trim().toLowerCase());
+      return flag === undefined
+        ? { valid: false, error: `${definition.label} must be Yes or blank.` }
+        : { valid: true, value: flag };
+    }
+    default:
+      return { valid: true, value: text };
   }
-  return { valid: true, value: number.toString() };
+}
+
+const numberTotals = Object.freeze([["trackNumber", "trackTotal"], ["discNumber", "discTotal"]]);
+
+// Normalizes the tag values an edit applies to one track. A value equal to the
+// saved one is kept as read, even when it does not follow the field's rules,
+// so reverting or reapplying a file's own value always works. A total needs
+// its number: clearing a number also clears its total, and a total cannot be
+// entered while the number is blank.
+export function normalizeTrackValues(track, values) {
+  const normalized = { ...values };
+  for (const key of Object.keys(values)) {
+    if (!tagTextFields.includes(key)) continue;
+    if (values[key] === (track.savedValues?.[key] ?? "")) continue;
+    const result = normalizeFieldValue(key, values[key]);
+    if (!result.valid) return { error: result.error };
+    normalized[key] = result.value;
+  }
+  for (const [number, total] of numberTotals) {
+    if (!Object.hasOwn(normalized, number) && !Object.hasOwn(normalized, total)) continue;
+    const nextNumber = Object.hasOwn(normalized, number) ? normalized[number] : track[number] || "";
+    const nextTotal = Object.hasOwn(normalized, total) ? normalized[total] : track[total] || "";
+    if (nextNumber || !nextTotal) continue;
+    if (Object.hasOwn(normalized, number) && !Object.hasOwn(normalized, total)) normalized[total] = "";
+    else if (nextTotal !== (track.savedValues?.[total] ?? "") || nextNumber !== (track.savedValues?.[number] ?? "")) {
+      return { error: `Enter a ${tagFieldDefinitions[number].label} before a ${tagFieldDefinitions[total].label}.` };
+    }
+  }
+  return { values: normalized };
 }
 
 function parsedCellId(cellId) {
@@ -711,11 +837,9 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
       return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: filenameError };
     }
     let nextValue = match.key === "filename" ? `${result.value}.${filenameExtension(track.filename)}` : result.value;
-    if (match.key === "trackNumber") {
-      const normalized = normalizeTrackNumber(nextValue);
-      if (!normalized.valid) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: normalized.error };
-      nextValue = normalized.value;
-    }
+    const normalized = normalizeTrackValues(track, { [match.key]: nextValue });
+    if (normalized.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: normalized.error };
+    nextValue = normalized.values[match.key];
     if (nextValue === track[match.key]) continue;
     plannedBytes += nextValue.length * 2;
     if (plannedBytes > maxPlanBytes) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: "The replacement is too large. Narrow the search and try again. No changes were applied." };
@@ -727,7 +851,9 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
   const changes = [];
   let fieldCount = 0;
   for (const { track, values } of pendingByTrackId.values()) {
-    const change = createTrackChange(track, values);
+    const normalized = normalizeTrackValues(track, values);
+    if (normalized.error) return { action: { type: "patch", changes: [] }, fieldCount: 0, trackCount: 0, replacementCount: 0, undoBytes: 0, error: normalized.error };
+    const change = createTrackChange(track, normalized.values);
     if (!change) continue;
     changes.push(change);
     fieldCount += Object.keys(change.after).filter(key => searchableFields.includes(key)).length;
@@ -740,6 +866,13 @@ export function findReplaceAction(tracks, matches, query, replacement, { caseSen
     replacementCount: replacements,
     undoBytes: findReplaceUndoBytes(action),
   };
+}
+
+function emptyFillError(field) {
+  const { label, kind } = tagFieldDefinitions[field];
+  if (kind === "number") return `${label} must be a positive whole number. 0 would leave it empty.`;
+  if (kind === "flag") return `Enter Yes to fill ${label}.`;
+  return `This text would leave ${label} empty.`;
 }
 
 function emptyFillPlan(error) {
@@ -762,7 +895,6 @@ export function fillEmptyAction(tracks, matches, value, { tracksById = null, sea
   const trackIndex = tracksById ?? new Map(tracks.map(track => [track.id, track]));
   const pendingByTrackId = new Map();
   const seen = new Set();
-  let nextTrackNumber;
   let fields = 0;
   let plannedBytes = 0;
   for (const match of matches) {
@@ -771,16 +903,10 @@ export function fillEmptyAction(tracks, matches, value, { tracksById = null, sea
     seen.add(identity);
     const track = trackIndex.get(match.trackId);
     if (!track || !isEmptyFieldValue(track[match.key])) continue;
-    let nextValue = inserted;
-    if (match.key === "trackNumber") {
-      if (nextTrackNumber === undefined) {
-        const normalized = normalizeTrackNumber(inserted);
-        if (!normalized.valid) return emptyFillPlan(normalized.error);
-        if (!normalized.value) return emptyFillPlan("Track # must be a positive whole number. 0 would leave it empty.");
-        nextTrackNumber = normalized.value;
-      }
-      nextValue = nextTrackNumber;
-    }
+    const normalized = normalizeFieldValue(match.key, inserted);
+    if (!normalized.valid) return emptyFillPlan(normalized.error);
+    if (!normalized.value) return emptyFillPlan(emptyFillError(match.key));
+    const nextValue = normalized.value;
     if (nextValue.length > maxTrackFieldLength) {
       return emptyFillPlan(`The fill text is too long. Use shorter text. No changes were applied.\nLimit: ${maxTrackFieldLength.toLocaleString("en-US")} UTF-16 code units.`);
     }
@@ -795,7 +921,9 @@ export function fillEmptyAction(tracks, matches, value, { tracksById = null, sea
   }
   const changes = [];
   for (const { track, values } of pendingByTrackId.values()) {
-    const change = createTrackChange(track, values);
+    const normalized = normalizeTrackValues(track, values);
+    if (normalized.error) return emptyFillPlan(normalized.error);
+    const change = createTrackChange(track, normalized.values);
     if (change) changes.push(change);
   }
   return {
@@ -847,16 +975,27 @@ function utf8ByteLength(value, limit = maxClipboardTextBytes) {
   return bytes;
 }
 
+function withoutFinalLineBreak(text) {
+  // Spreadsheet and text-editor copies end with one line terminator. It marks
+  // the end of the copied cell or row, not an extra empty row.
+  return text.endsWith("\r\n") ? text.slice(0, -2)
+    : text.endsWith("\n") || text.endsWith("\r") ? text.slice(0, -1)
+    : text;
+}
+
+// Copies quote a cell that holds a tab, a line break, or a leading quote, and
+// double its quotes, as spreadsheets do, so the cell survives a paste.
+export function clipboardCell(value) {
+  const text = String(value ?? "");
+  return /[\t\r\n]/.test(text) || text.startsWith('"') ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
 export function parseClipboardText(text) {
   if (typeof text !== "string") throw new Error("The clipboard does not contain text.");
   if (text.length > maxClipboardTextBytes || utf8ByteLength(text) > maxClipboardTextBytes) {
     throw new Error("Clipboard text exceeds 4 MiB. Copy less text and try again.");
   }
-  // Spreadsheet and text-editor copies end with one line terminator. It marks
-  // the end of the copied cell or row, not an extra empty row.
-  const content = text.endsWith("\r\n") ? text.slice(0, -2)
-    : text.endsWith("\n") || text.endsWith("\r") ? text.slice(0, -1)
-    : text;
+  const content = withoutFinalLineBreak(text);
   // Reject delimiter-heavy input before allocating a row/cell array for it.
   let cells = 1;
   for (let index = 0; index < content.length; index++) {
@@ -866,7 +1005,53 @@ export function parseClipboardText(text) {
       if (character === "\r" && content[index + 1] === "\n") index++;
     }
   }
-  return content.split(/\r\n|\n|\r/).map(line => line.split("\t"));
+  const atFieldEnd = index => index >= content.length || content[index] === "\t" || content[index] === "\n" || content[index] === "\r";
+  // A quoted cell counts only when it needed quoting: it holds a tab, a line
+  // break, or a doubled quote. Plain text such as "Heroes" keeps its quotes.
+  // Text that only looks quoted is read again as plain text, and this budget
+  // keeps that rereading linear in the clipboard's length.
+  let quoteBudget = 4 * content.length;
+  const quotedCell = start => {
+    let value = "";
+    let cursor = start + 1;
+    let needed = false;
+    while (quoteBudget > 0) {
+      const quote = content.indexOf('"', cursor);
+      if (quote < 0) { quoteBudget -= content.length - cursor; return null; }
+      quoteBudget -= quote + 1 - cursor;
+      const segment = content.slice(cursor, quote);
+      if (/[\t\r\n]/.test(segment)) needed = true;
+      if (content[quote + 1] === '"') {
+        value += `${segment}"`;
+        needed = true;
+        cursor = quote + 2;
+        continue;
+      }
+      return atFieldEnd(quote + 1) && needed ? { value: value + segment, end: quote + 1 } : null;
+    }
+    return null;
+  };
+  const rows = [[]];
+  for (let index = 0; ;) {
+    const quoted = content[index] === '"' ? quotedCell(index) : null;
+    let end = quoted?.end ?? index;
+    if (!quoted) while (!atFieldEnd(end)) end++;
+    rows.at(-1).push(quoted ? quoted.value : content.slice(index, end));
+    if (end >= content.length) return rows;
+    const separator = content[end];
+    index = end + (separator === "\r" && content[end + 1] === "\n" ? 2 : 1);
+    if (separator !== "\t") rows.push([]);
+  }
+}
+
+// Text pasted only into multi-line cells, such as lyrics copied from a web
+// page, is one value: its line breaks belong to the value, not to new rows.
+// Tabs still separate cells, and a quoted cell copied from Vauta still parses.
+export function clipboardMatrix(text, targetKeys) {
+  const matrix = parseClipboardText(text);
+  const multilineOnly = targetKeys.length > 0 && targetKeys.every(key => tagFieldDefinitions[key]?.multiline);
+  if (!multilineOnly || text.includes("\t") || matrix.length === 1) return matrix;
+  return [[withoutFinalLineBreak(text)]];
 }
 
 export function serializeSelectedText(tracks, selection, fields, bounds) {
@@ -893,7 +1078,7 @@ export function serializeSelectedText(tracks, selection, fields, bounds) {
       const value = selected && key !== "coverPath"
         ? (key === "filename" ? filenameStem(track.filename || "") : track[key] || "")
         : "";
-      if (!append(value)) return { ok: false, error: "Selected text exceeds 4 MiB. Copy fewer cells." };
+      if (!append(clipboardCell(value))) return { ok: false, error: "Selected text exceeds 4 MiB. Copy fewer cells." };
     }
   }
   return { ok: true, text: fragments.join("") };
@@ -965,13 +1150,12 @@ export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
   return updates;
 }
 
-// The first track-number error in a paste, found before any original cover is
+// The first invalid value in a paste, found before any original cover is
 // extracted or any confirmation is shown. updateTracks rejects the same values.
 export function pasteValueError(updates) {
-  for (const { values } of updates) {
-    if (!Object.hasOwn(values, "trackNumber")) continue;
-    const normalized = normalizeTrackNumber(values.trackNumber);
-    if (!normalized.valid) return normalized.error;
+  for (const { track, values } of updates) {
+    const normalized = normalizeTrackValues(track, values);
+    if (normalized.error) return normalized.error;
   }
   return "";
 }

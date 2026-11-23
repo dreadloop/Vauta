@@ -18,8 +18,8 @@ function editorHarness() {
   const context = {
     editable: ["coverPath", "title"], savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
     state: { tracks: [{ id: 1, title: "" }], editing: null, selected: { clear() {}, addCell() {} } },
-    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, cellAt: () => ({ replaceChildren() {} }),
-    setCellSelected() {}, displayValue: () => "", document: { createElement: () => input }, isImeKey,
+    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, cellAt: () => ({ replaceChildren() {}, classList: { toggle() {} } }),
+    setCellSelected() {}, displayValue: () => "", tagFieldDefinitions: {}, document: { createElement: () => input }, isImeKey,
     editingTarget: () => ({ row: 0, key: "title" }),
     commitEdit: value => { calls.push(["commitEdit", value]); return true; },
     stopEditing: () => calls.push(["stopEditing"]),
@@ -56,8 +56,9 @@ test("type-to-edit accepts AltGr characters while plain Ctrl shortcuts stay igno
     const event = press(key, init);
     return { calls, prevented: event.prevented };
   };
-  assert.deepEqual(typed("a", {}), { calls: [["editCell", 2, "title", false]], prevented: true });
-  assert.deepEqual(typed("€", { ctrlKey: true, altKey: true }), { calls: [["editCell", 2, "title", false]], prevented: true });
+  // Typing replaces the cell, so a multi-line value may be typed over.
+  assert.deepEqual(typed("a", {}), { calls: [["editCell", 2, "title", false, { replacing: true }]], prevented: true });
+  assert.deepEqual(typed("€", { ctrlKey: true, altKey: true }), { calls: [["editCell", 2, "title", false, { replacing: true }]], prevented: true });
   assert.deepEqual(typed("a", { ctrlKey: true }), { calls: [], prevented: false });
   assert.deepEqual(typed("a", { metaKey: true }), { calls: [], prevented: false });
 

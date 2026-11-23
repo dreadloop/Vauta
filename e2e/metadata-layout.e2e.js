@@ -20,6 +20,11 @@ async function headerLabels(browser) {
 export async function runMetadataLayouts(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   const previousLayout = await browser.executeSync(`return localStorage.getItem("vauta-tag-layout");`);
+  const previousCustom = await browser.executeSync(`
+    const stored = localStorage.getItem("vauta-custom-layout");
+    localStorage.removeItem("vauta-custom-layout");
+    return stored;
+  `);
   try {
     await chooseLayout(browser, "spotify");
     assert.deepEqual(await headerLabels(browser), ["#", "Art", "Title", "Artist", "Album", "Filename"]);
@@ -35,7 +40,7 @@ export async function runMetadataLayouts(browser, fixture) {
       })(),
     };`);
     assert.deepEqual(settings, { selected: "spotify", layouts: [
-      {value: "spotify", disabled: false}, {value: "appleMusic", disabled: false},
+      {value: "spotify", disabled: false}, {value: "appleMusic", disabled: false}, {value: "custom", disabled: false},
     ], panelInViewport: true });
 
     await chooseLayout(browser, "appleMusic");
@@ -82,10 +87,83 @@ export async function runMetadataLayouts(browser, fixture) {
     assert.equal(await browser.text(cell("albumArtist")), "Updated album artist");
     assert.equal(await browser.text(cell("genre")), "Updated genre");
     assert.equal(await browser.text(cell("trackNumber")), "4");
+
+    await runCustomLayout(browser, fixture);
   } finally {
     await browser.executeSync(`
-      if (arguments[0] === null) localStorage.removeItem("vauta-tag-layout");
-      else localStorage.setItem("vauta-tag-layout", arguments[0]);
-    `, [previousLayout]);
+      for (const [key, value] of [["vauta-tag-layout", arguments[0]], ["vauta-custom-layout", arguments[1]]]) {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      }
+    `, [previousLayout, previousCustom]);
   }
+}
+
+// Custom starts from the Apple Music columns, and Edit… appears only while
+// Custom is active. Each checkbox applies at once, and values follow their
+// field's rules.
+async function runCustomLayout(browser, fixture) {
+  const editRowHidden = () => browser.executeSync(`return document.querySelector("#custom-layout-row").classList.contains("hidden");`);
+  assert.equal(await editRowHidden(), true);
+  await browser.click("#settings-action");
+  await chooseLayout(browser, "custom");
+  assert.equal(await browser.executeSync(`return document.querySelector("#custom-layout-modal").classList.contains("hidden");`), true,
+    "choosing Custom does not open the dialog");
+  assert.deepEqual(await headerLabels(browser), ["#", "Art", "Title", "Artist", "Album Artist", "Album", "Genre", "Track #", "Filename"]);
+  assert.equal(await editRowHidden(), false);
+  await browser.click("#edit-custom-layout");
+  await browser.waitUntil(async () => browser.executeSync(
+    `return !document.querySelector("#custom-layout-modal").classList.contains("hidden");`,
+  ), 2_000, "Edit… opens the Custom layout dialog");
+  const checked = () => browser.executeSync(`return [...document.querySelectorAll("#custom-layout-groups input:checked")].map(input => input.value);`);
+  assert.deepEqual(await checked(), ["artist", "albumArtist", "album", "genre", "trackNumber"]);
+  for (const field of ["year", "composer", "comment", "compilation"]) {
+    await browser.click(`#custom-layout-groups input[value="${field}"]`);
+  }
+  assert.deepEqual(await headerLabels(browser), [
+    "#", "Art", "Title", "Artist", "Album Artist", "Album", "Genre", "Year", "Track #", "Composer", "Comment", "Compilation", "Filename",
+  ], "each checkbox applies before the dialog closes");
+  await browser.click("#custom-layout-done");
+  assert.equal(await browser.executeSync(`return document.querySelector("#custom-layout-modal").classList.contains("hidden");`), true);
+  assert.deepEqual(JSON.parse(await browser.executeSync(`return localStorage.getItem("vauta-custom-layout");`)),
+    ["artist", "albumArtist", "album", "genre", "year", "trackNumber", "composer", "comment", "compilation"]);
+
+  await editCell(browser, "year", "May 1997");
+  await browser.waitForText("#status", "Year must be blank, a year such as 1997, or a date such as 1997-05-12.");
+  assert.equal(await browser.attribute(`${cell("year")} input`, "aria-invalid"), "true");
+  await browser.pressEscape();
+  await editCell(browser, "year", "1997-05-12");
+  await editCell(browser, "composer", "Writer A, Writer B");
+  // Shift+Enter adds a line in Comment's editor; Enter saves it.
+  await browser.click(cell("comment"));
+  await browser.pressEnter();
+  const comment = await browser.waitForElement(`${cell("comment")} textarea`);
+  await browser.clear(comment);
+  await browser.sendKeys(comment, "Ripped from vinyl");
+  // The driver's keyboard does not report Shift with Enter, and its events
+  // are untrusted, so they cannot type a line break. Send the Shift+Enter
+  // keydown the editor handles, then add the line break it would type.
+  const stillEditing = await browser.executeSync(`
+    const editor = document.querySelector(arguments[0]);
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+    if (!editor.isConnected) return false;
+    editor.value += "\\nSide B";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  `, [`${cell("comment")} textarea`]);
+  assert.equal(stillEditing, true, "Shift+Enter keeps the editor open");
+  await browser.pressEnter();
+  await browser.waitForText(cell("comment"), "Ripped from vinyl ↵ Side B");
+  await editCell(browser, "compilation", "y");
+  await browser.waitForText(cell("compilation"), "Yes");
+  await browser.click("#save-all");
+  await browser.waitForText("#status", "Saved 1 track.");
+
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.tags.TDRC, "1997-05-12");
+  assert.equal(saved.tags.TCOM, "Writer A, Writer B", "a list of names is saved as typed, as one value");
+  assert.equal(saved.tags.TCMP, "1");
+  assert.equal(saved.tags.TPE2, "Updated album artist", "fields outside the edit keep their saved values");
+  assert.equal(saved.audioHash, fixture.audioHash);
+  assert.equal(await browser.text(cell("comment")), "Ripped from vinyl ↵ Side B");
 }

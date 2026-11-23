@@ -49,6 +49,7 @@ controls do not depend on duplicated height calculations.
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
 | `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), and the column header menu with its single Pin column or Unpin column item |
 | `settings-panel.js` | The Settings panel (open, close, placement under the Settings button, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` and `vauta-pinned-column` settings |
+| `custom-layout.js` | The Custom layout dialog: one checkbox per optional field, grouped by `customLayoutGroups`; each change applies the layout at once through `main.js` |
 | `find-replace.js` | The Find bar, the Find menu, and Replace: the Find state (query, field, case, matches, current match and anchor), the folded search index, result text and control states, match navigation, Replace and next, Replace all, the oversized-replacement dialog, and their keyboard handling including the IME guards. Pure scans and plans stay in `track-state.js` |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
 | `src-tauri/src/window_geometry.rs` | The editor window's remembered size, position, and maximized state: bounded reads, placement onto connected displays, delayed atomic writes, and the end-to-end frame commands |
@@ -58,6 +59,7 @@ controls do not depend on duplicated height calculations.
 | `formatter.js` | Formatter file membership, filename pattern insertion, virtualized preview/results, and serialized discovery/planning/apply orchestration |
 | `track-state.js` | Pure/testable editing, filename, selection, virtualization, dirty-state, artwork-reference, theme-resolution (including legacy-key fallback), and formatter display logic |
 | `src-tauri/src/lib.rs` | `run()` and plugin, menu, and state wiring, the module declarations, the window, text clipboard, and clipboard change-count commands, the end-to-end window and commit-failure commands, helpers that several modules share (`validate_request_strings`, `validate_track_text`, `contain_mutation_panic`, `bounded_recovery_message`, `transaction_data_dir`), the metadata size limits with the retained-byte accounting, and tests of startup wiring, import reservations, and those limits |
+| `src-tauri/src/tag_fields.rs` | The editable tag field registry (`TagField`, IPC keys, labels, kinds), `TagValues` and its flat serde form, and the shared value rules (`canonical_value`, `requested_number`, `is_valid_date`, `split_values`); a test holds `tagFieldDefinitions` in `track-state.js` to the same list |
 | `src-tauri/src/save_transaction.rs` | The save protocol: request and result types, `admit_save_tracks`, `SaveSourceFingerprint`, the preparation manifest, `prepare_save_at`, `save_tracks_blocking`, the journal record types, rollback, committed cleanup, the save half of startup recovery (`recover_save_transactions_with_decisions` and `recover_save_preparations`), the `save_tracks` command (registered in `lib.rs` as `save_transaction::save_tracks`), and the end-to-end save delay. Imports and the parsed-tag cache read `SaveSourceFingerprint` from it, and its tests cover preparation in every format, source revisions, journals, rollback, cleanup, and recovery |
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
 | `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal. It also reads and atomically replaces the small preference files for zoom and window geometry |
@@ -133,12 +135,17 @@ A separate window handler prevents the default fullscreen-exit behavior even whe
 selection clearing is ineligible. Explicit user selection clearing cancels scheduled drag work before
 resetting selection state and controls.
 
-The supported editable fields are `coverPath`, `title`, `artist`, `albumArtist`,
-`album`, `genre`, `trackNumber`, and `filename`. The global Spotify preset exposes
-the original five-field order; Apple Music exposes all eight in its configured
-order. The active order is also the selection/clipboard coordinate system. A
-layout switch rebuilds that view while complete values, saved baselines, dirty
-fields, and history remain attached to stable tracks.
+The supported editable fields are `coverPath`, the 25 tag fields of
+`TagField::ALL` (see [Tag fields](#tag-fields)), and `filename`, in the grid order of
+`tagFieldDefinitions`. The global Spotify preset exposes the original five-field
+order and Apple Music exposes eight. Custom always shows Art, Title, and Filename,
+plus the fields stored under `vauta-custom-layout`, in `tagFieldDefinitions` order;
+`fieldsForTagLayout` builds every layout. Until the dialog first changes a
+column that key is absent, and Custom shows the Apple Music fields. Settings shows
+the dialog's Edit… row only while Custom is active. The active order is also the selection/clipboard coordinate system, and
+cell selection and Find keep one bit per column, so the field list is limited to
+31 columns. A layout switch rebuilds that view while complete values, saved
+baselines, dirty fields, and history remain attached to stable tracks.
 Each track keeps:
 
 - current values;
@@ -268,8 +275,8 @@ grid, or saves files.
 
 Empty mode uses `fillEmptyAction`, which plans the same stable-ID patch shape.
 It rechecks every target against the current session before including it, skips
-Filename, normalizes Track # and rejects a fill that would leave it empty, and
-inserts every other field exactly as typed. Fill and next is one patch followed
+Filename, normalizes each value by its field's kind, and rejects a fill that would
+leave a field empty, such as `0` in Track #. Fill and next is one patch followed
 by navigation; Fill all is one patch without moving the viewport. Both share the
 selection, dirty-state, undo, and confirmation rules above.
 
@@ -662,8 +669,9 @@ transaction. An I/O failure can leave an incomplete exported image.
 
 ## Save transaction
 
-Save, Quit, and tag-layout changes first commit the active cell input; invalid Track # text and empty
-filename stems remain in the input for correction. Scrolling an invalid active
+Save, Quit, and tag-layout changes first commit the active cell input; text that a
+field's kind rejects, such as a letter in Track #, and empty filename stems remain in
+the input for correction. Scrolling an invalid active
 edit out of the mounted range returns the viewport to that row. Save and Revert
 controls are disabled while Save waits for pending edits. At most 32 deliberate asynchronous edits (clipboard,
 artwork picking/drop, and clearing artwork) may be pending. Save waits for admitted
@@ -724,7 +732,7 @@ For every submitted track with metadata changes, Rust:
 
 1. validates a portable filename and unchanged extension;
 2. reads the existing ID3, M4A, or FLAC metadata (an absent MP3 tag or FLAC Vorbis Comment block is allowed; malformed data is not);
-3. applies Title, Artist, Album, the requested Apple Music fields, and—only when changed—artwork;
+3. applies each tag field whose requested value differs from the file (`apply_tag_values`), reads every field back to confirm it matches the frontend's next saved baseline, and—only when changed—applies artwork;
 4. copies the original to a unique sibling `.staged` file;
 5. writes ID3v2.4 for MP3 and removes any legacy ID3v1 trailer, only the iTunes metadata-item list for M4A, or native Vorbis Comments and PICTURE blocks for FLAC; and
 6. flushes the staged file.
@@ -760,15 +768,71 @@ rewriting metadata. Import admission resolves each source with `canonicalize`, s
 an opened symlink is edited and displayed as its target. A Filename edit renames
 that target and leaves the symlink dangling.
 
-Album Artist, Genre, and Track # map to ID3 `TPE2`, `TCON`, and `TRCK`; M4A
-`aART`, genre, and `trkn` atoms; or FLAC `ALBUMARTIST`, `GENRE`, and `TRACKNUMBER`
-Vorbis Comments. They are
-updated only when their requested value differs, so fields hidden by the Spotify
-layout remain preserved. Zero track numbers are normalized to blank on reads for all three formats;
-untouched zero tags therefore remain byte-preserved during filename-only saves.
-Track-number writes retain an existing total count; M4A
-track numbers are bounded to the format's 16-bit field. FLAC recognizes
-`number/total`, `TRACKTOTAL`, and `TOTALTRACKS`; clearing Track # removes its total.
+### Tag fields
+
+`tag_fields.rs` lists the editable fields once. `AudioMetadata::field` returns the
+grid value and `set_field` writes one; each maps a field to its format:
+
+| Field | ID3v2.4 | M4A | FLAC Vorbis Comment (also read) |
+| --- | --- | --- | --- |
+| Title | `TIT2` | `©nam` | `TITLE` |
+| Artist | `TPE1` | `©ART` | `ARTIST` |
+| Album Artist | `TPE2` | `aART` | `ALBUMARTIST` (`ALBUM ARTIST`) |
+| Album | `TALB` | `©alb` | `ALBUM` |
+| Genre | `TCON` | `©gen`, or a `gnre` code read as its name | `GENRE` |
+| Year | `TDRC` (reads `TYER`) | `©day` | `DATE` (`YEAR`) |
+| Track # / Track Total | `TRCK` | `trkn` | `TRACKNUMBER`, `TRACKTOTAL` (`TOTALTRACKS`) |
+| Disc # / Disc Total | `TPOS` | `disk` | `DISCNUMBER`, `DISCTOTAL` (`TOTALDISCS`) |
+| Composer | `TCOM` | `©wrt` | `COMPOSER` |
+| Conductor | `TPE3` | `----:com.apple.iTunes:CONDUCTOR` | `CONDUCTOR` |
+| Lyricist | `TEXT` | `----:com.apple.iTunes:LYRICIST` | `LYRICIST` |
+| Grouping | `TIT1` | `©grp` | `GROUPING` |
+| Comment | `COMM` with an empty description, in any language | `©cmt` | `COMMENT` |
+| Lyrics | `USLT` in any language (`SYLT` is left untouched) | `©lyr` | `LYRICS` (`UNSYNCEDLYRICS`) |
+| Compilation | `TCMP` = `1` | `cpil` | `COMPILATION` = `1` |
+| BPM | `TBPM` | `tmpo` | `BPM` |
+| Original Year | `TDOR` (reads `TORY`) | `----:com.apple.iTunes:ORIGINALDATE` | `ORIGINALDATE` (`ORIGINALYEAR`) |
+| Label | `TPUB` | `----:com.apple.iTunes:LABEL` | `LABEL` (`ORGANIZATION`) |
+| Copyright | `TCOP` | `cprt` | `COPYRIGHT` |
+| ISRC | `TSRC` | `----:com.apple.iTunes:ISRC` | `ISRC` |
+| Title, Artist, Album, Album Artist Sort | `TSOT`, `TSOP`, `TSOA`, `TSO2` | `sonm`, `soar`, `soal`, `soaa` | `TITLESORT`, `ARTISTSORT`, `ALBUMSORT`, `ALBUMARTISTSORT` |
+
+Each field has a kind with one rule set, implemented by `canonical_value` natively
+and `normalizeFieldValue` in `track-state.js`:
+
+- **Text** is saved exactly as typed, as one value, in every field including
+  Artist and Genre. Spotify and Apple Music display only the first of several
+  stored values, so Vauta never writes several. Several values a file already
+  stores (NUL-separated ID3v2.4 values, several M4A `data` atoms, or repeated
+  Vorbis Comments) display joined with `; ` and stay untouched until the field is
+  edited. Comment and Lyrics set `multiline` in `tagFieldDefinitions` to their
+  most visible lines (8 and 15): each edits in a `textarea` sized to its lines
+  where Shift+Enter inserts a line break, and cells render each line
+  break as `↵` (`cellText` in `main.js`). Other fields keep the single-line input
+  and refuse to open a value with line breaks, which the input would flatten.
+- **Number** is blank or 1 to 4,294,967,295 (65,535 for M4A `trkn`, `disk`, and
+  `tmpo`); `0` clears it. Reads parse the stored number and show `0` as blank. A
+  stored total is shown even when its number is blank or `0`.
+- **Date** is `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` with a real month and day.
+- **Flag** is `Yes` or blank.
+
+A save writes only fields whose requested value differs from the file, so a value
+read from the file is always accepted back unchanged, even when it breaks its
+kind's rule (for example an iTunes `©day` timestamp), and fields hidden by the
+current layout remain preserved. ID3 Year and Original Year saves also remove the
+ID3v2.3 `TYER`, `TDAT`, `TIME`, `TRDA`, and `TORY` frames, which the pinned crate
+keeps unchanged in an ID3v2.4 rewrite. Comment shows every language's undescribed
+ID3 comment joined, and a save replaces them all with one `COMM` frame in the first
+one's language, keeping described comments such as iTunes normalization data.
+
+A total needs its number. A number change keeps an existing total (FLAC keeps it in
+the form the file uses, `number/total` or a separate key), and clearing a number
+removes its total on every format. `set_field` refuses a total without a number,
+and the read-back check refuses a save that clears a number but keeps its total,
+because the file would then disagree with the grid. The frontend clears the total
+in the same edit when a number is cleared (`normalizeTrackValues`). Zero track
+numbers are normalized to blank on reads for all three formats; untouched zero tags
+therefore remain byte-preserved during filename-only saves.
 
 The M4A adapter reads iTunes-style metadata items and `covr` artwork through
 `mp4ameta`. Before that dependency parses retained item payloads, a seek-only
@@ -780,9 +844,8 @@ AAC/ALAC `mdat` payloads untouched. Untouched artwork is retained; an explicit
 artwork change replaces all `covr` images with at most one JPEG, PNG, or BMP image.
 
 The FLAC adapter uses `metaflac` for native metadata blocks and edits Vorbis
-Comments and PICTURE blocks only. The first value of a supported multi-valued
-field is displayed; editing that field replaces its values with the grid's single
-value, while unrelated comments, vendor text, seek tables, cue sheets,
+Comments and PICTURE blocks only. A field's values are displayed joined; editing
+that field replaces all of its values, while unrelated comments, vendor text, seek tables, cue sheets,
 application/unknown blocks, padding, and untouched pictures remain preserved.
 The validation pass bounds a declared Vorbis Comment count by the bytes that can
 actually encode that many entries and caps the entry-vector overhead plus encoded
@@ -879,9 +942,11 @@ Its virtualized Preview filenames list does not enter `main.js`'s track session.
 The compact file toolbar sits above a full-width Filename pattern field and a
 complete sample filename. A `{Artist} - {Title}` pattern is used by default; the
 native parser also supports `{Album}`, `{AlbumArtist}`, `{Genre}`, `{TrackNumber}`,
-and doubled literal braces. Track numbers use at least two digits (1 becomes 01;
-123 stays 123); absent or zero track numbers count as missing. All fields are
-available in either editor layout, and Album Artist never falls back to Artist.
+`{DiscNumber}`, `{Year}`, and doubled literal braces (`PATTERN_FIELDS` in
+`filename_formatter.rs`). Track numbers use at least two digits (1 becomes 01;
+123 stays 123); absent or zero track and disc numbers count as missing. `{Year}`
+keeps the leading four-digit year of a date; other fields use the grid's value. All fields are available in every editor layout, and Album
+Artist never falls back to Artist.
 Each tag used in the pattern must have a saved value on disk, including for files
 open in the editor; unsaved grid values are not used.
 
@@ -1232,7 +1297,8 @@ build. The production capability stays active in both builds.
 | Parsed clipboard cells or planned paste updates | 250,000 |
 | Find query length | 256 UTF-16 code units |
 | Replacement text length | 256 UTF-16 code units |
-| Retained find matches | 200,000 in Spotify or 350,000 in Apple Music (all searchable fields × 50,000 tracks) |
+| Retained find matches | 200,000 in Spotify, 350,000 in Apple Music, or up to 1,350,000 in a Custom layout showing every field (visible searchable fields × 50,000 tracks) |
+| Quoted clipboard cell scanning | 4 characters scanned per clipboard character, after which quotes read as plain text |
 | Editable tag field length | 65,536 UTF-16 code units, validated on native metadata reads and before save staging |
 | Live session text reservations | 128 MiB for current/saved tag values and source paths |
 | Folded find search index | 32 MiB estimated strings and entry overhead; uncached fields still searched |
@@ -1303,6 +1369,6 @@ messages, as do outer recovery loops. These are processing and retained-data
 limits, not a total heap bound or a bound on every temporary error string.
 
 The Find match bound is derived from one match per searchable field per admitted
-track, rather than truncating results. Spotify exposes four searchable fields;
-Apple Music exposes seven. Failed durable record writes remove their partial file
+track, rather than truncating results. Spotify exposes four searchable fields,
+Apple Music seven, and Custom up to 27. Failed durable record writes remove their partial file
 and flush that deletion; a failed cleanup remains an explicit error.

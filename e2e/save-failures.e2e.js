@@ -34,7 +34,8 @@ export async function runExternalChange(browser, fixture) {
   await browser.waitForText("#status", "Saved 1 track; 1 remains unsaved.");
   assert.match(await browser.text("#save-error-list"), /Remove and reopen/);
   assert.deepEqual(readFileSync(fixture.fixturePath), bytes);
-  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "External artist");
+  // The external edit replaced the first artist; the FLAC fixture also has a second.
+  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1.split("\0")[0], "External artist");
   assert.equal(fixture.read(fixture.fixturePaths[1]).tags.TIT2, "Healthy title");
   fixture.fixturePaths.forEach((file, index) => assert.equal(fixture.read(file).audioHash, fixture.trackFixtures[index].audioHash));
   await browser.click("#close-save-errors");
@@ -45,11 +46,12 @@ export async function runExternalChange(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   await emit(browser, "open-paths", [fixture.fixturePath]);
   await browser.waitForText("#track-count", "2 tracks");
-  assert.equal(await browser.text('tr[data-row="1"] td[data-key="artist"]'), "External artist");
+  assert.equal((await browser.text('tr[data-row="1"] td[data-key="artist"]')).split("; ")[0], "External artist");
   await edit(browser, 1, "title", "Reopened title");
   await browser.click("#save-all");
   await browser.waitForText("#status", "Saved 1 track.");
-  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1, "External artist");
+  // The external edit replaced the first artist; the FLAC fixture also has a second.
+  assert.equal(fixture.read(fixture.fixturePath).tags.TPE1.split("\0")[0], "External artist");
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Reopened title");
   assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
 }
@@ -93,7 +95,10 @@ export async function runAuthoritativeSave(browser, fixture) {
   }
   await browser.click(retrySelector);
   await browser.waitForText("#status", "Saved 1 track; 3 remain unsaved.");
-  assert.equal(fixture.read(a).tags.TPE1, originals[0].tags.TPE1);
+  // Vauta writes its Artist as the grid shows it, one value even where the
+  // file had several (the FLAC fixture stores two).
+  const vautaArtist = tags => tags.TPE1.split("\0").join("; ");
+  assert.equal(fixture.read(a).tags.TPE1, vautaArtist(originals[0].tags));
   assert.equal(fixture.read(a).tags.TIT2, "Vauta title 0");
   assert.equal(await browser.text("#save-vauta-values-all"), "Save Vauta values for all 2 files");
   await browser.click("#save-vauta-values-all");
@@ -114,7 +119,9 @@ export async function runAuthoritativeSave(browser, fixture) {
   [a,b,c,healthy].forEach((file, index) => {
     const result = fixture.read(file);
     assert.equal(result.tags.TIT2, `Vauta title ${index}`);
-    assert.equal(result.tags.TPE1, originals[index].tags.TPE1);
+    // The healthy file never had its Artist rewritten, so it keeps its values.
+    const healthyFile = file === healthy;
+    assert.equal(result.tags.TPE1, healthyFile ? originals[index].tags.TPE1 : vautaArtist(originals[index].tags));
     assert.equal(result.audioHash, originals[index].audioHash);
   });
   assert.deepEqual(readFileSync(healthy), healthyBytes, "A successfully saved peer must not be rewritten by retries");

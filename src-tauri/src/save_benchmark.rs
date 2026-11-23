@@ -7,6 +7,7 @@
 //! the fixtures afterwards.
 
 use super::save_transaction::{prepare_save, SaveSourceFingerprint, TrackSaveInfo};
+use super::tag_fields::{TagField, TagValues};
 use id3::{Encoder, Tag, TagLike, Version};
 use sha2::{Digest, Sha256};
 use std::{
@@ -107,12 +108,13 @@ fn track_for(path: &Path, title: &str) -> TrackSaveInfo {
         source_revision: Some(SaveSourceFingerprint::read(path).unwrap().revision()),
         path: path.to_string_lossy().to_string(),
         filename: name,
-        title: title.to_string(),
-        artist: "Original artist".to_string(),
-        album_artist: String::new(),
-        album: "Original album".to_string(),
-        genre: String::new(),
-        track_number: String::new(),
+        tags: {
+            let mut tags = TagValues::default();
+            tags[TagField::Title] = title.to_string();
+            tags[TagField::Artist] = "Original artist".to_string();
+            tags[TagField::Album] = "Original album".to_string();
+            tags
+        },
         cover_path: None,
         cover_changed: false,
     }

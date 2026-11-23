@@ -141,7 +141,7 @@ function pasteTextHarness({ tracks = [item(1), item(2)], liveTracks = tracks, up
   const updates = [];
   const context = {
     state: { tracksById: new Map(liveTracks.map(track => [track.id, track])) },
-    parseClipboardText: trackState.parseClipboardText, pasteTrackUpdates: trackState.pasteTrackUpdates,
+    clipboardMatrix: trackState.clipboardMatrix, parseClipboardText: trackState.parseClipboardText, pasteTrackUpdates: trackState.pasteTrackUpdates,
     updateTracks: list => { updates.push(list.map(({ track, values }) => [track.id, plain(values)])); return updateResult; },
     render: () => log.push("render"),
     status: text => log.push(`status:${text}`),

@@ -6,8 +6,9 @@ import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
-import { installSettingsPanel, savePinnedColumn, saveTagLayout, storedPinnedColumn, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { installCustomLayoutDialog } from "./custom-layout.js";
+import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedTagLayout } from "./settings-panel.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -17,8 +18,11 @@ const appWindow = getCurrentWindow();
 
 const settingsStorage = () => localStorage;
 let tagLayout = storedTagLayout(settingsStorage);
-let editable = [...fieldsForTagLayout(tagLayout)];
-let searchable = [...searchableFieldsForTagLayout(tagLayout)];
+// null until the Custom layout's columns are first changed; Custom shows the
+// Apple Music columns until then.
+let customLayout = storedCustomLayoutFields(settingsStorage);
+let editable = [...fieldsForTagLayout(tagLayout, customLayout)];
+let searchable = [...searchableFieldsForTagLayout(tagLayout, customLayout)];
 const state = { tracks: [], trackPaths: new Set(), tracksById: new Map(), rowsByTrackId: new Map(), selected: createCellSelection(editable), editing: null, sort: { column: null, direction: 0 }, undo: [], redo: [], nextTrackId: 0, nextOriginalIndex: 0, loadingJobs: new Map(), saveErrors: new Map() };
 const sessionTextBudget = createSessionTextBudget();
 const MAX_SESSION_TRACKS = 50_000;
@@ -58,6 +62,8 @@ const findMenu = $("#find-menu");
 const selectionCount = $("#selection-count");
 const settingsAction = $("#settings-action");
 const settingsPanel = $("#settings-panel");
+// Edit… applies only to the Custom layout, so its row shows only then.
+const customLayoutRow = $("#custom-layout-row");
 const darkMode = $("#dark-mode");
 const tagLayoutControl = $("#tag-layout");
 const saveButton = $("#save-all");
@@ -259,6 +265,8 @@ const adjustableColumnWidths = {
 };
 
 function displayValue(track, key) { return key === "filename" ? filenameStem(track.filename) : track[key] || ""; }
+// A cell shows one line, so each line break appears as a return symbol.
+function cellText(track, key) { return displayValue(track, key).replace(/\r\n|\r|\n/g, " ↵ "); }
 
 function invalidateSelectionBounds() { selectionBoundsCacheValid = false; selectionControlsCacheValid = false; }
 function invalidateCells(trackId, fields = null) { markInvalidatedCells(invalidatedCells, trackId, fields); }
@@ -629,13 +637,9 @@ function updateTracks(updates, { undoable = true } = {}) {
   const normalizedUpdates = [];
   for (const update of updates) {
     if (!update) continue;
-    const values = { ...update.values };
-    if (Object.hasOwn(values, "trackNumber")) {
-      const normalized = normalizeTrackNumber(values.trackNumber);
-      if (!normalized.valid) { status(normalized.error); return null; }
-      values.trackNumber = normalized.value;
-    }
-    normalizedUpdates.push({ ...update, values });
+    const normalized = normalizeTrackValues(update.track, update.values);
+    if (normalized.error) { status(normalized.error); return null; }
+    normalizedUpdates.push({ ...update, values: normalized.values });
   }
   const changes = normalizedUpdates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
   if (!changes.length) return false;
@@ -850,14 +854,15 @@ function updateTrackCell(cell, track, row, key) {
   }
   const embeddedCover = currentCoverKey(track) === embeddedArtworkKey;
   const displayCoverPath = embeddedCover ? (track.coverPreviewPath || track.coverPath) : track.coverPath;
-  const value = key === "coverPath" ? `${currentCoverKey(track)}|${displayCoverPath || ""}|${track.coverPreviewState || "none"}` : displayValue(track, key);
-  const hasEditor = cell.firstElementChild?.matches("input") === true;
+  const value = key === "coverPath" ? `${currentCoverKey(track)}|${displayCoverPath || ""}|${track.coverPreviewState || "none"}` : cellText(track, key);
+  const hasEditor = cell.firstElementChild?.matches(".cell-editor") === true;
   const isActiveEditor = state.editing?.trackId === track.id && state.editing.key === key;
   if (!shouldReplaceCellContent(cell.dataset.value, value, hasEditor, isActiveEditor)) {
     if (key !== "coverPath") find.markCellText(cell, findMatching);
     return;
   }
   cell.dataset.value = value;
+  cell.classList.remove("multiline-editing");
   if (key === "coverPath") {
     const placeholder = !track.hasArtwork ? { label: "No artwork", state: "none", symbol: "no-artwork" }
       : track.coverPreviewState === "error" && !track.coverPath ? { label: "Artwork unavailable", state: "unavailable", symbol: "warning" }
@@ -992,7 +997,7 @@ function render() {
   cancelStaleCoverPreviewLoads(targetRange);
   const editing = editingTarget();
   if (refreshRange && editing && (editing.row < range.start || editing.row >= range.end)) {
-    const input = body.querySelector("td.cell input");
+    const input = body.querySelector("td.cell .cell-editor");
     if (input) {
       if (!commitEdit(input.value, false)) {
         // Retain invalid text and return the viewport to the row that needs correction.
@@ -1127,8 +1132,8 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
   }
   const selectedCellsBefore = [...state.selected.cellEntries()];
   tagLayout = next;
-  editable = [...fieldsForTagLayout(tagLayout)];
-  searchable = [...searchableFieldsForTagLayout(tagLayout)];
+  editable = [...fieldsForTagLayout(tagLayout, customLayout)];
+  searchable = [...searchableFieldsForTagLayout(tagLayout, customLayout)];
   const nextSelection = createCellSelection(editable);
   selectedCellsBefore.forEach(({ trackId, key }) => {
     if (editable.includes(key)) nextSelection.addCell(trackId, key);
@@ -1146,6 +1151,7 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
   }
   find.dropUnsearchableField();
   tagLayoutControl.value = tagLayout;
+  customLayoutRow.classList.toggle("hidden", tagLayout !== "custom");
   find.rebuildFieldOptions();
   rebuildGridColumns();
   topSpacer.firstElementChild.colSpan = editable.length + 1;
@@ -1162,6 +1168,21 @@ function applyTagLayout(nextLayout, { persist = false, force = false } = {}) {
   render();
 }
 find.rebuildFieldOptions();
+const customLayoutDialog = installCustomLayoutDialog({
+  document,
+  modal: $("#custom-layout-modal"),
+  groups: $("#custom-layout-groups"),
+  openButton: $("#edit-custom-layout"),
+  doneButton: $("#custom-layout-done"),
+  currentFields: () => editable,
+  applyFields(fields) {
+    customLayout = fields;
+    saveCustomLayoutFields(settingsStorage, fields);
+    applyTagLayout("custom", { persist: true, force: true });
+  },
+  showModal, hideModal,
+});
+customLayoutRow.classList.toggle("hidden", tagLayout !== "custom");
 const { close: closeSettingsPanel, toggle: toggleSettingsPanel } = installSettingsPanel({
   document, window, getStorage: settingsStorage,
   action: settingsAction, panel: settingsPanel, themeGroup: darkMode,
@@ -1356,15 +1377,16 @@ function commitEdit(value, focusGrid = true) {
   const { row, key } = editing;
   const targets = selectedCells().filter(cell => cell.key !== "coverPath");
   const fallback = { trackId: state.tracks[row].id, key };
-  if ((targets.length ? targets : [fallback]).some(target => target.key === "trackNumber")) {
-    const normalized = normalizeTrackNumber(value);
-    if (!normalized.valid) {
-      status(normalized.error);
-      const input = body.querySelector("td.cell input");
-      input?.setAttribute("aria-invalid", "true");
-      scheduleUiCallback(() => input?.focus());
-      return false;
-    }
+  const valueError = (targets.length ? targets : [fallback]).map(target => {
+    const track = state.tracks[targetForTrackId(target.trackId, target.key)?.row ?? row];
+    return target.key === "filename" || !track ? "" : normalizeTrackValues(track, { [target.key]: value }).error;
+  }).find(Boolean);
+  if (valueError) {
+    status(valueError);
+    const input = body.querySelector("td.cell .cell-editor");
+    input?.setAttribute("aria-invalid", "true");
+    scheduleUiCallback(() => input?.focus());
+    return false;
   }
   try {
     for (const target of targets.length ? targets : [fallback]) {
@@ -1372,7 +1394,7 @@ function commitEdit(value, focusGrid = true) {
     }
   } catch (error) {
     status(error.message);
-    const input = body.querySelector("td.cell input");
+    const input = body.querySelector("td.cell .cell-editor");
     input?.setAttribute("aria-invalid", "true");
     scheduleUiCallback(() => input?.focus());
     return false;
@@ -1385,7 +1407,7 @@ function commitEdit(value, focusGrid = true) {
     return { track, values: { [targetKey]: targetKey === "filename" ? filenameForTrack(track, value) : value, dirty: true } };
   }).filter(Boolean));
   if (result === null) {
-    const input = body.querySelector("td.cell input");
+    const input = body.querySelector("td.cell .cell-editor");
     input?.setAttribute("aria-invalid", "true");
     scheduleUiCallback(() => input?.focus());
     return false;
@@ -1402,7 +1424,7 @@ function commitEdit(value, focusGrid = true) {
 }
 function finishActiveEdit() {
   if (!state.editing) return true;
-  const input = body.querySelector("td.cell input");
+  const input = body.querySelector("td.cell .cell-editor");
   return input ? commitEdit(input.value, false) : false;
 }
 function nextCellInRowOrder(row, column) {
@@ -1422,11 +1444,20 @@ function commitInputBlur(value) {
   if (!commitEdit(value, !target)) return;
   if (target) selectCell(target.row, target.key, pending.additive);
 }
-function editCell(row, key, preserveSelection = false) {
+function editCell(row, key, preserveSelection = false, { replacing = false } = {}) {
   if (savingChanges || revertingSelection) return;
   if (key === "coverPath") { pickCover(row); return; }
   const track = state.tracks[row];
   if (!track) return;
+  // A single-line input drops line breaks, so editing would silently flatten
+  // a multi-line value in a field without a multi-line editor. Typing over it
+  // replaces it.
+  const maxLines = tagFieldDefinitions[key]?.multiline ?? 0;
+  const multiline = maxLines > 0;
+  if (!multiline && !replacing && /[\r\n]/.test(displayValue(track, key))) {
+    status(`This ${tagFieldDefinitions[key].label} has line breaks, which Vauta cannot edit yet. Paste, Clear, and Replace still work.`);
+    return;
+  }
   if (!preserveSelection) {
     state.selected.clear(); clearSelectionClasses(); state.selected.addCell(track.id, key);
     invalidateSelectionBounds(); selectionAnchor = { row, key }; activeCell = { row, key };
@@ -1439,7 +1470,22 @@ function editCell(row, key, preserveSelection = false) {
   setCellSelected(td, true);
   const editTargets = preserveSelection ? selectedCells().filter(cell => cell.key !== "coverPath").length : 1;
   if (editTargets > 1) status(`Typing changes all ${editTargets.toLocaleString()} selected cells.`);
-  const input = document.createElement("input"); input.value = displayValue(track, key); td.replaceChildren(input); input.focus(); input.select();
+  const input = document.createElement(multiline ? "textarea" : "input");
+  input.className = "cell-editor";
+  input.value = displayValue(track, key);
+  if (multiline) {
+    input.setAttribute("aria-label", `${tagFieldDefinitions[key].label}. Shift+Enter adds a line.`);
+    // Starts at the cell's height and grows with its lines, up to the field's
+    // limit, then scrolls, so a one-line value edits like any other cell.
+    const fit = () => {
+      input.rows = Math.min(maxLines, input.value.split("\n").length);
+      input.toggleAttribute("data-expanded", input.rows > 1);
+    };
+    fit();
+    input.addEventListener("input", fit);
+  }
+  td.classList.toggle("multiline-editing", multiline);
+  td.replaceChildren(input); input.focus(); input.select();
   if (editTargets > 1) {
     const showPreview = () => { editPreview = input.value; refreshEditPreview(); };
     input.addEventListener("input", showPreview);
@@ -1447,6 +1493,8 @@ function editCell(row, key, preserveSelection = false) {
   }
   input.addEventListener("keydown", e => {
     if (isImeKey(e)) return;
+    // Shift+Enter adds a line break in a multi-line editor; Enter always saves.
+    if (e.key === "Enter" && multiline && e.shiftKey) { e.stopPropagation(); return; }
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitEdit(input.value); }
     else if (e.key === "Tab") {
       e.preventDefault(); e.stopPropagation();
@@ -1838,7 +1886,7 @@ body.addEventListener("pointerdown", e => {
   selectionDragStartScrollTop = grid.scrollTop;
   ignoreGridClick = true; $("#grid-wrap").focus();
 });
-body.addEventListener("selectstart", e => { if (!state.editing && !e.target.closest("input")) e.preventDefault(); });
+body.addEventListener("selectstart", e => { if (!state.editing && !e.target.closest(".cell-editor")) e.preventDefault(); });
 window.addEventListener("pointermove", e => {
   if (!selectionDrag || !selectionAnchor || e.pointerId !== selectionPointerId) return;
   const latest = e.getCoalescedEvents?.().at(-1) || e;
@@ -1888,7 +1936,7 @@ function openCellContextMenu(target, x, y) {
   const targetTrack = state.tracks[target.row];
   if (!targetTrack) return;
   if (state.editing) {
-    const input = body.querySelector("td.cell input");
+    const input = body.querySelector("td.cell .cell-editor");
     const editing = editingTarget();
     commitEdit(input?.value ?? (editing ? displayValue(state.tracks[editing.row], editing.key) : ""), false);
   }
@@ -2335,8 +2383,8 @@ $("#grid-wrap").addEventListener("keydown", e => {
     } else selectCell(nextRow, target.key, false, { revealHorizontally: true });
     e.preventDefault();
   } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && (!e.ctrlKey || e.altKey)) {
-    editCell(r, key, preserveSelection);
-    const input = body.querySelector("td.cell input");
+    editCell(r, key, preserveSelection, { replacing: true });
+    const input = body.querySelector("td.cell .cell-editor");
     if (input) { input.value = e.key; input.setSelectionRange(1, 1); }
     e.preventDefault();
   }
@@ -2530,7 +2578,7 @@ async function installPastedCover(path, snapshot) {
   await installCoverImage(path, coverTracks, { successStatus: "Pasted cover art." });
 }
 function pasteText(text, snapshot) {
-  const matrix = parseClipboardText(text);
+  const matrix = clipboardMatrix(text, snapshot.targets.map(({ key }) => key));
   const updates = pasteTrackUpdates(snapshot.tracks, snapshot.targets, snapshot.fields, snapshot.bounds, matrix)
     .filter(({ track }) => state.tracksById.get(track.id) === track);
   if (!updates.length) return status("Select text cells to paste into.");
@@ -2554,7 +2602,7 @@ async function matchingClipboardRowCopy(text) {
 // Applies the text and the copied cover as one patch, so one Undo restores both
 // and a declined or failed cover change pastes nothing.
 async function pasteTextWithRowCover(text, snapshot, rowCopy) {
-  const matrix = parseClipboardText(text);
+  const matrix = clipboardMatrix(text, snapshot.targets.map(({ key }) => key));
   const isListed = track => state.tracksById.get(track.id) === track;
   const textUpdates = pasteTrackUpdates(snapshot.tracks, snapshot.targets, snapshot.fields, snapshot.bounds, matrix)
     .filter(({ track }) => isListed(track));

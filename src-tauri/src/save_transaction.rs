@@ -41,6 +41,7 @@ use crate::{
         FileMutationKind, SessionFileRegistry,
     },
     tag_cache::ParsedTagCacheInvalidator,
+    tag_fields::{canonical_value, TagField, TagValues},
     transaction_data_dir, validate_request_strings, validate_track_text, MAX_IMPORTED_TRACKS,
 };
 use serde::{Deserialize, Serialize};
@@ -77,12 +78,8 @@ pub(crate) struct TrackSaveInfo {
     pub(crate) source_revision: Option<String>,
     pub(crate) overwrite_source_revision: Option<String>,
     pub(crate) filename: String,
-    pub(crate) title: String,
-    pub(crate) artist: String,
-    pub(crate) album_artist: String,
-    pub(crate) album: String,
-    pub(crate) genre: String,
-    pub(crate) track_number: String,
+    #[serde(flatten)]
+    pub(crate) tags: TagValues,
     pub(crate) cover_path: Option<String>,
     pub(crate) cover_changed: bool,
 }
@@ -544,39 +541,44 @@ fn is_regular_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn requested_track_number(value: &str) -> Result<Option<u32>, String> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Ok(None);
+/// Writes the requested tag values to `metadata` and returns whether any
+/// changed. Only fields that differ from the file are written, so a value read
+/// from the file is always accepted back unchanged. Every field is then read
+/// back: the result must equal what the frontend will record as its saved
+/// baseline.
+fn apply_tag_values(metadata: &mut AudioMetadata, tags: &TagValues) -> Result<bool, String> {
+    let changed: Vec<TagField> = TagField::ALL
+        .into_iter()
+        .filter(|field| metadata.field(*field) != tags[*field])
+        .collect();
+    for field in &changed {
+        metadata.set_field(*field, &tags[*field])?;
     }
-    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(
-            "Track # must be blank or a positive whole number. Entering 0 clears it.".to_string(),
-        );
+    for field in TagField::ALL {
+        let expected = if changed.contains(&field) {
+            canonical_value(field, &tags[field])?
+        } else {
+            tags[field].clone()
+        };
+        if metadata.field(field) == expected {
+            continue;
+        }
+        let number = match field {
+            TagField::TrackTotal => Some(TagField::TrackNumber),
+            TagField::DiscTotal => Some(TagField::DiscNumber),
+            _ => None,
+        };
+        return Err(match number {
+            Some(number) if metadata.field(number).is_empty() => format!(
+                "Clearing {} also clears {}. Clear both, or keep the {}.",
+                number.label(),
+                field.label(),
+                number.label()
+            ),
+            _ => format!("{} could not be saved as entered.", field.label()),
+        });
     }
-    let number = value
-        .parse::<u32>()
-        .map_err(|_| "Track # must be 4,294,967,295 or less.".to_string())?;
-    if number == 0 {
-        return Ok(None);
-    }
-    Ok(Some(number))
-}
-
-fn is_rename_only_save(
-    metadata: &AudioMetadata,
-    track: &TrackSaveInfo,
-    track_number: Option<u32>,
-) -> bool {
-    if track.cover_changed {
-        return false;
-    }
-    metadata.title() == track.title
-        && metadata.artist() == track.artist
-        && metadata.album_artist() == track.album_artist
-        && metadata.album() == track.album
-        && metadata.genre() == track.genre
-        && metadata.track_number() == track_number
+    Ok(!changed.is_empty())
 }
 
 fn sync_staged_file(path: &Path) -> std::io::Result<()> {
@@ -657,14 +659,7 @@ fn prepare_save_at(
     staged: PathBuf,
     backup: PathBuf,
 ) -> Result<PreparedSave, SavePreparationError> {
-    validate_track_text([
-        track.title.as_str(),
-        track.artist.as_str(),
-        track.album_artist.as_str(),
-        track.album.as_str(),
-        track.genre.as_str(),
-        track.track_number.as_str(),
-    ])?;
+    validate_track_text(track.tags.strs())?;
     let original = PathBuf::from(&track.path);
     let parent = original
         .parent()
@@ -676,7 +671,6 @@ fn prepare_save_at(
     if !preserves_original_extension(&original, &track.filename) {
         return Err("Changing a file extension is not supported".into());
     }
-    let track_number = requested_track_number(&track.track_number)?;
     let target = parent.join(&track.filename);
 
     // A tagless MP3 or FLAC can safely receive native metadata. Malformed metadata
@@ -700,12 +694,13 @@ fn prepare_save_at(
     }
     let mut metadata = AudioMetadata::read_from_path(&original)?;
     fingerprint.verify(&original)?;
+    let tags_changed = apply_tag_values(&mut metadata, &track.tags)?;
 
     // A rename-only save changes no metadata. Prefer a sibling hard link for
     // regular files, but preserve the exact source bytes with a normal copy when
     // hard links are unavailable or the source is a symlink. Neither path may
     // rewrite or normalize the ID3 tag.
-    if is_rename_only_save(&metadata, track, track_number) {
+    if !tags_changed && !track.cover_changed {
         if let Err(error) = stage_rename_only_with(&original, &staged, |source, destination| {
             fs::hard_link(source, destination)
         }) {
@@ -739,24 +734,6 @@ fn prepare_save_at(
         None
     };
 
-    if metadata.title() != track.title {
-        metadata.set_title(&track.title);
-    }
-    if metadata.artist() != track.artist {
-        metadata.set_artist(&track.artist);
-    }
-    if metadata.album() != track.album {
-        metadata.set_album(&track.album);
-    }
-    if metadata.album_artist() != track.album_artist {
-        metadata.set_album_artist(&track.album_artist);
-    }
-    if metadata.genre() != track.genre {
-        metadata.set_genre(&track.genre);
-    }
-    if metadata.track_number() != track_number {
-        metadata.set_track_number(track_number)?;
-    }
     if track.cover_changed {
         // Vauta owns one cover-art slot. Preserve artwork unless the user changes it,
         // then replace all picture frames with the requested single front cover.
@@ -1205,14 +1182,10 @@ pub(crate) async fn save_tracks(
                     track.source_revision.as_deref().unwrap_or(""),
                     track.overwrite_source_revision.as_deref().unwrap_or(""),
                     track.filename.as_str(),
-                    track.title.as_str(),
-                    track.artist.as_str(),
-                    track.album.as_str(),
-                    track.album_artist.as_str(),
-                    track.genre.as_str(),
-                    track.track_number.as_str(),
-                    track.cover_path.as_deref().unwrap_or(""),
                 ]
+                .into_iter()
+                .chain(track.tags.strs())
+                .chain([track.cover_path.as_deref().unwrap_or("")])
             })
             .chain(std::iter::once(job_id.as_str())),
     )?;
@@ -1293,6 +1266,7 @@ mod tests {
     use crate::recovery::{recover_startup_transactions, StartupRecoveryState};
     use crate::session::FileMutationCoordinator;
     use crate::tag_cache::parsed_tag_from_cache;
+    use crate::tag_fields::{TagField, TagValues};
     use crate::test_support::{
         audio_payload, front_cover, id3v1_tag_bytes, jpeg_bytes, test_audio_payload, write,
         write_tagged_mp3, TestDirectory,
@@ -1332,7 +1306,7 @@ mod tests {
         write_tagged_mp3(&path, Vec::new());
         let original = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "x".repeat(MAX_TRACK_FIELD_CODE_UNITS + 1);
+        track.tags[TagField::Title] = "x".repeat(MAX_TRACK_FIELD_CODE_UNITS + 1);
         assert!(prepare_save(0, &track)
             .err()
             .expect("oversized field must fail")
@@ -1340,11 +1314,11 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
         let mut tag = Tag::read_from_path(&path).unwrap();
-        tag.set_album_artist(&track.title);
+        tag.set_album_artist(&track.tags[TagField::Title]);
         tag.write_to_path(&path, Version::Id3v24).unwrap();
         let imported = track_info(path);
         assert!(imported.tag_error.unwrap().contains("65,536"));
-        assert!(imported.album_artist.is_empty());
+        assert!(imported.tags[TagField::AlbumArtist].is_empty());
         assert!(imported.source_revision.is_none());
     }
 
@@ -1457,6 +1431,14 @@ mod tests {
         }
     }
 
+    /// A save request whose tags match the file on disk, as an import reports
+    /// them. Tests then change only the fields they edit.
+    fn track_matching_disk(root: &Path, filename: &str) -> TrackSaveInfo {
+        let mut track = track_to_save(root, filename);
+        track.tags = track_info(root.join(filename)).tags;
+        track
+    }
+
     fn track_to_save(root: &Path, filename: &str) -> TrackSaveInfo {
         TrackSaveInfo {
             overwrite_source_revision: None,
@@ -1465,12 +1447,7 @@ mod tests {
                 .map(|fingerprint| fingerprint.revision()),
             path: root.join(filename).to_string_lossy().to_string(),
             filename: filename.to_string(),
-            title: String::new(),
-            artist: String::new(),
-            album_artist: String::new(),
-            album: String::new(),
-            genre: String::new(),
-            track_number: String::new(),
+            tags: TagValues::default(),
             cover_path: None,
             cover_changed: false,
         }
@@ -1564,8 +1541,8 @@ mod tests {
         let path = root.0.join("zero.mp3");
         write_tagged_mp3(&path, Vec::new());
         let mut track = track_to_save(&root.0, "zero.mp3");
-        track.title = "Updated title".to_string();
-        track.track_number = "0".to_string();
+        track.tags[TagField::Title] = "Updated title".to_string();
+        track.tags[TagField::TrackNumber] = "0".to_string();
 
         let prepared = prepare_save(0, &track).expect("a track number of 0 must not fail staging");
 
@@ -1598,23 +1575,26 @@ mod tests {
         assert_eq!(second_key, first_key);
 
         let imported = track_info(path.clone());
-        assert_eq!(imported.title, "Original title");
-        assert_eq!(imported.artist, "Original artist");
-        assert_eq!(imported.album, "Original album");
-        assert_eq!(imported.album_artist, "Original album artist");
-        assert_eq!(imported.genre, "Original genre");
-        assert_eq!(imported.track_number, "3");
+        assert_eq!(imported.tags[TagField::Title], "Original title");
+        assert_eq!(imported.tags[TagField::Artist], "Original artist");
+        assert_eq!(imported.tags[TagField::Album], "Original album");
+        assert_eq!(
+            imported.tags[TagField::AlbumArtist],
+            "Original album artist"
+        );
+        assert_eq!(imported.tags[TagField::Genre], "Original genre");
+        assert_eq!(imported.tags[TagField::TrackNumber], "3");
         assert!(imported.has_artwork);
         assert!(imported.cover_path.is_none());
         assert!(imported.tag_error.is_none());
 
-        let mut track = track_to_save(&root.0, "track.m4a");
-        track.title = "Updated title".to_string();
-        track.artist = "Updated artist".to_string();
-        track.album = "Updated album".to_string();
-        track.album_artist = "Updated album artist".to_string();
-        track.genre = "Updated genre".to_string();
-        track.track_number = "4".to_string();
+        let mut track = track_matching_disk(&root.0, "track.m4a");
+        track.tags[TagField::Title] = "Updated title".to_string();
+        track.tags[TagField::Artist] = "Updated artist".to_string();
+        track.tags[TagField::Album] = "Updated album".to_string();
+        track.tags[TagField::AlbumArtist] = "Updated album artist".to_string();
+        track.tags[TagField::Genre] = "Updated genre".to_string();
+        track.tags[TagField::TrackNumber] = "4".to_string();
 
         let prepared = prepare_save(0, &track).expect("M4A metadata should be staged");
 
@@ -1633,7 +1613,8 @@ mod tests {
         assert_eq!(staged.chapter_list().len(), 1);
         assert_eq!(staged.chapter_list()[0].title, "Chapter");
 
-        track.track_number.clear();
+        track.tags[TagField::TrackNumber].clear();
+        track.tags[TagField::TrackTotal].clear();
         let cleared = prepare_save(1, &track).expect("M4A Track # should clear");
         let cleared = Mp4Tag::read_from_path(&cleared.staged).unwrap();
         assert_eq!(cleared.track_number(), None);
@@ -1649,12 +1630,12 @@ mod tests {
         let replacement_path = root.0.join("replacement.jpg");
         fs::write(&replacement_path, &replacement).unwrap();
         let mut track = track_to_save(&root.0, "artwork.m4a");
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
-        track.album_artist = "Original album artist".to_string();
-        track.genre = "Original genre".to_string();
-        track.track_number = "3".to_string();
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
+        track.tags[TagField::AlbumArtist] = "Original album artist".to_string();
+        track.tags[TagField::Genre] = "Original genre".to_string();
+        track.tags[TagField::TrackNumber] = "3".to_string();
         track.cover_changed = true;
         track.cover_path = Some(replacement_path.to_string_lossy().to_string());
 
@@ -1665,11 +1646,424 @@ mod tests {
         assert_eq!(staged.artworks().count(), 1);
         assert_eq!(staged.artwork().unwrap().data, replacement);
 
-        track.track_number = "65536".to_string();
+        track.tags[TagField::TrackNumber] = "65536".to_string();
         let error = prepare_save(1, &track)
             .err()
             .expect("an out-of-range M4A track number must fail");
         assert!(error.contains("65,535"), "{error}");
+    }
+
+    /// Writes an audio fixture of the given format and returns a function that
+    /// reads its audio payload, so tests can prove saves leave audio alone.
+    fn write_fixture(path: &Path, extension: &str) -> fn(&Path) -> Vec<u8> {
+        match extension {
+            "mp3" => {
+                write_tagged_mp3(path, Vec::new());
+                audio_payload
+            }
+            "m4a" => {
+                write_m4a_fixture(path, false);
+                |path| mdat_payloads(path).concat()
+            }
+            _ => {
+                write_flac_fixture(path);
+                flac_audio_payload
+            }
+        }
+    }
+
+    /// Reads a staged file, whose `.staged` name hides its format, through a
+    /// copy named for the format.
+    fn staged_metadata(staged: &Path, extension: &str) -> AudioMetadata {
+        let copy = staged.with_extension(format!("check.{extension}"));
+        fs::copy(staged, &copy).unwrap();
+        let metadata = AudioMetadata::read_from_path(&copy).unwrap();
+        fs::remove_file(copy).unwrap();
+        metadata
+    }
+
+    const EVERY_FIELD: [(TagField, &str); TagField::COUNT] = [
+        (TagField::Title, "Song"),
+        (TagField::Artist, "First; Second"),
+        (TagField::AlbumArtist, "Band"),
+        (TagField::Album, "Record"),
+        (TagField::Genre, "Jazz; Funk"),
+        (TagField::Year, "1997-05-12"),
+        (TagField::TrackNumber, "4"),
+        (TagField::TrackTotal, "11"),
+        (TagField::DiscNumber, "2"),
+        (TagField::DiscTotal, "3"),
+        (TagField::Composer, "Writer"),
+        (TagField::Conductor, "Leader"),
+        (TagField::Lyricist, "Poet; Second poet"),
+        (TagField::Grouping, "Session"),
+        (TagField::Comment, "Ripped from vinyl"),
+        (TagField::Lyrics, "First line\nSecond line"),
+        (TagField::Compilation, "Yes"),
+        (TagField::Bpm, "128"),
+        (TagField::OriginalYear, "1975"),
+        (TagField::Label, "Imprint"),
+        (TagField::Copyright, "2001 Someone"),
+        (TagField::Isrc, "USABC9700001"),
+        (TagField::TitleSort, "Song, The"),
+        (TagField::ArtistSort, "First, The"),
+        (TagField::AlbumSort, "Record, A"),
+        (TagField::AlbumArtistSort, "Band, The"),
+    ];
+
+    #[test]
+    fn every_tag_field_saves_reads_back_and_clears_in_every_format() {
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("fields.{extension}");
+            let path = root.0.join(&name);
+            let payload = write_fixture(&path, extension);
+            let audio = payload(&path);
+
+            let mut track = track_matching_disk(&root.0, &name);
+            for (field, value) in EVERY_FIELD {
+                track.tags[field] = value.to_string();
+            }
+            let prepared =
+                prepare_save(0, &track).unwrap_or_else(|error| panic!("{extension}: {error}"));
+            assert_eq!(
+                payload(&prepared.staged),
+                audio,
+                "{extension}: audio changed"
+            );
+            let staged = staged_metadata(&prepared.staged, extension);
+            for (field, value) in EVERY_FIELD {
+                assert_eq!(staged.field(field), value, "{extension}: {field:?}");
+            }
+
+            // Install the staged file so the next request starts from it.
+            fs::rename(&prepared.staged, &path).unwrap();
+            let mut cleared = track_matching_disk(&root.0, &name);
+            for field in TagField::ALL {
+                cleared.tags[field].clear();
+            }
+            let prepared =
+                prepare_save(1, &cleared).unwrap_or_else(|error| panic!("{extension}: {error}"));
+            assert_eq!(
+                payload(&prepared.staged),
+                audio,
+                "{extension}: audio changed"
+            );
+            let staged = staged_metadata(&prepared.staged, extension);
+            for field in TagField::ALL {
+                assert_eq!(
+                    staged.field(field),
+                    "",
+                    "{extension}: {field:?} was not cleared"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn text_fields_save_one_value_exactly_as_typed() {
+        // Spotify and Apple Music show only the first of several values, so
+        // "A, B" or "A; B" is saved as one string.
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("single.{extension}");
+            let path = root.0.join(&name);
+            write_fixture(&path, extension);
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::Artist] = "One; Two".to_string();
+            track.tags[TagField::Genre] = "Rock, Pop".to_string();
+            let prepared = prepare_save(0, &track).unwrap();
+            match extension {
+                "mp3" => {
+                    let tag = Tag::read_from_path(&prepared.staged).unwrap();
+                    assert_eq!(tag.artists(), Some(vec!["One; Two"]));
+                    assert_eq!(tag.genres(), Some(vec!["Rock, Pop"]));
+                }
+                "m4a" => {
+                    let tag = Mp4Tag::read_from_path(&prepared.staged).unwrap();
+                    assert_eq!(tag.artists().collect::<Vec<_>>(), ["One; Two"]);
+                    assert_eq!(tag.genres().collect::<Vec<_>>(), ["Rock, Pop"]);
+                }
+                _ => {
+                    let tag = FlacTag::read_from_path(&prepared.staged).unwrap();
+                    assert_eq!(
+                        tag.get_vorbis("ARTIST").unwrap().collect::<Vec<_>>(),
+                        ["One; Two"]
+                    );
+                    assert_eq!(
+                        tag.get_vorbis("GENRE").unwrap().collect::<Vec<_>>(),
+                        ["Rock, Pop"]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_total_needs_its_number_in_every_format() {
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("totals.{extension}");
+            let path = root.0.join(&name);
+            write_fixture(&path, extension);
+            let before = fs::read(&path).unwrap();
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::DiscNumber].clear();
+            track.tags[TagField::DiscTotal] = "2".to_string();
+            let error = prepare_save(0, &track).err().unwrap();
+            assert_eq!(error, "Enter a Disc # before a Disc Total.", "{extension}");
+
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::TrackNumber] = "5".to_string();
+            track.tags[TagField::TrackTotal] = "9".to_string();
+            let prepared = prepare_save(1, &track).unwrap();
+            fs::rename(&prepared.staged, &path).unwrap();
+            // Clearing Track # while keeping its total would leave the saved
+            // baseline out of step with the file, so the save is refused.
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::TrackNumber].clear();
+            let error = prepare_save(2, &track).err().unwrap();
+            assert_eq!(
+                error, "Clearing Track # also clears Track Total. Clear both, or keep the Track #.",
+                "{extension}"
+            );
+            assert_ne!(fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn a_total_stored_without_its_number_is_shown_and_kept_when_a_number_is_added() {
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let name = format!("total-only.{extension}");
+            let path = root.0.join(&name);
+            write_fixture(&path, extension);
+            match extension {
+                "mp3" => {
+                    let mut tag = Tag::read_from_path(&path).unwrap();
+                    tag.set_text("TRCK", "0/12");
+                    tag.write_to_path(&path, Version::Id3v24).unwrap();
+                }
+                "m4a" => {
+                    let mut tag = Mp4Tag::read_from_path(&path).unwrap();
+                    tag.set_track(0, 12);
+                    tag.write_to_path(&path).unwrap();
+                }
+                _ => {
+                    let mut tag = FlacTag::read_from_path(&path).unwrap();
+                    tag.remove_vorbis("TRACKNUMBER");
+                    tag.set_vorbis("TRACKTOTAL", vec!["12"]);
+                    tag.save().unwrap();
+                }
+            }
+            let imported = track_info(path.clone());
+            assert_eq!(imported.tags[TagField::TrackNumber], "", "{extension}");
+            assert_eq!(imported.tags[TagField::TrackTotal], "12", "{extension}");
+
+            let mut track = track_matching_disk(&root.0, &name);
+            track.tags[TagField::TrackNumber] = "3".to_string();
+            let prepared =
+                prepare_save(0, &track).unwrap_or_else(|error| panic!("{extension}: {error}"));
+            let staged = staged_metadata(&prepared.staged, extension);
+            assert_eq!(staged.field(TagField::TrackNumber), "3", "{extension}");
+            assert_eq!(staged.field(TagField::TrackTotal), "12", "{extension}");
+        }
+    }
+
+    #[test]
+    fn lyrics_keep_their_lines_and_mp3_timed_lyrics_are_untouched() {
+        let root = TestDirectory::new();
+        let path = root.0.join("lyrics.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.add_frame(id3::frame::Lyrics {
+            lang: "deu".to_string(),
+            description: "Text".to_string(),
+            text: "Erste Zeile\nZweite Zeile".to_string(),
+        });
+        let timed = id3::frame::SynchronisedLyrics {
+            lang: "eng".to_string(),
+            timestamp_format: id3::frame::TimestampFormat::Ms,
+            content_type: id3::frame::SynchronisedLyricsType::Lyrics,
+            description: String::new(),
+            content: vec![(0, "Timed".to_string())],
+        };
+        tag.add_frame(timed.clone());
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        assert_eq!(
+            track_info(path.clone()).tags[TagField::Lyrics],
+            "Erste Zeile\nZweite Zeile"
+        );
+
+        let mut track = track_matching_disk(&root.0, "lyrics.mp3");
+        track.tags[TagField::Lyrics] = "New first\nNew second".to_string();
+        let prepared = prepare_save(0, &track).unwrap();
+        let staged = Tag::read_from_path(&prepared.staged).unwrap();
+        let lyrics: Vec<_> = staged
+            .lyrics()
+            .map(|lyrics| {
+                (
+                    lyrics.lang.as_str(),
+                    lyrics.description.as_str(),
+                    lyrics.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(lyrics, [("deu", "", "New first\nNew second")]);
+        assert_eq!(staged.synchronised_lyrics().collect::<Vec<_>>(), [&timed]);
+    }
+
+    #[test]
+    fn mp3_comments_in_every_language_are_shown_and_replaced_together() {
+        let root = TestDirectory::new();
+        let path = root.0.join("languages.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        for (lang, text) in [("eng", "English"), ("deu", "Deutsch")] {
+            tag.add_frame(id3::frame::Comment {
+                lang: lang.to_string(),
+                description: String::new(),
+                text: text.to_string(),
+            });
+        }
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        assert_eq!(
+            track_info(path.clone()).tags[TagField::Comment],
+            "English; Deutsch"
+        );
+
+        let mut track = track_matching_disk(&root.0, "languages.mp3");
+        track.tags[TagField::Comment] = "One".to_string();
+        let prepared = prepare_save(0, &track).unwrap();
+        let staged = Tag::read_from_path(&prepared.staged).unwrap();
+        let comments: Vec<_> = staged
+            .comments()
+            .map(|comment| (comment.lang.as_str(), comment.text.as_str()))
+            .collect();
+        assert_eq!(comments, [("eng", "One")]);
+    }
+
+    #[test]
+    fn mp3_year_replaces_legacy_frames_and_comment_keeps_described_comments() {
+        let root = TestDirectory::new();
+        let path = root.0.join("legacy.mp3");
+        write_tagged_mp3(&path, Vec::new());
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.set_text("TYER", "1988");
+        tag.set_text("TORY", "1970");
+        tag.add_frame(id3::frame::Comment {
+            lang: "eng".to_string(),
+            description: "iTunNORM".to_string(),
+            text: "00000A".to_string(),
+        });
+        tag.add_frame(id3::frame::Comment {
+            lang: "deu".to_string(),
+            description: String::new(),
+            text: "Alt".to_string(),
+        });
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+
+        let imported = track_info(path.clone());
+        assert_eq!(imported.tags[TagField::Year], "1988");
+        assert_eq!(imported.tags[TagField::OriginalYear], "1970");
+        assert_eq!(imported.tags[TagField::Comment], "Alt");
+
+        let mut track = track_matching_disk(&root.0, "legacy.mp3");
+        track.tags[TagField::Year] = "1989".to_string();
+        track.tags[TagField::OriginalYear] = "1971".to_string();
+        track.tags[TagField::Comment] = "New".to_string();
+        let prepared = prepare_save(0, &track).unwrap();
+        let staged = Tag::read_from_path(&prepared.staged).unwrap();
+        assert!(staged.get("TYER").is_none());
+        assert!(staged.get("TORY").is_none());
+        assert_eq!(
+            staged.get("TDRC").and_then(|frame| frame.content().text()),
+            Some("1989")
+        );
+        assert_eq!(
+            staged.get("TDOR").and_then(|frame| frame.content().text()),
+            Some("1971")
+        );
+        let comments: Vec<_> = staged
+            .comments()
+            .map(|comment| {
+                (
+                    comment.lang.as_str(),
+                    comment.description.as_str(),
+                    comment.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            comments,
+            [("eng", "iTunNORM", "00000A"), ("deu", "", "New")]
+        );
+    }
+
+    #[test]
+    fn m4a_uses_itunes_atoms_and_freeform_items() {
+        let root = TestDirectory::new();
+        let path = root.0.join("items.m4a");
+        write_m4a_fixture(&path, false);
+        let mut track = track_matching_disk(&root.0, "items.m4a");
+        track.tags[TagField::Compilation] = "Yes".to_string();
+        track.tags[TagField::Bpm] = "70000".to_string();
+        let error = prepare_save(0, &track).err().unwrap();
+        assert_eq!(
+            error,
+            "For M4A files, BPM must be blank or between 1 and 65,535."
+        );
+
+        track.tags[TagField::Bpm] = "96".to_string();
+        track.tags[TagField::Label] = "Imprint".to_string();
+        track.tags[TagField::Grouping] = "Set".to_string();
+        let prepared = prepare_save(1, &track).unwrap();
+        let tag = Mp4Tag::read_from_path(&prepared.staged).unwrap();
+        assert!(tag.compilation());
+        assert_eq!(tag.bpm(), Some(96));
+        assert_eq!(tag.grouping(), Some("Set"));
+        assert_eq!(
+            tag.strings_of(&FreeformIdent::new_static("com.apple.iTunes", "LABEL"))
+                .collect::<Vec<_>>(),
+            ["Imprint"]
+        );
+    }
+
+    #[test]
+    fn invalid_values_are_refused_before_staging() {
+        let root = TestDirectory::new();
+        write_tagged_mp3(&root.0.join("invalid.mp3"), Vec::new());
+        for (field, value, expected) in [
+            (
+                TagField::Year,
+                "May 1997",
+                "Year must be blank, a year such as 1997, or a date such as 1997-05-12.",
+            ),
+            (
+                TagField::Compilation,
+                "maybe",
+                "Compilation must be Yes or blank.",
+            ),
+            (
+                TagField::Bpm,
+                "fast",
+                "BPM must be blank or a positive whole number. Entering 0 clears it.",
+            ),
+            (
+                TagField::Comment,
+                "a\0b",
+                "Comment cannot contain a null character.",
+            ),
+        ] {
+            let mut track = track_matching_disk(&root.0, "invalid.mp3");
+            track.tags[field] = value.to_string();
+            assert_eq!(prepare_save(0, &track).err().as_deref(), Some(expected));
+            assert_eq!(
+                fs::read_dir(&root.0).unwrap().count(),
+                1,
+                "nothing was staged"
+            );
+        }
     }
 
     #[test]
@@ -1678,14 +2072,8 @@ mod tests {
         let path = root.0.join("lossless.M4A");
         write_m4a_fixture(&path, true);
         let original = fs::read(&path).unwrap();
-        let mut track = track_to_save(&root.0, "lossless.M4A");
+        let mut track = track_matching_disk(&root.0, "lossless.M4A");
         track.filename = "renamed.M4A".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
-        track.album_artist = "Original album artist".to_string();
-        track.genre = "Original genre".to_string();
-        track.track_number = "3".to_string();
 
         let prepared = prepare_save(0, &track).expect("rename-only M4A should be staged");
 
@@ -1728,12 +2116,18 @@ mod tests {
         let original_bytes = fs::read(&path).unwrap();
 
         let imported = track_info(path.clone());
-        assert_eq!(imported.title, "Original title");
-        assert_eq!(imported.artist, "Original artist");
-        assert_eq!(imported.album_artist, "Original album artist");
-        assert_eq!(imported.album, "Original album");
-        assert_eq!(imported.genre, "Original genre");
-        assert_eq!(imported.track_number, "3");
+        assert_eq!(imported.tags[TagField::Title], "Original title");
+        assert_eq!(
+            imported.tags[TagField::Artist],
+            "Original artist; Second artist"
+        );
+        assert_eq!(
+            imported.tags[TagField::AlbumArtist],
+            "Original album artist"
+        );
+        assert_eq!(imported.tags[TagField::Album], "Original album");
+        assert_eq!(imported.tags[TagField::Genre], "Original genre");
+        assert_eq!(imported.tags[TagField::TrackNumber], "3");
         assert!(imported.has_artwork);
         assert!(imported.tag_error.is_none());
 
@@ -1746,13 +2140,13 @@ mod tests {
         let original_padding = source.get_blocks(FlacBlockType::Padding).count();
         assert_eq!(source.pictures().count(), 2);
 
-        let mut track = track_to_save(&root.0, "track.flac");
-        track.title = "Updated title".to_string();
-        track.artist = "Updated artist".to_string();
-        track.album_artist = "Updated album artist".to_string();
-        track.album = "Updated album".to_string();
-        track.genre = "Updated genre".to_string();
-        track.track_number = "4".to_string();
+        let mut track = track_matching_disk(&root.0, "track.flac");
+        track.tags[TagField::Title] = "Updated title".to_string();
+        track.tags[TagField::Artist] = "Updated artist".to_string();
+        track.tags[TagField::AlbumArtist] = "Updated album artist".to_string();
+        track.tags[TagField::Album] = "Updated album".to_string();
+        track.tags[TagField::Genre] = "Updated genre".to_string();
+        track.tags[TagField::TrackNumber] = "4".to_string();
 
         let prepared = prepare_save(0, &track).expect("FLAC metadata should be staged");
 
@@ -1816,20 +2210,20 @@ mod tests {
         source.write_to_path(&path).unwrap();
 
         let metadata = AudioMetadata::read_from_path(&path).unwrap();
-        assert_eq!(metadata.album_artist(), "Alias artist");
+        assert_eq!(metadata.field(TagField::AlbumArtist), "Alias artist");
         let retained = retained_audio_metadata_bytes(&metadata).unwrap();
         assert!(retained > std::mem::size_of::<AudioMetadata>());
 
         let replacement = jpeg_bytes(32, 32);
         let replacement_path = root.0.join("replacement.jpg");
         fs::write(&replacement_path, &replacement).unwrap();
-        let mut track = track_to_save(&root.0, "artwork.FLAC");
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album_artist = "Canonical artist".to_string();
-        track.album = "Original album".to_string();
-        track.genre = "Original genre".to_string();
-        track.track_number = "4".to_string();
+        let mut track = track_matching_disk(&root.0, "artwork.FLAC");
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::AlbumArtist] = "Canonical artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
+        track.tags[TagField::Genre] = "Original genre".to_string();
+        track.tags[TagField::TrackNumber] = "4".to_string();
         track.cover_changed = true;
         track.cover_path = Some(replacement_path.to_string_lossy().to_string());
 
@@ -1848,7 +2242,8 @@ mod tests {
         assert_eq!(staged.get_vorbis("TRACKNUMBER").unwrap().next(), Some("4"));
         assert_eq!(staged.get_vorbis("TRACKTOTAL").unwrap().next(), Some("12"));
 
-        track.track_number.clear();
+        track.tags[TagField::TrackNumber].clear();
+        track.tags[TagField::TrackTotal].clear();
         track.cover_changed = false;
         let cleared = prepare_save(1, &track).expect("FLAC Track # should clear");
         let cleared = FlacTag::read_from_path(&cleared.staged).unwrap();
@@ -1866,7 +2261,7 @@ mod tests {
         tag.remove_blocks(FlacBlockType::VorbisComment);
         tag.write_to_path(&tagless_path).unwrap();
         let mut track = track_to_save(&root.0, "tagless.flac");
-        track.title = "New title".to_string();
+        track.tags[TagField::Title] = "New title".to_string();
         let prepared = prepare_save(0, &track).expect("tagless FLAC should accept comments");
         assert_eq!(flac_audio_payload(&prepared.staged), audio);
         assert_eq!(
@@ -1899,14 +2294,8 @@ mod tests {
         let path = root.0.join("lossless.FLAC");
         write_flac_fixture(&path);
         let original = fs::read(&path).unwrap();
-        let mut track = track_to_save(&root.0, "lossless.FLAC");
+        let mut track = track_matching_disk(&root.0, "lossless.FLAC");
         track.filename = "renamed.FLAC".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album_artist = "Original album artist".to_string();
-        track.album = "Original album".to_string();
-        track.genre = "Original genre".to_string();
-        track.track_number = "3".to_string();
 
         let prepared = prepare_save(0, &track).expect("rename-only FLAC should be staged");
         assert_eq!(fs::read(&prepared.staged).unwrap(), original);
@@ -1924,13 +2313,13 @@ mod tests {
         tag.set_track(3);
         tag.set_total_tracks(12);
         tag.write_to_path(&path, Version::Id3v24).unwrap();
-        let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
-        track.album_artist = "Updated album artist".to_string();
-        track.genre = "Updated genre".to_string();
-        track.track_number = "4".to_string();
+        let mut track = track_matching_disk(&root.0, "track.mp3");
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
+        track.tags[TagField::AlbumArtist] = "Updated album artist".to_string();
+        track.tags[TagField::Genre] = "Updated genre".to_string();
+        track.tags[TagField::TrackNumber] = "4".to_string();
 
         let prepared = prepare_save(0, &track).expect("Apple metadata should be staged");
 
@@ -1941,9 +2330,10 @@ mod tests {
         assert_eq!(staged_tag.track(), Some(4));
         assert_eq!(staged_tag.total_tracks(), Some(12));
 
-        track.album_artist.clear();
-        track.genre.clear();
-        track.track_number.clear();
+        track.tags[TagField::AlbumArtist].clear();
+        track.tags[TagField::Genre].clear();
+        track.tags[TagField::TrackNumber].clear();
+        track.tags[TagField::TrackTotal].clear();
         let cleared = prepare_save(1, &track).expect("Apple metadata should be removable");
         let cleared_tag = Tag::read_from_path(&cleared.staged).unwrap();
         assert!(cleared_tag.album_artist().is_none());
@@ -1975,7 +2365,7 @@ mod tests {
             ),
             ("4294967296", "Track # must be 4,294,967,295 or less."),
         ] {
-            track.track_number = value.to_string();
+            track.tags[TagField::TrackNumber] = value.to_string();
             let error = prepare_save(0, &track)
                 .err()
                 .expect("invalid track number must not be staged");
@@ -1983,11 +2373,20 @@ mod tests {
             assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
             assert_eq!(fs::read(&path).unwrap(), before);
         }
-        assert_eq!(super::requested_track_number(""), Ok(None));
-        assert_eq!(super::requested_track_number("0"), Ok(None));
-        assert_eq!(super::requested_track_number("1"), Ok(Some(1)));
         assert_eq!(
-            super::requested_track_number("4294967295"),
+            crate::tag_fields::requested_number(TagField::TrackNumber, ""),
+            Ok(None)
+        );
+        assert_eq!(
+            crate::tag_fields::requested_number(TagField::TrackNumber, "0"),
+            Ok(None)
+        );
+        assert_eq!(
+            crate::tag_fields::requested_number(TagField::TrackNumber, "1"),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            crate::tag_fields::requested_number(TagField::TrackNumber, "4294967295"),
             Ok(Some(u32::MAX))
         );
     }
@@ -2012,9 +2411,9 @@ mod tests {
         );
         let original_file = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "Updated title".to_string();
-        track.artist = "Updated artist".to_string();
-        track.album = "Updated album".to_string();
+        track.tags[TagField::Title] = "Updated title".to_string();
+        track.tags[TagField::Artist] = "Updated artist".to_string();
+        track.tags[TagField::Album] = "Updated album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2076,9 +2475,9 @@ mod tests {
         fs::write(&path, &with_v1).unwrap();
         let region = id3v2_region_length(&path);
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "Edited".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Edited".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2103,9 +2502,9 @@ mod tests {
         let path = root.0.join("track.mp3");
         let audio = write_mp3_with_padding(&path, Some(64));
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "x".repeat(6000);
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "x".repeat(6000);
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2115,7 +2514,7 @@ mod tests {
         assert_eq!(fs::read(&prepared.staged).unwrap()[region..], audio[..]);
         assert_eq!(
             Tag::read_from_path(&prepared.staged).unwrap().title(),
-            Some(track.title.as_str())
+            Some(track.tags[TagField::Title].as_str())
         );
     }
 
@@ -2126,9 +2525,9 @@ mod tests {
         let audio = write_mp3_with_padding(&path, None);
         let original_length = fs::metadata(&path).unwrap().len();
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "Short".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Short".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2149,9 +2548,9 @@ mod tests {
         let path = root.0.join("track.mp3");
         let audio = write_mp3_with_padding(&path, None);
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "A much longer title than the original one".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "A much longer title than the original one".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2161,7 +2560,7 @@ mod tests {
         assert_eq!(fs::read(&prepared.staged).unwrap()[region..], audio[..]);
         assert_eq!(
             Tag::read_from_path(&prepared.staged).unwrap().title(),
-            Some(track.title.as_str())
+            Some(track.tags[TagField::Title].as_str())
         );
     }
 
@@ -2231,9 +2630,9 @@ mod tests {
         fs::write(&path, &with_v1).unwrap();
         let old_region = with_v1.len() - 128 - audio.len();
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = title.to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = title.to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2288,7 +2687,7 @@ mod tests {
         write_mp3_with_framing(&path, Version::Id3v23, true, false, 0);
         let before = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title = "Edited".to_string();
+        track.tags[TagField::Title] = "Edited".to_string();
 
         let error = prepare_save(0, &track).err().expect("save must be refused");
 
@@ -2374,9 +2773,9 @@ mod tests {
         let audio = test_audio_payload();
         fs::write(&path, &audio).unwrap();
         let mut track = track_to_save(&root.0, "tagless.mp3");
-        track.title = "New title".to_string();
-        track.artist = "New artist".to_string();
-        track.album = "New album".to_string();
+        track.tags[TagField::Title] = "New title".to_string();
+        track.tags[TagField::Artist] = "New artist".to_string();
+        track.tags[TagField::Album] = "New album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2416,14 +2815,8 @@ mod tests {
         tag.set_total_tracks(12);
         tag.write_to_path(&path, Version::Id3v24).unwrap();
         let original_bytes = fs::read(&path).unwrap();
-        let mut track = track_to_save(&root.0, "track.mp3");
+        let mut track = track_matching_disk(&root.0, "track.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
-        track.album_artist = "Original album artist".to_string();
-        track.genre = "Original genre".to_string();
-        track.track_number = "3".to_string();
 
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
 
@@ -2463,9 +2856,9 @@ mod tests {
         let original_bytes = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "track.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
 
@@ -2544,7 +2937,7 @@ mod tests {
         let original_bytes = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "track.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Updated title".to_string();
+        track.tags[TagField::Title] = "Updated title".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2587,9 +2980,9 @@ mod tests {
         );
 
         let mut track = track_to_save(&root.0, "v1_and_v2.mp3");
-        track.title = "Updated Title".to_string();
-        track.artist = "Updated Artist".to_string();
-        track.album = "Updated Album".to_string();
+        track.tags[TagField::Title] = "Updated Title".to_string();
+        track.tags[TagField::Artist] = "Updated Artist".to_string();
+        track.tags[TagField::Album] = "Updated Album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be prepared");
 
@@ -2623,13 +3016,8 @@ mod tests {
         ));
         fs::write(&path, &file_bytes).unwrap();
 
-        let mut track = track_to_save(&root.0, "v1_track.mp3");
+        let mut track = track_matching_disk(&root.0, "v1_track.mp3");
         track.filename = "renamed_v1.mp3".to_string();
-        track.title = "Original Title".to_string();
-        track.artist = "Original Artist".to_string();
-        track.album = "Original Album".to_string();
-        track.track_number = "2".to_string();
-        track.genre = "Classic Rock".to_string();
 
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
 
@@ -2653,9 +3041,9 @@ mod tests {
         symlink(&real, &link).unwrap();
         let mut track = track_to_save(&root.0, "link.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
 
         let prepared = prepare_save(0, &track).expect("save should be staged");
 
@@ -2685,9 +3073,9 @@ mod tests {
         let original_bytes = fs::read(&path).unwrap();
         let mut track = track_to_save(&music, "track.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
         let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
         let journal_path = create_save_journal(&app_data, &journal).unwrap();
@@ -2721,9 +3109,9 @@ mod tests {
         let original_bytes = fs::read(&path).unwrap();
         let mut track = track_to_save(&music, "track.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
         let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
         let journal_path = create_save_journal(&app_data, &journal).unwrap();
@@ -2749,9 +3137,9 @@ mod tests {
         let original_bytes = fs::read(&path).unwrap();
         let mut track = track_to_save(&music, "track.mp3");
         track.filename = "renamed.mp3".to_string();
-        track.title = "Original title".to_string();
-        track.artist = "Original artist".to_string();
-        track.album = "Original album".to_string();
+        track.tags[TagField::Title] = "Original title".to_string();
+        track.tags[TagField::Artist] = "Original artist".to_string();
+        track.tags[TagField::Album] = "Original album".to_string();
         let prepared = prepare_save(0, &track).expect("rename-only save should be staged");
         let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
         let journal_path = create_save_journal(&app_data, &journal).unwrap();
@@ -2789,10 +3177,10 @@ mod tests {
         assert_ne!(first_bytes, second_bytes);
         let mut first = track_to_save(&music, "A.mp3");
         first.filename = "B.mp3".to_string();
-        first.title = "Title A".to_string();
+        first.tags[TagField::Title] = "Title A".to_string();
         let mut second = track_to_save(&music, "B.mp3");
         second.filename = "A.mp3".to_string();
-        second.title = "Title B".to_string();
+        second.tags[TagField::Title] = "Title B".to_string();
         let first_save = prepare_save(0, &first).expect("rename-only save should be staged");
         let second_save = prepare_save(1, &second).expect("rename-only save should be staged");
 
@@ -3146,9 +3534,9 @@ mod tests {
         let path = root.0.join("track.mp3");
         let audio = write_tagged_mp3(&path, Vec::new());
         let mut track = track_to_save(&root.0, "track.mp3");
-        track.title.clear();
-        track.artist.clear();
-        track.album.clear();
+        track.tags[TagField::Title].clear();
+        track.tags[TagField::Artist].clear();
+        track.tags[TagField::Album].clear();
 
         let prepared = prepare_save(0, &track).unwrap();
         let tag = Tag::read_from_path(&prepared.staged).unwrap();
@@ -3499,15 +3887,16 @@ mod tests {
             }
             let imported = serde_json::to_value(track_info(source.clone())).unwrap();
             assert_eq!(imported["sourceRevision"].as_str().unwrap().len(), 64);
-            let request = serde_json::json!({
-                "path": source.to_str().unwrap(), "filename": format!("new.{extension}"),
-                "title": "My edit", "artist": "", "albumArtist": "", "album": "",
-                "genre": "", "trackNumber": "", "coverPath": null, "coverChanged": false,
-                "sourceRevision": imported.get("sourceRevision")
-            });
+            let mut request = imported.clone();
+            request["path"] = source.to_str().unwrap().into();
+            request["filename"] = format!("new.{extension}").into();
+            request["title"] = "My edit".into();
+            request["coverChanged"] = false.into();
             // Another editor modifies a field Vauta's user never edited.
             let mut external = super::AudioMetadata::read_from_path(&source).unwrap();
-            external.set_artist("External artist");
+            external
+                .set_field(TagField::Artist, "External artist")
+                .unwrap();
             external.write_to_path(&source).unwrap();
             let before = fs::read(&source).unwrap();
             let track: TrackSaveInfo = serde_json::from_value(request).unwrap();
@@ -3545,13 +3934,17 @@ mod tests {
             };
             let before_audio = payload(&source);
             let mut request = track_to_save(&root.0, &name);
-            request.title = "Vauta title".to_string();
-            request.artist = "Vauta artist".to_string();
-            request.album_artist = "Vauta hidden value".to_string();
+            request.tags[TagField::Title] = "Vauta title".to_string();
+            request.tags[TagField::Artist] = "Vauta artist".to_string();
+            request.tags[TagField::AlbumArtist] = "Vauta hidden value".to_string();
             // An external edit also changes artwork and a hidden text field.
             let mut external = super::AudioMetadata::read_from_path(&source).unwrap();
-            external.set_artist("External artist");
-            external.set_genre("External genre");
+            external
+                .set_field(TagField::Artist, "External artist")
+                .unwrap();
+            external
+                .set_field(TagField::Genre, "External genre")
+                .unwrap();
             external
                 .replace_artwork(Some(("image/jpeg", artwork.clone())))
                 .unwrap();
@@ -3566,7 +3959,9 @@ mod tests {
             assert!(!staged.exists());
             request.overwrite_source_revision = failure.observed_source_revision;
             // A second external edit invalidates the explicit retry.
-            external.set_album("External album changed again");
+            external
+                .set_field(TagField::Album, "External album changed again")
+                .unwrap();
             external.write_to_path(&source).unwrap();
             let bytes = fs::read(&source).unwrap();
             let error = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
@@ -3590,11 +3985,11 @@ mod tests {
                 super::AudioMetadata::read_from_path(&readable).unwrap()
             };
             let saved = read_staged();
-            assert_eq!(saved.title(), "Vauta title");
-            assert_eq!(saved.artist(), "Vauta artist");
-            assert_eq!(saved.album_artist(), "Vauta hidden value");
-            assert_eq!(saved.genre(), "");
-            assert_eq!(saved.album(), "");
+            assert_eq!(saved.field(TagField::Title), "Vauta title");
+            assert_eq!(saved.field(TagField::Artist), "Vauta artist");
+            assert_eq!(saved.field(TagField::AlbumArtist), "Vauta hidden value");
+            assert_eq!(saved.field(TagField::Genre), "");
+            assert_eq!(saved.field(TagField::Album), "");
             assert_eq!(saved.artwork(), Some(artwork.as_slice()));
             assert!(prepared.has_artwork);
             assert_eq!(payload(&staged), before_audio);
@@ -3623,7 +4018,9 @@ mod tests {
             assert_eq!(payload(&staged), before_audio);
             fs::remove_file(&staged).unwrap();
             // Accepting an external revision never disables later fingerprint checks.
-            external.set_title("Another write during preparation");
+            external
+                .set_field(TagField::Title, "Another write during preparation")
+                .unwrap();
             external.write_to_path(&source).unwrap();
             assert!(prepared.fingerprint.verify(&source).is_err());
             request.overwrite_source_revision = Some(
@@ -3693,7 +4090,7 @@ mod tests {
             };
             let before_audio = payload(&source);
             let mut request = track_to_save(&root.0, &name);
-            request.title = "Private edit".to_string();
+            request.tags[TagField::Title] = "Private edit".to_string();
             let prepared = prepare_save(0, &request).unwrap();
             assert_eq!(
                 fs::metadata(&prepared.staged).unwrap().permissions().mode() & 0o777,
@@ -3735,11 +4132,11 @@ mod tests {
         // puts the original block near the FLAC format limit, so a valid edit
         // must still fail the independent 24-bit output check.
         let mut metadata = FlacTag::read_from_path(&path).unwrap();
-        metadata.set_vorbis("COMMENT", vec!["x".repeat(0x00ff_ffff - 1024)]);
+        metadata.set_vorbis("NOTES", vec!["x".repeat(0x00ff_ffff - 1024)]);
         metadata.write_to_path(&path).unwrap();
         let original = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "source.flac");
-        track.title = "x".repeat(MAX_TRACK_FIELD_CODE_UNITS);
+        track.tags[TagField::Title] = "x".repeat(MAX_TRACK_FIELD_CODE_UNITS);
         assert!(prepare_save(0, &track)
             .err()
             .unwrap()
@@ -3837,13 +4234,9 @@ mod tests {
             let before = fs::read(&path).unwrap();
             let imported = track_info(path.clone());
             let mut track = track_to_save(&root.0, &name);
-            track.title = imported.title;
-            track.artist = imported.artist;
-            track.album = imported.album;
-            track.album_artist = imported.album_artist;
-            track.genre = imported.genre;
+            track.tags = imported.tags.clone();
             track.filename = format!("renamed.{extension}");
-            assert_eq!(imported.track_number, "");
+            assert_eq!(imported.tags[TagField::TrackNumber], "");
             let prepared = prepare_save(0, &track).unwrap();
             assert_eq!(fs::read(&prepared.staged).unwrap(), before);
             assert_eq!(fs::read(&path).unwrap(), before);
@@ -3857,7 +4250,7 @@ mod tests {
         let audio = write_flac_fixture(&path);
         let original = fs::read(&path).unwrap();
         let mut track = track_to_save(&root.0, "source.flac");
-        track.title = "Changed".to_string();
+        track.tags[TagField::Title] = "Changed".to_string();
         let staged = root.0.join("recorded.staged");
         let manifest =
             super::create_save_preparation_manifest(&root.0, vec![staged.clone()]).unwrap();

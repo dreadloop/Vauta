@@ -57,13 +57,18 @@ when appropriate, and this document together.
     sibling hard link instead of a rewritten copy. It must preserve the original
     bytes and tag version, apply only to regular files, and still pass through the
     recoverable transaction, including swaps and interrupted-rename recovery.
-13. Changing tag layouts must not discard hidden values, saved baselines, dirty
-    fields, or history. Hidden dirty fields remain part of Save all.
-14. Album Artist, Genre, and Track # are rewritten only when changed. Track-number
-    validation is repeated natively, changing its number preserves an existing total,
-    and clearing it removes both number and total on every supported format.
-    A track number of `0` read from a source file or requested on save is treated as a
-    blank Track # (the format's unset sentinel) rather than rejected.
+13. Changing tag layouts, including the Custom layout's columns, must not discard
+    hidden values, saved baselines, dirty fields, or history. Hidden dirty fields
+    remain part of Save all.
+14. A tag field is rewritten only when its requested value differs from the file,
+    so a value read from the file is always accepted back unchanged. Each field
+    kind's validation (number, date, flag, multi-value) is repeated natively.
+    Changing a track or disc number preserves an existing total, clearing it removes
+    both number and total on every supported format, and a total without its number
+    is refused. After applying the changes, a save reads every field back and refuses
+    the file unless each equals the value the frontend will record as saved.
+    A number of `0` read from a source file or requested on save is treated as a
+    blank field (the format's unset sentinel) rather than rejected.
 15. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
     container data, and every AAC/ALAC `mdat` payload byte remain unchanged.
 16. M4A accepts track numbers only through 65,535. Untouched `covr` images remain
@@ -71,9 +76,12 @@ when appropriate, and this document together.
 17. FLAC saves change only supported Vorbis Comments and, when requested, PICTURE
     blocks. Encoded frames, STREAMINFO, vendor text, unrelated comments, seek
     tables, cue sheets, application/unknown blocks, and padding remain intact.
-18. Untouched FLAC multi-value fields remain multi-valued. Editing a supported
-    field replaces its values with one canonical grid value. Track totals survive
-    number changes and are removed when Track # is cleared.
+18. Every format displays all of a field's stored values, joined with `; `, so no
+    value is hidden from the user. Untouched multi-value fields keep their values
+    and form. Editing a field saves one value exactly as typed. A line break
+    survives editing: only a multi-line field opens a value that contains one.
+    Track and disc totals survive number changes and are removed when their number
+    is cleared.
 19. FLAC output must fit each 24-bit metadata-block length before any rewrite.
     An ordinary save must reject a missing, invalid, or stale source revision from
     import/the latest successful save before staging. An explicit authoritative
@@ -289,8 +297,9 @@ without Tauri or a DOM.
    are not.
 9. Find query and match retention stay explicitly bounded and must not defeat grid
    virtualization by mounting the complete session. At 50,000 admitted tracks,
-   one match per searchable field yields at most 200,000 Spotify matches or
-   350,000 Apple Music matches; results are not silently truncated. Empty-field
+   one match per searchable field yields at most 200,000 Spotify matches,
+   350,000 Apple Music matches, or 1,350,000 matches in a Custom layout showing
+   every field; results are not silently truncated. Empty-field
    matches add at most one match per searchable field per track and use the same
    bound.
 10. Replacement input and retained undo data stay explicitly bounded. An

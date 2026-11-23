@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { errorDetails, errorPresentation, filenameForTrack, filenameStemError, findReplaceAction, normalizeTrackNumber, recoveryWorkflowLabel, removalWarning, shortcutLabel, zoomMenuUnavailableMessage } from "../track-state.js";
+import { errorDetails, errorPresentation, filenameForTrack, filenameStemError, findReplaceAction, normalizeFieldValue, recoveryWorkflowLabel, removalWarning, shortcutLabel, zoomMenuUnavailableMessage } from "../track-state.js";
 import * as state from "../track-state.js";
 
 test("error summaries keep the full native diagnostic without exposing Error coercion", () => {
@@ -49,10 +49,10 @@ test("filename errors distinguish missing and whitespace or period-only names be
 });
 
 test("track-number errors describe overflow separately from invalid numbers and retain zero clearing", () => {
-  assert.equal(normalizeTrackNumber("0").value, "");
-  assert.equal(normalizeTrackNumber("4294967295").value, "4294967295");
-  assert.equal(normalizeTrackNumber("4294967296").error, "Track # must be 4,294,967,295 or less.");
-  assert.equal(normalizeTrackNumber("x").error, "Track # must be blank or a positive whole number. Entering 0 clears it.");
+  assert.equal(normalizeFieldValue("trackNumber", "0").value, "");
+  assert.equal(normalizeFieldValue("trackNumber", "4294967295").value, "4294967295");
+  assert.equal(normalizeFieldValue("trackNumber", "4294967296").error, "Track # must be 4,294,967,295 or less.");
+  assert.equal(normalizeFieldValue("trackNumber", "x").error, "Track # must be blank or a positive whole number. Entering 0 clears it.");
 });
 
 test("shortcuts use macOS symbols and explicit Ctrl and Shift on other platforms", () => {

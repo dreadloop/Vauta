@@ -76,8 +76,8 @@ test("expanding replacement rejects the complete patch before constructing overs
 });
 
 test("track-number validation bounds integer conversion and retains leading-zero behavior", () => {
-  assert.equal(model.normalizeTrackNumber("9".repeat(65_536)).valid, false);
-  assert.deepEqual(model.normalizeTrackNumber(`${"0".repeat(65_535)}1`), { valid: true, value: "1" });
+  assert.equal(model.normalizeFieldValue("trackNumber", "9".repeat(65_536)).valid, false);
+  assert.deepEqual(model.normalizeFieldValue("trackNumber", `${"0".repeat(65_535)}1`), { valid: true, value: "1" });
 });
 
 const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");

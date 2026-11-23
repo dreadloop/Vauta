@@ -13,13 +13,13 @@ test("grid cells are not tab stops and the grid container is the single tab stop
   const classes = new Set();
   const cell = {
     dataset: {}, tabIndex: 0, firstElementChild: null, textContent: "",
-    classList: { add: name => classes.add(name) }, removeAttribute() {}, setAttribute() {},
+    classList: { add: name => classes.add(name), remove: name => classes.delete(name) }, removeAttribute() {}, setAttribute() {},
   };
   const context = {
     state: { selected: { size: 0, hasCell: () => false }, editing: null },
     find: { state: { open: false }, markCellText() {} }, searchable: [], setCellSelected() {},
     currentCoverKey: () => "", embeddedArtworkKey: "embedded-artwork",
-    shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key],
+    shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key], cellText: (track, key) => track[key],
   };
   runMainSlices(context, ["function updateTrackCell(", "function updateTrackRow("]);
   context.updateTrackCell(cell, { id: 1, title: "Song" }, 0, "title");

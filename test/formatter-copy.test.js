@@ -57,7 +57,7 @@ test("formatter planning errors retain diagnostics and clear them when status ch
 });
 
 test("formatter rows keep native guidance visible with accessible full diagnostics", async () => {
-  const reasons = ["Could not read tags: parser rejected a frame", "Unknown field '{Year}'. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber",
+  const reasons = ["Could not read tags: parser rejected a frame", "Unknown field '{Composer}'. Use Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year",
     "Already formatted", "The source file changed after preview. Preview filenames again."];
   const entries = reasons.map((reason, index) => ({ ...ready, sourcePath: `/fixture/${index}.mp3`,
     status: reason === "Already formatted" ? "unchanged" : "failed", reason,
@@ -437,8 +437,8 @@ test("an invalid pattern is explained at the field while files wait without a na
   assert.equal(ui.$("#rename-files").disabled, true);
   assert.equal(ui.$("#refresh-preview").disabled, true, "Reading tags again cannot help until the pattern is valid");
 
-  ui.pattern("{Artist} - {Year}");
-  assert.equal(ui.$("#scheme-error").textContent, "Unknown field {Year}. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber.", "A visible error tracks each edit");
+  ui.pattern("{Artist} - {Composer}");
+  assert.equal(ui.$("#scheme-error").textContent, "Unknown field {Composer}. Use Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year.", "A visible error tracks each edit");
   ui.pattern("{Artist} - {Title}");
   assert.equal(ui.$("#scheme-error").textContent, "", "A fixed pattern clears its error immediately");
   assert.equal(ui.$("#filename-scheme").attributes["aria-invalid"], "false");

@@ -242,6 +242,7 @@ impl Drop for ParsedTagCacheInvalidator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tag_fields::TagField;
     use crate::test_support::{
         audio_payload, front_cover, jpeg_bytes, write_tagged_mp3, TestDirectory,
     };
@@ -488,7 +489,7 @@ mod tests {
         let (first, first_key) = parsed_tag_from_cache(&path_string).unwrap();
         let (second, second_key) = parsed_tag_from_cache(&path_string).unwrap();
 
-        assert_eq!(first.title(), second.title());
+        assert_eq!(first.field(TagField::Title), second.field(TagField::Title));
         assert_eq!(first.artwork().unwrap(), cover);
         assert_eq!(first_key, Some(artwork_cache_key(&cover)));
         assert_eq!(first_key, second_key);

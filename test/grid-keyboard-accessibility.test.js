@@ -89,8 +89,8 @@ test("Tab inside a cell editor commits, then moves to the next or previous cell"
     const context = {
       editable: gridEditable, savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
       state: { tracks: Array.from({ length: 6 }, (_, id) => ({ id, title: "" })), editing: null, selected: { clear() {}, addCell() {} } },
-      clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, cellAt: () => ({ replaceChildren() {} }),
-      setCellSelected() {}, displayValue: () => "", document: { createElement: () => input }, isImeKey,
+      clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, cellAt: () => ({ replaceChildren() {}, classList: { toggle() {} } }),
+      setCellSelected() {}, displayValue: () => "", tagFieldDefinitions: {}, document: { createElement: () => input }, isImeKey,
       editingTarget: () => ({ row: 2, key: "album" }),
       commitEdit: (value, focusGrid) => { calls.push(["commitEdit", value, focusGrid]); return true; },
       selectCell: (...args) => calls.push(["selectCell", ...args]),

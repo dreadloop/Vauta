@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as state from "../track-state.js";
 
-import { artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeTrackNumber, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex, pinCoversColumns, pinPlacement, pinnableColumns, pinnedRevealScrollLeft, sanitizePinnedColumn, togglePinnedColumn } from "../track-state.js";
+import { clipboardCell, clipboardMatrix, customLayoutFields, customLayoutGroups, defaultCustomLayoutFields, normalizeTrackValues, sanitizeCustomLayoutFields, tagFieldDefinitions, artworkImagePath, applyFilenameRenameMappings, applyTrackChange, canonicalPathAfterSiblingRename, columnLayout, columnWidthMaximums, coverPathsInAction, createCellSelection, createDirtyCounter, createFieldMaskIndex, createFilenameContentWidthCache, createTrackChange, editableTrackFields, embeddedArtworkKey, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameSchemeError, filenameStem, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, invalidateTrackCells, isDarkTheme, isFullRectangleSelection, maxClipboardCells, maxClipboardTextBytes, mergeSortedTracks, nextSortState, normalizeFieldValue, parseClipboardText, pasteTrackUpdates, rebuildTrackIndexes, removeTracksForAction, resolveTheme, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, supportedEditableTrackFields, themeValues, trackPatch, trackTarget, unreferencedCoverPaths, visibleRowRange, horizontalRevealScrollLeft, menuFocusIndex, pinCoversColumns, pinPlacement, pinnableColumns, pinnedRevealScrollLeft, sanitizePinnedColumn, togglePinnedColumn } from "../track-state.js";
 
 function track(overrides = {}) {
   const value = {
@@ -45,12 +45,62 @@ test("column layout fixes artwork and gives residual viewport width to filename"
 
 test("tag layout presets keep Spotify stable and expose the ordered Apple Music fields", () => {
   assert.equal(sanitizeTagLayout(null), "spotify");
-  assert.equal(sanitizeTagLayout("custom"), "spotify");
+  assert.equal(sanitizeTagLayout("classic"), "spotify");
   assert.equal(sanitizeTagLayout("appleMusic"), "appleMusic");
+  assert.equal(sanitizeTagLayout("custom"), "custom");
   assert.deepEqual(fieldsForTagLayout("spotify"), ["coverPath", "title", "artist", "album", "filename"]);
   assert.deepEqual(fieldsForTagLayout("appleMusic"), ["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]);
   assert.deepEqual(searchableFieldsForTagLayout("appleMusic"), ["title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]);
-  assert.deepEqual(supportedEditableTrackFields, ["coverPath", "title", "artist", "albumArtist", "album", "genre", "trackNumber", "filename"]);
+  assert.deepEqual(supportedEditableTrackFields, [
+    "coverPath", "title", "artist", "albumArtist", "album", "genre", "year", "trackNumber", "trackTotal", "discNumber", "discTotal",
+    "composer", "conductor", "lyricist", "grouping", "comment", "lyrics", "compilation", "bpm", "originalYear", "label", "copyright", "isrc",
+    "titleSort", "artistSort", "albumSort", "albumArtistSort", "filename",
+  ]);
+});
+
+test("the Custom layout keeps Art, Title, and Filename and shows chosen fields in grid order", () => {
+  assert.deepEqual(defaultCustomLayoutFields, ["artist", "albumArtist", "album", "genre", "trackNumber"]);
+  assert.deepEqual(fieldsForTagLayout("custom", null), fieldsForTagLayout("appleMusic"));
+  assert.deepEqual(fieldsForTagLayout("custom", ["isrc", "year", "title", "filename", "unknown", "year"]), ["coverPath", "title", "year", "isrc", "filename"]);
+  assert.deepEqual(fieldsForTagLayout("custom", []), ["coverPath", "title", "filename"]);
+  assert.deepEqual(searchableFieldsForTagLayout("custom", ["comment"]), ["title", "comment", "filename"]);
+  assert.equal(sanitizeCustomLayoutFields("artist"), null);
+  assert.deepEqual(sanitizeCustomLayoutFields(["bpm", "coverPath", "discNumber"]), ["discNumber", "bpm"]);
+  assert(customLayoutFields.every(field => customLayoutGroups.includes(tagFieldDefinitions[field].group)));
+  assert(!customLayoutFields.includes("title") && !customLayoutFields.includes("filename") && !customLayoutFields.includes("coverPath"));
+});
+
+test("field values follow their kind, and a value read from the file is kept as read", () => {
+  // Text is saved exactly as typed, as one value, because Spotify and Apple
+  // Music show only the first of several.
+  assert.deepEqual(normalizeFieldValue("artist", " A, B; C "), { valid: true, value: " A, B; C " });
+  assert.deepEqual(normalizeFieldValue("title", " A; B "), { valid: true, value: " A; B " });
+  assert.deepEqual(normalizeFieldValue("discNumber", "002"), { valid: true, value: "2" });
+  assert.equal(normalizeFieldValue("bpm", "120.5").error, "BPM must be blank or a positive whole number. Entering 0 clears it.");
+  for (const date of ["1997", "1997-05", "1997-05-12", "2000-02-29"]) assert.deepEqual(normalizeFieldValue("year", ` ${date} `), { valid: true, value: date });
+  for (const date of ["97", "1997-13", "1900-02-29", "1997-04-31", "0000", "May 1997"]) {
+    assert.equal(normalizeFieldValue("originalYear", date).error, "Original Year must be blank, a year such as 1997, or a date such as 1997-05-12.");
+  }
+  for (const yes of ["Yes", "y", "TRUE", "1", "x"]) assert.deepEqual(normalizeFieldValue("compilation", yes), { valid: true, value: "Yes" });
+  for (const no of ["", "No", "false", "0"]) assert.deepEqual(normalizeFieldValue("compilation", no), { valid: true, value: "" });
+  assert.equal(normalizeFieldValue("compilation", "maybe").error, "Compilation must be Yes or blank.");
+
+  const track = { bpm: "120.5", year: "2001-05-12T07:00:00Z", savedValues: { bpm: "120.5", year: "2001-05-12T07:00:00Z" } };
+  assert.deepEqual(normalizeTrackValues(track, { bpm: "120.5", year: "2001-05-12T07:00:00Z" }).values, { bpm: "120.5", year: "2001-05-12T07:00:00Z" });
+  assert.equal(normalizeTrackValues(track, { bpm: "121.5" }).error, "BPM must be blank or a positive whole number. Entering 0 clears it.");
+});
+
+test("a total needs its number, and clearing a number clears its total", () => {
+  const track = { trackNumber: "3", trackTotal: "12", discNumber: "", discTotal: "", savedValues: { trackNumber: "3", trackTotal: "12", discNumber: "", discTotal: "" } };
+  assert.deepEqual(normalizeTrackValues(track, { trackNumber: "0" }).values, { trackNumber: "", trackTotal: "" });
+  assert.deepEqual(normalizeTrackValues(track, { trackNumber: "4" }).values, { trackNumber: "4" });
+  assert.equal(normalizeTrackValues(track, { discTotal: "2" }).error, "Enter a Disc # before a Disc Total.");
+  assert.equal(normalizeTrackValues(track, { trackNumber: "", trackTotal: "12" }).error, "Enter a Track # before a Track Total.");
+  assert.deepEqual(normalizeTrackValues(track, { discNumber: "1", discTotal: "2" }).values, { discNumber: "1", discTotal: "2" });
+  // A file can store a total without a number. Keeping it as read is allowed.
+  const totalOnly = { trackNumber: "", trackTotal: "12", savedValues: { trackNumber: "", trackTotal: "12" } };
+  assert.deepEqual(normalizeTrackValues(totalOnly, { trackTotal: "12" }).values, { trackTotal: "12" });
+  assert.equal(normalizeTrackValues(totalOnly, { trackTotal: "13" }).error, "Enter a Track # before a Track Total.");
 });
 
 test("Apple Music column layout sizes new fields and keeps filename as the residual column", () => {
@@ -65,11 +115,11 @@ test("Apple Music column layout sizes new fields and keeps filename as the resid
 });
 
 test("track numbers normalize safely without accepting partial or overflowing values", () => {
-  assert.deepEqual(normalizeTrackNumber(""), { valid: true, value: "" });
-  assert.deepEqual(normalizeTrackNumber(" 0003 "), { valid: true, value: "3" });
-  assert.deepEqual(normalizeTrackNumber("0"), { valid: true, value: "" });
-  assert.equal(normalizeTrackNumber("3/12").valid, false);
-  assert.equal(normalizeTrackNumber("4294967296").valid, false);
+  assert.deepEqual(normalizeFieldValue("trackNumber", ""), { valid: true, value: "" });
+  assert.deepEqual(normalizeFieldValue("trackNumber", " 0003 "), { valid: true, value: "3" });
+  assert.deepEqual(normalizeFieldValue("trackNumber", "0"), { valid: true, value: "" });
+  assert.equal(normalizeFieldValue("trackNumber", "3/12").valid, false);
+  assert.equal(normalizeFieldValue("trackNumber", "4294967296").valid, false);
 });
 
 test("column layout changes only the adjusted column and filename while room remains", () => {
@@ -1216,6 +1266,7 @@ test("scheme example renders tokens and escaped braces as a complete example fil
   assert.equal(formatSchemeExample("{Artist} - {Title}"), "Example Artist - Example Title.mp3");
   assert.equal(formatSchemeExample("{Album}"), "Example Album.mp3");
   assert.equal(formatSchemeExample("{AlbumArtist} - {TrackNumber} - {Title} - {Genre}"), "Example Album Artist - 01 - Example Title - Rock.mp3");
+  assert.equal(formatSchemeExample("{Album} ({Year})/{DiscNumber}-{TrackNumber} {Title}"), "Example Album (1997)/1-01 Example Title.mp3");
   assert.equal(formatSchemeExample("{{{AlbumArtist}}} {{TrackNumber}} {TrackNumber}"), "{Example Album Artist} {TrackNumber} 01.mp3");
   assert.equal(formatSchemeExample("My {Title}"), "My Example Title.mp3");
   assert.equal(formatSchemeExample("Prefix {{Artist}}"), "Prefix {Artist}.mp3");
@@ -1289,9 +1340,9 @@ test("filename pattern errors say how to fix each pattern", () => {
     // A field left open before the next one is a missing brace, not an unknown field.
     ["{Artist - {Title}", "Close the field with }, or type {{ for a literal brace."],
     ["Artist}", "Remove the extra }, or type }} for a literal brace."],
-    ["{}", "Enter Artist, Title, Album, AlbumArtist, Genre, or TrackNumber inside the braces."],
-    ["{Artist} - {Year}", "Unknown field {Year}. Use Artist, Title, Album, AlbumArtist, Genre, or TrackNumber."],
-    ["{{literal}}", "Include at least one field: Artist, Title, Album, AlbumArtist, Genre, or TrackNumber."],
+    ["{}", "Enter Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year inside the braces."],
+    ["{Artist} - {Composer}", "Unknown field {Composer}. Use Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year."],
+    ["{{literal}}", "Include at least one field: Artist, Title, Album, AlbumArtist, Genre, TrackNumber, DiscNumber, or Year."],
     [`{Title}${"x".repeat(250)}`, "Shorten the pattern to 256 characters or fewer."],
   ]) assert.equal(filenameSchemeError(scheme), message);
   assert.equal(filenameSchemeError(null), "Enter a filename pattern.");
@@ -1488,4 +1539,42 @@ test("a fitted column shows its widest value, measures repeats once, and stays w
   assert.equal(state.fittedColumnWidth(["Hi"], measure, { minimum: 70, headerWidth: 95.2 }), 96, "the header label is never cut off");
   assert.equal(state.fittedColumnWidth(["x".repeat(500)], measure, { minimum: 110 }), state.columnFitMaximum, "one huge value cannot take the whole window");
   assert.equal(state.fittedColumnWidth([], measure, { minimum: 110 }), 110);
+});
+
+test("copied cells with line breaks, tabs, or a leading quote paste back unchanged", () => {
+  const values = [["Line one\nLine two", "a\tb"], ['"Heroes"', 'He said "hi"'], ["", "plain"], ["CR\r\nLF", '"']];
+  const text = values.map(row => row.map(clipboardCell).join("\t")).join("\n");
+  assert.deepEqual(parseClipboardText(text), values);
+  assert.deepEqual(parseClipboardText(`${clipboardCell("x\ny")}\n`), [["x\ny"]], "a copy's final line break is not an extra row");
+});
+
+test("text that only looks quoted is pasted as written", () => {
+  // Quotes around plain text are part of the value, as in a title like "Heroes".
+  assert.deepEqual(parseClipboardText('"Heroes"\tBowie'), [['"Heroes"', "Bowie"]]);
+  // An unclosed or misplaced quote leaves the cells and rows as typed.
+  assert.deepEqual(parseClipboardText('"open\tcell\nnext'), [['"open', "cell"], ["next"]]);
+  assert.deepEqual(parseClipboardText('"a\nb" tail\tz'), [['"a'], ['b" tail', "z"]]);
+});
+
+test("worst-case quotes parse in linear time", () => {
+  // Quote-heavy text whose quoted cells mostly fail to close. Rereading each
+  // as plain text must not grow quadratically with the clipboard's length.
+  for (const unit of ['"""\t', '""x\t', '"\t""', '"a""\n']) {
+    const text = unit.repeat(Math.floor(240_000 / (unit.match(/[\t\n]/g) || [1]).length));
+    const started = performance.now();
+    const rows = parseClipboardText(text);
+    assert(performance.now() - started < 2000, `quote scanning must stay bounded for ${JSON.stringify(unit)}`);
+    assert(rows.length > 0);
+  }
+});
+
+test("multi-line text pasted only into multi-line cells stays one value", () => {
+  const lyrics = "Verse one\nVerse two\n\nChorus\n";
+  assert.deepEqual(clipboardMatrix(lyrics, ["lyrics"]), [["Verse one\nVerse two\n\nChorus"]]);
+  assert.deepEqual(clipboardMatrix(lyrics, ["lyrics", "comment"]), [["Verse one\nVerse two\n\nChorus"]]);
+  // Other fields, or text with tabs, keep spreadsheet rows and columns.
+  assert.deepEqual(clipboardMatrix("A\nB", ["title"]), [["A"], ["B"]]);
+  assert.deepEqual(clipboardMatrix("A\nB", ["lyrics", "title"]), [["A"], ["B"]]);
+  assert.deepEqual(clipboardMatrix("A\tB\nC\tD", ["lyrics"]), [["A", "B"], ["C", "D"]]);
+  assert.deepEqual(clipboardMatrix(clipboardCell("x\ny"), ["lyrics"]), [["x\ny"]], "a cell copied from Vauta loses its quotes");
 });

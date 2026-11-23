@@ -29,6 +29,7 @@ mod save_benchmark;
 mod save_transaction;
 mod session;
 mod tag_cache;
+mod tag_fields;
 #[cfg(test)]
 mod test_support;
 #[cfg(target_os = "macos")]

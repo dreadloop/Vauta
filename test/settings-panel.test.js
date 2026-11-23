@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { savePinnedColumn, saveTagLayout, storedPinnedColumn, storedTagLayout } from "../settings-panel.js";
+import { saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedTagLayout } from "../settings-panel.js";
 import * as state from "../track-state.js";
 import { keyEvent } from "./helpers/fake-dom.js";
 import { sourceSection } from "./helpers/source-section.js";
@@ -25,7 +25,14 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   const layoutSelect = html.match(/<select id="tag-layout" aria-label="Tag layout">([\s\S]+?)<\/select>/)?.[1];
   assert(layoutSelect);
   assert.deepEqual([...layoutSelect.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)]
-    .map(([, value, label]) => [value, label]), [["spotify", "Spotify"], ["appleMusic", "Apple Music"]]);
+    .map(([, value, label]) => [value, label]), [["spotify", "Spotify"], ["appleMusic", "Apple Music"], ["custom", "Custom"]]);
+  // The Custom layout's columns stay one click away, whichever layout is active.
+  // Edit… applies only to the Custom layout, so its row starts hidden.
+  assert.match(html, /<div id="custom-layout-row" class="settings-row hidden">/);
+  assert.match(html, /<span id="custom-layout-label"[^>]*>Custom layout<\/span><\/div>\s*<button id="edit-custom-layout"[^>]*aria-haspopup="dialog"[^>]*aria-labelledby="edit-custom-layout custom-layout-label"[^>]*>Edit…<\/button>/);
+  assert.match(html, /id="custom-layout-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="custom-layout-title"/);
+  // The note explains the list, so it follows the options.
+  assert.match(html, /<div id="custom-layout-groups"[^>]*><\/div><p id="custom-layout-summary" class="modal-note">/);
   const panelStyles = stylesheet.match(/\.settings-panel \{[^}]*\}/)?.[0] || "";
   assert.match(panelStyles, /z-index:\s*35;/);
   assert.match(panelStyles, /border-radius:\s*var\(--radius-panel\);/);
@@ -37,10 +44,13 @@ test("the fixed toolbar settings entry opens an accessible theme panel", () => {
   assert.doesNotMatch(html, /close-settings|Close settings/);
 });
 
-function startupLayout(storedValue) {
-  const storage = memoryStorage(storedValue === undefined ? {} : { "vauta-tag-layout": storedValue });
+function startupLayout(storedValue, customFields) {
+  const storage = memoryStorage({
+    ...(storedValue === undefined ? {} : { "vauta-tag-layout": storedValue }),
+    ...(customFields === undefined ? {} : { "vauta-custom-layout": JSON.stringify(customFields) }),
+  });
   const context = {
-    localStorage: storage, storedTagLayout, fieldsForTagLayout: state.fieldsForTagLayout,
+    localStorage: storage, storedTagLayout, storedCustomLayoutFields, fieldsForTagLayout: state.fieldsForTagLayout,
     searchableFieldsForTagLayout: state.searchableFieldsForTagLayout,
   };
   vm.createContext(context);
@@ -58,16 +68,36 @@ test("the editor starts on the stored tag layout with its editable and searchabl
     assert.equal(startupLayout(stored).tagLayout, "spotify", String(stored));
   }
   assert.deepEqual(startupLayout(undefined).editable, [...state.fieldsForTagLayout("spotify")]);
+  assert.deepEqual(startupLayout("custom", ["comment", "year"]).editable, ["coverPath", "title", "year", "comment", "filename"]);
+  assert.deepEqual(startupLayout("custom").editable, [...state.fieldsForTagLayout("appleMusic")], "Custom starts from Apple Music");
+});
+
+test("the Custom layout's fields persist as JSON and ignore unknown or unreadable values", () => {
+  const storage = memoryStorage();
+  assert.equal(storedCustomLayoutFields(() => storage), null);
+  saveCustomLayoutFields(() => storage, ["year", "comment"]);
+  assert.equal(storage.getItem("vauta-custom-layout"), '["year","comment"]');
+  assert.deepEqual(storedCustomLayoutFields(() => storage), ["year", "comment"]);
+  storage.setItem("vauta-custom-layout", '["title","nope","bpm"]');
+  assert.deepEqual(storedCustomLayoutFields(() => storage), ["bpm"]);
+  storage.setItem("vauta-custom-layout", "{not json");
+  assert.equal(storedCustomLayoutFields(() => storage), null);
+  assert.equal(storedCustomLayoutFields(() => { throw new Error("storage blocked"); }), null);
+  const warnings = [];
+  saveCustomLayoutFields(() => ({ setItem() { throw new Error("quota"); } }), [], (message, error) => warnings.push([message, error.message]));
+  assert.deepEqual(warnings, [["Could not save the custom layout", "quota"]]);
 });
 
 function layoutHarness({ layout = "spotify", sort = { column: null, direction: 0 }, selectedCells = [[1, "title"], [1, "albumArtist"]], editing = null } = {}) {
   const log = [];
+  const rowClasses = new Set(["hidden"]);
+  const row = { classList: { toggle(name, on) { if (on) rowClasses.add(name); else rowClasses.delete(name); }, contains: name => rowClasses.has(name) } };
   const fields = state.fieldsForTagLayout(layout);
   const selected = state.createCellSelection(state.fieldsForTagLayout("appleMusic"));
   for (const [id, key] of selectedCells) selected.addCell(id, key);
   const spacer = { firstElementChild: { colSpan: 0 } };
   const context = {
-    ...state, tagLayout: layout, editable: [...fields], searchable: [...state.searchableFieldsForTagLayout(layout)],
+    ...state, tagLayout: layout, customLayout: null, customLayoutRow: row, editable: [...fields], searchable: [...state.searchableFieldsForTagLayout(layout)],
     selectionAnchor: { row: 0, key: "albumArtist" }, activeCell: { row: 0, key: "albumArtist" }, selectionRect: {},
     renderedRowsByIndex: null, renderedRowsByTrackId: null, renderedRange: null, renderedStructureVersion: 0,
     state: { editing, selected, sort }, tagLayoutControl: { value: "" }, settingsStorage: () => "storage",
@@ -83,7 +113,7 @@ function layoutHarness({ layout = "spotify", sort = { column: null, direction: 0
     saveTagLayout: (storage, value) => log.push(`save:${storage()}:${value}`), render: () => log.push("render"),
   };
   vm.createContext(context);
-  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel, toggle: toggleSettingsPanel }"), context);
+  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst customLayoutDialog"), context);
   return { context, log };
 }
 
@@ -97,6 +127,15 @@ test("switching the tag layout rebuilds fields, selection, columns, and Find opt
   assert.deepEqual(log.filter(entry => /^(find\.(drop|rebuild)|rebuildGridColumns|render|save)/.test(entry)),
     ["find.dropUnsearchableField", "find.rebuildFieldOptions", "rebuildGridColumns", "save:storage:appleMusic", "render"]);
   assert.equal(context.topSpacer.firstElementChild.colSpan, context.editable.length + 1);
+});
+
+test("the Custom layout's Edit… row shows only while Custom is active", () => {
+  const { context } = layoutHarness();
+  context.applyTagLayout("custom");
+  assert.equal(context.customLayoutRow.classList.contains("hidden"), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.editable)), [...state.fieldsForTagLayout("appleMusic")], "Custom starts from the Apple Music columns");
+  context.applyTagLayout("appleMusic");
+  assert.equal(context.customLayoutRow.classList.contains("hidden"), true);
 });
 
 test("switching to a layout without a selected field drops that selection, anchor, sort, and editor", () => {
@@ -418,14 +457,14 @@ function functionSource(start, end) { return sourceSection(source, start, end); 
 
 test("layout switching retains invalid active input and restores the selected layout", () => {
   let changed = false;
-  const context = { ...state, tagLayout: "appleMusic", selectionAnchor: null, activeCell: null,
+  const context = { ...state, tagLayout: "appleMusic", customLayout: null, selectionAnchor: null, activeCell: null,
     state: { editing: { trackId: 1, key: "trackNumber" }, selected: state.createCellSelection(state.fieldsForTagLayout("appleMusic")) },
     finishActiveEdit: () => false, tagLayoutControl: { value: "spotify" },
     stopEditing() { assert.fail("Layout switch discarded invalid input"); },
     rebuildGridColumns() { changed = true; } };
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
-  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst { close: closeSettingsPanel, toggle: toggleSettingsPanel }"), context);
+  vm.runInContext(functionSource("function applyTagLayout(", "find.rebuildFieldOptions();\nconst customLayoutDialog"), context);
   context.applyTagLayout("spotify", { persist: true });
   assert.equal(context.tagLayoutControl.value, "appleMusic");
   assert.equal(context.tagLayout, "appleMusic");

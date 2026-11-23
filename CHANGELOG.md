@@ -12,6 +12,17 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Vauta reopens the editor window at its last size and position, and maximized
   if it was. A window last placed on a display that is no longer connected opens
   centered on the current display instead.
+- Vauta edits 20 more tag fields in MP3, M4A, and FLAC files: Year, Track Total,
+  Disc #, Disc Total, Composer, Conductor, Lyricist, Grouping, Comment, Lyrics,
+  Compilation, BPM, Original Year, Label, Copyright, ISRC, and four sort fields.
+- A Custom tag layout shows the columns you choose. It starts with the Apple Music
+  columns; choose Custom in **Settings**, then **Custom layout → Edit…** to tick
+  fields. Each change applies at once. Spotify and Apple Music are unchanged.
+- Comment and Lyrics edit in a multi-line editor. Press Shift+Enter for a new line
+  and Enter to save; a cell shows each line break as `↵`.
+- Copying a cell with line breaks quotes it as spreadsheets do, so it pastes back
+  as one cell. Multi-line text pasted into Comment or Lyrics cells stays one value.
+- The Automatic Filename Formatter adds `{DiscNumber}` and `{Year}`.
 
 ### Changed
 
@@ -30,6 +41,12 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- A field with several stored values, such as two FLAC `ARTIST` comments or a
+  multi-value ID3 frame, now shows every value. Before, Vauta showed only the first
+  FLAC value, or ID3 values run together, and editing the field replaced the
+  hidden values without showing them.
+- A value with line breaks in a field other than Comment can no longer be
+  flattened by opening it in the one-line cell editor.
 - The toolbar keeps its labels whenever they fit, at any window size and zoom.
   When space runs short, labels turn into icons in a fixed order (selection
   actions first, then Remove, Find, and Tools, then Open and Save all), and no

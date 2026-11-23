@@ -28,6 +28,7 @@ use super::{
     recovery::StartupRecoveryState,
     save_transaction::SaveSourceFingerprint,
     session::{FileMutationCoordinator, SessionFileRegistry},
+    tag_fields::{TagField, TagValues},
     validate_request_strings, MAX_IMPORTED_TRACKS,
 };
 use rfd::FileDialog;
@@ -173,12 +174,8 @@ pub(crate) struct TrackInfo {
     canonical_path: String,
     pub(crate) source_revision: Option<String>,
     filename: String,
-    pub(crate) title: String,
-    pub(crate) artist: String,
-    pub(crate) album_artist: String,
-    pub(crate) album: String,
-    pub(crate) genre: String,
-    pub(crate) track_number: String,
+    #[serde(flatten)]
+    pub(crate) tags: TagValues,
     pub(crate) cover_path: Option<String>,
     pub(crate) has_artwork: bool,
     pub(crate) tag_error: Option<String>,
@@ -234,12 +231,7 @@ fn track_info_contained(path: PathBuf, read: impl FnOnce(PathBuf) -> TrackInfo) 
                 .to_string_lossy()
                 .into_owned(),
             path: path.to_string_lossy().into_owned(),
-            title: String::new(),
-            artist: String::new(),
-            album_artist: String::new(),
-            album: String::new(),
-            genre: String::new(),
-            track_number: String::new(),
+            tags: TagValues::default(),
             cover_path: None,
             has_artwork: false,
             tag_error: Some(
@@ -282,36 +274,15 @@ fn track_info_at(path: PathBuf, canonical_path: &Path) -> TrackInfo {
         canonical_path,
         source_revision,
         filename,
-        title: metadata
+        tags: metadata
             .as_ref()
-            .map(AudioMetadata::title)
-            .unwrap_or_default()
-            .to_owned(),
-        artist: metadata
-            .as_ref()
-            .map(AudioMetadata::artist)
-            .unwrap_or_default()
-            .to_owned(),
-        album_artist: metadata
-            .as_ref()
-            .map(AudioMetadata::album_artist)
-            .unwrap_or_default()
-            .to_owned(),
-        album: metadata
-            .as_ref()
-            .map(AudioMetadata::album)
-            .unwrap_or_default()
-            .to_owned(),
-        genre: metadata
-            .as_ref()
-            .map(AudioMetadata::genre)
-            .unwrap_or_default()
-            .to_owned(),
-        track_number: metadata
-            .as_ref()
-            .and_then(AudioMetadata::track_number)
-            .filter(|number| *number != 0)
-            .map(|number| number.to_string())
+            .map(|metadata| {
+                let mut tags = TagValues::default();
+                for field in TagField::ALL {
+                    tags[field] = metadata.field(field);
+                }
+                tags
+            })
             .unwrap_or_default(),
         // Embedded artwork is extracted only when its virtualized row becomes
         // visible. This keeps large imports from writing thousands of images
@@ -1066,9 +1037,9 @@ mod tests {
 
         let track = track_info(path);
 
-        assert_eq!(track.album_artist, "Compilation artist");
-        assert_eq!(track.genre, "Alternative");
-        assert_eq!(track.track_number, "3");
+        assert_eq!(track.tags[TagField::AlbumArtist], "Compilation artist");
+        assert_eq!(track.tags[TagField::Genre], "Alternative");
+        assert_eq!(track.tags[TagField::TrackNumber], "3");
     }
 
     #[test]
@@ -1082,7 +1053,7 @@ mod tests {
 
         let track = track_info(path);
 
-        assert_eq!(track.track_number, "");
+        assert_eq!(track.tags[TagField::TrackNumber], "");
     }
 
     #[test]
@@ -1103,11 +1074,11 @@ mod tests {
 
         let track = track_info(path);
 
-        assert_eq!(track.title, "Legacy Title");
-        assert_eq!(track.artist, "Legacy Artist");
-        assert_eq!(track.album, "Legacy Album");
-        assert_eq!(track.genre, "Rock");
-        assert_eq!(track.track_number, "5");
+        assert_eq!(track.tags[TagField::Title], "Legacy Title");
+        assert_eq!(track.tags[TagField::Artist], "Legacy Artist");
+        assert_eq!(track.tags[TagField::Album], "Legacy Album");
+        assert_eq!(track.tags[TagField::Genre], "Rock");
+        assert_eq!(track.tags[TagField::TrackNumber], "5");
     }
 
     #[test]

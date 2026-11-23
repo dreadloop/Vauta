@@ -97,7 +97,7 @@ test("find highlights virtualized cells by stable identity", () => {
     find: { state: findState, currentMatchId: () => "9:artist", markCellText: (cell, matching, rewritten) => { cell.marked = { matching, rewritten }; } },
     searchable: state.searchableTrackFields, fieldMaskIncludes: state.fieldMaskIncludes,
     setCellSelected() {}, currentCoverKey: () => "", embeddedArtworkKey: state.embeddedArtworkKey,
-    shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key],
+    shouldReplaceCellContent: () => true, displayValue: (track, key) => track[key], cellText: (track, key) => track[key],
   };
   vm.createContext(context);
   vm.runInContext(sourceSection(source, "function updateTrackCell(", "function updateTrackRow("), context);

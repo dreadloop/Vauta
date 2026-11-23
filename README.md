@@ -6,7 +6,8 @@ uploading files or guessing metadata.
 
 Vauta edits:
 
-- title, artist, album, album artist, genre, and track-number metadata;
+- title, artist, album, album artist, genre, year, track and disc numbers, credits,
+  comment, compilation, BPM, release details, and sort-order metadata;
 - the audio filename, while preserving its extension; and
 - one front-cover image.
 
@@ -16,7 +17,7 @@ copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light 
 themes with an automatic system option, and cover previews are built in.
 
 The separate **Automatic Filename Formatter** tool can rename an existing
-library from Title, Artist, Album, Album Artist, Genre, and Track # tags saved on disk
+library from Title, Artist, Album, Album Artist, Genre, Track #, Disc #, and Year tags saved on disk
 without loading those files into the
 editing grid or rewriting their tags.
 
@@ -25,9 +26,10 @@ library, sync to the cloud, or edit audio data. It has no accounts, analytics,
 telemetry, or network-backed product features.
 
 The default Spotify tag layout keeps the original compact Title, Artist, and Album
-grid. An Apple Music layout adds Album Artist, Genre, and Track # without changing
-or discarding metadata when layouts are switched.
-These are field layouts; Vauta does not connect to either service.
+grid. An Apple Music layout adds Album Artist, Genre, and Track #, and a Custom
+layout shows any of the 25 supported fields. Switching layouts never changes or
+discards metadata.
+Spotify and Apple Music are field layouts; Vauta does not connect to either service.
 
 ## Start here
 

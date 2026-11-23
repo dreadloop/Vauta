@@ -1,5 +1,6 @@
 #[cfg(not(target_os = "windows"))]
 use crate::fs_durable::sync_directory;
+use crate::tag_fields::{canonical_value, requested_number, TagField, VALUE_SEPARATOR};
 use crate::{artwork::MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
@@ -9,7 +10,7 @@ use metaflac::{
     block::{PictureType as FlacPictureType, SeekPoint},
     Block as FlacBlock, BlockType as FlacBlockType, Tag as FlacTag,
 };
-use mp4ameta::{Data, Img, ReadConfig, Tag as Mp4Tag, WriteConfig};
+use mp4ameta::{Data, Fourcc, FreeformIdent, Img, ReadConfig, Tag as Mp4Tag, WriteConfig};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -278,70 +279,42 @@ impl AudioMetadata {
         if retained > MAX_PARSED_TAG_CACHE_BYTES {
             return Err("Decoded metadata exceeds the 128 MiB limit.".to_string());
         }
-        crate::validate_track_text([
-            metadata.title(),
-            metadata.artist(),
-            metadata.album_artist(),
-            metadata.album(),
-            metadata.genre(),
-        ])?;
+        let values: Vec<String> = TagField::ALL
+            .into_iter()
+            .map(|field| metadata.field(field))
+            .collect();
+        crate::validate_track_text(values.iter().map(String::as_str))?;
         Ok(metadata)
     }
 
-    pub(crate) fn title(&self) -> &str {
-        match self {
-            Self::Mp3(tag) => tag.as_ref().and_then(TagLike::title).unwrap_or_default(),
-            Self::M4a(tag) => tag.title().unwrap_or_default(),
-            Self::Flac(metadata) => metadata.value(&["TITLE"]),
-        }
-    }
-
-    pub(crate) fn artist(&self) -> &str {
-        match self {
-            Self::Mp3(tag) => tag.as_ref().and_then(TagLike::artist).unwrap_or_default(),
-            Self::M4a(tag) => tag.artist().unwrap_or_default(),
-            Self::Flac(metadata) => metadata.value(&["ARTIST"]),
-        }
-    }
-
-    pub(crate) fn album_artist(&self) -> &str {
+    /// The value the grid shows for `field`. Several stored values are joined
+    /// with `VALUE_SEPARATOR`; numbers are parsed, and 0 reads as blank.
+    pub(crate) fn field(&self, field: TagField) -> String {
         match self {
             Self::Mp3(tag) => tag
                 .as_ref()
-                .and_then(TagLike::album_artist)
+                .map(|tag| mp3_field(tag, field))
                 .unwrap_or_default(),
-            Self::M4a(tag) => tag.album_artist().unwrap_or_default(),
-            Self::Flac(metadata) => metadata.value(&["ALBUMARTIST", "ALBUM ARTIST"]),
+            Self::M4a(tag) => m4a_field(tag, field),
+            Self::Flac(metadata) => metadata.field(field),
         }
     }
 
-    pub(crate) fn album(&self) -> &str {
-        match self {
-            Self::Mp3(tag) => tag.as_ref().and_then(TagLike::album).unwrap_or_default(),
-            Self::M4a(tag) => tag.album().unwrap_or_default(),
-            Self::Flac(metadata) => metadata.value(&["ALBUM"]),
+    /// Writes `value` to `field`, or explains why the value cannot be saved.
+    /// A blank value removes the field. A total needs its number, so a save
+    /// sets numbers before totals, and clearing a number also clears its total.
+    pub(crate) fn set_field(&mut self, field: TagField, value: &str) -> Result<(), String> {
+        let value = canonical_value(field, value)?;
+        if value.contains('\0') {
+            return Err(format!(
+                "{} cannot contain a null character.",
+                field.label()
+            ));
         }
-    }
-
-    pub(crate) fn genre(&self) -> &str {
         match self {
-            Self::Mp3(tag) => tag.as_ref().and_then(TagLike::genre).unwrap_or_default(),
-            Self::M4a(tag) => tag.genre().unwrap_or_default(),
-            Self::Flac(metadata) => metadata.value(&["GENRE"]),
-        }
-    }
-
-    pub(crate) fn track_number(&self) -> Option<u32> {
-        match self {
-            Self::Mp3(tag) => tag
-                .as_ref()
-                .and_then(TagLike::track)
-                .filter(|number| *number > 0),
-            Self::M4a(tag) => tag
-                .track_number()
-                .map(u32::from)
-                .filter(|number| *number > 0),
-            Self::Flac(metadata) => parse_flac_track_number(metadata.value(&["TRACKNUMBER"])),
+            Self::Mp3(tag) => set_mp3_field(tag, field, &value),
+            Self::M4a(tag) => set_m4a_field(tag, field, &value),
+            Self::Flac(metadata) => metadata.set_field(field, &value),
         }
     }
 
@@ -365,119 +338,6 @@ impl AudioMetadata {
                 .chain(metadata.tag.pictures())
                 .map(|picture| picture.data.as_slice())
                 .find(|data| supported_image_data(data)),
-        }
-    }
-
-    pub(crate) fn set_title(&mut self, value: &str) {
-        match self {
-            Self::Mp3(tag) if value.is_empty() => {
-                if let Some(tag) = tag.as_mut() {
-                    tag.remove_title();
-                }
-            }
-            Self::Mp3(tag) => Self::mp3_tag(tag).set_title(value),
-            Self::M4a(tag) if value.is_empty() => tag.remove_title(),
-            Self::M4a(tag) => tag.set_title(value),
-            Self::Flac(metadata) => metadata.set_value("TITLE", &["TITLE"], value),
-        }
-    }
-
-    pub(crate) fn set_artist(&mut self, value: &str) {
-        match self {
-            Self::Mp3(tag) if value.is_empty() => {
-                if let Some(tag) = tag.as_mut() {
-                    tag.remove_artist();
-                }
-            }
-            Self::Mp3(tag) => Self::mp3_tag(tag).set_artist(value),
-            Self::M4a(tag) if value.is_empty() => tag.remove_artists(),
-            Self::M4a(tag) => tag.set_artist(value),
-            Self::Flac(metadata) => metadata.set_value("ARTIST", &["ARTIST"], value),
-        }
-    }
-
-    pub(crate) fn set_album_artist(&mut self, value: &str) {
-        match self {
-            Self::Mp3(tag) if value.is_empty() => {
-                if let Some(tag) = tag.as_mut() {
-                    tag.remove_album_artist();
-                }
-            }
-            Self::Mp3(tag) => Self::mp3_tag(tag).set_album_artist(value),
-            Self::M4a(tag) if value.is_empty() => tag.remove_album_artists(),
-            Self::M4a(tag) => tag.set_album_artist(value),
-            Self::Flac(metadata) => {
-                metadata.set_value("ALBUMARTIST", &["ALBUMARTIST", "ALBUM ARTIST"], value)
-            }
-        }
-    }
-
-    pub(crate) fn set_album(&mut self, value: &str) {
-        match self {
-            Self::Mp3(tag) if value.is_empty() => {
-                if let Some(tag) = tag.as_mut() {
-                    tag.remove_album();
-                }
-            }
-            Self::Mp3(tag) => Self::mp3_tag(tag).set_album(value),
-            Self::M4a(tag) if value.is_empty() => tag.remove_album(),
-            Self::M4a(tag) => tag.set_album(value),
-            Self::Flac(metadata) => metadata.set_value("ALBUM", &["ALBUM"], value),
-        }
-    }
-
-    pub(crate) fn set_genre(&mut self, value: &str) {
-        match self {
-            Self::Mp3(tag) if value.is_empty() => {
-                if let Some(tag) = tag.as_mut() {
-                    tag.remove_genre();
-                }
-            }
-            Self::Mp3(tag) => Self::mp3_tag(tag).set_genre(value),
-            Self::M4a(tag) if value.is_empty() => tag.remove_genres(),
-            Self::M4a(tag) => tag.set_genre(value),
-            Self::Flac(metadata) => metadata.set_value("GENRE", &["GENRE"], value),
-        }
-    }
-
-    pub(crate) fn set_track_number(&mut self, value: Option<u32>) -> Result<(), String> {
-        match self {
-            Self::Mp3(tag) => {
-                if let Some(number) = value {
-                    Self::mp3_tag(tag).set_track(number);
-                } else if let Some(tag) = tag.as_mut() {
-                    tag.remove_track();
-                }
-                Ok(())
-            }
-            Self::M4a(tag) => {
-                if let Some(number) = value {
-                    let number = u16::try_from(number).map_err(|_| {
-                        "For M4A files, Track # must be blank or between 1 and 65,535.".to_string()
-                    })?;
-                    tag.set_track_number(number);
-                } else {
-                    tag.remove_track();
-                }
-                Ok(())
-            }
-            Self::Flac(metadata) => {
-                if let Some(number) = value {
-                    let existing = metadata.value(&["TRACKNUMBER"]);
-                    let slash_total = existing
-                        .split_once('/')
-                        .map(|(_, total)| total.trim())
-                        .filter(|total| !total.is_empty())
-                        .map(str::to_owned);
-                    let formatted = slash_total
-                        .map(|total| format!("{number}/{total}"))
-                        .unwrap_or_else(|| number.to_string());
-                    metadata.set_value("TRACKNUMBER", &["TRACKNUMBER"], &formatted);
-                } else {
-                    metadata.remove_values(&["TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS"]);
-                }
-                Ok(())
-            }
         }
     }
 
@@ -621,55 +481,151 @@ impl FlacMetadata {
         metadata
     }
 
-    fn value(&self, keys: &[&str]) -> &str {
+    fn values(&self, keys: &'static [&'static str]) -> impl Iterator<Item = &str> {
         self.comments
-            .as_ref()
-            .and_then(|comments| {
-                comments.entries.iter().find(|(key, _)| {
-                    keys.iter()
-                        .any(|candidate| key.eq_ignore_ascii_case(candidate))
-                })
+            .iter()
+            .flat_map(|comments| comments.entries.iter())
+            .filter(|(key, _)| {
+                keys.iter()
+                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
             })
             .map(|(_, value)| value.as_str())
-            .unwrap_or_default()
     }
 
-    fn remove_values(&mut self, keys: &[&str]) {
-        if let Some(comments) = self.comments.as_mut() {
-            comments.entries.retain(|(key, _)| {
-                !keys
-                    .iter()
-                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
-            });
-            self.sync_comment_block();
+    fn first_value(&self, keys: &'static [&'static str]) -> &str {
+        self.values(keys).next().unwrap_or_default()
+    }
+
+    /// A number field and the total stored after its slash or under its own key.
+    /// A total is shown even without a number, so a save that adds the number
+    /// and keeps the total reads back the value the grid showed.
+    fn number_pair(&self, number: TagField, total: TagField) -> (Option<u32>, Option<u32>) {
+        let stored = self.first_value(flac_keys(number).1);
+        let parsed = parse_flac_number(stored);
+        let total = flac_slash_total(stored)
+            .and_then(|total| total.parse::<u32>().ok())
+            .or_else(|| {
+                self.values(flac_keys(total).1)
+                    .find_map(|value| value.trim().parse::<u32>().ok())
+            })
+            .filter(|total| *total > 0);
+        (parsed, total)
+    }
+
+    fn field(&self, field: TagField) -> String {
+        match field {
+            TagField::TrackNumber => number_text(self.number_pair(field, TagField::TrackTotal).0),
+            TagField::TrackTotal => number_text(self.number_pair(TagField::TrackNumber, field).1),
+            TagField::DiscNumber => number_text(self.number_pair(field, TagField::DiscTotal).0),
+            TagField::DiscTotal => number_text(self.number_pair(TagField::DiscNumber, field).1),
+            TagField::Compilation if self.first_value(flac_keys(field).1).trim() == "1" => {
+                "Yes".to_string()
+            }
+            TagField::Compilation => String::new(),
+            _ => joined(self.values(flac_keys(field).1)),
         }
     }
 
-    fn set_value(&mut self, canonical: &str, aliases: &[&str], value: &str) {
+    fn set_field(&mut self, field: TagField, value: &str) -> Result<(), String> {
+        let (key, aliases) = flac_keys(field);
+        match field {
+            TagField::TrackNumber | TagField::DiscNumber => {
+                let total_keys = flac_keys(if field == TagField::TrackNumber {
+                    TagField::TrackTotal
+                } else {
+                    TagField::DiscTotal
+                })
+                .1;
+                match parsed_number(field, value)? {
+                    Some(number) => {
+                        // Keep a total written as number/total in the same comment.
+                        let formatted = flac_slash_total(self.first_value(aliases))
+                            .map(|total| format!("{number}/{total}"))
+                            .unwrap_or_else(|| number.to_string());
+                        self.set_values(key, aliases, &[&formatted]);
+                    }
+                    None => {
+                        self.set_values(key, aliases, &[]);
+                        self.set_values(key, total_keys, &[]);
+                    }
+                }
+            }
+            TagField::TrackTotal | TagField::DiscTotal => {
+                let number_field = if field == TagField::TrackTotal {
+                    TagField::TrackNumber
+                } else {
+                    TagField::DiscNumber
+                };
+                let (number_key, number_aliases) = flac_keys(number_field);
+                let total = parsed_number(field, value)?;
+                let Some(number) = parse_flac_number(self.first_value(number_aliases)) else {
+                    if total.is_some() {
+                        return Err(needs_number(field, number_field));
+                    }
+                    self.set_values(key, aliases, &[]);
+                    return Ok(());
+                };
+                let slash = flac_slash_total(self.first_value(number_aliases)).is_some();
+                match total {
+                    // Keep the form the file already uses.
+                    Some(total) if slash => {
+                        self.set_values(
+                            number_key,
+                            number_aliases,
+                            &[&format!("{number}/{total}")],
+                        );
+                        self.set_values(key, aliases, &[]);
+                    }
+                    Some(total) => self.set_values(key, aliases, &[&total.to_string()]),
+                    None => {
+                        if slash {
+                            self.set_values(number_key, number_aliases, &[&number.to_string()]);
+                        }
+                        self.set_values(key, aliases, &[]);
+                    }
+                }
+            }
+            TagField::Bpm => {
+                let number = parsed_number(field, value)?.map(|number| number.to_string());
+                let values: Vec<&str> = number.as_deref().into_iter().collect();
+                self.set_values(key, aliases, &values);
+            }
+            TagField::Compilation => {
+                self.set_values(key, aliases, if value.is_empty() { &[] } else { &["1"] });
+            }
+            _ => self.set_values(key, aliases, &written_values(value)),
+        }
+        Ok(())
+    }
+
+    /// Replaces every comment under `aliases` with `values` under `canonical`,
+    /// at the position of the first replaced comment.
+    fn set_values(&mut self, canonical: &str, aliases: &[&str], values: &[&str]) {
+        if values.is_empty() && self.comments.is_none() {
+            return;
+        }
         let comments = self.comments.get_or_insert_with(|| RawVorbisComment {
             vendor_string: "Vauta".to_string(),
             entries: Vec::new(),
         });
+        let matches = |key: &str| {
+            aliases
+                .iter()
+                .any(|candidate| key.eq_ignore_ascii_case(candidate))
+        };
         let insertion = comments
             .entries
             .iter()
-            .position(|(key, _)| {
-                aliases
-                    .iter()
-                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
-            })
+            .position(|(key, _)| matches(key))
             .unwrap_or(comments.entries.len());
-        comments.entries.retain(|(key, _)| {
-            !aliases
+        comments.entries.retain(|(key, _)| !matches(key));
+        let insertion = insertion.min(comments.entries.len());
+        comments.entries.splice(
+            insertion..insertion,
+            values
                 .iter()
-                .any(|candidate| key.eq_ignore_ascii_case(candidate))
-        });
-        if !value.is_empty() {
-            comments.entries.insert(
-                insertion.min(comments.entries.len()),
-                (canonical.to_string(), value.to_string()),
-            );
-        }
+                .map(|value| (canonical.to_string(), (*value).to_string())),
+        );
         self.sync_comment_block();
     }
 
@@ -699,7 +655,414 @@ impl FlacMetadata {
     }
 }
 
-fn parse_flac_track_number(value: &str) -> Option<u32> {
+fn joined<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
+    values
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(VALUE_SEPARATOR)
+}
+
+fn number_text(number: Option<u32>) -> String {
+    number
+        .filter(|number| *number > 0)
+        .map_or_else(String::new, |number| number.to_string())
+}
+
+fn needs_number(total: TagField, number: TagField) -> String {
+    format!("Enter a {} before a {}.", number.label(), total.label())
+}
+
+/// The values a save writes: the value as one entry, or none when it is blank.
+fn written_values(value: &str) -> Vec<&str> {
+    if value.is_empty() {
+        Vec::new()
+    } else {
+        vec![value]
+    }
+}
+
+fn parsed_number(field: TagField, value: &str) -> Result<Option<u32>, String> {
+    requested_number(field, value)
+}
+
+fn m4a_number(field: TagField, value: &str) -> Result<Option<u16>, String> {
+    parsed_number(field, value)?
+        .map(|number| {
+            u16::try_from(number).map_err(|_| {
+                format!(
+                    "For M4A files, {} must be blank or between 1 and 65,535.",
+                    field.label()
+                )
+            })
+        })
+        .transpose()
+}
+
+// ID3v2.4 text frames. Year and Original Year are handled separately: they
+// also read the ID3v2.3 TYER and TORY frames, which the pinned crate keeps
+// unchanged in an ID3v2.4 rewrite, and a save removes those so a stale year
+// cannot reappear.
+const MP3_TEXT_FRAMES: [(TagField, &str); 16] = [
+    (TagField::Title, "TIT2"),
+    (TagField::Artist, "TPE1"),
+    (TagField::AlbumArtist, "TPE2"),
+    (TagField::Album, "TALB"),
+    (TagField::Genre, "TCON"),
+    (TagField::Composer, "TCOM"),
+    (TagField::Conductor, "TPE3"),
+    (TagField::Lyricist, "TEXT"),
+    (TagField::Grouping, "TIT1"),
+    (TagField::Label, "TPUB"),
+    (TagField::Copyright, "TCOP"),
+    (TagField::Isrc, "TSRC"),
+    (TagField::TitleSort, "TSOT"),
+    (TagField::ArtistSort, "TSOP"),
+    (TagField::AlbumSort, "TSOA"),
+    (TagField::AlbumArtistSort, "TSO2"),
+];
+
+fn mp3_frame(field: TagField) -> Option<&'static str> {
+    MP3_TEXT_FRAMES
+        .iter()
+        .find(|(candidate, _)| *candidate == field)
+        .map(|(_, frame)| *frame)
+}
+
+fn mp3_text(tag: &Id3Tag, frame: &str) -> String {
+    tag.get(frame)
+        .and_then(|frame| frame.content().text_values())
+        .map(joined)
+        .unwrap_or_default()
+}
+
+/// The user's comments: COMM frames without a description, in any language.
+/// Described comments, such as iTunes normalization data, are not shown.
+fn mp3_comments(tag: &Id3Tag) -> impl Iterator<Item = &id3::frame::Comment> {
+    tag.comments()
+        .filter(|comment| comment.description.is_empty())
+}
+
+fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
+    if let Some(frame) = mp3_frame(field) {
+        return mp3_text(tag, frame);
+    }
+    match field {
+        TagField::Year => [mp3_text(tag, "TDRC"), mp3_text(tag, "TYER")]
+            .into_iter()
+            .find(|value| !value.is_empty())
+            .unwrap_or_default(),
+        TagField::OriginalYear => [mp3_text(tag, "TDOR"), mp3_text(tag, "TORY")]
+            .into_iter()
+            .find(|value| !value.is_empty())
+            .unwrap_or_default(),
+        TagField::TrackNumber => number_text(tag.track()),
+        // A total is shown even when the number is blank or 0, like every format.
+        TagField::TrackTotal => number_text(tag.total_tracks()),
+        TagField::DiscNumber => number_text(tag.disc()),
+        TagField::DiscTotal => number_text(tag.total_discs()),
+        TagField::Bpm => mp3_text(tag, "TBPM"),
+        TagField::Compilation => {
+            if mp3_text(tag, "TCMP").trim() == "1" {
+                "Yes".to_string()
+            } else {
+                String::new()
+            }
+        }
+        // Every language's comment is shown, because a save replaces them all.
+        TagField::Comment => joined(mp3_comments(tag).map(|comment| comment.text.as_str())),
+        // Unsynchronized lyrics in every language. Timed SYLT lyrics are left
+        // alone: they are not shown, and editing by hand would break the timing.
+        TagField::Lyrics => joined(tag.lyrics().map(|lyrics| lyrics.text.as_str())),
+        _ => unreachable!("every ID3 text field has a frame"),
+    }
+}
+
+fn set_mp3_text(tag: &mut Option<Id3Tag>, frame: &str, values: Vec<&str>) {
+    if values.is_empty() {
+        if let Some(tag) = tag.as_mut() {
+            tag.remove(frame);
+        }
+    } else {
+        AudioMetadata::mp3_tag(tag).set_text_values(frame, values);
+    }
+}
+
+fn set_mp3_field(tag: &mut Option<Id3Tag>, field: TagField, value: &str) -> Result<(), String> {
+    if let Some(frame) = mp3_frame(field) {
+        set_mp3_text(tag, frame, written_values(value));
+        return Ok(());
+    }
+    match field {
+        TagField::Year | TagField::OriginalYear => {
+            let (frame, legacy): (&str, &[&str]) = if field == TagField::Year {
+                ("TDRC", &["TYER", "TDAT", "TIME", "TRDA"])
+            } else {
+                ("TDOR", &["TORY"])
+            };
+            if let Some(tag) = tag.as_mut() {
+                for legacy in legacy {
+                    tag.remove(legacy);
+                }
+            }
+            set_mp3_text(tag, frame, written_values(value));
+        }
+        TagField::TrackNumber | TagField::DiscNumber => {
+            let number = parsed_number(field, value)?;
+            let track = field == TagField::TrackNumber;
+            match (number, tag.as_mut()) {
+                (Some(number), _) if track => AudioMetadata::mp3_tag(tag).set_track(number),
+                (Some(number), _) => AudioMetadata::mp3_tag(tag).set_disc(number),
+                (None, Some(tag)) if track => tag.remove_track(),
+                (None, Some(tag)) => tag.remove_disc(),
+                (None, None) => {}
+            }
+        }
+        TagField::TrackTotal | TagField::DiscTotal => {
+            let total = parsed_number(field, value)?;
+            let track = field == TagField::TrackTotal;
+            let number_field = if track {
+                TagField::TrackNumber
+            } else {
+                TagField::DiscNumber
+            };
+            let Some(existing) = tag.as_mut() else {
+                return match total {
+                    Some(_) => Err(needs_number(field, number_field)),
+                    None => Ok(()),
+                };
+            };
+            let has_number = if track {
+                existing.track()
+            } else {
+                existing.disc()
+            }
+            .is_some_and(|number| number > 0);
+            match total {
+                Some(_) if !has_number => return Err(needs_number(field, number_field)),
+                Some(total) if track => existing.set_total_tracks(total),
+                Some(total) => existing.set_total_discs(total),
+                None if track => existing.remove_total_tracks(),
+                None => existing.remove_total_discs(),
+            }
+        }
+        TagField::Bpm => {
+            let number = parsed_number(field, value)?.map(|number| number.to_string());
+            set_mp3_text(tag, "TBPM", number.as_deref().into_iter().collect());
+        }
+        TagField::Compilation => {
+            set_mp3_text(
+                tag,
+                "TCMP",
+                if value.is_empty() { vec![] } else { vec!["1"] },
+            );
+        }
+        TagField::Comment => {
+            let language = tag
+                .as_ref()
+                .and_then(|tag| mp3_comments(tag).next())
+                .map(|comment| comment.lang.clone())
+                .unwrap_or_else(|| "eng".to_string());
+            if let Some(tag) = tag.as_mut() {
+                // Keep comments with a description, such as iTunes normalization
+                // data. They are not the user's comment.
+                tag.frames_vec_mut().retain(|frame| {
+                    frame
+                        .content()
+                        .comment()
+                        .is_none_or(|comment| !comment.description.is_empty())
+                });
+            }
+            if !value.is_empty() {
+                AudioMetadata::mp3_tag(tag).add_frame(id3::frame::Comment {
+                    lang: language,
+                    description: String::new(),
+                    text: value.to_string(),
+                });
+            }
+        }
+        TagField::Lyrics => {
+            let language = tag
+                .as_ref()
+                .and_then(|tag| tag.lyrics().next())
+                .map(|lyrics| lyrics.lang.clone())
+                .unwrap_or_else(|| "eng".to_string());
+            if let Some(tag) = tag.as_mut() {
+                tag.remove_all_lyrics();
+            }
+            if !value.is_empty() {
+                AudioMetadata::mp3_tag(tag).add_frame(id3::frame::Lyrics {
+                    lang: language,
+                    description: String::new(),
+                    text: value.to_string(),
+                });
+            }
+        }
+        _ => unreachable!("every ID3 text field has a frame"),
+    }
+    Ok(())
+}
+
+const ITUNES_MEAN: &str = "com.apple.iTunes";
+
+/// M4A items: an iTunes atom, or a freeform `----:com.apple.iTunes:` item
+/// where iTunes has no atom of its own.
+enum M4aItem {
+    Atom(Fourcc),
+    Freeform(&'static str),
+}
+
+fn m4a_item(field: TagField) -> Option<M4aItem> {
+    use mp4ameta::ident;
+    let atom = |fourcc| Some(M4aItem::Atom(fourcc));
+    match field {
+        TagField::Title => atom(ident::TITLE),
+        TagField::Artist => atom(ident::ARTIST),
+        TagField::AlbumArtist => atom(ident::ALBUM_ARTIST),
+        TagField::Album => atom(ident::ALBUM),
+        TagField::Year => atom(ident::YEAR),
+        TagField::Composer => atom(ident::COMPOSER),
+        TagField::Grouping => atom(ident::GROUPING),
+        TagField::Comment => atom(ident::COMMENT),
+        TagField::Lyrics => atom(ident::LYRICS),
+        TagField::Copyright => atom(ident::COPYRIGHT),
+        TagField::TitleSort => atom(ident::TITLE_SORT_ORDER),
+        TagField::ArtistSort => atom(ident::ARTIST_SORT_ORDER),
+        TagField::AlbumSort => atom(ident::ALBUM_SORT_ORDER),
+        TagField::AlbumArtistSort => atom(ident::ALBUM_ARTIST_SORT_ORDER),
+        TagField::Conductor => Some(M4aItem::Freeform("CONDUCTOR")),
+        TagField::Lyricist => Some(M4aItem::Freeform("LYRICIST")),
+        TagField::OriginalYear => Some(M4aItem::Freeform("ORIGINALDATE")),
+        TagField::Label => Some(M4aItem::Freeform("LABEL")),
+        TagField::Isrc => Some(M4aItem::Freeform("ISRC")),
+        _ => None,
+    }
+}
+
+fn m4a_field(tag: &Mp4Tag, field: TagField) -> String {
+    if let Some(item) = m4a_item(field) {
+        return match item {
+            M4aItem::Atom(fourcc) => joined(tag.strings_of(&fourcc)),
+            M4aItem::Freeform(name) => {
+                joined(tag.strings_of(&FreeformIdent::new_static(ITUNES_MEAN, name)))
+            }
+        };
+    }
+    let number = |value: Option<u16>| number_text(value.map(u32::from));
+    match field {
+        // The crate maps a standard `gnre` code to its name.
+        TagField::Genre => joined(tag.genres()),
+        TagField::TrackNumber => number(tag.track_number()),
+        TagField::TrackTotal => number(tag.total_tracks()),
+        TagField::DiscNumber => number(tag.disc_number()),
+        TagField::DiscTotal => number(tag.total_discs()),
+        TagField::Bpm => number(tag.bpm()),
+        TagField::Compilation if tag.compilation() => "Yes".to_string(),
+        TagField::Compilation => String::new(),
+        _ => unreachable!("every M4A text field has an item"),
+    }
+}
+
+fn set_m4a_field(tag: &mut Mp4Tag, field: TagField, value: &str) -> Result<(), String> {
+    if let Some(item) = m4a_item(field) {
+        let values: Vec<Data> = written_values(value)
+            .into_iter()
+            .map(|value| Data::Utf8(value.to_string()))
+            .collect();
+        match item {
+            M4aItem::Atom(fourcc) if values.is_empty() => tag.remove_data_of(&fourcc),
+            M4aItem::Atom(fourcc) => tag.set_all_data(fourcc, values),
+            M4aItem::Freeform(name) => {
+                let ident = FreeformIdent::new_static(ITUNES_MEAN, name);
+                if values.is_empty() {
+                    tag.remove_data_of(&ident);
+                } else {
+                    tag.set_all_data(ident, values);
+                }
+            }
+        }
+        return Ok(());
+    }
+    match field {
+        TagField::Genre if value.is_empty() => tag.remove_genres(),
+        // Replaces every custom genre and any standard `gnre` code.
+        TagField::Genre => tag.set_genre(value),
+        TagField::TrackNumber => match m4a_number(field, value)? {
+            Some(number) => tag.set_track_number(number),
+            None => tag.remove_track(),
+        },
+        TagField::DiscNumber => match m4a_number(field, value)? {
+            Some(number) => tag.set_disc_number(number),
+            None => tag.remove_disc(),
+        },
+        TagField::TrackTotal | TagField::DiscTotal => {
+            let total = m4a_number(field, value)?;
+            let track = field == TagField::TrackTotal;
+            let number = if track {
+                tag.track_number()
+            } else {
+                tag.disc_number()
+            };
+            let number_field = if track {
+                TagField::TrackNumber
+            } else {
+                TagField::DiscNumber
+            };
+            match total {
+                Some(_) if number.is_none_or(|number| number == 0) => {
+                    return Err(needs_number(field, number_field))
+                }
+                Some(total) if track => tag.set_total_tracks(total),
+                Some(total) => tag.set_total_discs(total),
+                None if track => tag.remove_total_tracks(),
+                None => tag.remove_total_discs(),
+            }
+        }
+        TagField::Bpm => match m4a_number(field, value)? {
+            Some(bpm) => tag.set_bpm(bpm),
+            None => tag.remove_bpm(),
+        },
+        TagField::Compilation if value.is_empty() => tag.remove_compilation(),
+        TagField::Compilation => tag.set_compilation(),
+        _ => unreachable!("every M4A text field has an item"),
+    }
+    Ok(())
+}
+
+/// Vorbis Comment keys: the key a save writes, then every key read as the same
+/// field. Keys compare without regard to case.
+fn flac_keys(field: TagField) -> (&'static str, &'static [&'static str]) {
+    match field {
+        TagField::Title => ("TITLE", &["TITLE"]),
+        TagField::Artist => ("ARTIST", &["ARTIST"]),
+        TagField::AlbumArtist => ("ALBUMARTIST", &["ALBUMARTIST", "ALBUM ARTIST"]),
+        TagField::Album => ("ALBUM", &["ALBUM"]),
+        TagField::Genre => ("GENRE", &["GENRE"]),
+        TagField::Year => ("DATE", &["DATE", "YEAR"]),
+        TagField::TrackNumber => ("TRACKNUMBER", &["TRACKNUMBER"]),
+        TagField::TrackTotal => ("TRACKTOTAL", &["TRACKTOTAL", "TOTALTRACKS"]),
+        TagField::DiscNumber => ("DISCNUMBER", &["DISCNUMBER"]),
+        TagField::DiscTotal => ("DISCTOTAL", &["DISCTOTAL", "TOTALDISCS"]),
+        TagField::Composer => ("COMPOSER", &["COMPOSER"]),
+        TagField::Conductor => ("CONDUCTOR", &["CONDUCTOR"]),
+        TagField::Lyricist => ("LYRICIST", &["LYRICIST"]),
+        TagField::Grouping => ("GROUPING", &["GROUPING"]),
+        TagField::Comment => ("COMMENT", &["COMMENT"]),
+        TagField::Lyrics => ("LYRICS", &["LYRICS", "UNSYNCEDLYRICS"]),
+        TagField::Compilation => ("COMPILATION", &["COMPILATION"]),
+        TagField::Bpm => ("BPM", &["BPM"]),
+        TagField::OriginalYear => ("ORIGINALDATE", &["ORIGINALDATE", "ORIGINALYEAR"]),
+        TagField::Label => ("LABEL", &["LABEL", "ORGANIZATION"]),
+        TagField::Copyright => ("COPYRIGHT", &["COPYRIGHT"]),
+        TagField::Isrc => ("ISRC", &["ISRC"]),
+        TagField::TitleSort => ("TITLESORT", &["TITLESORT"]),
+        TagField::ArtistSort => ("ARTISTSORT", &["ARTISTSORT"]),
+        TagField::AlbumSort => ("ALBUMSORT", &["ALBUMSORT"]),
+        TagField::AlbumArtistSort => ("ALBUMARTISTSORT", &["ALBUMARTISTSORT"]),
+    }
+}
+
+fn parse_flac_number(value: &str) -> Option<u32> {
     value
         .split_once('/')
         .map_or(value, |(number, _)| number)
@@ -707,6 +1070,14 @@ fn parse_flac_track_number(value: &str) -> Option<u32> {
         .parse::<u32>()
         .ok()
         .filter(|number| *number > 0)
+}
+
+/// The total written after a slash in `TRACKNUMBER` or `DISCNUMBER`.
+fn flac_slash_total(value: &str) -> Option<&str> {
+    value
+        .split_once('/')
+        .map(|(_, total)| total.trim())
+        .filter(|total| !total.is_empty())
 }
 
 fn take_flac_bytes<'a>(

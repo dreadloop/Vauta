@@ -58,9 +58,11 @@ export function readM4aFixture(filePath) {
   const ilst = meta && child(contents, meta, "ilst", true);
   const tags = {};
   const artwork = [];
+  // Tags use ID3 frame IDs so journeys compare every format the same way.
+  // Several values join with NUL, as ID3v2.4 stores them.
   const textKeys = new Map([
     ["©nam", "TIT2"], ["©ART", "TPE1"], ["aART", "TPE2"],
-    ["©alb", "TALB"], ["©gen", "TCON"],
+    ["©alb", "TALB"], ["©gen", "TCON"], ["©day", "TDRC"], ["©wrt", "TCOM"],
   ]);
   for (const item of ilst ? atoms(contents, ilst.dataStart, ilst.end) : []) {
     const data = child(contents, item, "data");
@@ -68,7 +70,13 @@ export function readM4aFixture(filePath) {
     const dataType = contents.readUInt32BE(data.dataStart) & 0xffffff;
     const payload = contents.subarray(data.dataStart + 8, data.end);
     const tagKey = textKeys.get(item.type);
-    if (tagKey) tags[tagKey] = payload.toString("utf8");
+    if (tagKey) {
+      tags[tagKey] = atoms(contents, item.dataStart, item.end)
+        .filter(atom => atom.type === "data" && atom.dataStart + 8 <= atom.end)
+        .map(atom => contents.subarray(atom.dataStart + 8, atom.end).toString("utf8"))
+        .join("\0");
+    }
+    if (item.type === "cpil" && payload[0] === 1) tags.TCMP = "1";
     if (item.type === "trkn" && payload.length >= 8) {
       const number = payload.readUInt16BE(2);
       const total = payload.readUInt16BE(4);

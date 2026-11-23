@@ -41,7 +41,8 @@ export async function runResourceLimits(browser, fixture) {
   await browser.waitForText('tr[data-row="0"] td[data-key="title"]', "Original title");
   assert.equal(await browser.text('tr[data-row="0"] td[data-key="artist"]'), "Pending artist");
   await browser.click("#undo-action");
-  await browser.waitForText('tr[data-row="0"] td[data-key="artist"]', "Original artist");
+  // The FLAC fixture stores two artists, which the grid shows as "A; B".
+  await browser.waitForText('tr[data-row="0"] td[data-key="artist"]', fixture.read(fixture.fixturePath).tags.TPE1.split("\0").join("; "));
   await browser.click("#redo-action");
   await browser.waitForText('tr[data-row="0"] td[data-key="artist"]', "Pending artist");
   await browser.click("#save-all");

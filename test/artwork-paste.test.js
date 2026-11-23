@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseClipboardText, pasteTrackUpdates } from "../track-state.js";
+import { clipboardMatrix, parseClipboardText, pasteTrackUpdates } from "../track-state.js";
 import { mainSource, plain, runMainSlices } from "./helpers/main-slices.js";
 
 const pasteSlices = [
@@ -25,7 +25,7 @@ function pasteHarness({ tracks = [track(1), track(2)], liveIds = [1, 2], coverTa
     registerActiveTempCoverPath: path => { log.push(`register:${path}`); return path; },
     releaseActiveTempCoverPath: (path, deleteFile) => log.push(`release:${path}:${deleteFile}`),
     prepareCoverChange: async (coverTracks, kind, options) => { log.push(`prepare:${coverTracks.map(item => item.id)}:${kind}:${options.reportProgress}`); return coverChange; },
-    parseClipboardText, pasteTrackUpdates,
+    clipboardMatrix, parseClipboardText, pasteTrackUpdates,
     updateTracks: (updates, options) => { updated.push(updates.map(({ values }) => values)); log.push(`update:${updates.map(({ track: item, values }) => `${item.id}=${values.coverPath}`)}:${options?.undoable}`); return true; },
     render: () => log.push("render"),
     status: text => log.push(`status:${text}`),

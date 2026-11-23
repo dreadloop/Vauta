@@ -56,6 +56,8 @@ async function actOnRow(browser, filename, action) {
 }
 
 export async function runFilenameFormatter(browser, fixture) {
+  // The FLAC fixture stores two artists; a filename shows them as the grid does.
+  const artist = fixture.read(fixture.fixturePath).tags.TPE1.split("\0").join("; ");
   await browser.waitForText("#track-count", "1 track");
   const mainHandle = await browser.currentWindowHandle();
 
@@ -186,6 +188,7 @@ export async function runFilenameFormatter(browser, fixture) {
     {field: "Artist", label: "Artist"}, {field: "Title", label: "Title"},
     {field: "Album", label: "Album"}, {field: "AlbumArtist", label: "Album Artist"},
     {field: "Genre", label: "Genre"}, {field: "TrackNumber", label: "Track #"},
+    {field: "DiscNumber", label: "Disc #"}, {field: "Year", label: "Year"},
   ]);
   assert(fieldLayout.every(button => button.fits), `Tag buttons must fit at minimum size and 150% zoom: ${JSON.stringify(fieldLayout)}`);
   assert.equal(await browser.text("#error-details-text"), rowReason);
@@ -210,7 +213,7 @@ export async function runFilenameFormatter(browser, fixture) {
   `);
   await browser.waitForText("#count-ready", "1");
   const expectedPreview = new RegExp(
-    `Golden Path\\.${fixture.extension}[\\s\\S]*Original artist - Original title\\.${fixture.extension}`,
+    `Golden Path\\.${fixture.extension}[\\s\\S]*${artist} - Original title\\.${fixture.extension}`,
   );
   let previewText = "";
   await browser.waitUntil(async () => {
@@ -236,7 +239,7 @@ export async function runFilenameFormatter(browser, fixture) {
   assert.equal(existsSync(firstCopy), true, "Removing a preview row does not delete the file");
 
   await setPattern(browser, "{Title} - {Artist}");
-  await browser.waitUntil(async () => (await browser.text("#result-rows")).includes(`Original title - Original artist.${fixture.extension}`), 5000, "Pattern edits update the preview automatically");
+  await browser.waitUntil(async () => (await browser.text("#result-rows")).includes(`Original title - ${artist}.${fixture.extension}`), 5000, "Pattern edits update the preview automatically");
   await waitCounts(browser, {ready: 2, failed: 0, unchanged: 0});
   assert.equal(await browser.executeSync('return [...document.querySelectorAll(".result-row > .filename")].some(node => node.textContent === arguments[0]);', [path.basename(firstCopy)]), false, "A removed folder-discovered row stays removed after a pattern edit");
   await actOnRow(browser, path.basename(secondCopy), "context");
@@ -245,7 +248,7 @@ export async function runFilenameFormatter(browser, fixture) {
   await waitCounts(browser, {ready: 1, failed: 0, unchanged: 0});
   assert.equal(existsSync(secondCopy), true, "The context-menu removal does not delete the file");
   await setPattern(browser, "{Artist} - {Title}");
-  await browser.waitUntil(async () => (await browser.text("#result-rows")).includes(`Original artist - Original title.${fixture.extension}`), 5000, "Expected the original pattern preview");
+  await browser.waitUntil(async () => (await browser.text("#result-rows")).includes(`${artist} - Original title.${fixture.extension}`), 5000, "Expected the original pattern preview");
 
   await browser.click("#rename-files");
   await browser.waitForText("#warning-title", "Rename 1 file?");
@@ -277,7 +280,7 @@ export async function runFilenameFormatter(browser, fixture) {
   await browser.waitForText("#action-summary", "1 renamed · 0 unchanged · 0 not renamed");
   await captureCopyReview(browser, "formatter-results", fixture);
 
-  const renamedPath = path.join(fixture.directory, `Original artist - Original title.${fixture.extension}`);
+  const renamedPath = path.join(fixture.directory, `${artist} - Original title.${fixture.extension}`);
   assert.equal(existsSync(fixture.fixturePath), false);
   assert.equal(existsSync(renamedPath), true);
   const renamed = fixture.read(renamedPath);
@@ -285,7 +288,7 @@ export async function runFilenameFormatter(browser, fixture) {
   assert.equal(renamed.audioHash, fixture.audioHash);
 
   await browser.switchToWindow(mainHandle);
-  await browser.waitForText(filenameSelector, "Original artist - Original title");
+  await browser.waitForText(filenameSelector, `${artist} - Original title`);
   assert.equal(await browser.text("#status"), "Updated 1 open track after renaming.");
   await browser.switchToWindow((await browser.windowHandles()).find(handle => handle !== mainHandle));
 
@@ -326,7 +329,7 @@ export async function runFilenameFormatter(browser, fixture) {
   assert.equal(existsSync(laterRenamedPath), true);
 
   await browser.switchToWindow(mainHandle);
-  await browser.waitForText(filenameSelector, "Original artist - Original title");
+  await browser.waitForText(filenameSelector, `${artist} - Original title`);
   await browser.executeSync(`
     const select = document.querySelector("#tag-layout");
     select.value = "appleMusic";

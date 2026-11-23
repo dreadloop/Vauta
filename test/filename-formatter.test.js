@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { closeFlowHarness } from "./helpers/close-flow.js";
 import { formatterCloseHarness } from "./helpers/formatter-close.js";
 import { createFormatterHarness } from "./helpers/formatter.js";
+import { filenameSchemeFields } from "../track-state.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -31,9 +32,8 @@ test("the formatter previews automatically and reserves its warning for disk cha
   assert.doesNotMatch(html, /id="(?:experimental-badge|review-names|copy-report)"/);
   assert.doesNotMatch(html, /Build filenames from|Open files use their tags currently saved|Choose music and review the scheme|Nothing has been reviewed/);
   assert.match(html, /id="filename-scheme" value="\{Artist\} - \{Title\}"/);
-  for (const field of ["Artist", "Title", "Album", "AlbumArtist", "Genre", "TrackNumber"]) {
-    assert.match(html, new RegExp(`data-field="${field}"`));
-  }
+  // Every pattern token has an Insert button.
+  assert.deepEqual([...html.matchAll(/data-field="([^"]+)"/g)].map(([, field]) => field), filenameSchemeFields);
   assert.match(html, /id="use-open-files"[^>]*>Use files open in Vauta</);
   assert.match(html, /id="add-files"[^>]*>Add files…</);
   assert.match(html, /id="add-folders"[^>]*>Add folders…</);

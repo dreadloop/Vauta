@@ -39,12 +39,12 @@ test("in-flight edits resolve their target by persistent track ID", () => {
 test("starting an edit records the track ID, not the row", () => {
   const tracks = [track(5), track(6)];
   const input = { value: "", listeners: {}, focus() {}, select() {}, addEventListener(type, callback) { this.listeners[type] = callback; } };
-  const cell = { replaceChildren() {} };
+  const cell = { replaceChildren() {}, classList: { toggle() {} } };
   const context = {
     savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
     state: { tracks, editing: null, selected: { clear() {}, addCell() {} } },
     clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, editable: ["title"],
-    cellAt: () => cell, setCellSelected() {}, displayValue: (item, key) => item[key],
+    cellAt: () => cell, setCellSelected() {}, displayValue: (item, key) => item[key], tagFieldDefinitions: {},
     document: { createElement: () => input }, stopEditing() { throw new Error("must not stop"); },
     isImeKey: () => false, pickCover() { throw new Error("must not pick a cover"); },
   };
@@ -53,6 +53,91 @@ test("starting an edit records the track ID, not the row", () => {
   assert.deepEqual(plain(context.state.editing), { trackId: 6, key: "title" });
   assert.equal(input.value, "Title 6");
   assert.equal(Object.hasOwn(context.state.editing, "row"), false);
+});
+
+function multilineHarness(tracks) {
+  const created = [];
+  const committed = [];
+  let message = "";
+  const context = {
+    savingChanges: false, revertingSelection: false, activeCell: null, selectionAnchor: null,
+    state: { tracks, editing: null, selected: { clear() {}, addCell() {} } },
+    clearSelectionClasses() {}, invalidateSelectionBounds() {}, revealRow() {}, revealColumn() {}, render() {}, editable: ["title", "comment"],
+    cellAt: () => ({ replaceChildren() {}, classList: { toggle() {} } }), setCellSelected() {}, displayValue: (item, key) => item[key],
+    document: {
+      createElement(tag) {
+        const element = { tag, value: "", rows: 0, attributes: {}, listeners: {}, focus() {}, select() {},
+          setAttribute(name, value) { this.attributes[name] = value; },
+          toggleAttribute(name, on) { if (on) this.attributes[name] = ""; else delete this.attributes[name]; },
+          addEventListener(type, callback) { this.listeners[type] = callback; } };
+        created.push(element);
+        return element;
+      },
+    },
+    stopEditing() {}, status: value => { message = value; }, commitEdit: value => { committed.push(value); return true; },
+    tagFieldDefinitions: { title: { label: "Title" }, comment: { label: "Comment", multiline: 8 } },
+    isImeKey: () => false, pickCover() { throw new Error("must not pick a cover"); },
+  };
+  runMainSlices(context, ["function editCell(", "function pickCover("]);
+  return { context, created, committed, message: () => message };
+}
+
+test("a multi-line value in a single-line field opens no editor, so its lines are not joined", () => {
+  const tracks = [track(1)];
+  tracks[0].title = "Line one\nLine two";
+  const { context, created, message } = multilineHarness(tracks);
+  context.editCell(0, "title");
+  assert.equal(context.state.editing, null);
+  assert.equal(created.length, 0);
+  assert.equal(message(), "This Title has line breaks, which Vauta cannot edit yet. Paste, Clear, and Replace still work.");
+  // Typing replaces the whole value, so it may start an editor.
+  context.editCell(0, "title", false, { replacing: true });
+  assert.deepEqual(plain(context.state.editing), { trackId: 1, key: "title" });
+  assert.equal(created.at(-1).tag, "input");
+});
+
+test("a blank Comment opens at the cell's height", () => {
+  const tracks = [track(1)];
+  tracks[0].comment = "";
+  const { context, created } = multilineHarness(tracks);
+  context.editCell(0, "comment");
+  assert.equal(created.at(-1).tag, "textarea");
+  assert.equal(created.at(-1).rows, 1);
+  assert.equal("data-expanded" in created.at(-1).attributes, false);
+});
+
+test("Comment edits in a text area where Shift+Enter adds a line and Enter saves", () => {
+  const tracks = [track(1)];
+  tracks[0].comment = "Line one\nLine two";
+  const { context, created, committed } = multilineHarness(tracks);
+  context.editCell(0, "comment");
+  const editor = created.at(-1);
+  assert.equal(editor.tag, "textarea");
+  assert.equal(editor.value, "Line one\nLine two", "line breaks reach the editor intact");
+  assert.equal(editor.rows, 2, "the editor is as tall as the comment's lines");
+  assert.equal("data-expanded" in editor.attributes, true);
+  assert.equal(editor.attributes["aria-label"], "Comment. Shift+Enter adds a line.");
+  const press = init => {
+    const event = { key: "Enter", shiftKey: false, prevented: false, stopped: false, ...init,
+      preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+    editor.listeners.keydown(event);
+    return event;
+  };
+  const newline = press({ shiftKey: true });
+  assert.equal(newline.prevented, false, "the text area inserts the line break itself");
+  assert.equal(newline.stopped, true, "the grid does not see the key");
+  assert.deepEqual(committed, []);
+  editor.value = "One\nTwo\nThree\nFour";
+  editor.listeners.input();
+  assert.equal(editor.rows, 4, "the editor grows with its lines");
+  editor.value = "One line";
+  editor.listeners.input();
+  assert.equal(editor.rows, 1, "a one-line comment edits at the cell's height");
+  assert.equal("data-expanded" in editor.attributes, false);
+  editor.value = "One\nTwo\nThree\nFour";
+  const save = press({});
+  assert.equal(save.prevented, true);
+  assert.deepEqual(committed, ["One\nTwo\nThree\nFour"]);
 });
 
 test("choosing cover art resolves its targets by track ID after the native dialog closes", async () => {

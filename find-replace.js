@@ -91,7 +91,7 @@ export function installFindReplace({
   const maxMarksPerCell = 32;
   function markCellText(cell, matching, rewritten = false) {
     if (cell.dataset.key === "coverPath") return;
-    if (cell.firstElementChild?.tagName === "INPUT") { markedCells.delete(cell); return; }
+    if (cell.firstElementChild?.classList?.contains("cell-editor")) { markedCells.delete(cell); return; }
     const value = cell.dataset.value ?? "";
     const marking = matching && findState.open && !findState.emptyFields && findState.query;
     const signature = marking ? `${findState.caseSensitive ? 1 : 0}\u0000${findState.query}\u0000${value}` : "";

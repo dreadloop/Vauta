@@ -2,21 +2,21 @@
 
 ## What Vauta changes
 
-Vauta writes the Title, Artist, Album, Album Artist, Genre, and Track # metadata,
-the file's name, and front cover artwork. It leaves the audio payload alone. Fields
-and filenames in the editing grid change on disk only when you save.
+Vauta writes the tag fields listed in [Fields](#fields), the file's name, and
+front cover artwork. It leaves the audio payload alone. Fields and filenames in
+the editing grid change on disk only when you save.
 
 Save and closing the app include text you are still typing into a cell and wait for pending
-clipboard or artwork edits to finish. Invalid Track # text stays in the input so
-you can correct it or press Escape to cancel. A missing source file is reported
+clipboard or artwork edits to finish. Invalid text, such as a letter in Track # or
+`May 1997` in Year, stays in the input so you can correct it or press Escape to cancel. A missing source file is reported
 individually; other eligible changed tracks can still save.
 
 If another application changes or replaces a file after it was opened or saved,
 Vauta rejects that row's save and retains its pending edits. Other eligible rows
 can still save. Choose **Save Vauta values** beside a failed file, or use the bulk
 button for all eligible failures, to make Vauta's values authoritative. This writes
-Title, Artist, Album, Album Artist, Genre, Track #, and the requested filename,
-including blank values and fields hidden by your current layout. Artwork changes
+every field in [Fields](#fields) and the requested filename, including blank values
+and fields hidden by your current layout. Artwork changes
 only if you edited it in Vauta; otherwise Vauta keeps the current disk artwork and
 refreshes its preview after saving. Audio and unrelated metadata remain preserved.
 
@@ -101,6 +101,8 @@ Click a cell to select it. Drag across cells to select a rectangle; hold the
 platform's additive-selection modifier to extend a selection. The default Spotify
 layout orders Artwork, Title, Artist, Album, and Filename. The Apple Music layout
 orders Artwork, Title, Artist, Album Artist, Album, Genre, Track #, and Filename.
+The Custom layout shows the columns you choose; see
+[List and appearance controls](#list-and-appearance-controls).
 Use:
 
 - **Enter**, double-click, typing, or the context menu to edit a text cell. With
@@ -162,15 +164,61 @@ The filename cell displays only the stem. Vauta keeps the original audio format 
 does not allow changing between `.mp3`, `.m4a`, and `.flac`; a case-only extension
 change is allowed.
 
-Track # is blank or a positive whole number up to 4,294,967,295 (65,535 for M4A). If imported track metadata also
-contains a total—for example `3/12`—the grid displays `3`; changing it preserves
-the existing total, while clearing it removes both the track number and total. A track number of
-`0` read from a source file is the format's "unset" sentinel and is imported as a
-blank Track #, so it never blocks saving unrelated edits. Typing `0` in the grid
-has the same effect and clears the track number. M4A track numbers
-are limited to 65,535 by the container format.
-FLAC reads `TRACKNUMBER` values written as either a number or `number/total`; it
-also preserves totals stored in `TRACKTOTAL` or `TOTALTRACKS` when the number changes.
+### Fields
+
+Vauta edits these fields. Spotify and Apple Music show some of them; Custom can
+show any of them.
+
+| Group | Fields |
+| --- | --- |
+| Always shown | Title (and Art and Filename) |
+| General | Artist, Album Artist, Album, Genre, Year, Grouping, Comment, Lyrics, Compilation |
+| Numbering | Track #, Track Total, Disc #, Disc Total, BPM |
+| Credits | Composer, Conductor, Lyricist |
+| Release | Original Year, Label, Copyright, ISRC |
+| Sorting | Title Sort, Artist Sort, Album Sort, Album Artist Sort |
+
+Vauta leaves out fields that other software writes for itself, such as ReplayGain,
+MusicBrainz IDs, ratings, and play counts, because editing them by hand corrupts
+them. Lyrics means unsynchronized lyrics; timed lyrics, such as an MP3's `SYLT`
+frame, are left untouched. Vauta keeps every field it does not edit unchanged
+when it saves.
+
+- **Text is saved as typed.** Every text field, including Artist and Genre, is
+  saved as one value exactly as you type it. For several artists, write them the
+  way you want them shown, such as `Artist A, Artist B`. Spotify and Apple Music
+  show only the first of several separately stored values, so one value displays
+  everywhere. If a file already stores several values, Vauta shows them all,
+  joined with `; `, and keeps them until you edit that field; saving the field
+  then writes one value.
+- **Numbers.** Track #, Track Total, Disc #, Disc Total, and BPM are blank or a
+  positive whole number up to 4,294,967,295 (65,535 for M4A, a limit of the
+  container format). Typing `0` clears the field. A number of `0` read from a file
+  is the format's "unset" sentinel and is shown blank, so it never blocks saving
+  unrelated edits.
+- **Totals.** A total needs its number. Changing Track # or Disc # keeps the
+  existing total, and clearing it clears its total too. A total that a file stores
+  without a number is shown and kept until you change it. FLAC reads
+  `TRACKNUMBER` and `DISCNUMBER` written as either a number or `number/total`, and
+  totals stored in `TRACKTOTAL`, `TOTALTRACKS`, `DISCTOTAL`, or `TOTALDISCS`.
+- **Year and Original Year.** Enter a year such as `1997`, or a date such as
+  `1997-05` or `1997-05-12`. A date already in the file, such as iTunes's
+  `1997-05-12T07:00:00Z`, is shown and kept as written until you change it.
+- **Comment and Lyrics.** An MP3 can store a comment, and lyrics, per language.
+  Vauta shows them all, joined with `; `, and saving a changed field replaces them
+  with one. FLAC Lyrics also reads `UNSYNCEDLYRICS`.
+- **Compilation.** Shows `Yes` or blank. Typing `yes`, `y`, `true`, `1`, or `x`
+  sets it; `no`, `false`, `0`, or a blank value clears it.
+- **Line breaks.** In Comment and Lyrics, **Shift+Enter** starts a new line, and
+  **Enter** saves, as in other cells. The editor starts one line tall and grows over
+  the rows below as you add lines, up to 8 lines for Comment and 15 for Lyrics
+  before it scrolls. A cell shows each line break as
+  `↵`. Other fields edit one line of text. A value with line breaks in another
+  field cannot be opened for editing, so Vauta never joins its lines by accident;
+  typing over it, Paste, Clear, and Replace still work.
+
+A value that came from the file is always accepted back unchanged, so reverting a
+field or saving another edit never fails because of the file's own value.
 
 ## Automatic Filename Formatter
 
@@ -191,20 +239,24 @@ The formatter reads metadata currently saved in each file, so save pending tag
 edits first if you want them used in the filename.
 
 The full-width **Filename pattern** field defaults to `{Artist} - {Title}`. The
-Artist, Title, Album, Album Artist, Genre, and Track # buttons insert fields at
-the current cursor or replace selected pattern text. All six fields are available
-in either editor layout. A complete sample filename, such as
+Artist, Title, Album, Album Artist, Genre, Track #, Disc #, and Year buttons insert
+fields at the current cursor or replace selected pattern text. Every field is
+available whichever editor layout you use. A complete sample filename, such as
 `Example Artist - Example Title.mp3`, appears below the field. Literal text can
 appear between fields; use `{{` or `}}` for a literal brace. Each tag used in the
 pattern needs a non-empty value saved on disk for a file to be eligible. Unused
 tags can be blank. Album Artist must have its own value; Artist is not used as a
 substitute. `{TrackNumber}` uses at least two digits, such as `01`, `12`, or `123`,
 without a track total. Missing or zero track numbers count as empty.
+`{DiscNumber}` uses the disc number as stored, such as `1`. `{Year}` uses the year
+of a date, so `1997-05-12` becomes `1997`. Other fields appear as the grid shows
+them.
 
 For example, `{TrackNumber} - {Title}` produces `01 - Example Title.mp3`, and
 `{AlbumArtist} - {Album} - {TrackNumber} - {Title}` includes the album details.
-Use `{Genre}` to include the genre. If the pattern is invalid, such as `{Year}` or
-an unclosed brace, the reason replaces the example after you pause typing. Files
+`{Album} ({Year}) - {DiscNumber}-{TrackNumber} {Title}` produces
+`Example Album (1997) - 1-01 Example Title.mp3`. If the pattern is invalid, such as
+`{Composer}` or an unclosed brace, the reason replaces the example after you pause typing. Files
 show No preview until the pattern is fixed, the filter counts show a dash, and
 **Refresh preview** is unavailable.
 
@@ -244,9 +296,9 @@ new preview and confirm again to rename them.
 
 ### Find tracks
 
-Use **Find** or **Ctrl/Cmd+F** to search the complete current list by title,
-artist, album, or displayed filename. Apple Music layout also searches Album Artist,
-Genre, and Track #. The chevron beside Find opens Find or Find
+Use **Find** or **Ctrl/Cmd+F** to search the complete current list in every
+visible column except Art, using the displayed filename. Hidden columns are not
+searched. The chevron beside Find opens Find or Find
 and Replace directly; **Ctrl/Cmd+Shift+F** also opens Replace. Matching is literal;
 characters such as `.` or `*` are not treated as patterns. Matching is
 case-insensitive by default.
@@ -261,8 +313,9 @@ for when Empty is turned off. Filename is unavailable because a saved track alwa
 has a name. The counter shows the empty fields in the chosen scope. To fill them,
 choose one field, turn on Replace, enter the text in **Fill text**, then use
 **Fill and next** or **Fill all**. Filling all matching fields is one undoable
-edit. The text is inserted exactly as typed, except Track # must be a positive
-whole number. Filled values stay unsaved until **Save all** is used.
+edit. The text is inserted exactly as typed, except that it follows the field's
+rules in [Fields](#fields), and a value that would leave the field empty, such as
+`0` in Track #, is refused. Filled values stay unsaved until **Save all** is used.
 
 Press **Enter** or **Shift+Enter** to move to the next or previous match. Search
 wraps at either end. Click **Find** again, use the close button at the far right,
@@ -330,6 +383,13 @@ menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
 
 A single trailing line terminator is ignored, since spreadsheet and text-editor
 copies usually include one. Artwork cells are skipped during text paste.
+
+A copied cell that contains a line break, a tab, or a leading quote is wrapped in
+quotes, with its own quotes doubled, as spreadsheets do. Pasting reads it back as
+one cell, so multi-line lyrics or comments paste into one cell rather than across
+rows. Quotes around plain text, as in `"Heroes"`, stay part of the value. Text with
+line breaks but no tabs, such as lyrics copied from a web page, pastes as one value
+when every selected cell is Comment or Lyrics.
 
 On macOS, copying one row with its cover cell and other cells selected also copies
 the cover. Pasting that copy onto selected cover cells in other rows sets their
@@ -444,17 +504,22 @@ transaction waits for it to finish and surfaces any errors before asking again.
   at the left edge and Filename at the right edge. Only one column is pinned at a
   time, so pinning one unpins the other. A pinned header shows a pin icon at its right edge. Choose
   **Unpin column** from the same menu to undo it. The pinned column is saved locally
-  and used in both tag layouts. When the pinned column is within 110 pixels of the
+  and used in every tag layout. When the pinned column is within 110 pixels of the
   grid's width, it scrolls with the others until the window is wider.
 - Open **Settings** from the gear at the right edge of the toolbar, or with
   **Vauta > Settings…** or **Cmd+,** on macOS, to choose the
-  **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify** or **Apple
-  Music** tag layout. Auto follows the operating system's appearance as it changes.
+  **Auto**, **Light**, or **Dark** theme, **Zoom**, and the **Spotify**, **Apple
+  Music**, or **Custom** tag layout. Auto follows the operating system's appearance as it changes.
+- Custom starts with the Apple Music columns. While Custom is active, Settings
+  shows **Custom layout → Edit…**, which opens a checklist of every field in
+  [Fields](#fields). Each checkbox shows or hides its column at once; press
+  **Done** or **Escape** when finished. Art, Title, and Filename are always shown,
+  and columns keep a fixed order.
   Switching layouts preserves hidden unsaved
   edits, which still count as unsaved and are included in Save all. A layout switch
   first commits active input; invalid input stays available and holds the current layout.
   The saved theme,
-  tag layout, and column widths live in the desktop webview's local storage. Music
+  tag layout, Custom layout columns, and column widths live in the desktop webview's local storage. Music
   metadata does not.
 - Vauta reopens the editor window at the size and position it had when you last
   moved or resized it, and maximized if it was. If that position is on a display

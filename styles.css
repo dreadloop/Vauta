@@ -963,6 +963,11 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   min-width: 132px;
 }
 
+.settings-row .settings-button {
+  width: 132px;
+  min-width: 132px;
+}
+
 .settings-copy {
   min-width: 0;
   display: flex;
@@ -1476,7 +1481,7 @@ th[data-column="cover_path"] .column-sort {
   padding-left: var(--space-4);
 }
 
-.cell input {
+.cell .cell-editor {
   width: calc(100% + 24px);
   height: 32px;
   margin: -4px -12px;
@@ -1490,6 +1495,35 @@ th[data-column="cover_path"] .column-sort {
   font: inherit;
   text-overflow: clip;
   white-space: pre;
+}
+
+/* A multi-line editor opens over the rows below its cell, so the cell lets it
+   overflow and paints above its neighbors while it is open. */
+td.cell.multiline-editing {
+  z-index: 4;
+  overflow: visible;
+}
+
+.cell textarea.cell-editor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: auto;
+  min-height: 100%;
+  margin: 0;
+  padding: 7px var(--space-12);
+  overflow-y: auto;
+  line-height: 18px;
+  white-space: pre-wrap;
+  resize: none;
+}
+
+/* Once it holds a second line, the editor extends past its cell and reads as
+   a panel over the rows below. */
+.cell textarea.cell-editor[data-expanded] {
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  box-shadow: var(--shadow-soft);
 }
 
 .column-resizer {
@@ -1672,7 +1706,7 @@ th[aria-sort="descending"] .sort-indicator {
   -webkit-user-select: none;
 }
 
-.grid-wrap .cell input {
+.grid-wrap .cell .cell-editor {
   user-select: text;
   -webkit-user-select: text;
 }
@@ -1930,6 +1964,47 @@ body > footer #track-count {
 
 .open-picker-card .quiet {
   color: var(--muted);
+}
+
+.custom-layout-card {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+
+.custom-layout-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-16) var(--space-24);
+  margin-top: var(--space-16);
+}
+
+.custom-layout-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.custom-layout-group legend {
+  margin-bottom: var(--space-6);
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.custom-layout-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control-height-compact);
+  user-select: none;
+}
+
+.custom-layout-option input {
+  margin: 0;
+  accent-color: var(--accent-fill);
 }
 
 .import-details-card {

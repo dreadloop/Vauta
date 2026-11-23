@@ -406,7 +406,10 @@ export async function runFind(browser, fixture) {
   await browser.waitForText("#replace-all", "Replace all (3)");
   await browser.click("#replace-all");
   await browser.waitForText("#status", "Replaced text in 3 fields across 3 tracks.");
-  const expectedArtists = ["Original Performer", "Performer 2", "Performer 3"];
+  // The FLAC fixture stores two artists, which the grid shows as "A; B".
+  const originalArtist = fixture.read(fixture.trackFixtures[0].path).tags.TPE1.split("\0").join("; ");
+  const replacedArtist = originalArtist.replaceAll("artist", "Performer");
+  const expectedArtists = [replacedArtist, "Performer 2", "Performer 3"];
   for (let row = 0; row < 3; row += 1) await browser.waitForText(cell(row, "artist"), expectedArtists[row]);
 
   const selectionAfterReplace = await browser.executeSync(`
@@ -416,11 +419,11 @@ export async function runFind(browser, fixture) {
   assert.equal(selectionAfterReplace, selectionBeforeReplace);
 
   await browser.click("#undo-action");
-  await browser.waitForText(cell(0, "artist"), "Original artist");
+  await browser.waitForText(cell(0, "artist"), originalArtist);
   await browser.waitForText(cell(1, "artist"), "Artist 2");
   await browser.waitForText(cell(2, "artist"), "Artist 3");
   await browser.click("#redo-action");
-  await browser.waitForText(cell(0, "artist"), "Original Performer");
+  await browser.waitForText(cell(0, "artist"), replacedArtist);
   await browser.waitForText(cell(1, "artist"), "Performer 2");
   await browser.waitForText(cell(2, "artist"), "Performer 3");
 
@@ -439,7 +442,7 @@ export async function runFind(browser, fixture) {
   await reopenTracks(browser, fixture.fixturePaths);
   const reopenedValues = [
     { title: "Cut 3", artist: "Performer 3" },
-    { title: "Original name", artist: "Original Performer" },
+    { title: "Original name", artist: replacedArtist },
     { title: "Renamed 2", artist: "Performer 2" },
   ];
   for (let row = 0; row < 3; row += 1) {

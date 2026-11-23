@@ -1,6 +1,7 @@
-import { isDarkTheme, resolveTheme, sanitizePinnedColumn, sanitizeTagLayout } from "./track-state.js";
+import { isDarkTheme, resolveTheme, sanitizeCustomLayoutFields, sanitizePinnedColumn, sanitizeTagLayout } from "./track-state.js";
 
 const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout";
+const CUSTOM_LAYOUT_STORAGE_KEY = "vauta-custom-layout";
 const PINNED_COLUMN_STORAGE_KEY = "vauta-pinned-column";
 
 // getStorage is called inside each try block because merely reading
@@ -13,6 +14,17 @@ export function storedTagLayout(getStorage) {
 export function saveTagLayout(getStorage, layout, warn = console.warn) {
   try { getStorage().setItem(TAG_LAYOUT_STORAGE_KEY, layout); }
   catch (error) { warn("Could not save the tag layout setting", error); }
+}
+
+// The Custom layout's fields, or null before Custom is first used.
+export function storedCustomLayoutFields(getStorage) {
+  try { return sanitizeCustomLayoutFields(JSON.parse(getStorage().getItem(CUSTOM_LAYOUT_STORAGE_KEY))); }
+  catch { return null; }
+}
+
+export function saveCustomLayoutFields(getStorage, fields, warn = console.warn) {
+  try { getStorage().setItem(CUSTOM_LAYOUT_STORAGE_KEY, JSON.stringify(fields)); }
+  catch (error) { warn("Could not save the custom layout", error); }
 }
 
 export function storedPinnedColumn(getStorage) {

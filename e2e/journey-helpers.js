@@ -57,7 +57,8 @@ export async function invoke(browser, command, args = {}) {
 
 let externalWriteSequence = 0;
 export function changeExternalArtist(fixture, file, fill = "E") {
-  const artist = fixture.read(file).tags.TPE1;
+  // Overwrite the first stored artist; the FLAC fixture stores a second one.
+  const artist = fixture.read(file).tags.TPE1.split("\0")[0];
   const bytes = readFileSync(file);
   const offset = bytes.indexOf(Buffer.from(artist));
   assert(offset >= 0);
