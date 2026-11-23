@@ -181,7 +181,23 @@ export async function runResponsiveToolbar(browser) {
   assert.equal(clearedSelection.count, "No selection");
   assert.equal(clearedSelection.disabled, true);
 
+  // Settings hangs under its button with the same gap and right edge as Tools.
+  await browser.click("#tools-menu-action");
+  const toolsGap = await browser.executeSync(`
+    const button = document.querySelector("#tools-menu-action").getBoundingClientRect();
+    const menu = document.querySelector("#tools-menu").getBoundingClientRect();
+    return { top: menu.top - button.bottom, right: button.right - menu.right };
+  `);
+  await browser.pressEscape();
   await browser.click("#settings-action");
+  const settingsGap = await browser.executeSync(`
+    const button = document.querySelector("#settings-action").getBoundingClientRect();
+    const panel = document.querySelector("#settings-panel").getBoundingClientRect();
+    return { top: panel.top - button.bottom, right: button.right - panel.right };
+  `);
+  for (const edge of ["top", "right"]) {
+    assert(Math.abs(settingsGap[edge] - toolsGap[edge]) < 0.5, `Settings is not anchored like Tools: ${JSON.stringify({ toolsGap, settingsGap })}`);
+  }
   await browser.waitUntil(
     async () => await browser.executeSync(`return document.activeElement?.name === "theme";`),
     2_000,

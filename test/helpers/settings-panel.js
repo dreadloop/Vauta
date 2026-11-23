@@ -40,6 +40,8 @@ export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotif
   };
   const action = fakeElement(dom, { name: "settings-action" });
   action.setAttribute("aria-expanded", "false");
+  action.rect = { bottom: 40, right: 988 };
+  action.getBoundingClientRect = () => action.rect;
   const panel = fakeElement(dom, { hidden: true, name: "panel" });
   // Nodes that carry insidePanel stand for the panel's own controls.
   panel.contains = node => node === panel || node?.insidePanel === true;

@@ -3,6 +3,14 @@
 Notable user-visible changes to Vauta. Entries for a release move here from
 `Unreleased` when the version is prepared.
 
+## Unreleased
+
+### Fixed
+
+- Clicking a setting's title no longer draws a focus ring around its drop-down.
+- The Settings panel opens directly under the Settings button, with the same gap
+  as the Find and Tools menus.
+
 ## 1.2.0
 
 See [Vauta 1.2.0](docs/releases/1.2.0.md) for highlights and download instructions.

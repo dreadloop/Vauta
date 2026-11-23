@@ -54,10 +54,23 @@ export function installSettingsPanel({
     action.setAttribute("aria-expanded", "false");
     if (returnFocus) action.focus();
   }
+  // The panel lives outside the toolbar so it escapes the toolbar's drag region and
+  // inactive-window dimming. It is fixed-position, so it follows the Settings button
+  // here with the same gap and right edge as the Find and Tools menus. Toolbar padding
+  // and page zoom both move the button, and zoom changes fire resize.
+  function place() {
+    const anchor = action.getBoundingClientRect();
+    panel.style.top = `${anchor.bottom + 7}px`;
+    panel.style.right = `${window.innerWidth - anchor.right}px`;
+  }
+  window.addEventListener("resize", () => {
+    if (!panel.classList.contains("hidden")) place();
+  });
   function open() {
     if (document.querySelector(".modal:not(.hidden)")) return;
     closeFindMenu();
     closeToolsMenu();
+    place();
     panel.classList.remove("hidden");
     action.setAttribute("aria-expanded", "true");
     window.requestAnimationFrame(() => {

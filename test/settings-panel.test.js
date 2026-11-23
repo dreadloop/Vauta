@@ -353,13 +353,37 @@ test("the settings stylesheet marks the chosen theme and suspends transitions wh
 });
 
 test("Settings exposes a labeled Zoom select with exactly the supported presets", () => {
-  assert.match(html, /<label[^>]*for="zoom-level"[^>]*>[\s\S]*?class="settings-label">Zoom<\/span><\/label>/);
+  assert.match(html, /<div class="settings-copy"><span class="settings-label">Zoom<\/span><\/div>/);
   const select = html.match(/<select id="zoom-level"[^>]*>[\s\S]*?<\/select>/)?.[0];
   assert(select);
   assert.match(select, /aria-label="Zoom"/); assert.match(select, /disabled/);
   const options = [...select.matchAll(/<option value="(\d+)"( selected)?>(\d+)%<\/option>/g)];
   assert.deepEqual(options.map(option=>[Number(option[1]), Number(option[3])]), [80,90,100,110,120,130,140,150].map(value=>[value,value]));
   assert.deepEqual(options.filter(option=>option[2]).map(option=>Number(option[1])),[100]);
+});
+
+test("the Settings panel opens under the Settings button and follows it on resize", () => {
+  const h = settingsHarness();
+  h.click();
+  assert.deepEqual([h.panel.style.top, h.panel.style.right], ["47px", "12px"]);
+  h.action.rect = { bottom: 36, right: 594 };
+  h.dom.window.innerWidth = 600;
+  h.dom.fireWindow("resize");
+  assert.deepEqual([h.panel.style.top, h.panel.style.right], ["43px", "6px"]);
+  h.click();
+  h.action.rect = { bottom: 50, right: 500 };
+  h.dom.fireWindow("resize");
+  assert.equal(h.panel.style.top, "43px", "a closed panel is placed again when it next opens");
+});
+
+// A <label for> forwards clicks on the row title to the select, and WebKit then
+// draws the keyboard focus ring on it. The selects name themselves with aria-label.
+test("Settings row titles do not forward clicks to their selects", () => {
+  const panel = html.match(/<div id="settings-panel"[\s\S]*?<section id="find-bar"/)?.[0];
+  assert(panel);
+  assert.doesNotMatch(panel, /<label[^>]*\bfor=/);
+  assert.match(panel, /<select id="zoom-level"[^>]*aria-label="Zoom"/);
+  assert.match(panel, /<select id="tag-layout"[^>]*aria-label="Tag layout"/);
 });
 
 function functionSource(start, end) { return sourceSection(source, start, end); }
