@@ -817,7 +817,8 @@ and `normalizeFieldValue` in `track-state.js`:
   and refuse to open a value with line breaks, which the input would flatten.
 - **Number** is blank or 1 to 4,294,967,295 (65,535 for M4A `trkn`, `disk`, and
   `tmpo`); `0` clears it. Reads parse the stored number and show `0` as blank. A
-  stored total is shown even when its number is blank or `0`.
+  stored total is shown even when its number is blank or `0`. A text BPM (`TBPM`
+  or `BPM`) that is not a whole number, such as `120.5`, is shown as stored.
 - **Date** is `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` with a real month and day.
 - **Flag** is `Yes` or blank.
 

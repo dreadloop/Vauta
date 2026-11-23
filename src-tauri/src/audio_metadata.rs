@@ -527,6 +527,7 @@ impl FlacMetadata {
             TagField::TrackTotal => number_text(self.number_pair(TagField::TrackNumber, field).1),
             TagField::DiscNumber => number_text(self.number_pair(field, TagField::DiscTotal).0),
             TagField::DiscTotal => number_text(self.number_pair(TagField::DiscNumber, field).1),
+            TagField::Bpm => bpm_text(joined(self.values(flac_keys(field).1))),
             TagField::Compilation if self.first_value(flac_keys(field).1).trim() == "1" => {
                 "Yes".to_string()
             }
@@ -672,6 +673,16 @@ fn joined<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
         .join(VALUE_SEPARATOR)
 }
 
+/// A text BPM read like M4A's numeric `tmpo`: a whole number loses its leading
+/// zeros and `0` reads as blank. Anything else, such as `120.5`, is shown as
+/// stored rather than hidden, and stays until the field is edited.
+fn bpm_text(stored: String) -> String {
+    match stored.trim().parse::<u32>() {
+        Ok(number) => number_text(Some(number)),
+        Err(_) => stored,
+    }
+}
+
 fn number_text(number: Option<u32>) -> String {
     number
         .filter(|number| *number > 0)
@@ -777,7 +788,7 @@ fn mp3_field(tag: &Id3Tag, field: TagField) -> String {
                 .unwrap_or_default(),
             None => mp3_text(tag, "TIT1"),
         },
-        TagField::Bpm => mp3_text(tag, "TBPM"),
+        TagField::Bpm => bpm_text(mp3_text(tag, "TBPM")),
         TagField::Compilation => {
             if mp3_text(tag, "TCMP").trim() == "1" {
                 "Yes".to_string()

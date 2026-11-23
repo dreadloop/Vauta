@@ -1948,6 +1948,43 @@ mod tests {
     }
 
     #[test]
+    fn a_text_bpm_reads_as_a_number_and_other_text_is_kept() {
+        let root = TestDirectory::new();
+        for (index, (stored, shown)) in [("0", ""), (" 0128 ", "128"), ("120.5", "120.5")]
+            .into_iter()
+            .enumerate()
+        {
+            for extension in ["mp3", "flac"] {
+                let name = format!("bpm-{index}.{extension}");
+                let path = root.0.join(&name);
+                write_fixture(&path, extension);
+                if extension == "mp3" {
+                    let mut tag = Tag::read_from_path(&path).unwrap();
+                    tag.set_text("TBPM", stored);
+                    tag.write_to_path(&path, Version::Id3v24).unwrap();
+                } else {
+                    let mut tag = FlacTag::read_from_path(&path).unwrap();
+                    tag.set_vorbis("BPM", vec![stored]);
+                    tag.save().unwrap();
+                }
+                assert_eq!(
+                    track_info(path).tags[TagField::Bpm],
+                    shown,
+                    "{extension} {stored:?}"
+                );
+
+                // An unrelated edit saves and keeps the stored text.
+                let mut track = track_matching_disk(&root.0, &name);
+                track.tags[TagField::Title] = "New title".to_string();
+                let prepared = prepare_save(index, &track)
+                    .unwrap_or_else(|error| panic!("{extension} {stored:?}: {error}"));
+                let staged = staged_metadata(&prepared.staged, extension);
+                assert_eq!(staged.field(TagField::Bpm), shown, "{extension} {stored:?}");
+            }
+        }
+    }
+
+    #[test]
     fn lyrics_keep_their_lines_and_mp3_timed_lyrics_are_untouched() {
         let root = TestDirectory::new();
         let path = root.0.join("lyrics.mp3");
