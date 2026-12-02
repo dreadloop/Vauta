@@ -80,7 +80,8 @@ function fakeToolbar(width) {
   const elements = {
     ".toolbar-leading": { getBoundingClientRect: () => ({ width: widths().leading }) },
     ".toolbar-actions": { getBoundingClientRect: () => ({ width: widths().actions }) },
-    ".selection-toolbar": { get scrollWidth() { return widths().selection; } },
+    // scrollWidth leaves out the group's two 1px borders.
+    ".selection-toolbar": { get scrollWidth() { return widths().selection; }, offsetWidth: 140, clientWidth: 138 },
   };
   toolbar.querySelector = selector => elements[selector];
   const fit = installToolbarFit({
@@ -88,7 +89,7 @@ function fakeToolbar(width) {
     view: { addEventListener: (type, listener) => { listeners[type] = listener; } },
     ResizeObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
     MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
-    getComputedStyle: () => ({ paddingLeft: "84px", paddingRight: "12px", columnGap: "8px" }),
+    getComputedStyle: () => ({ paddingLeft: "84px", paddingRight: "12px" }),
   });
   return {
     toolbar, fit,
@@ -102,9 +103,15 @@ test("the toolbar keeps every label that fits and collapses tiers in one order",
   const h = fakeToolbar(1240);
   assert.equal(h.toolbar.dataset.compact, "");
   // Each width is the smallest that fits that density with 16 pixels beside the selection group.
-  for (const [width, density] of [[1040, ""], [895, "selection"], [700, "selection secondary"], [640, "selection secondary primary"]]) {
+  for (const [width, density, narrower] of [
+    [994, "", "selection"],
+    [814, "selection", "selection secondary"],
+    [663, "selection secondary", "selection secondary primary"],
+  ]) {
     h.resize(width);
     assert.equal(h.toolbar.dataset.compact, density, `${width}px`);
+    h.resize(width - 1);
+    assert.equal(h.toolbar.dataset.compact, narrower, `${width - 1}px`);
   }
   assert.deepEqual(TOOLBAR_DENSITIES, ["", "selection", "selection secondary", "selection secondary primary"]);
 });

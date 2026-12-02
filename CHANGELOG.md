@@ -9,6 +9,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - A multi-cell edit's "Changed N cells" status no longer counts cells that already
   held the typed value.
+- Toolbar labels no longer turn into icons about 14 pixels before the toolbar
+  runs out of room.
 
 ## 1.3.0
 

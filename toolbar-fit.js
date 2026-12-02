@@ -21,9 +21,11 @@ export function installToolbarFit({ toolbar, view, ResizeObserver, MutationObser
   const fits = () => {
     const style = getComputedStyle(toolbar);
     const room = toolbar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const gap = parseFloat(style.columnGap) || 0;
+    // scrollWidth measures clipped labels but leaves out the borders. The
+    // separation already contains the toolbar's column gap.
+    const borders = selection.offsetWidth - selection.clientWidth;
     const needed = leading.getBoundingClientRect().width + actions.getBoundingClientRect().width
-      + 2 * gap + selection.scrollWidth + 2 * TOOLBAR_GROUP_SEPARATION;
+      + selection.scrollWidth + borders + 2 * TOOLBAR_GROUP_SEPARATION;
     // scrollWidth rounds to whole pixels.
     return needed <= room + 0.5;
   };
