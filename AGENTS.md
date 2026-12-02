@@ -81,7 +81,9 @@ unchanged audio payload, and clean up the fixture. Never use a personal music fi
 
 Update documentation alongside code when a behavior, command, dependency, runtime
 limit, IPC/event contract, file layout, platform integration, security boundary, or
-safety invariant changes. Check all local Markdown links before handoff.
+safety invariant changes. Check all local Markdown links before handoff. For a
+user-visible change, add one line under `## Unreleased` in `CHANGELOG.md` in the same
+commit.
 
 One-off audit and cross-agent review reports are local handoff artifacts. They
 are git-ignored and must never be committed or added to the documentation index.
