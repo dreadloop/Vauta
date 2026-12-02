@@ -133,7 +133,7 @@ button.primary:disabled {
 }
 
 .link-button:disabled {
-  color: var(--muted);
+  color: var(--text);
 }
 
 .link-button:hover:not(:disabled) {

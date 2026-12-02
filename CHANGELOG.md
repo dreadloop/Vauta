@@ -11,6 +11,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   held the typed value.
 - Toolbar labels no longer turn into icons about 14 pixels before the toolbar
   runs out of room.
+- The Automatic Filename Formatter's disabled **Clear list** and **Refresh preview**
+  buttons are as readable as other disabled buttons.
 
 ## 1.3.0
 

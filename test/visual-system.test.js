@@ -152,6 +152,10 @@ test("text and filled controls keep readable contrast in both themes", () => {
   }
 });
 
+test("a disabled link button is dimmed only by the shared disabled opacity", () => {
+  assert.equal(declared(formatterStylesheet, ".link-button:disabled", "color"), declared(formatterStylesheet, "button", "color"));
+});
+
 test("small labels keep AA contrast on the backgrounds they sit on, including hover and focus", () => {
   const menuHighlight = rule(stylesheet, ".toolbar-menu button:hover:not(:disabled), .toolbar-menu button:focus-visible, .cell-context-menu button:hover:not(:disabled), .cell-context-menu button:focus-visible");
   const rowNumber = rule(stylesheet, "td.row-number");
