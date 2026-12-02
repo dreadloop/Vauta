@@ -65,6 +65,9 @@ are synthetic tones. No personal
 music or commercial recordings are included. The fixture READMEs describe their
 contents and generation.
 
+The README images in [`images/`](images) are captures of the app. Their tracks,
+artists, albums, and cover art are invented, and the audio is generated tones.
+
 Image files omit generation identifiers, timestamps, and other identifying
 metadata. This does not change their pixels.
 

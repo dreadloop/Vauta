@@ -4,6 +4,11 @@ Vauta is a small, local-first desktop editor for MP3, M4A, and FLAC metadata. It
 quickly cleaning up personal music compilations in a spreadsheet-like grid without
 uploading files or guessing metadata.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
+  <img src="docs/images/editor-light.png" width="900" alt="The Vauta editor listing twelve tracks with cover art, title, artist, album, and filename columns">
+</picture>
+
 Vauta edits:
 
 - title, artist, album, album artist, genre, year, track and disc numbers, credits,
@@ -15,6 +20,8 @@ It can open individual MP3, M4A, and FLAC files, recursively scan folders, accep
 operating system, and apply edits across multiple selected cells. Sorting,
 copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light and dark
 themes with an automatic system option, and cover previews are built in.
+
+![Selecting four artist cells, typing one name into all of them, and saving the changed tracks](docs/images/batch-edit.gif)
 
 The separate **Automatic Filename Formatter** tool can rename an existing
 library from Title, Artist, Album, Album Artist, Genre, Track #, Disc #, and Year tags saved on disk
@@ -150,6 +157,11 @@ Vauta is a Tauri v2 desktop app:
   clipboard integration, recovery, and native application behavior; and
 - Node's built-in test runner plus Rust unit/integration tests and an embedded
   WebDriver end-to-end suite.
+
+## AI-assisted development
+
+AI coding tools helped write and review this project's code, tests, and
+documentation. dreadloop directs the work and is responsible for the result.
 
 ## License
 
