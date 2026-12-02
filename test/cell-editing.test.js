@@ -71,3 +71,30 @@ test("a multi-line edit refuses one-line cells in the same selection", () => {
   assert.equal(live.comment, "");
   assert.equal(input.attributes["aria-invalid"], "true");
 });
+
+test("a multi-cell edit reports only the cells it changed", () => {
+  const edit = (artists, value) => {
+    const tracks = artists.map((artist, index) => track({ id: index + 1, artist }));
+    const statuses = [];
+    const rowOf = id => tracks.findIndex(item => item.id === id);
+    const context = { ...state, state: { tracks, editing: { trackId: 1, key: "artist" } }, savingChanges: false,
+      editingTarget: () => ({ row: 0, key: "artist" }), displayValue: (item, key) => item[key] || "",
+      selectedCells: () => tracks.map(({ id }) => ({ trackId: id, key: "artist" })),
+      targetForTrackId: id => ({ row: rowOf(id) }),
+      applyAction(action, forward) {
+        action.changes.forEach(change => state.applyTrackChange(tracks[rowOf(change.id)], change, forward));
+        return true;
+      },
+      record() {}, stopEditing() {}, render() {}, status: message => { statuses.push(message); } };
+    vm.createContext(context);
+    vm.runInContext(functionSource("function updateTracks(", "const COVER_PROGRESS_INTERVAL_MS"), context);
+    vm.runInContext(functionSource("function commitEdit(", "function nextCellInRowOrder("), context);
+    assert.equal(context.commitEdit(value, false), true);
+    assert.deepEqual(tracks.map(({ artist }) => artist), artists.map(() => value));
+    return { statuses, dirty: tracks.filter(item => item.dirty).length };
+  };
+
+  assert.deepEqual(edit(["Old", "New", "Old", "Old"], "New"), { statuses: ["Changed 3 cells."], dirty: 3 });
+  assert.deepEqual(edit(["New", "Old"], "New"), { statuses: ["Changed 1 cell."], dirty: 1 });
+  assert.deepEqual(edit(["New", "New"], "New"), { statuses: [], dirty: 0 });
+});

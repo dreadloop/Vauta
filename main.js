@@ -650,7 +650,7 @@ function updateTracks(updates, { undoable = true } = {}) {
     clearHistory();
     queueTempCoverCleanup(coverPathsInAction(action));
   }
-  return true;
+  return changes.length;
 }
 const COVER_PROGRESS_INTERVAL_MS = 100;
 function coverPreparationProgress() {
@@ -1420,7 +1420,8 @@ function commitEdit(value, focusGrid = true) {
     return false;
   }
   stopEditing(); render();
-  if (result === true && targets.length > 1) status(`Changed ${targets.length.toLocaleString()} cells.`);
+  // updateTracks skips cells that already hold the typed value.
+  if (result && targets.length > 1) status(`Changed ${result.toLocaleString()} cell${result === 1 ? "" : "s"}.`);
   // Re-establish grid focus after replacing the input so the cell selection,
   // rather than the input's text selection, is what remains visible.
   if (focusGrid) {
