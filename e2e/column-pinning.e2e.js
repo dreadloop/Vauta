@@ -266,11 +266,15 @@ async function checkPinnedFilename(browser, layout, context) {
   assert.notEqual(state.glyph.filename.display, "none", `Filename shows the pin glyph (${context})`);
   assert(state.glyph.filename.width > 0, context);
   assert.equal(state.label.filename.text, ", pinned", context);
-  const truncated = await browser.executeSync(`
+  // Fractional widths, because WebKit on macOS 26 rounds a zoomed element's
+  // scrollWidth and clientWidth differently, so they can disagree on a label that fits.
+  const label = await browser.executeSync(`
     const label = document.querySelector('#track-grid th[data-column="filename"] .column-sort-label');
-    return label.scrollWidth > label.clientWidth;
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    return { box: label.getBoundingClientRect().width, text: text.getBoundingClientRect().width };
   `);
-  assert.equal(truncated, false, `The pin glyph must not truncate the Filename label (${context})`);
+  assert(label.text > 0 && label.text <= label.box + 0.1, `The pin glyph must not truncate the Filename label: ${JSON.stringify(label)} (${context})`);
 
   await scrollGrid(browser, 0);
   const start = await edgeSnapshot(browser, "filename");
