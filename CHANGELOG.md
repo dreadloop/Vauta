@@ -5,6 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+## 1.3.1
+
+See [Vauta 1.3.1](docs/releases/1.3.1.md) for download instructions.
+
 ### Fixed
 
 - A multi-cell edit's "Changed N cells" status no longer counts cells that already
