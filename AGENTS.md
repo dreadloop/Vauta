@@ -83,7 +83,10 @@ Update documentation alongside code when a behavior, command, dependency, runtim
 limit, IPC/event contract, file layout, platform integration, security boundary, or
 safety invariant changes. Check all local Markdown links before handoff. For a
 user-visible change, add one line under `## Unreleased` in `CHANGELOG.md` in the same
-commit.
+commit. If a change alters anything shown in a README image (`docs/images/`),
+recapture that image in the same change following
+[docs/images/CAPTURE.md](docs/images/CAPTURE.md), or say in the handoff which image is
+now stale.
 
 One-off audit and cross-agent review reports are local handoff artifacts. They
 are git-ignored and must never be committed or added to the documentation index.

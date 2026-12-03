@@ -67,6 +67,7 @@ contents and generation.
 
 The README images in [`images/`](images) are captures of the app. Their tracks,
 artists, albums, and cover art are invented, and the audio is generated tones.
+[Capture notes](images/CAPTURE.md) describe how to recapture them.
 
 Image files omit generation identifiers, timestamps, and other identifying
 metadata. This does not change their pixels.

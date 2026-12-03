@@ -51,6 +51,9 @@ Desktop tests use isolated synthetic fixtures and require a macOS desktop sessio
 They change focus and the clipboard. Avoid interacting with the mouse or keyboard
 while those journeys run.
 
+Before tagging, compare the README images with the release build and recapture any
+that no longer match. [Capture notes](images/CAPTURE.md) describe each image.
+
 The release command performs a locked production build with the explicit ad hoc
 overlay. It clears inherited Apple credentials and alternate Tauri configuration,
 then checks the ad hoc signing identity, Apple Silicon architecture, version, and
