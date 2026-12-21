@@ -7,8 +7,8 @@ import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
 import { installCustomLayoutDialog } from "./custom-layout.js";
-import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "./settings-panel.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -18,6 +18,9 @@ const appWindow = getCurrentWindow();
 
 const settingsStorage = () => localStorage;
 let tagLayout = storedTagLayout(settingsStorage);
+// The row size is applied before the first render so rows never resize under the user.
+let rowSize = storedRowSize(settingsStorage);
+document.documentElement.dataset.rowSize = rowSize;
 // null until the Custom layout's columns are first changed; Custom shows the
 // Apple Music columns until then.
 let customLayout = storedCustomLayoutFields(settingsStorage);
@@ -145,7 +148,9 @@ const revertContextAction = contextMenu.querySelector('[data-action="revert"]');
 const clearContextAction = contextMenu.querySelector('[data-action="clear"]');
 const removeContextAction = contextMenu.querySelector('[data-action="remove"]');
 const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]');
-const ROW_HEIGHT = 32;
+// Virtual scrolling needs the height in pixels; styles.css draws the same height
+// from --row-height for the current html[data-row-size].
+let rowHeight = rowSizes[rowSize].rowHeight;
 const HEADER_HEIGHT = 28;
 const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
@@ -925,10 +930,10 @@ function viewportHeight() {
   return cachedViewportHeight ?? grid.clientHeight;
 }
 function viewportRowCount() {
-  return Math.ceil(Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT) / ROW_HEIGHT);
+  return Math.ceil(Math.max(rowHeight, viewportHeight() - HEADER_HEIGHT) / rowHeight);
 }
 function currentVisibleRange(overscan = 0) {
-  return visibleRowRange(state.tracks.length, grid.scrollTop, viewportHeight(), ROW_HEIGHT, HEADER_HEIGHT, overscan);
+  return visibleRowRange(state.tracks.length, grid.scrollTop, viewportHeight(), rowHeight, HEADER_HEIGHT, overscan);
 }
 function targetVisibleRange() {
   const visibleRows = viewportRowCount();
@@ -946,7 +951,7 @@ function rebuildVisibleRows(range) {
   const nextRowsByIndex = new Map();
   const nextRowsByTrackId = new Map();
   const desiredRows = [topSpacer];
-  setSpacerHeight(topSpacer, range.start * ROW_HEIGHT);
+  setSpacerHeight(topSpacer, range.start * rowHeight);
   for (let row = range.start; row < range.end; row++) {
     const track = state.tracks[row];
     const rowElement = renderedRowsByTrackId.get(track.id) || createTrackRow();
@@ -955,7 +960,7 @@ function rebuildVisibleRows(range) {
     nextRowsByTrackId.set(track.id, rowElement);
     desiredRows.push(rowElement);
   }
-  setSpacerHeight(bottomSpacer, (state.tracks.length - range.end) * ROW_HEIGHT);
+  setSpacerHeight(bottomSpacer, (state.tracks.length - range.end) * rowHeight);
   desiredRows.push(bottomSpacer);
   reconcileBodyRows(desiredRows);
   renderedRowsByIndex = nextRowsByIndex;
@@ -1026,9 +1031,9 @@ function refreshSelection() {
 }
 function cellAt(row, column) { return renderedRowsByIndex.get(row)?.cells[column + 1]; }
 function revealRow(row) {
-  const contentHeight = Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT);
-  const rowTop = row * ROW_HEIGHT;
-  const rowBottom = rowTop + ROW_HEIGHT;
+  const contentHeight = Math.max(rowHeight, viewportHeight() - HEADER_HEIGHT);
+  const rowTop = row * rowHeight;
+  const rowBottom = rowTop + rowHeight;
   let nextScrollTop = grid.scrollTop;
   if (rowTop < grid.scrollTop) nextScrollTop = rowTop;
   else if (rowBottom > grid.scrollTop + contentHeight) nextScrollTop = rowBottom - contentHeight;
@@ -1047,8 +1052,8 @@ function revealColumn(column) {
   return true;
 }
 function centerRow(row) {
-  const contentHeight = Math.max(ROW_HEIGHT, viewportHeight() - HEADER_HEIGHT);
-  const nextScrollTop = centeredRowScrollTop(state.tracks.length, row, contentHeight, ROW_HEIGHT);
+  const contentHeight = Math.max(rowHeight, viewportHeight() - HEADER_HEIGHT);
+  const nextScrollTop = centeredRowScrollTop(state.tracks.length, row, contentHeight, rowHeight);
   if (nextScrollTop === grid.scrollTop) return false;
   grid.scrollTop = nextScrollTop;
   return true;
@@ -1189,6 +1194,7 @@ const { close: closeSettingsPanel, toggle: toggleSettingsPanel } = installSettin
   document, window, getStorage: settingsStorage,
   action: settingsAction, panel: settingsPanel, themeGroup: darkMode,
   tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu: find.closeMenu, closeToolsMenu,
+  rowSizeGroup: $("#row-size"), rowSize, applyRowSize,
 });
 $("#confirm-cover-without-undo").onclick = () => settleCoverConfirmation(true);
 $("#cancel-cover-without-undo").onclick = () => settleCoverConfirmation(false);
@@ -1220,6 +1226,19 @@ function cancelUiCallback(scheduled) {
   if (!scheduled) return;
   if (scheduled.frame !== null) cancelAnimationFrame(scheduled.frame);
   clearTimeout(scheduled.timeout);
+}
+// A new row size keeps the top visible row at the top and rebuilds the
+// mounted rows, whose spacers were measured in the old height.
+function applyRowSize(size) {
+  if (size === rowSize || !Object.hasOwn(rowSizes, size)) return;
+  const topRow = grid.scrollTop / rowHeight;
+  rowSize = size;
+  rowHeight = rowSizes[size].rowHeight;
+  document.documentElement.dataset.rowSize = size;
+  renderedStructureVersion = -1;
+  render();
+  grid.scrollTop = Math.round(topRow * rowHeight);
+  artworkDropPreview.invalidatePosition();
 }
 function scheduleVirtualRender() {
   if (virtualRenderFrame !== null) return;
@@ -1821,7 +1840,7 @@ function updateDragSelection(clientX, clientY, clampToGrid = false) {
   const gridRect = grid.getBoundingClientRect();
   const headerBottom = selectionViewportTop();
   const projectedY = headerBottom + Math.max(0, Math.min(clientY - headerBottom, gridRect.bottom - headerBottom - 1e-6));
-  const estimatedRow = selectionRowAtPoint(state.tracks.length, grid.scrollTop, projectedY, headerBottom, gridRect.bottom, ROW_HEIGHT, true);
+  const estimatedRow = selectionRowAtPoint(state.tracks.length, grid.scrollTop, projectedY, headerBottom, gridRect.bottom, rowHeight, true);
   const row = [estimatedRow - 1, estimatedRow, estimatedRow + 1].find(candidate => {
     const rect = renderedRowsByIndex.get(candidate)?.getBoundingClientRect();
     return rect && projectedY >= rect.top && projectedY < rect.bottom;
@@ -2370,7 +2389,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
 }
 saveButton.onclick = () => { void saveAll(); };
 function firstVisibleCell() {
-  const row = Math.min(state.tracks.length - 1, Math.ceil(grid.scrollTop / ROW_HEIGHT));
+  const row = Math.min(state.tracks.length - 1, Math.ceil(grid.scrollTop / rowHeight));
   const headers = table.tHead.rows[0].cells;
   let column = editable.findIndex((_, index) => {
     const header = headers[index + 1];

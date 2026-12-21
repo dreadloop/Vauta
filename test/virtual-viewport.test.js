@@ -13,7 +13,7 @@ function viewportContext() {
   let observed;
   const grid = { scrollTop: 0, observed: null, get clientHeight() { layoutReads.count += 1; return grid.height; }, height: 500 };
   const context = {
-    visibleRowRange, grid, layoutReads, cachedViewportHeight: null, ROW_HEIGHT: 44, HEADER_HEIGHT: 36,
+    visibleRowRange, grid, layoutReads, cachedViewportHeight: null, rowHeight: 44, HEADER_HEIGHT: 36,
     state: { tracks: Array.from({ length: 1000 }) },
     ResizeObserver: class { constructor(callback) { observed = callback; } observe(element) { grid.observed = element; } },
     resized: [],
@@ -54,4 +54,28 @@ test("before the first resize the viewport height falls back to layout", () => {
   const context = viewportContext();
   assert.equal(context.viewportHeight(), 500);
   assert.equal(context.layoutReads.count, 1);
+});
+
+test("a new row size keeps the top visible row in place and rebuilds the mounted rows", async () => {
+  const { rowSizes } = await import("../track-state.js");
+  const calls = [];
+  const context = {
+    rowSizes, rowSize: "compact", rowHeight: 32, renderedStructureVersion: 7,
+    grid: { scrollTop: 32 * 40 + 8 },
+    document: { documentElement: { dataset: { rowSize: "compact" } } },
+    render: () => calls.push(["render", context.renderedStructureVersion, context.rowHeight]),
+    artworkDropPreview: { invalidatePosition: () => calls.push(["invalidate"]) },
+  };
+  vm.createContext(context);
+  vm.runInContext(sourceSection(source, "function applyRowSize(", "function scheduleVirtualRender()"), context);
+  context.applyRowSize("comfortable");
+  assert.equal(context.rowSize, "comfortable");
+  assert.equal(context.rowHeight, 44);
+  assert.equal(context.document.documentElement.dataset.rowSize, "comfortable");
+  assert.deepEqual(calls, [["render", -1, 44], ["invalidate"]], "rows are rebuilt at the new height");
+  assert.equal(context.grid.scrollTop, Math.round((40 + 8 / 32) * 44), "row 40 stays at the top");
+  calls.length = 0;
+  context.applyRowSize("comfortable");
+  context.applyRowSize("huge");
+  assert.deepEqual(calls, [], "the current size and unknown sizes change nothing");
 });

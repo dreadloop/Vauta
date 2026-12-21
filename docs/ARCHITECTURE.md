@@ -48,7 +48,7 @@ controls do not depend on duplicated height calculations.
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
 | `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), and the column header menu with its single Pin column or Unpin column item |
-| `settings-panel.js` | The Settings panel (open, close, placement under the Settings button, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, and the storage helpers for the `vauta-tag-layout` and `vauta-pinned-column` settings |
+| `settings-panel.js` | The Settings panel (open, close, placement under the Settings button, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, the Row size radio group, and the storage helpers for the `vauta-tag-layout`, `vauta-row-size`, and `vauta-pinned-column` settings |
 | `custom-layout.js` | The Custom layout dialog: one checkbox per optional field, grouped by `customLayoutGroups`; each change applies the layout at once through `main.js` |
 | `find-replace.js` | The Find bar, the Find menu, and Replace: the Find state (query, field, case, matches, current match and anchor), the folded search index, result text and control states, match navigation, Replace and next, Replace all, the oversized-replacement dialog, and their keyboard handling including the IME guards. Pure scans and plans stay in `track-state.js` |
 | `src-tauri/src/zoom.rs` | Application zoom state, bounded native validation, atomic preference writes, and macOS View menu integration |
@@ -167,8 +167,14 @@ undoable action. Saved cover art is re-extracted from the track on disk with the
 bounded priority artwork queue, while its saved identity remains the dirty-state
 comparison key; this avoids depending on an expired temporary path.
 
-The table is virtualized at a fixed 32-pixel row height beneath a 28-pixel sticky
-header. Only the visible range plus overscan is mounted. The row-number column
+The table is virtualized at one uniform row height beneath a 28-pixel sticky
+header: 32 pixels with 24-pixel covers for Compact, or 44 pixels with 36-pixel
+covers for Comfortable. `rowSizes` in `track-state.js` holds the pairs that
+virtual scrolling uses, and `styles.css` draws the same values as `--row-height`
+and `--cover-size` under `html[data-row-size]`. The setting is stored under
+`vauta-row-size` and applied before the first render; changing it keeps the top
+visible row at the top and remounts the visible range. Only the visible range
+plus overscan is mounted. The row-number column
 widens with the track count so the largest row number is never cut off. A
 selected range draws one outline with thin seams between its cells; `main.js`
 marks each mounted cell's selected neighbours with classes from a

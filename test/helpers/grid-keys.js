@@ -14,7 +14,7 @@ export function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, ro
   const context = {
     editable: gridEditable,
     isImeKey,
-    ROW_HEIGHT: 44,
+    rowHeight: 44,
     activeCell,
     selectionAnchor,
     savingChanges: false,

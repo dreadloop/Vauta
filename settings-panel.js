@@ -1,9 +1,10 @@
-import { isDarkTheme, resolveTheme, sanitizeCustomLayoutFields, sanitizePinnedColumn, sanitizeTagLayout } from "./track-state.js";
+import { isDarkTheme, resolveTheme, sanitizeCustomLayoutFields, sanitizePinnedColumn, sanitizeRowSize, sanitizeTagLayout } from "./track-state.js";
 import { setMenuExpanded } from "./menus.js";
 
 const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout";
 const CUSTOM_LAYOUT_STORAGE_KEY = "vauta-custom-layout";
 const PINNED_COLUMN_STORAGE_KEY = "vauta-pinned-column";
+const ROW_SIZE_STORAGE_KEY = "vauta-row-size";
 
 // getStorage is called inside each try block because merely reading
 // window.localStorage can throw when the webview blocks site data.
@@ -40,10 +41,21 @@ export function savePinnedColumn(getStorage, column, warn = console.warn) {
   } catch (error) { warn("Could not save the pinned column", error); }
 }
 
+export function storedRowSize(getStorage) {
+  try { return sanitizeRowSize(getStorage().getItem(ROW_SIZE_STORAGE_KEY)); }
+  catch { return "compact"; }
+}
+
+export function saveRowSize(getStorage, size, warn = console.warn) {
+  try { getStorage().setItem(ROW_SIZE_STORAGE_KEY, size); }
+  catch (error) { warn("Could not save the row size setting", error); }
+}
+
 // Applying a tag layout rewrites the grid, selection, and Find state, so main.js
 // keeps applyTagLayout and the Find and Tools menus; the panel receives them.
 export function installSettingsPanel({
   document, window, getStorage, action, panel, themeGroup, tagLayoutControl, tagLayout,
+  rowSizeGroup, rowSize, applyRowSize,
   applyTagLayout, closeFindMenu, closeToolsMenu, warn = console.warn,
 }) {
   const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -61,6 +73,12 @@ export function installSettingsPanel({
   }
   tagLayoutControl.addEventListener("change", event => applyTagLayout(event.target.value, { persist: true }));
   tagLayoutControl.value = tagLayout;
+  rowSizeGroup.querySelector(`input[value="${rowSize}"]`).checked = true;
+  rowSizeGroup.addEventListener("change", event => {
+    if (event.target.name !== "row-size") return;
+    applyRowSize(event.target.value);
+    saveRowSize(getStorage, event.target.value, warn);
+  });
   function close({ returnFocus = false } = {}) {
     if (panel.classList.contains("hidden")) return;
     panel.classList.add("hidden");

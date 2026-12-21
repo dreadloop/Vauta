@@ -131,7 +131,7 @@ test("rendered cells are visited by track ID and column so Find can repaint only
 test("centering a match scrolls once to the centered row of the virtual list", () => {
   const grid = { scrollTop: 0 };
   const context = {
-    ROW_HEIGHT: 44, HEADER_HEIGHT: 30, grid, state: { tracks: new Array(100) }, viewportHeight: () => 430,
+    rowHeight: 44, HEADER_HEIGHT: 30, grid, state: { tracks: new Array(100) }, viewportHeight: () => 430,
     centeredRowScrollTop: state.centeredRowScrollTop,
   };
   vm.createContext(context);

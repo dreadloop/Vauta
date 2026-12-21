@@ -221,6 +221,18 @@ export const columnWidthMaximums = Object.freeze({ filename: 2000 });
 
 export const themeValues = Object.freeze(["auto", "light", "dark"]);
 
+// Grid row heights and the cover tile inside each, in CSS pixels. styles.css
+// declares the same pairs as --row-height and --cover-size for each
+// html[data-row-size] value; virtual scrolling reads the height from here.
+export const rowSizes = Object.freeze({
+  compact: Object.freeze({ rowHeight: 32, coverSize: 24 }),
+  comfortable: Object.freeze({ rowHeight: 44, coverSize: 36 }),
+});
+
+export function sanitizeRowSize(value) {
+  return Object.hasOwn(rowSizes, value) ? value : "compact";
+}
+
 // Canonical theme resolution for the app. `theme-init.js` intentionally keeps a
 // minimal inline copy so the theme class is applied synchronously before the
 // first paint (before `styles.css`). See `index.html` ordering and

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedTagLayout } from "../settings-panel.js";
+import { saveCustomLayoutFields, savePinnedColumn, saveRowSize, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "../settings-panel.js";
 import * as state from "../track-state.js";
 import { keyEvent } from "./helpers/fake-dom.js";
 import { sourceSection } from "./helpers/source-section.js";
@@ -50,8 +50,8 @@ function startupLayout(storedValue, customFields) {
     ...(customFields === undefined ? {} : { "vauta-custom-layout": JSON.stringify(customFields) }),
   });
   const context = {
-    localStorage: storage, storedTagLayout, storedCustomLayoutFields, fieldsForTagLayout: state.fieldsForTagLayout,
-    searchableFieldsForTagLayout: state.searchableFieldsForTagLayout,
+    localStorage: storage, storedTagLayout, storedCustomLayoutFields, storedRowSize, fieldsForTagLayout: state.fieldsForTagLayout,
+    searchableFieldsForTagLayout: state.searchableFieldsForTagLayout, document: { documentElement: { dataset: {} } },
   };
   vm.createContext(context);
   vm.runInContext(sourceSection(source, "const settingsStorage =", "const state = {"), context);
@@ -169,6 +169,7 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   const environment = {
     document: {}, window: {}, settingsStorage() {}, settingsAction: {}, settingsPanel: {}, darkMode: {}, tagLayoutControl: {},
     tagLayout: "appleMusic", applyTagLayout() {}, find: { closeMenu() {}, rebuildFieldOptions() {} }, closeToolsMenu() {},
+    rowSize: "comfortable", applyRowSize() {},
     $: selector => ({ selector }),
   };
   let options;
@@ -185,6 +186,49 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   assert.equal(options.applyTagLayout, environment.applyTagLayout);
   assert.equal(options.closeFindMenu, environment.find.closeMenu);
   assert.equal(options.closeToolsMenu, environment.closeToolsMenu);
+  assert.deepEqual(options.rowSizeGroup, { selector: "#row-size" });
+  assert.equal(options.rowSize, "comfortable");
+  assert.equal(options.applyRowSize, environment.applyRowSize);
+});
+
+test("Row size is a Compact and Comfortable choice in Settings, after Zoom", () => {
+  assert.match(html, /<span id="row-size-label" class="settings-label">Row size<\/span><\/div>\s*<div id="row-size" class="theme-segmented" role="radiogroup" aria-labelledby="row-size-label">/);
+  assert.match(html, /<input type="radio" name="row-size" value="compact"[^>]*><span>Compact<\/span>[\s\S]+?<input type="radio" name="row-size" value="comfortable"[^>]*><span>Comfortable<\/span>/);
+  assert(html.indexOf('id="zoom-level"') < html.indexOf('id="row-size"') && html.indexOf('id="row-size"') < html.indexOf('id="tag-layout"'), "Row size sits between Zoom and Tag layout");
+});
+
+test("the stored row size starts checked, and a choice is applied and stored", () => {
+  const storage = memoryStorage();
+  const h = settingsHarness({ storage, rowSize: "comfortable" });
+  assert.equal(h.rowSizeRadios.comfortable.checked, true);
+  assert.equal(h.rowSizeRadios.compact.checked, false);
+  h.rowSizeGroup.emit("change", { target: { name: "row-size", value: "compact" } });
+  assert.deepEqual(h.log.rowSizes, ["compact"]);
+  assert.equal(storage.values.get("vauta-row-size"), "compact");
+  h.rowSizeGroup.emit("change", { target: { name: "other", value: "comfortable" } });
+  assert.deepEqual(h.log.rowSizes, ["compact"], "changes from other controls in the group are ignored");
+});
+
+test("the row size falls back to Compact for unknown values and unavailable storage", () => {
+  const storageWith = value => () => memoryStorage(value === undefined ? {} : { "vauta-row-size": value });
+  assert.equal(storedRowSize(storageWith("comfortable")), "comfortable");
+  for (const value of [undefined, "huge", "toString"]) assert.equal(storedRowSize(storageWith(value)), "compact", String(value));
+  assert.equal(storedRowSize(() => { throw new Error("storage blocked"); }), "compact");
+  const warnings = [];
+  saveRowSize(() => { throw new Error("storage blocked"); }, "comfortable", (message, error) => warnings.push([message, error.message]));
+  assert.deepEqual(warnings, [["Could not save the row size setting", "storage blocked"]]);
+});
+
+test("the editor applies the stored row size before its first render", () => {
+  const storage = memoryStorage({ "vauta-row-size": "comfortable" });
+  const context = {
+    localStorage: storage, storedTagLayout, storedCustomLayoutFields, storedRowSize, fieldsForTagLayout: state.fieldsForTagLayout,
+    searchableFieldsForTagLayout: state.searchableFieldsForTagLayout, document: { documentElement: { dataset: {} } },
+  };
+  vm.createContext(context);
+  vm.runInContext(sourceSection(source, "const settingsStorage =", "const state = {"), context);
+  assert.equal(vm.runInContext("rowSize", context), "comfortable");
+  assert.equal(context.document.documentElement.dataset.rowSize, "comfortable");
 });
 
 test("the stored tag layout falls back to Spotify for unknown values and unavailable storage", () => {

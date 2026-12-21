@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import * as trackState from "../track-state.js";
 import { tagFieldDefinitions } from "../track-state.js";
 import { declared, declaredPixels, parseRules } from "./helpers/css.js";
 import { createFormatterHarness } from "./helpers/formatter.js";
@@ -294,16 +295,27 @@ test("the selection count sits in the status bar and still describes the selecti
   assert.doesNotMatch(html.slice(html.indexOf('<header id="app-toolbar"'), html.indexOf("</header>")), /id="selection-count"/);
 });
 test("row and header heights match the constants that virtual scrolling uses", () => {
-  const [, rowHeight, headerHeight] = source.match(/const ROW_HEIGHT = (\d+);\s*const HEADER_HEIGHT = (\d+);/) || [];
-  assert(rowHeight, "main.js must define ROW_HEIGHT and HEADER_HEIGHT");
-  assert.equal(declaredPixels(stylesheet, "td", "height"), Number(rowHeight));
+  // Each row size's height and cover tile in styles.css match rowSizes, which virtual scrolling reads.
+  assert.match(source, /let rowHeight = rowSizes\[rowSize\]\.rowHeight;/);
+  const sizeTokens = { compact: rootVariables(stylesheet, ":root"), comfortable: rootVariables(stylesheet, ':root[data-row-size="comfortable"]') };
+  assert.deepEqual(Object.keys(trackState.rowSizes), Object.keys(sizeTokens));
+  for (const [name, { rowHeight, coverSize }] of Object.entries(trackState.rowSizes)) {
+    assert.equal(sizeTokens[name]["--row-height"], `${rowHeight}px`, name);
+    assert.equal(sizeTokens[name]["--cover-size"], `${coverSize}px`, name);
+    assert.equal((rowHeight - coverSize) / 2, 4, `${name} keeps 4 px around the cover tile`);
+  }
+  assert.equal(declared(stylesheet, "td", "height"), "var(--row-height)");
+  assert.equal(declared(stylesheet, ".cell .cell-editor", "height"), "var(--row-height)");
+  for (const selector of [".cover", ".cover-placeholder"]) {
+    assert.equal(declared(stylesheet, selector, "width"), "var(--cover-size)", selector);
+    assert.equal(declared(stylesheet, selector, "height"), "var(--cover-size)", selector);
+  }
+  const [, headerHeight] = source.match(/const HEADER_HEIGHT = (\d+);/) || [];
+  assert(headerHeight, "main.js must define HEADER_HEIGHT");
   assert.equal(declaredPixels(stylesheet, "th", "height"), Number(headerHeight));
   // Vertical spreadsheet lines are restored.
   for (const selector of ["td", "th"]) assert(declared(stylesheet, selector, "border-right"), `${selector} must draw a vertical line`);
-  // The loading and empty placeholder fills the same tile as a loaded cover.
-  for (const property of ["width", "height"]) {
-    assert.equal(declaredPixels(stylesheet, ".cover-placeholder", property), declaredPixels(stylesheet, ".cover", property), `placeholder ${property}`);
-  }
+  // The loading and empty placeholder fills the same tile as a loaded cover; both use --cover-size above.
   assert.equal(declared(stylesheet, ".cover-placeholder", "border"), undefined, "the placeholder is a filled tile, not a dashed box");
 });
 test("a selected range has one outline with thinner seams between its cells", () => {

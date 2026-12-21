@@ -1,6 +1,10 @@
 /* Shared light and dark tokens live in tokens.css, which loads first. */
 
 :root {
+  /* Grid rows and their cover tiles. main.js sets data-row-size from Settings
+     and reads the same pixel values from rowSizes in track-state.js. */
+  --row-height: 32px;
+  --cover-size: 24px;
   --selected-strong: #c1dbff;
   --find: #b08500;
   --find-faint: #fff9df;
@@ -8,6 +12,11 @@
   --find-strong: #ffe066;
   --find-mark: #ffe58f;
   --find-mark-current: #ffd23f;
+}
+
+:root[data-row-size="comfortable"] {
+  --row-height: 44px;
+  --cover-size: 36px;
 }
 
 :root.window-inactive {
@@ -1156,7 +1165,7 @@ th {
 }
 
 td {
-  height: 32px;
+  height: var(--row-height);
   padding: var(--space-4) var(--space-12);
   overflow: hidden;
   border-right: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
@@ -1342,7 +1351,7 @@ td.cell[data-preview]:not(.find-current)::before {
   overflow: hidden;
   color: var(--muted);
   font-style: italic;
-  line-height: 32px;
+  line-height: var(--row-height);
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
@@ -1420,8 +1429,8 @@ td.cell.selected.find-current::before {
 }
 
 .cover {
-  width: 24px;
-  height: 24px;
+  width: var(--cover-size);
+  height: var(--cover-size);
   display: block;
   object-fit: cover;
   border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
@@ -1431,8 +1440,8 @@ td.cell.selected.find-current::before {
 }
 
 .cover-placeholder {
-  width: 24px;
-  height: 24px;
+  width: var(--cover-size);
+  height: var(--cover-size);
   display: grid;
   place-items: center;
   border-radius: var(--radius-control);
@@ -1483,7 +1492,7 @@ th[data-column="cover_path"] .column-sort {
 
 .cell .cell-editor {
   width: calc(100% + 24px);
-  height: 32px;
+  height: var(--row-height);
   margin: -4px -12px;
   padding: var(--space-4) var(--space-12);
   overflow-x: auto;

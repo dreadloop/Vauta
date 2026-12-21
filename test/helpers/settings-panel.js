@@ -12,17 +12,17 @@ export function memoryStorage(initial = {}) {
 }
 
 // A radio input that records its checked state.
-function radio(dom, value) {
+function radio(dom, value, name = "theme") {
   const input = fakeElement(dom, { name: `radio-${value}` });
   input.value = value;
-  input.name = "theme";
+  input.name = name;
   input.checked = false;
   return input;
 }
 
 // The Settings panel with fakes for what main.js injects. getStorage reads
 // `env.storage`, so a test swaps it for a throwing accessor after install.
-export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotify", prefersDark = false } = {}) {
+export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotify", rowSize = "compact", prefersDark = false } = {}) {
   const dom = createFakeDom();
   dom.media.matches = prefersDark;
   const env = { storage, getStorageCalls: 0 };
@@ -36,6 +36,13 @@ export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotif
     }
     throw new Error(`Unexpected selector ${selector}`);
   };
+  const rowSizeRadios = { compact: radio(dom, "compact", "row-size"), comfortable: radio(dom, "comfortable", "row-size") };
+  const rowSizeGroup = fakeElement(dom, { name: "row-size-group" });
+  rowSizeGroup.querySelector = selector => {
+    const match = selector.match(/^input\[value="(compact|comfortable)"\]$/);
+    if (match) return rowSizeRadios[match[1]];
+    throw new Error(`Unexpected selector ${selector}`);
+  };
   const action = fakeElement(dom, { name: "settings-action" });
   action.setAttribute("aria-expanded", "false");
   action.rect = { bottom: 40, right: 988 };
@@ -44,17 +51,18 @@ export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotif
   // Nodes that carry insidePanel stand for the panel's own controls.
   panel.contains = node => node === panel || node?.insidePanel === true;
   const tagLayoutControl = fakeElement(dom, { name: "tag-layout" });
-  const log = { closedFind: 0, closedTools: 0, layouts: [], warnings: [] };
+  const log = { closedFind: 0, closedTools: 0, layouts: [], rowSizes: [], warnings: [] };
   const api = installSettingsPanel({
     document: dom.document, window: dom.window, getStorage: () => { env.getStorageCalls += 1; return env.storage; },
-    action, panel, themeGroup, tagLayoutControl, tagLayout,
+    action, panel, themeGroup, tagLayoutControl, tagLayout, rowSizeGroup, rowSize,
+    applyRowSize: size => log.rowSizes.push(size),
     applyTagLayout: (layout, options) => log.layouts.push([layout, options]),
     closeFindMenu: () => { log.closedFind += 1; },
     closeToolsMenu: () => { log.closedTools += 1; },
     warn: (message, error) => log.warnings.push([message, error?.message]),
   });
   return {
-    dom, env, radios, themeGroup, action, panel, tagLayoutControl, log, api,
+    dom, env, radios, themeGroup, rowSizeRadios, rowSizeGroup, action, panel, tagLayoutControl, log, api,
     isOpen: () => !panel.classes.has("hidden"),
     expanded: () => action.getAttribute("aria-expanded"),
     checkedTheme: () => Object.entries(radios).find(([, input]) => input.checked)?.[0] ?? null,

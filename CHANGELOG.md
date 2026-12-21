@@ -5,6 +5,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Added
+
+- **Settings > Row size** offers **Comfortable** rows, 44 pixels tall with
+  36-pixel cover art, beside today's **Compact** rows.
+
 ### Fixed
 
 - On Linux, the Vauta window keeps responding while a file or folder picker is
