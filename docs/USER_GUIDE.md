@@ -512,9 +512,8 @@ transaction waits for it to finish and surfaces any errors before asking again.
   grid's width, it scrolls with the others until the window is wider.
 - Open **Settings** from the gear at the right edge of the toolbar, or with
   **Vauta > Settings…** or **Cmd+,** on macOS, to choose the
-  **Auto**, **Light**, or **Dark** theme, **Zoom**, the **Compact** or
-  **Comfortable** row size, and the **Spotify**, **Apple Music**, or **Custom**
-  tag layout. Auto follows the operating system's appearance as it changes.
+  **Auto**, **Light**, or **Dark** theme, the **Compact** or **Comfortable** row
+  size, **Zoom**, and the **Spotify**, **Apple Music**, or **Custom** tag layout. Auto follows the operating system's appearance as it changes.
   Compact rows are 32 pixels tall with 24-pixel cover art; Comfortable rows are
   44 pixels tall with 36-pixel cover art and keep the top visible row in place
   when you switch.

@@ -191,10 +191,12 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   assert.equal(options.applyRowSize, environment.applyRowSize);
 });
 
-test("Row size is a Compact and Comfortable choice in Settings, after Zoom", () => {
+test("Row size is a Compact and Comfortable choice in Settings, between Theme and Zoom", () => {
   assert.match(html, /<span id="row-size-label" class="settings-label">Row size<\/span><\/div>\s*<div id="row-size" class="theme-segmented" role="radiogroup" aria-labelledby="row-size-label">/);
   assert.match(html, /<input type="radio" name="row-size" value="compact"[^>]*><span>Compact<\/span>[\s\S]+?<input type="radio" name="row-size" value="comfortable"[^>]*><span>Comfortable<\/span>/);
-  assert(html.indexOf('id="zoom-level"') < html.indexOf('id="row-size"') && html.indexOf('id="row-size"') < html.indexOf('id="tag-layout"'), "Row size sits between Zoom and Tag layout");
+  // The two switches sit together above the two dropdowns.
+  const order = ['id="dark-mode"', 'id="row-size"', 'id="zoom-level"', 'id="tag-layout"'].map(id => html.indexOf(id));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "Theme, Row size, Zoom, Tag layout");
 });
 
 test("the stored row size starts checked, and a choice is applied and stored", () => {
