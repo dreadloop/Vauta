@@ -53,7 +53,7 @@ export function dropHarness({
   const hits = [];
   const scheduled = new Set();
   const env = {
-    hit: null, modalOpen: false, commands: new Map(), structureVersion: 0,
+    hit: null, modalOpen: false, previewTrackId: undefined, commands: new Map(), structureVersion: 0,
     // Replaced by tests that need a full queue or a change between admission and the operation.
     pending: operation => operation(),
     updateResult: true,
@@ -107,6 +107,7 @@ export function dropHarness({
     preserveOriginalCovers: async covered => { log.preserved.push(covered.map(track => track.id)); },
     updateTracks: updates => { log.updates.push(updates.map(({ track, values }) => [track.id, values])); return env.updateResult; },
     render: () => { log.renders += 1; },
+    previewDropTrackId: () => env.previewTrackId,
   });
   return {
     flags, session, env, log, document, window, bodyClasses, preview, scheduled, hits,

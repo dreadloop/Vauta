@@ -2208,12 +2208,39 @@ body > footer #track-count {
 
 /* Cover preview */
 
+/* A media viewer: a darker backdrop than other dialogs keeps the white caption
+   readable over either theme and puts the cover first. The size leaves room for
+   the caption below and the step arrows beside the card. */
+#cover-preview-modal {
+  --cover-preview-size: min(80vmin, calc(100vh - 150px), calc(100vw - 150px));
+  --cover-preview-overlay: rgb(18 18 18 / 0.76);
+  background: rgb(8 8 8 / 0.86);
+  backdrop-filter: blur(12px);
+}
+
+.cover-preview-stage {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: start;
+  column-gap: var(--space-16);
+}
+
+.cover-preview-figure {
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  row-gap: var(--space-12);
+}
+
 .cover-preview-card {
   position: relative;
-  width: 80vmin;
-  height: 80vmin;
+  width: var(--cover-preview-size);
+  height: var(--cover-preview-size);
   display: grid;
   place-items: center;
+  border-radius: var(--radius-panel);
+  outline: none;
+  transition: box-shadow var(--motion-fast) ease-out;
 }
 
 .cover-preview-image {
@@ -2221,17 +2248,103 @@ body > footer #track-count {
   height: 100%;
   object-fit: contain;
   filter: drop-shadow(0 16px 38px rgb(0 0 0 / 0.60));
+  transition: opacity var(--motion-fast) ease-out;
+}
+
+.cover-preview-card.pending .cover-preview-image {
+  opacity: 0.45;
 }
 
 .cover-preview-loading {
   margin: 0;
+  color: rgb(255 255 255 / 0.72);
+}
+
+.cover-preview-empty {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  row-gap: var(--space-6);
+  border: 1px solid rgb(255 255 255 / 0.10);
+  border-radius: var(--radius-panel);
+  background: #181818;
+  color: rgb(255 255 255 / 0.66);
+  box-shadow: 0 16px 38px rgb(0 0 0 / 0.45);
+  text-align: center;
+}
+
+.cover-preview-empty svg {
+  width: 44px;
+  height: 44px;
+  margin-bottom: var(--space-6);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cover-preview-empty p {
+  margin: 0;
+}
+
+.cover-preview-empty-title {
   color: #ffffff;
+  font-size: var(--text-title);
+  font-weight: 600;
+}
+
+.cover-preview-choose {
+  margin-top: var(--space-12);
+  border-color: rgb(255 255 255 / 0.30);
+  background: var(--cover-preview-overlay);
+  color: #ffffff;
+}
+
+.cover-preview-choose:hover:not(:disabled) {
+  border-color: #ffffff;
+  background: rgb(18 18 18 / 0.94);
+}
+
+/* While a drag is over the window, the whole preview is its drop target. */
+.drop-active .cover-preview-card {
+  box-shadow: 0 0 0 3px var(--success), 0 0 28px color-mix(in srgb, var(--success) 40%, transparent);
+}
+
+.cover-preview-caption {
+  max-width: var(--cover-preview-size);
+  display: grid;
+  justify-items: center;
+  row-gap: var(--space-2);
+  color: #ffffff;
+  text-align: center;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.70);
+}
+
+.cover-preview-caption span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cover-preview-title {
+  font-size: var(--text-title);
+  font-weight: 600;
+}
+
+.cover-preview-meta {
+  color: rgb(255 255 255 / 0.68);
+}
+
+.cover-preview-meta:empty {
+  display: none;
 }
 
 .cover-preview-close,
 .cover-preview-action {
-  position: absolute;
-  top: 8px;
   width: 32px;
   height: 32px;
   padding: 0;
@@ -2239,21 +2352,53 @@ body > footer #track-count {
   place-items: center;
   border-color: rgb(255 255 255 / 0.30);
   border-radius: 50%;
-  background: rgb(18 18 18 / 0.76);
+  background: var(--cover-preview-overlay);
   color: #ffffff;
   box-shadow: 0 3px 10px rgb(0 0 0 / 0.38);
 }
 
 .cover-preview-close {
+  position: absolute;
+  top: 8px;
   left: 8px;
 }
 
-.cover-preview-action {
+.cover-preview-actions {
+  position: absolute;
+  top: 8px;
   right: 8px;
+  display: flex;
+  gap: var(--space-8);
 }
 
-.cover-preview-close svg,
-.cover-preview-action svg {
+/* The step arrows stay faint until pointed at, and sit level with the card's center. */
+.cover-preview-step {
+  width: 40px;
+  height: 40px;
+  margin-top: calc(var(--cover-preview-size) / 2 - 20px);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-color: rgb(255 255 255 / 0.16);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.06);
+  color: #ffffff;
+  opacity: 0.55;
+  transition: opacity var(--motion-fast) ease-out, background var(--motion-fast) ease-out;
+}
+
+.cover-preview-step:hover:not(:disabled),
+.cover-preview-step:focus-visible {
+  border-color: rgb(255 255 255 / 0.40);
+  background: rgb(255 255 255 / 0.14);
+  opacity: 1;
+}
+
+.cover-preview-step:disabled {
+  visibility: hidden;
+}
+
+:is(.cover-preview-close, .cover-preview-action, .cover-preview-step) svg {
   width: var(--icon-size);
   height: var(--icon-size);
   fill: none;
@@ -2263,8 +2408,12 @@ body > footer #track-count {
   stroke-linejoin: round;
 }
 
-.cover-preview-close:hover:not(:disabled),
-.cover-preview-action:hover:not(:disabled) {
+.cover-preview-step svg {
+  width: 20px;
+  height: 20px;
+}
+
+:is(.cover-preview-close, .cover-preview-action):hover:not(:disabled) {
   border-color: #ffffff;
   background: rgb(18 18 18 / 0.94);
 }

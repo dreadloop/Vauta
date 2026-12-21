@@ -97,6 +97,24 @@ test("the ContextMenu key and Shift+F10 open the cell menu for the active cell",
   assert.deepEqual(calls, []);
 });
 
+test("Space on an Art cell previews its cover, and in a text cell it still starts an edit", () => {
+  const art = gridHarness({ selected: { row: 3, key: "coverPath" } });
+  assert.equal(art.press(" ").prevented, true);
+  assert.deepEqual(art.calls, [["previewCoverArt", 3, { selectionKey: "coverPath" }]]);
+  const text = gridHarness({ selected: { row: 3, key: "title" } });
+  text.press(" ");
+  assert.deepEqual(text.calls, [["editCell", 3, "title", false, { replacing: true }]]);
+
+  const held = gridHarness({ selected: { row: 3, key: "coverPath" } });
+  assert.equal(held.press(" ", { repeat: true }).prevented, true, "a held Space does not reopen the preview");
+  assert.deepEqual(held.calls, []);
+  for (const init of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+    const modified = gridHarness({ selected: { row: 3, key: "coverPath" } });
+    modified.press(" ", init);
+    assert.ok(!modified.calls.some(([name]) => name === "previewCoverArt"), JSON.stringify(init));
+  }
+});
+
 test("the cell context menu declares menu semantics", () => {
   const menu = html.match(/<menu id="cell-context-menu"[^>]*>([\s\S]*?)<\/menu>/);
   assert.match(menu[0], /role="menu"/);

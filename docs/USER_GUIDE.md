@@ -115,6 +115,7 @@ Use:
   **Tab** moves focus to the next control, and **Shift+Tab** at the first cell moves
   it to the previous control;
 - the **Menu** key or **Shift+F10** to open the context menu for the active cell;
+- **Space** on an Art cell to preview its cover; see [Cover artwork](#cover-artwork);
 - **Delete** or **Backspace** to clear selected editable cells;
 - **Escape** to clear selection from the grid or toolbar;
 - **Ctrl/Cmd+F** to find track values;
@@ -436,10 +437,25 @@ release receives the first supported image in the drop. The highlight marks the
 destination; Vauta still validates the image before replacing artwork.
 Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
 
-Right-click a cover cell, or press the **Menu** key or **Shift+F10** on it, and choose
-**Preview** or **Save cover art…**.
-The preview's download button also opens a native Save dialog for the current
-full-quality artwork. Select
+Press **Space** on an Art cell to preview its cover at full size. You can also
+right-click a cover cell, or press the **Menu** key or **Shift+F10** on it, and
+choose **Preview** or **Save cover art…**.
+
+In the preview:
+
+- **Space** or **Escape** closes it, and so does a click outside the cover.
+- The arrow keys, or the arrows beside the cover, step to the previous or next
+  track. ↑ and ← go back; ↓ and → go forward. The grid selection follows.
+- The caption shows the track's title, artist, and album. A track without art
+  shows **No cover art** instead of being skipped.
+- **Replace cover art…** (the picture button), **Choose image…** on an empty
+  cover, **Ctrl/Cmd+V**, or dropping an image anywhere on the window replaces the
+  previewed track's cover only. The change is unsaved and can be undone, and
+  **Ctrl/Cmd+Z** and **Shift+Ctrl/Cmd+Z** work while the preview stays open.
+- The download button opens a native Save dialog for the current full-quality
+  artwork.
+
+Select
 exactly one cover cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
 system clipboard. Select one or more cover cells and use Paste or **Ctrl/Cmd+V**
 to paste clipboard artwork. On macOS, you can also copy one BMP, PNG, JPEG, or

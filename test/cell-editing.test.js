@@ -38,7 +38,7 @@ test("rejected typed edits retain the input, grid value, and validation status",
 
 test("invalid offscreen edit returns the viewport to its retained input", () => {
   let revealed;
-  const context = { cancelUiCallback() {}, virtualRenderFrame: null, updateControls() {}, state: {tracks: Array(100), editing: {}}, dropZone: {classList: {toggle() {}}}, grid: {classList: {toggle() {}}},
+  const context = { cancelUiCallback() {}, virtualRenderFrame: null, updateControls() {}, syncOpenCoverPreview() {}, state: {tracks: Array(100), editing: {}}, dropZone: {classList: {toggle() {}}}, grid: {classList: {toggle() {}}},
     table: {setAttribute() {}}, editable: ["trackNumber"], currentVisibleRange: () => ({start: 50,end: 60}),
     targetVisibleRange: () => ({range: {start: 45,end:65}, guardRows: 5}), renderedStructureVersion: 0, trackStructureVersion: 1,
     renderedRange: {start:0,end:10}, cancelStaleCoverPreviewLoads() {}, editingTarget: () => ({row:0,key:"trackNumber"}),

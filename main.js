@@ -42,6 +42,8 @@ let selectionDragStartScrollTop = null;
 let selectionPaintFrame = null;
 let selectionControlsFrame = null;
 let activeCell = null;
+// Set once the cover preview is installed; render() calls it so an open preview follows edits.
+let syncOpenCoverPreview = () => {};
 let filenameRenameInProgress = false;
 let startupRecoveryBlocked = true;
 let selectionBoundsCache = null;
@@ -235,7 +237,10 @@ function showModal(modal, explicitReturnFocus = null) {
   requestAnimationFrame(() => {
     if (modal.classList.contains("hidden")) return;
     const focusable = modalFocusableElements(modal);
-    (focusable.find(element => element.hasAttribute("data-initial-focus")) || focusable[0])?.focus();
+    // A dialog can start focus on a non-tabbable container, such as the cover
+    // preview's card, so no button shows a focus ring when it opens.
+    const container = modal.querySelector('[data-initial-focus][tabindex="-1"]');
+    (focusable.find(element => element.hasAttribute("data-initial-focus")) || container || focusable[0])?.focus();
   });
 }
 function hideModal(modal) {
@@ -980,6 +985,7 @@ function render() {
   cancelUiCallback(virtualRenderFrame);
   virtualRenderFrame = null;
   updateControls();
+  syncOpenCoverPreview();
   const hasTracks = state.tracks.length > 0;
   dropZone.classList.toggle("hidden", hasTracks);
   grid.classList.toggle("hidden", !hasTracks);
@@ -1327,7 +1333,7 @@ function selectRange(anchor, target, additive = false, reset = false, deferContr
   if (deferControls) scheduleSelectionControlsRefresh();
   else updateSelectionControls();
 }
-function selectCell(row, key, additive = false, { revealHorizontally = false } = {}) {
+function selectCell(row, key, additive = false, { revealHorizontally = false, focusGrid = true } = {}) {
   selectionRect = null;
   if (!additive) { state.selected.clear(); clearSelectionClasses(); }
   state.selected.addCell(state.tracks[row].id, key);
@@ -1338,7 +1344,7 @@ function selectCell(row, key, additive = false, { revealHorizontally = false } =
   if (revealHorizontally) revealColumn(editable.indexOf(key));
   setCellSelected(cellAt(row, editable.indexOf(key)), true);
   updateSelectionControls();
-  $("#grid-wrap").focus();
+  if (focusGrid) $("#grid-wrap").focus();
 }
 const pendingEditOperations = new Set();
 let saveWaiting = false;
@@ -2037,7 +2043,7 @@ function runContextMenuAction(action, target) {
   else if (action === "paste") void pasteSelection();
   else if (action === "preview") {
     const track = state.tracks[target.row];
-    if (track?.hasArtwork) void previewCoverArt(track);
+    if (track?.hasArtwork) void previewCoverArt(track, { selectionKey: target.key });
   } else if (action === "extract-cover") {
     const track = state.tracks[target.row];
     if (track?.hasArtwork) void extractCoverArt(track);
@@ -2053,22 +2059,54 @@ contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutMo
 contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutModifier}R`;
 contextMenu.querySelector('[data-shortcut="clear"]').textContent = shortcutModifier === "⌘" ? "⌫" : "Backspace";
 const coverPreviewModal = $("#cover-preview-modal");
+const coverPreviewCard = $("#cover-preview-card");
 const coverPreviewImage = $("#cover-preview-image");
 const coverPreviewLoading = $("#cover-preview-loading");
+const coverPreviewEmpty = $("#cover-preview-empty");
+const coverPreviewEmptyTitle = $("#cover-preview-empty-title");
+const coverPreviewTitle = $("#cover-preview-title");
+const coverPreviewMeta = $("#cover-preview-meta");
+const previousCoverPreviewAction = $("#previous-cover-preview");
+const nextCoverPreviewAction = $("#next-cover-preview");
+const replaceCoverPreviewAction = $("#replace-cover-preview");
 const extractCoverPreviewAction = $("#extract-cover-preview");
+// A slow cover load dims the previous image only after this delay, so stepping
+// between covers that load at once never flashes a loading state.
+const COVER_PREVIEW_PENDING_DELAY_MS = 150;
 let coverPreviewRequest = 0;
 let activeCoverPreviewPath = null;
-let activeCoverPreviewTrack = null;
+// The preview follows a track by its stable id, because edits replace track objects.
+let coverPreviewTrackId = null;
+let coverPreviewSelectionKey = "coverPath";
+let coverPreviewShownCover = null;
+let coverPreviewPendingTimer = null;
+function coverPreviewOpen() {
+  return !coverPreviewModal.classList.contains("hidden");
+}
+function coverPreviewTrack() {
+  return coverPreviewTrackId === null ? null : state.tracksById.get(coverPreviewTrackId) || null;
+}
+// Another dialog, such as the artwork undo prompt, can open over the preview.
+function coverPreviewIsTopmost() {
+  return coverPreviewOpen() && !document.querySelector(".modal:not(.hidden):not(#cover-preview-modal)");
+}
 function releaseCoverPreviewPath() {
   if (!activeCoverPreviewPath) return;
   releaseActiveTempCoverPath(activeCoverPreviewPath);
   activeCoverPreviewPath = null;
 }
+function clearCoverPreviewPending() {
+  clearTimeout(coverPreviewPendingTimer);
+  coverPreviewPendingTimer = null;
+  coverPreviewCard.classList.remove("pending");
+}
 function closeCoverPreview() {
   coverPreviewRequest += 1;
+  clearCoverPreviewPending();
   coverPreviewImage.removeAttribute("src");
   releaseCoverPreviewPath();
-  activeCoverPreviewTrack = null;
+  coverPreviewTrackId = null;
+  coverPreviewShownCover = null;
   extractCoverPreviewAction.disabled = true;
   hideModal(coverPreviewModal);
 }
@@ -2088,51 +2126,160 @@ async function extractCoverArt(track, existingPath = null) {
     if (retained) releaseActiveTempCoverPath(path, false);
   }
 }
-async function previewCoverArt(track) {
+function showCoverPreviewState(view, emptyTitle = "") {
+  coverPreviewImage.classList.toggle("hidden", view !== "image");
+  coverPreviewLoading.classList.toggle("hidden", view !== "loading");
+  coverPreviewEmpty.classList.toggle("hidden", view !== "empty");
+  if (view === "empty") {
+    coverPreviewImage.removeAttribute("src");
+    coverPreviewEmptyTitle.textContent = emptyTitle;
+  }
+}
+// The caption names the track and its album, so stepping shows which cover is open.
+function updateCoverPreviewChrome(track) {
+  const row = state.rowsByTrackId.get(track.id);
+  coverPreviewTitle.textContent = track.title || track.filename || "";
+  coverPreviewMeta.textContent = [track.artist, track.album].filter(Boolean).join(" · ");
+  previousCoverPreviewAction.disabled = !(row > 0);
+  nextCoverPreviewAction.disabled = !(row < state.tracks.length - 1);
+}
+async function loadCoverPreview(track, { keepImage = false } = {}) {
   const request = ++coverPreviewRequest;
-  coverPreviewImage.removeAttribute("src");
+  coverPreviewShownCover = currentCoverKey(track);
   releaseCoverPreviewPath();
-  activeCoverPreviewTrack = null;
   extractCoverPreviewAction.disabled = true;
-  coverPreviewImage.classList.add("hidden");
-  coverPreviewLoading.classList.remove("hidden");
+  clearCoverPreviewPending();
   coverPreviewImage.alt = track.album ? `Cover art for ${track.album}` : `Cover art for ${track.filename}`;
-  showModal(coverPreviewModal);
+  if (!track.hasArtwork) {
+    showCoverPreviewState("empty", "No cover art");
+    return;
+  }
+  if (keepImage && !coverPreviewImage.classList.contains("hidden")) {
+    coverPreviewPendingTimer = setTimeout(() => {
+      if (request === coverPreviewRequest) coverPreviewCard.classList.add("pending");
+    }, COVER_PREVIEW_PENDING_DELAY_MS);
+  } else {
+    coverPreviewImage.removeAttribute("src");
+    showCoverPreviewState("loading");
+  }
   const path = track.coverPath || await ensureTrackCover(track);
-  if (request !== coverPreviewRequest || coverPreviewModal.classList.contains("hidden")) return;
+  if (request !== coverPreviewRequest || !coverPreviewOpen()) return;
   if (!path) {
-    closeCoverPreview();
-    return status("This cover art could not be loaded.");
+    clearCoverPreviewPending();
+    showCoverPreviewState("empty", "Cover art could not be loaded");
+    return;
   }
   if (retainActiveTempCoverPath(path)) activeCoverPreviewPath = path;
-  activeCoverPreviewTrack = track;
   extractCoverPreviewAction.disabled = !activeCoverPreviewPath;
   coverPreviewImage.onload = () => {
     if (request !== coverPreviewRequest) return;
-    coverPreviewLoading.classList.add("hidden");
-    coverPreviewImage.classList.remove("hidden");
+    clearCoverPreviewPending();
+    showCoverPreviewState("image");
   };
   coverPreviewImage.onerror = () => {
     if (request !== coverPreviewRequest) return;
-    closeCoverPreview();
-    status("This cover art could not be displayed.");
+    clearCoverPreviewPending();
+    extractCoverPreviewAction.disabled = true;
+    showCoverPreviewState("empty", "Cover art could not be displayed");
   };
   coverPreviewImage.src = assetUrl(path);
 }
+// Opens the preview on a track, or moves an open preview to it. The selection
+// column is kept so stepping leaves the grid on the same column of the new row.
+async function previewCoverArt(track, { selectionKey = coverPreviewSelectionKey } = {}) {
+  const opening = !coverPreviewOpen();
+  coverPreviewTrackId = track.id;
+  if (opening) coverPreviewSelectionKey = selectionKey;
+  updateCoverPreviewChrome(track);
+  if (opening) showModal(coverPreviewModal);
+  await loadCoverPreview(track, { keepImage: !opening });
+}
+function stepCoverPreview(delta) {
+  const track = coverPreviewTrack();
+  if (!track || !coverPreviewIsTopmost()) return;
+  const row = state.rowsByTrackId.get(track.id) + delta;
+  const next = state.tracks[row];
+  if (!next) return;
+  const key = editable.includes(coverPreviewSelectionKey) ? coverPreviewSelectionKey : "coverPath";
+  selectCell(row, key, false, { revealHorizontally: true, focusGrid: false });
+  void previewCoverArt(next);
+}
+// Every render runs this, so a replaced, pasted, dropped, undone, or reverted
+// cover appears in the open preview, and a removed track closes it.
+function syncCoverPreview() {
+  if (coverPreviewTrackId === null || !coverPreviewOpen()) return;
+  const track = coverPreviewTrack();
+  if (!track) { closeCoverPreview(); return; }
+  updateCoverPreviewChrome(track);
+  if (currentCoverKey(track) !== coverPreviewShownCover) void loadCoverPreview(track, { keepImage: true });
+}
+syncOpenCoverPreview = syncCoverPreview;
+// Undo and Redo clear the grid selection; the open preview keeps its row selected.
+function restoreCoverPreviewSelection() {
+  const track = coverPreviewTrack();
+  const row = track ? state.rowsByTrackId.get(track.id) : undefined;
+  if (row === undefined || !coverPreviewOpen()) return;
+  const key = editable.includes(coverPreviewSelectionKey) ? coverPreviewSelectionKey : "coverPath";
+  if (!state.selected.hasCell(track.id, key)) selectCell(row, key, false, { focusGrid: false });
+}
+function coverPreviewDropTrackId() {
+  return coverPreviewTrackId !== null && coverPreviewIsTopmost() ? coverPreviewTrackId : undefined;
+}
+// Replaces the previewed track's cover only, never the rest of the grid selection.
+function replacePreviewedCover(source) {
+  const trackId = coverPreviewTrackId;
+  if (trackId === null || savingChanges || revertingSelection) return Promise.resolve();
+  const pasting = source === "paste";
+  return runPendingEdit(async () => {
+    try {
+      if (pasting) status("Processing pasted artwork…");
+      const path = await invoke(pasting ? "paste_cover_art_from_clipboard" : "select_cover_art");
+      if (!path) return;
+      const track = state.tracksById.get(trackId);
+      await installCoverImage(path, track ? [track] : [], { successStatus: pasting ? "Pasted cover art." : "" });
+    } catch (error) {
+      statusError(pasting ? "Could not paste cover art." : "Could not select cover art.", error);
+    }
+  });
+}
 $("#close-cover-preview").onclick = closeCoverPreview;
+previousCoverPreviewAction.onclick = () => stepCoverPreview(-1);
+nextCoverPreviewAction.onclick = () => stepCoverPreview(1);
+replaceCoverPreviewAction.onclick = () => { void replacePreviewedCover("pick"); };
+$("#choose-cover-preview").onclick = () => { void replacePreviewedCover("pick"); };
 extractCoverPreviewAction.onclick = () => {
-  if (activeCoverPreviewTrack && activeCoverPreviewPath) {
-    void extractCoverArt(activeCoverPreviewTrack, activeCoverPreviewPath);
-  }
+  const track = coverPreviewTrack();
+  if (track && activeCoverPreviewPath) void extractCoverArt(track, activeCoverPreviewPath);
 };
 coverPreviewModal.addEventListener("pointerdown", event => {
-  if (event.target === coverPreviewModal) closeCoverPreview();
+  if (event.target === coverPreviewModal || event.target.classList?.contains("cover-preview-stage")) closeCoverPreview();
+});
+// A clicked button leaves focus on the card, so Space still closes the preview
+// afterwards. Keyboard focus reaches the buttons with Tab as usual.
+coverPreviewModal.addEventListener("mousedown", event => {
+  if (event.target.closest?.("button")) event.preventDefault();
 });
 document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || coverPreviewModal.classList.contains("hidden")) return;
-  event.preventDefault();
-  closeCoverPreview();
+  if (event.defaultPrevented || !coverPreviewIsTopmost() || event.metaKey || event.ctrlKey || event.altKey) return;
+  // Space closes the preview like Quick Look, unless the keyboard is on one of its buttons.
+  const buttonFocused = event.target?.matches?.("button:focus-visible");
+  if (event.key === "Escape" || event.key === " " && !buttonFocused) {
+    event.preventDefault();
+    if (!event.repeat) closeCoverPreview();
+  } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+    event.preventDefault();
+    stepCoverPreview(-1);
+  } else if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+    event.preventDefault();
+    stepCoverPreview(1);
+  }
 });
+// Focus is inside the preview, so the grid's paste handler leaves this paste alone.
+document.addEventListener("paste", event => {
+  if (!coverPreviewIsTopmost()) return;
+  event.preventDefault();
+  void replacePreviewedCover("paste");
+}, true);
 $("#clear-tag").onclick = () => { if (savingChanges || revertingSelection || !state.selected.size) return; void clearCells(selectedCells()); };
 let pendingRemovalTracks = null;
 function removeRowsUnchecked(rows) {
@@ -2443,6 +2590,11 @@ $("#grid-wrap").addEventListener("keydown", e => {
       revealColumn(nextCol);
     } else selectCell(nextRow, target.key, false, { revealHorizontally: true });
     e.preventDefault();
+  } else if (e.key === " " && key === "coverPath" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    // Space on an Art cell previews its cover, like Quick Look. In a text cell it still starts an edit.
+    e.preventDefault();
+    const track = state.tracks[r];
+    if (track && !e.repeat) void previewCoverArt(track, { selectionKey: key });
   } else if (e.key.length === 1 && key !== "coverPath" && !e.metaKey && (!e.ctrlKey || e.altKey)) {
     editCell(r, key, preserveSelection, { replacing: true });
     const input = body.querySelector("td.cell .cell-editor");
@@ -2781,7 +2933,7 @@ function artworkDropBlocked({ ignoreSaveWaiting = false } = {}) {
 installArtworkDrop({
   preview: artworkDropPreview, document, window, navigator, grid, getCurrentWindow, invoke, listenWithRetry,
   status, statusError, addPaths, runPendingEdit, isBlocked: artworkDropBlocked, getSession: () => state,
-  getTrackStructureVersion: () => trackStructureVersion,
+  getTrackStructureVersion: () => trackStructureVersion, previewDropTrackId: coverPreviewDropTrackId,
   registerActiveTempCoverPath, releaseActiveTempCoverPath, preserveOriginalCovers, updateTracks, render,
 });
 let closePromptOpen = false;
@@ -2853,13 +3005,16 @@ document.addEventListener("keydown", event => {
     if (!document.querySelector(".modal:not(.hidden)") && !state.editing && !savingChanges && !revertingSelection) $("#revert-selected").click();
     return;
   }
-  if (document.querySelector(".modal:not(.hidden)")) return;
+  // Undo and Redo also work in the cover preview, so a replaced cover can be taken back there.
+  const previewUndo = key === "z" && coverPreviewIsTopmost();
+  if (document.querySelector(".modal:not(.hidden)") && !previewUndo) return;
   if ((savingChanges || revertingSelection) && ["s", "z", "a"].includes(key)) { event.preventDefault(); return; }
   if (key === "o") { event.preventDefault(); void openMusic(); }
   if (key === "s") { event.preventDefault(); saveButton.click(); }
   if (key === "z" && !state.editing) {
     event.preventDefault();
     event.shiftKey ? redoAction.click() : undoAction.click();
+    if (previewUndo) restoreCoverPreviewSelection();
   }
   if (key === "a" && !state.editing) {
     event.preventDefault();

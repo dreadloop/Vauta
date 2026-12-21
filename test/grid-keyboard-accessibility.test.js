@@ -47,7 +47,7 @@ test("the table reports its row and column counts including the header", () => {
     renderedRange: null, renderedRowsByIndex: null, renderedRowsByTrackId: null,
     state: { tracks: [] }, table, dropZone: hideable("dropZone"), grid: hideable("grid"),
     body: { replaceChildren() {} }, invalidatedCells: new Map(),
-    cancelUiCallback() {}, updateControls() {}, cancelStaleCoverPreviewLoads() {},
+    cancelUiCallback() {}, updateControls() {}, syncOpenCoverPreview() {}, cancelStaleCoverPreviewLoads() {},
     artworkDropPreview: { invalidatePosition() {} },
   };
   runMainSlices(context, ["function render()", "function refreshSelection()"]);

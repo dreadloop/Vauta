@@ -118,6 +118,18 @@ test("Cmd or Ctrl+Z undoes and Shift+Cmd or Shift+Ctrl+Z redoes unless an editor
   assert.deepEqual(editing.calls, []);
 });
 
+test("Cmd or Ctrl+Z works in the cover preview and keeps its row selected", () => {
+  const preview = shortcutHarness({ coverPreviewOpen: true });
+  assert.equal(preview.press("z").prevented, true);
+  preview.press("z", { shiftKey: true });
+  assert.deepEqual(preview.calls, ["undo", "restore preview selection", "redo", "restore preview selection"]);
+  assert.equal(preview.press("s").prevented, false, "other shortcuts stay off behind the preview");
+
+  const covered = shortcutHarness({ coverPreviewOpen: true, modalOpen: true });
+  assert.equal(covered.press("z").prevented, false, "a dialog over the preview blocks Undo");
+  assert.deepEqual(covered.calls, []);
+});
+
 test("Cmd or Ctrl+Z is swallowed while a save or revert runs and ignored behind a dialog", () => {
   for (const blocked of [{ savingChanges: true }, { revertingSelection: true }]) {
     const { calls, press } = shortcutHarness(blocked);

@@ -282,6 +282,34 @@ test("dropped audio goes to import and an image goes to the cell under it, never
   }
 });
 
+test("an open cover preview takes a dropped image for its own track wherever it lands", async () => {
+  for (const platform of ["Linux x86_64", "MacIntel"]) {
+    const h = dropHarness({ platform, tracks: [dropTrack(1), dropTrack(2)] });
+    normalizeTo(h);
+    const snapshots = platform === "MacIntel" ? macSnapshots(h) : null;
+    const drop = async (paths, cell) => {
+      h.env.hit = cell;
+      if (!snapshots) return within(nativeDrop(h, paths));
+      const dropped = h.macDrop({ target: cell });
+      snapshots.at(-1).resolve(paths);
+      return within(dropped.results[0]);
+    };
+    h.env.previewTrackId = 2;
+    await drop(["/tmp/track.mp3", "/tmp/cover.png"], h.cells[0]);
+    assert.deepEqual(h.log.updates.map(([[id]]) => id), [2], `${platform}: the previewed track, not the cell under the pointer, gets the cover`);
+    assert.deepEqual(h.log.imports, [], `${platform}: audio dropped on the preview is not imported`);
+
+    await drop(["/tmp/track.mp3"], null);
+    assert.deepEqual(h.log.imports, [], platform);
+    assert.deepEqual(h.log.statuses, ["Drop an image to replace this cover art."], platform);
+    assert.equal(h.log.updates.length, 1);
+
+    h.env.previewTrackId = undefined;
+    await drop(["/tmp/cover.png"], h.cells[0]);
+    assert.deepEqual(h.log.updates.map(([[id]]) => id), [2, 1], `${platform}: with the preview closed, the cell under the pointer gets the cover`);
+  }
+});
+
 test("a dropped image's temporary file is released as kept or discarded", async () => {
   const run = async mutate => {
     const h = dropHarness({ platform: "Linux x86_64", tracks: [dropTrack(1)] });
@@ -511,7 +539,7 @@ test("main.js gives the drop preview and the drop handler the same blocker", () 
     scheduleUiCallback() {}, cancelUiCallback() {}, artworkDropTarget() {}, resolveArtworkDragCoordinates() {},
     getCurrentWindow() {}, invoke() {}, listenWithRetry() {}, status() {}, statusError() {}, addPaths() {}, runPendingEdit() {},
     trackStructureVersion: 0, registerActiveTempCoverPath() {}, releaseActiveTempCoverPath() {}, preserveOriginalCovers() {},
-    updateTracks() {}, render() {},
+    updateTracks() {}, render() {}, coverPreviewDropTrackId() {},
     createArtworkDropPreview: options => { previewOptions = options; return {}; },
     installArtworkDrop: options => { dropOptions = options; },
   };
@@ -527,6 +555,7 @@ test("main.js gives the drop preview and the drop handler the same blocker", () 
   for (const other of names) context[other] = false;
   assert.equal(previewOptions.blocked(), false);
   assert.equal(dropOptions.isBlocked(), false);
+  assert.equal(dropOptions.previewDropTrackId, context.coverPreviewDropTrackId, "an open cover preview receives drops");
 });
 
 test("the drop highlight follows native drags and clears when they end or are blocked", async () => {

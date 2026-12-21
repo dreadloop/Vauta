@@ -192,7 +192,7 @@ function renderHarness({ dirty }) {
     virtualRenderFrame: null, trackStructureVersion: 1, renderedStructureVersion: 1, renderedRange: { start: 0, end: 5 },
     state: { tracks: [{ id: 1 }] }, editable: ["title"], table: { setAttribute() {} },
     dropZone: { classList: { toggle() {} } }, grid: { classList: { toggle() {} } },
-    cancelUiCallback() {}, updateControls: () => log.push("updateControls"),
+    cancelUiCallback() {}, updateControls: () => log.push("updateControls"), syncOpenCoverPreview() {},
     currentVisibleRange: () => ({ start: 0, end: 5 }), targetVisibleRange: () => ({ range: { start: 0, end: 5 }, guardRows: 2 }),
     shouldRefreshVisibleRange: () => false, cancelStaleCoverPreviewLoads() {}, editingTarget: () => null,
     rebuildVisibleRows: () => log.push("rebuildVisibleRows"), patchInvalidatedCells: () => log.push("patchInvalidatedCells"),

@@ -19,12 +19,16 @@ test("close prompt focuses Save and close while other modals keep their first co
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
-  const modal = preferred => ({ classList: {remove() {}, contains: () => false},
-    querySelectorAll: () => preferred ? [first, preferred] : [first] });
+  const card = { focus() { focused = "card"; } };
+  const modal = (preferred, container = null) => ({ classList: {remove() {}, contains: () => false},
+    querySelectorAll: () => preferred ? [first, preferred] : [first],
+    querySelector: selector => (selector === '[data-initial-focus][tabindex="-1"]' ? container : null) });
   context.showModal(modal(continuation));
   assert.equal(focused, "continue");
   context.showModal(modal(null));
   assert.equal(focused, "first");
+  context.showModal(modal(null, card));
+  assert.equal(focused, "card", "a dialog can start on a container outside the Tab order, so no button shows a ring");
 });
 
 test("overlapping save modals retain the original focus target until the last closes", () => {

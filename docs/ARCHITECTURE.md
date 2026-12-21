@@ -626,8 +626,20 @@ saving, Save waiting, reverting, and filename rename); `{ ignoreSaveWaiting: tru
 drop the pending-edit queue already admitted. It passes the installer the preview,
 `getSession()`, a track-structure version reader, `runPendingEdit`, `addPaths`, the status
 functions, the cover store's register and release functions, `preserveOriginalCovers`,
-`updateTracks`, and `render`. A dropped image reaches the track through `updateTracks` in
+`updateTracks`, `render`, and `previewDropTrackId`. While the cover preview is the topmost dialog,
+`previewDropTrackId` returns the previewed track's stable ID, and every drop resolves to that
+track instead of the cell under the pointer; a drop with no image there reports a status and
+imports nothing. A dropped image reaches the track through `updateTracks` in
 `applyDroppedPaths`, which holds the temporary file active until the update succeeds or fails.
+
+The cover preview in `main.js` follows its track by stable ID, because edits replace track
+objects. `render()` calls `syncOpenCoverPreview`, so a replaced, pasted, dropped, undone, or
+reverted cover reloads in the open preview, the caption follows edits, and removing the track
+closes it. Stepping selects the new row without moving focus out of the dialog; a request
+counter discards a slower load for a track the preview has left. Replace and paste in the
+preview call `installCoverImage` with only the previewed track, and the preview retains its
+displayed temporary cover until it shows another or closes. Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z
+are the only global shortcuts it allows, and only while no other dialog is above it.
 The cover change confirmation and `installCoverImage` serve the picker, paste, and clear paths
 and stay in `main.js`. The installer registers its document, window, and grid listeners together,
 when `main.js` calls it during startup.

@@ -120,8 +120,15 @@ export function installArtworkDrop({
   preview, document, window, navigator, grid, getCurrentWindow, invoke, listenWithRetry,
   status, statusError, addPaths, runPendingEdit, isBlocked, getSession, getTrackStructureVersion,
   registerActiveTempCoverPath, releaseActiveTempCoverPath, preserveOriginalCovers, updateTracks, render,
+  previewDropTrackId = () => undefined,
 }) {
-  async function applyDroppedPaths(paths, targetId) {
+  // While the cover preview is open, the whole window is its drop target.
+  function dropDestination(cellTarget) {
+    const previewId = previewDropTrackId();
+    if (previewId !== undefined) return { targetId: previewId, previewing: true };
+    return { targetId: cellTarget ? getSession().tracks[+cellTarget.dataset.row]?.id : undefined, previewing: false };
+  }
+  async function applyDroppedPaths(paths, targetId, { previewing = false } = {}) {
     const image = paths.find(artworkImagePath);
     if (targetId !== undefined && image) {
       const path = registerActiveTempCoverPath(await invoke("save_temp_image_from_path", { path: image }));
@@ -136,6 +143,8 @@ export function installArtworkDrop({
       } finally {
         releaseActiveTempCoverPath(path, !installed);
       }
+    } else if (previewing) {
+      status("Drop an image to replace this cover art.");
     } else {
       // An unresolved image destination must never turn into an audio import.
       const audioPaths = paths.filter(path => !artworkImagePath(path));
@@ -153,9 +162,8 @@ export function installArtworkDrop({
     }
     if (type !== "drop" || isBlocked({ ignoreSaveWaiting: admitted })) return;
     try {
-      const target = artworkDropTarget(document, position);
-      const targetId = target ? getSession().tracks[+target.dataset.row]?.id : undefined;
-      await applyDroppedPaths(paths, targetId);
+      const { targetId, previewing } = dropDestination(artworkDropTarget(document, position));
+      await applyDroppedPaths(paths, targetId, { previewing });
     } catch (error) { statusError("Could not use the dropped files.", error); }
   }
   async function resolveArtworkDragPosition(event) {
@@ -190,8 +198,7 @@ export function installArtworkDrop({
     // The browser supplies the exact drop target in its own coordinate space.
     // Snapshot identity before any native IPC; :hover can disappear at release.
     const cell = event.target?.closest?.("td.cell");
-    const target = cell?.dataset.key === "coverPath" ? cell : null;
-    const targetId = target ? getSession().tracks[+target.dataset.row]?.id : undefined;
+    const { targetId, previewing } = dropDestination(cell?.dataset.key === "coverPath" ? cell : null);
     const fileNames = Array.from(files, file => file.name);
     if (isBlocked()) {
       return invoke("read_macos_drop_paths", {fileNames}).catch(() => {});
@@ -202,7 +209,7 @@ export function installArtworkDrop({
     return runPendingEdit(async () => {
       try {
         const paths = await pathsPromise;
-        await applyDroppedPaths(paths, targetId);
+        await applyDroppedPaths(paths, targetId, { previewing });
       } catch (error) { statusError("Could not use the dropped files.", error); }
     });
   }

@@ -2,7 +2,7 @@ import { runMainSlices } from "./main-slices.js";
 
 // Runs main.js's real global Cmd or Ctrl keydown handler against fakes.
 // `calls` records every command the handler triggers, in order.
-export function shortcutHarness({ editing = null, savingChanges = false, revertingSelection = false, modalOpen = false, startupRecoveryBlocked = false } = {}) {
+export function shortcutHarness({ editing = null, savingChanges = false, revertingSelection = false, modalOpen = false, coverPreviewOpen = false, startupRecoveryBlocked = false } = {}) {
   const calls = [];
   let handler;
   const context = {
@@ -10,7 +10,7 @@ export function shortcutHarness({ editing = null, savingChanges = false, reverti
     state: { editing, tracks: [], selected: { selectAll() {} } },
     document: {
       addEventListener: (type, callback) => { if (type === "keydown") handler = callback; },
-      querySelector: selector => (selector === ".modal:not(.hidden)" && modalOpen ? {} : null),
+      querySelector: selector => (selector === ".modal:not(.hidden)" && (modalOpen || coverPreviewOpen) ? {} : null),
     },
     $: selector => ({ click: () => calls.push(`click ${selector}`), focus() {} }),
     undoAction: { click: () => calls.push("undo") },
@@ -19,6 +19,8 @@ export function shortcutHarness({ editing = null, savingChanges = false, reverti
     find: { open: options => calls.push(`find:${options.replace}`) },
     openMusic: () => calls.push("open"),
     invalidateSelectionBounds() {}, refreshSelection() {}, editable: ["title"],
+    coverPreviewIsTopmost: () => coverPreviewOpen && !modalOpen,
+    restoreCoverPreviewSelection: () => calls.push("restore preview selection"),
   };
   runMainSlices(context, [
     'document.addEventListener("keydown", event => {\n  if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;',

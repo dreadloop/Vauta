@@ -37,6 +37,7 @@ export function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, ro
     editCell: (...args) => record("editCell", ...args),
     clearCells: () => record("clearCells"),
     openContextMenuForActiveCell: target => record("contextMenu", target),
+    previewCoverArt: (track, options) => record("previewCoverArt", track.id, options),
     body: { querySelector: () => null },
   };
   runMainSlices(context,
