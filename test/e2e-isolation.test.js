@@ -16,5 +16,12 @@ test("the embedded WebDriver server is restricted to explicit end-to-end builds"
   assert.match(scripts.scripts["build:e2e"], /--features e2e/);
   assert.doesNotMatch(scripts.scripts.build, /e2e/);
   assert.match(backend, /#\[cfg\(feature = "e2e"\)\]\s+let context = \{[\s\S]+?window\.incognito = true;/);
-  assert.match(backend, /#\[cfg\(feature = "e2e"\)\]\s+let window = window\.incognito\(true\);/);
+  // On Linux the formatter keeps a disposable per-launch storage directory
+  // instead, because a second incognito WebKitGTK window cannot load the app.
+  assert.match(backend, /#\[cfg\(feature = "e2e"\)\]\s+let window = match e2e_formatter_data_directory\(\) \{\s+Some\(directory\) => window\.data_directory\(directory\),\s+None => window\.incognito\(true\),\s+\};/);
+  const directory = backend.match(/#\[cfg\(feature = "e2e"\)\]\nfn e2e_formatter_data_directory\(\) -> Option<PathBuf> \{[\s\S]+?\n\}/)?.[0];
+  assert(directory, "the formatter's test storage directory was not found");
+  assert.match(directory, /if !cfg!\(target_os = "linux"\) \{\s+return None;\s+\}/);
+  assert.match(directory, /VAUTA_E2E_APP_DATA_DIR/);
+  assert.match(directory, /std::process::id\(\)/);
 });

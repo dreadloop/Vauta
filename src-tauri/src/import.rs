@@ -23,6 +23,7 @@
 
 use super::{
     audio_metadata::{is_supported_audio, AudioMetadata},
+    file_dialog,
     filename_rules::portable_path_key,
     is_ignored_discovered_entry,
     recovery::StartupRecoveryState,
@@ -31,7 +32,6 @@ use super::{
     tag_fields::{TagField, TagValues},
     validate_request_strings, MAX_IMPORTED_TRACKS,
 };
-use rfd::FileDialog;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -784,20 +784,34 @@ fn selected_paths_for_ipc(paths: Option<Vec<PathBuf>>) -> Result<Option<Vec<Stri
     Ok(Some(paths))
 }
 
+fn handle_paths(handles: Option<Vec<rfd::FileHandle>>) -> Option<Vec<PathBuf>> {
+    handles.map(|handles| {
+        handles
+            .into_iter()
+            .map(|handle| handle.path().to_path_buf())
+            .collect()
+    })
+}
+
 #[tauri::command]
-pub(crate) fn select_directories() -> Result<Option<Vec<String>>, String> {
-    selected_paths_for_ipc(FileDialog::new().pick_folders())
+pub(crate) async fn select_directories(
+    window: tauri::WebviewWindow,
+) -> Result<Option<Vec<String>>, String> {
+    selected_paths_for_ipc(handle_paths(file_dialog(&window).pick_folders().await))
 }
 
 const AUDIO_FILE_PICKER_EXTENSIONS: [&str; 3] = ["mp3", "m4a", "flac"];
 
 #[tauri::command]
-pub(crate) fn select_audio_files() -> Result<Option<Vec<String>>, String> {
-    selected_paths_for_ipc(
-        FileDialog::new()
+pub(crate) async fn select_audio_files(
+    window: tauri::WebviewWindow,
+) -> Result<Option<Vec<String>>, String> {
+    selected_paths_for_ipc(handle_paths(
+        file_dialog(&window)
             .add_filter("Audio files", &AUDIO_FILE_PICKER_EXTENSIONS)
-            .pick_files(),
-    )
+            .pick_files()
+            .await,
+    ))
 }
 
 #[cfg(target_os = "macos")]

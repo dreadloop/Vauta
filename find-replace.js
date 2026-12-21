@@ -3,7 +3,7 @@ import {
   findEmptyFieldMatches, findMatchIndexFromAnchor, findReplaceAction, findTextSpans, findTrackMatches,
   isImeKey, maxFindReplaceUndoBytes, tagFieldDefinitions,
 } from "./track-state.js";
-import { enabledMenuItems, installMenuKeyboard } from "./menus.js";
+import { enabledMenuItems, installMenuKeyboard, setMenuExpanded } from "./menus.js";
 
 // Owns the Find bar, the Find menu, Replace, and the Find state. main.js reads
 // `state` (open, matchMasks, findHighlightsDirty) while it renders cells, and
@@ -264,14 +264,14 @@ export function installFindReplace({
   function closeFindMenu({ returnFocus = false } = {}) {
     if (findMenu.classList.contains("hidden")) return;
     findMenu.classList.add("hidden");
-    findMenuAction.setAttribute("aria-expanded", "false");
+    setMenuExpanded(findMenuAction, false);
     if (returnFocus) findMenuAction.focus();
   }
   function openFindMenu() {
     if (document.querySelector(".modal:not(.hidden)")) return;
     closeToolsMenu();
     findMenu.classList.remove("hidden");
-    findMenuAction.setAttribute("aria-expanded", "true");
+    setMenuExpanded(findMenuAction, true);
   }
   function toggleFindMenu() {
     if (findMenu.classList.contains("hidden")) openFindMenu();

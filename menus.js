@@ -26,6 +26,23 @@ export function installMenuKeyboard(menu, { items, close, trigger = null, open =
   });
 }
 
+// Marks a menu trigger open or closed. While open, its tooltip is set aside:
+// WebKitGTK shows a title tooltip again shortly after a click, over the menu
+// the click opened, and drops it at the next pointer movement once the title is
+// gone. A trigger's label and aria-label still name it.
+export function setMenuExpanded(trigger, expanded) {
+  trigger.setAttribute("aria-expanded", String(expanded));
+  if (expanded) {
+    const title = trigger.getAttribute("title");
+    if (title === null) return;
+    trigger.dataset.closedTitle = title;
+    trigger.removeAttribute("title");
+  } else if (trigger.dataset.closedTitle !== undefined) {
+    trigger.setAttribute("title", trigger.dataset.closedTitle);
+    delete trigger.dataset.closedTitle;
+  }
+}
+
 export const enabledMenuItems = menu => () => [...menu.querySelectorAll('[role="menuitem"]:not(.hidden):not([disabled])')];
 
 // The Find menu stays beside the Find bar in main.js, so closing it is injected.
@@ -33,14 +50,14 @@ export function installToolsMenu({ document, window, trigger, menu, closeFindMen
   function close({ returnFocus = false } = {}) {
     if (menu.classList.contains("hidden")) return;
     menu.classList.add("hidden");
-    trigger.setAttribute("aria-expanded", "false");
+    setMenuExpanded(trigger, false);
     if (returnFocus) trigger.focus();
   }
   function open() {
     if (document.querySelector(".modal:not(.hidden)")) return;
     closeFindMenu();
     menu.classList.remove("hidden");
-    trigger.setAttribute("aria-expanded", "true");
+    setMenuExpanded(trigger, true);
   }
   trigger.onclick = event => {
     event.stopPropagation();

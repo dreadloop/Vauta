@@ -250,7 +250,10 @@ enabled, so normal builds keep the narrow production capability alone.
 
 The harness starts the actual native application with synthetic audio, activates
 each window, and runs journeys sequentially. Each journey has its own transaction
-and zoom-preference directory and nonpersistent webview storage. Tests never read
+and zoom-preference directory and nonpersistent webview storage. On Linux the
+formatter window uses a per-launch storage directory inside the journey's
+directory instead of an incognito webview: Tauri registers the app protocol once
+per web context, and a second incognito WebKitGTK window would load nothing. Tests never read
 real recovery records or change the normal app's saved preferences. Native zoom
 and window geometry persistence are tested by restarting with the same isolated directory; ordinary
 frontend storage persistence across launches is not covered by these disposable
@@ -280,6 +283,20 @@ the grid before the startup visibility transition finishes. An isolated text-inp
 that a new cell editor inherits visible state and receives focus without CSS overrides.
 It also checks that pending startup and recovery remove the editor from layout,
 and that returning to editor mode restores input focus.
+On Linux, run the suite under X11 with a window manager, because maximizing and
+window decorations come from the window manager. Without a desktop session, a
+virtual display works:
+
+```sh
+Xvfb :99 -screen 0 1600x1000x24 & DISPLAY=:99 openbox &
+DISPLAY=:99 dbus-run-session npm run test:e2e
+```
+
+Linux applies the window's minimum size to WebDriver resizes, so the toolbar
+journey lifts it through the test-only `set_e2e_minimum_size` command to measure
+narrower viewports. Where its labels collapse depends on font metrics, so only
+macOS pins the exact tiers at the narrowest width.
+
 The GitHub `Check` workflow can run the full desktop suite through its manual
 `desktop_tests` option before tagging a release.
 Both hosted workflows run the unfiltered suite through
@@ -403,8 +420,11 @@ window through macOS `screencapture`; this requires screen-recording access.
 
 ## Release verification and remaining boundaries
 
-Desktop tests have been verified on the maintainer's macOS environment. They do
-not certify Windows, Linux, Intel Macs, or older macOS versions. Synthetic browser
+Desktop tests have been verified on the maintainer's macOS environment, and the
+unfiltered suite has passed on Ubuntu 24.04 (WebKitGTK 2.52) under Xvfb with Openbox.
+That Linux run does not cover a real desktop session, Wayland, HiDPI scaling, or
+distribution packages. The tests do not certify Windows, Intel Macs, or older
+macOS versions. Synthetic browser
 drops verify routing and file results, but actual Finder drags still need a native
 check. Synthetic keyboard events do not prove physical key delivery, native
 fullscreen behavior, or accessibility with assistive technology.

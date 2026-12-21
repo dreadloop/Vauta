@@ -22,6 +22,7 @@ export const e2eCommands = Object.freeze([
   "set_e2e_drop_paths",
   "set_e2e_file_clipboard",
   "set_e2e_fullscreen",
+  "set_e2e_minimum_size",
   "set_e2e_save_delay",
   "set_e2e_window_geometry",
   "set_e2e_zoom_window_size",

@@ -356,7 +356,7 @@ JavaScript invokes these Rust commands:
 | `load_track_cover_preview` | Lazily create/reuse a 128-pixel grid thumbnail |
 | `load_track_cover` | Lazily extract original embedded artwork for full-quality operations |
 | `select_music_paths` | On macOS, show one native picker that accepts supported audio files and folders |
-| `select_directories` / `select_audio_files` | Show native open dialogs |
+| `select_directories` / `select_audio_files` | Show native open dialogs; async, so the picker never holds the main thread |
 | `select_cover_art` | Pick, validate, normalize, and persist temporary artwork |
 | `extract_cover_art` | Save the current full-quality artwork bytes through a native Save dialog |
 | `save_temp_image_from_path` | Validate a dropped image path and normalize it |
@@ -658,6 +658,13 @@ Cleanup retains at most 256 failures and tries each path at most three times.
 At startup, prior-session directories at least 24 hours old are treated as stale;
 newer directories are preserved so another active process or parallel test run
 keeps ownership of its artwork.
+
+Every native file dialog starts from `file_dialog` in `lib.rs` inside an async
+command. Tauri runs synchronous commands on the main thread, and on Linux rfd waits
+for the desktop portal there, so a synchronous picker froze the window until it
+closed. On Linux the dialog is also attached to the window that opened it, so the
+portal centers it over that window and keeps it above. macOS dialogs stay
+unattached panels rather than sheets.
 
 Cover-art selection, drop normalization, and export run as Tauri async commands.
 Their native dialogs are awaited through rfd's async API so no async-runtime
@@ -1092,6 +1099,14 @@ window first differs from that placement. On macOS, a frame fitted to fill the
 work area reads as maximized, and that does not count as a change either. With no valid file, the remembered frame
 starts as the window's opening frame, so maximizing right away still keeps a
 normal frame to return to, but nothing is written until something changes.
+
+On Linux under X11, the window manager adds its frame and chooses a position only
+when the hidden window is first shown. Setup therefore reads the chrome as zero. A
+frame fitted to fill the work area is then too large by the window manager's frame,
+and the window manager shrinks it; a startup echo may be up to 64 logical pixels
+narrower and shorter than the applied frame, at the same position. Without a saved
+file, the frame read before the window is shown is not where it appears, so the
+first frame observed becomes the opening frame without being written.
 
 Move and resize events update the remembered frame on the main thread, except
 while the window is fullscreen or minimized. While maximized, the last normal

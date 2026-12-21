@@ -26,8 +26,8 @@ use tauri::Manager;
 const FILE_NAME: &str = "window-geometry.json";
 const MAX_FILE_BYTES: u64 = 1024;
 // Keep in sync with the main window's minimum (inner) size in tauri.conf.json.
-const MIN_WIDTH: f64 = 960.0;
-const MIN_HEIGHT: f64 = 480.0;
+pub(crate) const MIN_WIDTH: f64 = 960.0;
+pub(crate) const MIN_HEIGHT: f64 = 480.0;
 const MAX_EXTENT: f64 = 100_000.0;
 const MAX_COORDINATE: f64 = 1_000_000.0;
 // A drag or live resize emits many events; write once after they pause.
@@ -72,7 +72,7 @@ struct Chrome {
     height: f64,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
     x: f64,
     y: f64,
@@ -248,7 +248,18 @@ struct Startup {
     /// macOS reports a window that fills its work area as maximized, even
     /// though it was only fitted there.
     may_report_maximized: bool,
+    /// The window manager may shrink a frame fitted to fill its work area.
+    /// See `restore`.
+    may_shrink_to_fit: bool,
+    /// On X11 a hidden window has no position until the window manager shows
+    /// it, so without a saved frame the first frame observed is the opening
+    /// frame.
+    placed_when_shown: bool,
 }
+
+/// The most an X11 window manager's frame is expected to take from a fitted
+/// window's width or height, in logical pixels: a title bar and borders.
+const MAX_WINDOW_MANAGER_FRAME: f64 = 64.0;
 
 /// `current` is the frame to remember; event handlers update it on the main
 /// thread. `persisted` serializes disk writes, so event handlers never wait on
@@ -325,6 +336,8 @@ pub(crate) fn initialize(app: &tauri::AppHandle, directory: &Path) {
                 applied = opening.map(|geometry| Startup {
                     geometry,
                     may_report_maximized: false,
+                    may_shrink_to_fit: false,
+                    placed_when_shown: cfg!(target_os = "linux"),
                 });
             }
         }
@@ -362,11 +375,19 @@ fn restore(window: &tauri::WebviewWindow, saved: &Geometry) -> tauri::Result<Opt
     if saved.maximized {
         window.maximize()?;
     }
-    let may_report_maximized = cfg!(target_os = "macos") && fills_work_area(&place, chrome, &areas);
+    let fills = fills_work_area(&place, chrome, &areas);
+    let may_report_maximized = cfg!(target_os = "macos") && fills;
+    // An X11 window manager adds its frame only when the hidden window is first
+    // shown, so the chrome reads as zero here and a fitted frame is too large
+    // by the frame's size. The window manager then shrinks the window to fit.
+    let may_shrink_to_fit =
+        !cfg!(target_os = "macos") && chrome.width == 0.0 && chrome.height == 0.0 && fills;
     Ok(
         next_geometry(None, Some(place), saved.maximized).map(|geometry| Startup {
             geometry,
             may_report_maximized,
+            may_shrink_to_fit,
+            placed_when_shown: false,
         }),
     )
 }
@@ -452,6 +473,14 @@ fn fills_work_area(place: &Placement, chrome: Chrome, areas: &[WorkArea]) -> boo
 /// rounding a unit conversion can add.
 fn echoes_restore(startup: &Startup, frame: Option<&Placement>, maximized: bool) -> bool {
     let applied = &startup.geometry;
+    let size_echoes = |observed: f64, applied: f64| {
+        let shrink = applied - observed;
+        if startup.may_shrink_to_fit {
+            (-1.0..=MAX_WINDOW_MANAGER_FRAME).contains(&shrink)
+        } else {
+            shrink.abs() <= 1.0
+        }
+    };
     match frame {
         None => maximized && (applied.maximized || startup.may_report_maximized),
         Some(frame) => {
@@ -459,8 +488,8 @@ fn echoes_restore(startup: &Startup, frame: Option<&Placement>, maximized: bool)
                 && !applied.maximized
                 && (frame.x - applied.x).abs() <= 1.0
                 && (frame.y - applied.y).abs() <= 1.0
-                && (frame.width - applied.width).abs() <= 1.0
-                && (frame.height - applied.height).abs() <= 1.0
+                && size_echoes(frame.width, applied.width)
+                && size_echoes(frame.height, applied.height)
         }
     }
 }
@@ -469,15 +498,36 @@ fn observe(window: &tauri::WebviewWindow) {
     let Ok(Some((frame, maximized))) = read_frame(window) else {
         return;
     };
-    let state = window.state::<WindowGeometryState>();
-    {
+    record(&window.state::<WindowGeometryState>(), frame, maximized);
+}
+
+/// Remembers an observed window state unless startup caused it, and starts the
+/// delayed write when it changed.
+fn record(state: &WindowGeometryState, frame: Option<Placement>, maximized: bool) {
+    let opening = {
         let mut restored = lock(&state.restored);
-        if let Some(applied) = *restored {
-            if echoes_restore(&applied, frame.as_ref(), maximized) {
-                return;
+        match *restored {
+            Some(applied) if applied.placed_when_shown && !maximized && frame.is_some() => {
+                let opening = next_geometry(None, frame, false);
+                *restored = opening.map(|geometry| Startup {
+                    geometry,
+                    placed_when_shown: false,
+                    ..applied
+                });
+                Some(opening)
             }
-            *restored = None;
+            Some(applied) if echoes_restore(&applied, frame.as_ref(), maximized) => return,
+            Some(_) => {
+                *restored = None;
+                None
+            }
+            None => None,
         }
+    };
+    if let Some(opening) = opening {
+        lock(&state.persisted).baseline = opening;
+        *lock(&state.current) = opening;
+        return;
     }
     {
         let mut current = lock(&state.current);
@@ -922,6 +972,8 @@ mod tests {
         let startup = |geometry, may_report_maximized| Startup {
             geometry,
             may_report_maximized,
+            may_shrink_to_fit: false,
+            placed_when_shown: false,
         };
         let normal = startup(saved(100.0, 80.0, 1000.0, 600.0), false);
         let frame = |x, y, width, height| Some(place(x, y, width, height));
@@ -962,6 +1014,36 @@ mod tests {
             frame(100.0, 80.0, 1000.0, 600.0).as_ref(),
             false
         ));
+        // Only a frame fitted without known chrome may come back smaller, by
+        // at most a window manager's frame and never moved.
+        assert!(!echoes_restore(
+            &normal,
+            frame(100.0, 80.0, 998.0, 575.0).as_ref(),
+            false
+        ));
+        let shrinkable = Startup {
+            may_shrink_to_fit: true,
+            ..normal
+        };
+        for (width, height) in [(1000.0, 600.0), (998.0, 575.0), (936.0, 536.0)] {
+            assert!(echoes_restore(
+                &shrinkable,
+                frame(100.0, 80.0, width, height).as_ref(),
+                false
+            ));
+        }
+        for (x, y, width, height) in [
+            (100.0, 80.0, 935.0, 600.0),
+            (100.0, 80.0, 1000.0, 602.0),
+            (103.0, 80.0, 998.0, 575.0),
+        ] {
+            assert!(!echoes_restore(
+                &shrinkable,
+                frame(x, y, width, height).as_ref(),
+                false
+            ));
+        }
+        assert!(!echoes_restore(&shrinkable, None, true));
     }
 
     #[test]
@@ -1031,6 +1113,45 @@ mod tests {
         fs::remove_file(&path).unwrap();
         persist(&state).unwrap();
         assert!(!path.exists(), "An unchanged frame must not be rewritten");
+    }
+
+    #[test]
+    fn a_frame_placed_when_shown_becomes_the_opening_frame() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join(FILE_NAME);
+        let state = WindowGeometryState::default();
+        // Read before the window was shown, so not where it will appear.
+        let unplaced = saved(0.0, 0.0, 1240.0, 720.0);
+        lock(&state.persisted).path = Some(path.clone());
+        lock(&state.persisted).baseline = Some(unplaced);
+        *lock(&state.current) = Some(unplaced);
+        *lock(&state.restored) = Some(Startup {
+            geometry: unplaced,
+            may_report_maximized: false,
+            may_shrink_to_fit: false,
+            placed_when_shown: true,
+        });
+        let shown = saved(179.0, 127.0, 1240.0, 720.0);
+        for _ in 0..3 {
+            record(&state, Some(place(179.0, 127.0, 1240.0, 720.0)), false);
+        }
+        assert_eq!(*lock(&state.current), Some(shown));
+        persist(&state).unwrap();
+        assert!(
+            !path.exists(),
+            "The window manager's placement is not a change"
+        );
+
+        // A maximize right away keeps that frame to return to.
+        record(&state, None, true);
+        persist(&state).unwrap();
+        assert_eq!(
+            read_geometry(&path),
+            Some(Geometry {
+                maximized: true,
+                ..shown
+            })
+        );
     }
 
     #[test]

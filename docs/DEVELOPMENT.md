@@ -106,7 +106,10 @@ to reduce line counts or move tightly coupled transaction steps apart.
 `src-tauri/tauri.conf.json` defines the packaged frontend, main window, CSP,
 temporary-cover asset scope, icons, and bundle behavior. Windows and Linux icon
 selection and file associations are in `tauri.windows.conf.json` and `tauri.linux.conf.json`, which
-Tauri merges automatically for the target platform. The macOS release command
+Tauri merges automatically for the target platform. The Linux file also sets the
+application-menu category and points the deb and rpm bundles at
+`src-tauri/linux/vauta.desktop`, a launcher template whose `Exec` line passes opened
+files (`%F`), so the file manager's Open With hands Vauta the files. The macOS release command
 adds `tauri.adhoc.conf.json` explicitly for ad hoc signing. macOS native integration also uses
 `src-tauri/Info.plist` and conditional Rust code.
 

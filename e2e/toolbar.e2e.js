@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 
+import { invoke } from "./journey-helpers.js";
+
 // Measures what the toolbar and Find bar show at the current size and zoom.
 // toolbar-fit.js collapses labels in one order; this checks that the result
 // fits without clipping, overlap, or a partly collapsed tier.
@@ -45,9 +47,18 @@ async function setCssViewportWidth(browser, width) {
   let driverScale = 1;
   for (let attempt = 0; attempt < 2; attempt++) {
     await browser.setWindowRect(Math.round(width * driverScale), Math.round(720 * driverScale));
-    const actualWidth = await browser.executeSync("return innerWidth;");
-    if (Math.abs(actualWidth - width) <= 1) return;
-    driverScale *= width / actualWidth;
+    // X11 applies a resize after the WebDriver call returns, so wait for the
+    // viewport before deriving a scale from it.
+    let actualWidth;
+    try {
+      await browser.waitUntil(async () => {
+        actualWidth = await browser.executeSync("return innerWidth;");
+        return Math.abs(actualWidth - width) <= 1;
+      }, 2_000, "");
+      return;
+    } catch {
+      driverScale *= width / actualWidth;
+    }
   }
   assert.fail(`WebDriver could not size the viewport to ${width}px`);
 }
@@ -144,6 +155,10 @@ async function columnSnapshot(browser) {
 
 export async function runResponsiveToolbar(browser) {
   await browser.waitForText("#track-count", "1 track");
+  // Several measured widths are below the window's minimum, which GTK enforces
+  // for WebDriver resizes.
+  const liftMinimumSize = process.platform === "linux";
+  if (liftMinimumSize) await invoke(browser, "set_e2e_minimum_size", { enforced: false });
   const originalStoredWidths = await browser.executeSync(`return localStorage.getItem("vauta-column-widths");`);
   const snapshots = [];
   for (const width of [1400, 1300, 1240, 1180, 1120, 1040, 960, 880, 800, 760]) {
@@ -169,7 +184,10 @@ export async function runResponsiveToolbar(browser) {
   assert(levels.every((level, index) => level >= 0 && (index === 0 || level >= levels[index - 1])), `labels collapsed out of order: ${JSON.stringify(snapshots.map(snapshot => [snapshot.width, snapshot.fit.compact]))}`);
   assert.deepEqual(snapshots.find(snapshot => snapshot.width === 1240)?.fit.compact, []);
   // Open and Save all keep their labels at the narrowest width measured here.
-  assert.deepEqual(snapshots.at(-1).fit.compact, ["selection", "secondary"]);
+  // Where the other labels collapse depends on font metrics, so only macOS,
+  // whose system font is fixed, pins the exact tiers.
+  if (process.platform === "darwin") assert.deepEqual(snapshots.at(-1).fit.compact, ["selection", "secondary"]);
+  else assert(!snapshots.at(-1).fit.compact.includes("primary"), `Open or Save all lost its label: ${JSON.stringify(snapshots.at(-1).fit.compact)}`);
 
   const emptySelectionRect = await browser.executeSync(`return document.querySelector("#selection-toolbar").getBoundingClientRect().toJSON();`);
   const emptySelectionLabels = await browser.executeSync(`return document.querySelector("#app-toolbar").dataset.compact;`);
@@ -492,4 +510,5 @@ export async function runResponsiveToolbar(browser) {
     if (arguments[0] === null) localStorage.removeItem("vauta-column-widths");
     else localStorage.setItem("vauta-column-widths", arguments[0]);
   `, [originalStoredWidths]);
+  if (liftMinimumSize) await invoke(browser, "set_e2e_minimum_size", { enforced: true });
 }

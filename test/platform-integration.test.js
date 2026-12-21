@@ -86,6 +86,20 @@ test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening
   assert.doesNotMatch(session, /std::env::args\(\)/);
 });
 
+test("the Linux launcher passes opened files to Vauta and lists it under audio apps", async () => {
+  const root = path.join(projectRoot, "src-tauri");
+  const linux = JSON.parse(await readFile(path.join(root, "tauri.linux.conf.json"), "utf8"));
+  assert.equal(linux.bundle.category, "Music");
+  for (const format of ["deb", "rpm"]) {
+    assert.equal(linux.bundle.linux[format].desktopTemplate, "linux/vauta.desktop", `${format} must use Vauta's launcher`);
+  }
+  const launcher = await readFile(path.join(root, "linux", "vauta.desktop"), "utf8");
+  // Without a file field code, "Open With" starts Vauta with no files.
+  assert.match(launcher, /^Exec=\{\{exec\}\} %F$/m);
+  assert.match(launcher, /^MimeType=\{\{mime_type\}\};$/m);
+  assert.match(launcher, /^Categories=\{\{categories\}\}$/m);
+});
+
 // Import progress flushing without a visible animation frame is checked in
 // import-performance.test.js.
 test("startup installs path and import-progress listeners before draining launch paths", async () => {

@@ -5,6 +5,15 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Fixed
+
+- On Linux, the Vauta window keeps responding while a file or folder picker is
+  open, and the picker opens over the window that asked for it.
+- On Linux, an open Tools, Find options, or Settings menu is no longer covered by
+  its button's tooltip.
+- On Linux, opening Vauta without changing the window no longer overwrites the
+  remembered window size and position.
+
 ### Changed
 
 - The light and dark themes use neutral gray Graphite colors, and selected cells

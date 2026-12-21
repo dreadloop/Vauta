@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { enabledMenuItems, installMenuKeyboard } from "../menus.js";
+import { enabledMenuItems, installMenuKeyboard, setMenuExpanded } from "../menus.js";
 import { createFakeDom, fakeElement, keyEvent, menuItem, targetWithin } from "./helpers/fake-dom.js";
 import { runMainSlices } from "./helpers/main-slices.js";
 import { columnMenuHarness, contextMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
@@ -167,6 +167,33 @@ test("Tools menu keyboard: Escape returns focus to the button, Tab is left to th
   h.trigger.emit("keydown", keyEvent("ArrowUp"));
   assert.equal(h.isOpen(), true);
   assert.equal(h.dom.document.activeElement, h.items.at(-1));
+});
+
+test("an open menu sets its trigger's tooltip aside and restores it on close", () => {
+  const dom = createFakeDom();
+  const trigger = fakeElement(dom, { name: "trigger" });
+  trigger.setAttribute("title", "Tools");
+  setMenuExpanded(trigger, true);
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(trigger.getAttribute("title"), null);
+  setMenuExpanded(trigger, true);
+  setMenuExpanded(trigger, false);
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(trigger.getAttribute("title"), "Tools");
+  setMenuExpanded(trigger, false);
+  assert.equal(trigger.getAttribute("title"), "Tools");
+
+  const untitled = fakeElement(dom, { name: "untitled" });
+  setMenuExpanded(untitled, true);
+  setMenuExpanded(untitled, false);
+  assert.equal(untitled.getAttribute("title"), null);
+
+  const h = toolsMenuHarness();
+  h.trigger.setAttribute("title", "Tools");
+  h.click();
+  assert.equal(h.trigger.getAttribute("title"), null, "the open Tools menu hides its button's tooltip");
+  h.click();
+  assert.equal(h.trigger.getAttribute("title"), "Tools");
 });
 
 test("closing a Tools menu that is already closed does not take focus", () => {

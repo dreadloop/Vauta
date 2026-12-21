@@ -18,11 +18,11 @@
 //!   `session_cover_source`.
 
 use super::{
-    audio_metadata::AudioMetadata, fs_durable::remove_file_if_exists, session::SessionFileRegistry,
-    tag_cache::parsed_tag_from_cache, validate_request_strings, TEMP_FILE_COUNTER,
+    audio_metadata::AudioMetadata, file_dialog, fs_durable::remove_file_if_exists,
+    session::SessionFileRegistry, tag_cache::parsed_tag_from_cache, validate_request_strings,
+    TEMP_FILE_COUNTER,
 };
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageFormat, ImageReader, Limits};
-use rfd::AsyncFileDialog;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -666,10 +666,12 @@ pub(crate) async fn load_track_cover_preview(
 }
 
 #[tauri::command]
-pub(crate) async fn select_cover_art() -> Result<Option<String>, String> {
+pub(crate) async fn select_cover_art(
+    window: tauri::WebviewWindow,
+) -> Result<Option<String>, String> {
     // The async dialog suspends this task instead of pinning a runtime thread
     // while the native window is open; only the bounded decode work blocks.
-    let Some(path) = AsyncFileDialog::new()
+    let Some(path) = file_dialog(&window)
         .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
         .pick_file()
         .await
@@ -725,7 +727,10 @@ fn e2e_cover_export_destination(extension: &str) -> Option<Option<PathBuf>> {
 }
 
 #[tauri::command]
-pub(crate) async fn extract_cover_art(source_path: String) -> Result<Option<String>, String> {
+pub(crate) async fn extract_cover_art(
+    window: tauri::WebviewWindow,
+    source_path: String,
+) -> Result<Option<String>, String> {
     let (source, filter_name, extension) = tauri::async_runtime::spawn_blocking(move || {
         let source = session_cover_source(&source_path)?;
         let bytes = read_artwork_file(&source)?;
@@ -753,7 +758,7 @@ pub(crate) async fn extract_cover_art(source_path: String) -> Result<Option<Stri
     // chooses a destination instead of holding a runtime thread.
     let destination = match e2e_destination {
         Some(chosen) => chosen,
-        None => AsyncFileDialog::new()
+        None => file_dialog(&window)
             .set_file_name(format!("cover.{extension}"))
             .add_filter(filter_name, &[extension])
             .save_file()

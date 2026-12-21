@@ -441,6 +441,23 @@ fn force_activate_window(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+/// The toolbar journey measures viewport widths below the window's minimum.
+/// GTK applies the minimum to WebDriver resizes too, so the journey lifts it
+/// on Linux and restores it afterward.
+#[cfg(feature = "e2e")]
+#[tauri::command]
+fn set_e2e_minimum_size(window: tauri::WebviewWindow, enforced: bool) -> Result<(), String> {
+    let size = enforced.then(|| {
+        tauri::Size::Logical(tauri::LogicalSize::new(
+            window_geometry::MIN_WIDTH,
+            window_geometry::MIN_HEIGHT,
+        ))
+    });
+    window
+        .set_min_size(size)
+        .map_err(|error| format!("Could not change the minimum window size: {error}"))
+}
+
 #[cfg(feature = "e2e")]
 #[tauri::command]
 fn set_e2e_commit_failure() {
@@ -544,6 +561,42 @@ fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| format!("Could not locate Vauta's data folder: {error}"))
 }
 
+/// Starts a native file dialog for `window`.
+///
+/// Commands that show a dialog are async so the picker never holds the main
+/// thread. On Linux, rfd waits for the desktop portal, and a dialog opened from
+/// a synchronous command, which Tauri runs on the main thread, froze the window
+/// until the picker closed. Linux also attaches the dialog to its window, so the
+/// portal centers it over Vauta and keeps it above. macOS keeps its unattached
+/// panels rather than turning them into sheets.
+pub(crate) fn file_dialog(window: &tauri::WebviewWindow) -> rfd::AsyncFileDialog {
+    let dialog = rfd::AsyncFileDialog::new();
+    #[cfg(target_os = "linux")]
+    let dialog = dialog.set_parent(window);
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+    dialog
+}
+
+/// Disposable webview storage for the formatter window in Linux end-to-end
+/// builds.
+///
+/// Tauri registers the app's custom protocol once per web context key, but Wry
+/// gives every incognito WebKitGTK webview a fresh ephemeral context. Once the
+/// incognito main window has used the default key, an incognito formatter would
+/// open without the protocol and show "The URL can't be shown". Its own data
+/// directory gives it a separate key. The process ID keeps that directory
+/// unique per launch, so a relaunch starts with empty storage. Other platforms
+/// keep an incognito formatter.
+#[cfg(feature = "e2e")]
+fn e2e_formatter_data_directory() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("VAUTA_E2E_APP_DATA_DIR")
+        .map(|path| PathBuf::from(path).join(format!("formatter-webview-{}", std::process::id())))
+}
+
 #[tauri::command]
 async fn open_filename_formatter(
     app: tauri::AppHandle,
@@ -575,7 +628,10 @@ async fn open_filename_formatter(
     .zoom_hotkeys_enabled(false)
     .visible(false);
     #[cfg(feature = "e2e")]
-    let window = window.incognito(true);
+    let window = match e2e_formatter_data_directory() {
+        Some(directory) => window.data_directory(directory),
+        None => window.incognito(true),
+    };
     let window = window
         .build()
         .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
@@ -799,6 +855,8 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             set_e2e_commit_failure,
             #[cfg(feature = "e2e")]
+            set_e2e_minimum_size,
+            #[cfg(feature = "e2e")]
             artwork::set_e2e_cover_export_path,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             set_e2e_file_clipboard,
@@ -811,8 +869,8 @@ pub fn run() {
         ])
         .build(context)
         .map(|app| {
-            app.run(|app, event| {
-                if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+            app.run(|app, event| match event {
+                tauri::RunEvent::ExitRequested { api, .. } => {
                     let exit_approval = app.state::<ExitApproval>();
                     if exit_approval.approved.swap(false, Ordering::AcqRel) {
                         return;
@@ -821,14 +879,10 @@ pub fn run() {
                     // unapproved exits and let the frontend show its normal save prompt.
                     api.prevent_exit();
                     let _ = app.emit("exit-requested", ());
-                    return;
                 }
-                if let tauri::RunEvent::Exit = event {
-                    window_geometry::flush(app);
-                    return;
-                }
+                tauri::RunEvent::Exit => window_geometry::flush(app),
                 #[cfg(target_os = "macos")]
-                if let tauri::RunEvent::Opened { urls } = event {
+                tauri::RunEvent::Opened { urls } => {
                     let paths: Vec<String> = urls
                         .into_iter()
                         .filter_map(|url| url.to_file_path().ok())
@@ -836,6 +890,7 @@ pub fn run() {
                         .collect();
                     forward_open_paths(app, paths, 0);
                 }
+                _ => {}
             })
         });
     if let Some(path) = COVER_RUN_DIR.get() {

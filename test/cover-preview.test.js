@@ -162,7 +162,7 @@ test("cover art extraction shares the current full-quality artwork path", async 
     readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8"),
   ]);
 
-  assert.match(native, /fn extract_cover_art\(source_path: String\)/);
+  assert.match(native, /fn extract_cover_art\(\s*window: tauri::WebviewWindow,\s*source_path: String,?\s*\)/);
   assert.match(native, /set_file_name\(format!\("cover\.\{extension\}"\)\)/);
   assert.match(native, /add_filter\(filter_name, &\[extension\]\)/);
   assert.match(nativeRoot, /artwork::select_cover_art,\s*artwork::extract_cover_art,/);

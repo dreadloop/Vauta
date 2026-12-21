@@ -1,4 +1,5 @@
 import { isDarkTheme, resolveTheme, sanitizeCustomLayoutFields, sanitizePinnedColumn, sanitizeTagLayout } from "./track-state.js";
+import { setMenuExpanded } from "./menus.js";
 
 const TAG_LAYOUT_STORAGE_KEY = "vauta-tag-layout";
 const CUSTOM_LAYOUT_STORAGE_KEY = "vauta-custom-layout";
@@ -63,7 +64,7 @@ export function installSettingsPanel({
   function close({ returnFocus = false } = {}) {
     if (panel.classList.contains("hidden")) return;
     panel.classList.add("hidden");
-    action.setAttribute("aria-expanded", "false");
+    setMenuExpanded(action, false);
     if (returnFocus) action.focus();
   }
   // The panel lives outside the toolbar so it escapes the toolbar's drag region and
@@ -84,7 +85,7 @@ export function installSettingsPanel({
     closeToolsMenu();
     place();
     panel.classList.remove("hidden");
-    action.setAttribute("aria-expanded", "true");
+    setMenuExpanded(action, true);
     // Focus the panel, not a control, so opening it draws no focus ring.
     // Escape and outside-focus close still apply, and Tab reaches the theme.
     window.requestAnimationFrame(() => panel.focus());
