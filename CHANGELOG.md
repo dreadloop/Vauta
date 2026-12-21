@@ -9,6 +9,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - **Settings > Row size** offers **Comfortable** rows, 44 pixels tall with
   36-pixel cover art, beside today's **Compact** rows.
+- **Ctrl/Cmd+/** or **Settings > Shortcuts** opens a sheet of every keyboard
+  shortcut, labeled for your platform.
 - **Space** on an Art cell previews its cover. In the preview, the arrow keys step
   through tracks, a caption names the title, artist, and album, and you can
   replace the cover by choosing, pasting, or dropping an image.

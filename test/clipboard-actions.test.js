@@ -25,7 +25,7 @@ function contextMenuHarness({ savingChanges = false, revertingSelection = false 
     previewCoverArt: track => calls.push(["previewCoverArt", track.id]),
     extractCoverArt: track => calls.push(["extractCoverArt", track.id]),
   };
-  runMainSlices(context, ["function runContextMenuAction(", "const shortcutModifier ="]);
+  runMainSlices(context, ["function runContextMenuAction(", "// Menu key hints come from the same table"]);
   return { calls, run: (action, target = { row: 0, key: "title" }) => context.runContextMenuAction(action, target) };
 }
 

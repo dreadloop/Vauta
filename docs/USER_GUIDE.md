@@ -123,7 +123,8 @@ Use:
 - **Ctrl/Cmd+A** to select all editable cells;
 - **Ctrl/Cmd+R** to revert selected cells to their latest saved values;
 - **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo;
-- **Cmd+,** on macOS to open or close Settings; and
+- **Cmd+,** on macOS to open or close Settings;
+- **Ctrl/Cmd+/** to open or close the keyboard shortcuts sheet; and
 - a column-heading button to cycle ascending, descending, and original import
   order. Hovering over or focusing a sortable heading reveals its upward arrow.
   The active heading is highlighted and shows the current direction; focus the
@@ -538,6 +539,10 @@ transaction waits for it to finish and surfaces any errors before asking again.
   [Fields](#fields). Each checkbox shows or hides its column at once; press
   **Done** or **Escape** when finished. Art, Title, and Filename are always shown,
   and columns keep a fixed order.
+- **Shortcuts → Show** in Settings, or **Ctrl/Cmd+/**, opens a sheet of every
+  keyboard shortcut, labeled for your platform. Some keyboards need Shift to type
+  /; Vauta accepts that combination too. **Escape**, **Ctrl/Cmd+/**, the close
+  button, or a click outside the sheet closes it.
   Switching layouts preserves hidden unsaved
   edits, which still count as unsaved and are included in Save all. A layout switch
   first commits active input; invalid input stays available and holds the current layout.

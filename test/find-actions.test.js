@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import * as state from "../track-state.js";
+import { shortcutKeys } from "../shortcuts.js";
 
 const [html, source, findSource, styles] = await Promise.all([
   readFile(new URL("../index.html", import.meta.url), "utf8"),
@@ -54,11 +55,11 @@ function shortcutLabels(platform) {
   const element = name => ({ set textContent(value) { texts[name] = value; }, get textContent() { return texts[name]; }, set title(value) { texts[`${name}.title`] = value; } });
   const lookup = prefix => ({ querySelector: selector => element(`${prefix}${selector}`) });
   const context = {
-    navigator: { platform }, shortcutLabel: state.shortcutLabel, findMenu: lookup("find"), contextMenu: lookup("context"),
+    navigator: { platform }, shortcutKeys, findMenu: lookup("find"), contextMenu: lookup("context"),
     $: selector => element(selector),
   };
   vm.createContext(context);
-  vm.runInContext(sourceSection(source, "const shortcutModifier =", "const coverPreviewModal ="), context);
+  vm.runInContext(sourceSection(source, "// Menu key hints come from the same table", "const shortcutsModal ="), context);
   return texts;
 }
 
@@ -68,15 +69,15 @@ test("Find and the context menu show the platform's shortcut keys", () => {
   assert.equal(mac['find[data-find-mode="find"] kbd'], "⌘F");
   assert.equal(mac['find[data-find-mode="replace"] kbd'], state.shortcutLabel("F", "MacIntel", { shift: true }));
   assert.deepEqual(
-    ["copy", "paste", "revert", "clear"].map(name => mac[`context[data-shortcut="${name}"]`]),
-    ["⌘C", "⌘V", "⌘R", "⌫"]);
+    ["preview", "edit", "copy", "paste", "revert", "clear"].map(name => mac[`context[data-shortcut="${name}"]`]),
+    ["Space", "↩", "⌘C", "⌘V", "⌘R", "⌫"]);
 
   const windows = shortcutLabels("Win32");
   assert.equal(windows["#find-action.title"], "Find tracks (Ctrl+F)");
   assert.equal(windows['find[data-find-mode="replace"] kbd'], state.shortcutLabel("F", "Win32", { shift: true }));
   assert.deepEqual(
-    ["copy", "paste", "revert", "clear"].map(name => windows[`context[data-shortcut="${name}"]`]),
-    ["Ctrl+C", "Ctrl+V", "Ctrl+R", "Backspace"]);
+    ["preview", "edit", "copy", "paste", "revert", "clear"].map(name => windows[`context[data-shortcut="${name}"]`]),
+    ["Space", "Enter", "Ctrl+C", "Ctrl+V", "Ctrl+R", "Backspace"]);
 });
 
 function highlightCell() {

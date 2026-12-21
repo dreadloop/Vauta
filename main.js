@@ -6,9 +6,10 @@ import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
+import { renderShortcutSheet, shortcutKeys } from "./shortcuts.js";
 import { installCustomLayoutDialog } from "./custom-layout.js";
 import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shortcutLabel, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -2049,15 +2050,45 @@ function runContextMenuAction(action, target) {
     if (track?.hasArtwork) void extractCoverArt(track);
   }
 }
-const shortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-$("#find-action").title = `Find tracks (${shortcutModifier}F)`;
-findMenu.querySelector('[data-find-mode="find"] kbd').textContent = `${shortcutModifier}F`;
-findMenu.querySelector('[data-find-mode="replace"] kbd').textContent = shortcutLabel("F", navigator.platform, { shift: true });
-contextMenu.querySelector('[data-shortcut="edit"]').textContent = shortcutModifier === "⌘" ? "↩" : "Enter";
-contextMenu.querySelector('[data-shortcut="copy"]').textContent = `${shortcutModifier}C`;
-contextMenu.querySelector('[data-shortcut="paste"]').textContent = `${shortcutModifier}V`;
-contextMenu.querySelector('[data-shortcut="revert"]').textContent = `${shortcutModifier}R`;
-contextMenu.querySelector('[data-shortcut="clear"]').textContent = shortcutModifier === "⌘" ? "⌫" : "Backspace";
+// Menu key hints come from the same table as the shortcuts sheet.
+const shortcutHint = id => shortcutKeys(id, navigator.platform)[0];
+$("#find-action").title = `Find tracks (${shortcutHint("find")})`;
+findMenu.querySelector('[data-find-mode="find"] kbd').textContent = shortcutHint("find");
+findMenu.querySelector('[data-find-mode="replace"] kbd').textContent = shortcutHint("replace");
+for (const id of ["preview", "edit", "copy", "paste", "revert", "clear"]) {
+  contextMenu.querySelector(`[data-shortcut="${id}"]`).textContent = shortcutHint(id);
+}
+const shortcutsModal = $("#shortcuts-modal");
+const showShortcutsAction = $("#show-shortcuts");
+$("#show-shortcuts-key").textContent = shortcutHint("shortcuts");
+showShortcutsAction.title = `Keyboard shortcuts (${shortcutHint("shortcuts")})`;
+renderShortcutSheet(document, $("#shortcut-groups"), navigator.platform);
+function shortcutsOpen() {
+  return !shortcutsModal.classList.contains("hidden");
+}
+function showShortcuts() {
+  if (shortcutsOpen() || document.querySelector(".modal:not(.hidden)")) return;
+  showModal(shortcutsModal);
+}
+function closeShortcuts() {
+  if (shortcutsOpen()) hideModal(shortcutsModal);
+}
+// Cmd or Ctrl with / toggles the sheet. Keyboards that need Shift for "/" report "?".
+function isShortcutsKey(event) {
+  return (event.metaKey || event.ctrlKey) && !event.altKey && (event.key === "/" || event.key === "?");
+}
+showShortcutsAction.onclick = showShortcuts;
+$("#close-shortcuts").onclick = closeShortcuts;
+shortcutsModal.addEventListener("pointerdown", event => {
+  if (event.target === shortcutsModal) closeShortcuts();
+});
+document.addEventListener("keydown", event => {
+  if (!shortcutsOpen() || document.querySelector(".modal:not(.hidden):not(#shortcuts-modal)")) return;
+  if (event.key === "Escape" || isShortcutsKey(event)) {
+    event.preventDefault();
+    closeShortcuts();
+  }
+});
 const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewCard = $("#cover-preview-card");
 const coverPreviewImage = $("#cover-preview-image");
@@ -3003,6 +3034,14 @@ document.addEventListener("keydown", event => {
   if (key === "r") {
     event.preventDefault();
     if (!document.querySelector(".modal:not(.hidden)") && !state.editing && !savingChanges && !revertingSelection) $("#revert-selected").click();
+    return;
+  }
+  if (isShortcutsKey(event)) {
+    // An open sheet closes itself; any other dialog keeps the key.
+    if (!shortcutsOpen()) {
+      event.preventDefault();
+      showShortcuts();
+    }
     return;
   }
   // Undo and Redo also work in the cover preview, so a replaced cover can be taken back there.

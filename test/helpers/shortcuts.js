@@ -2,7 +2,7 @@ import { runMainSlices } from "./main-slices.js";
 
 // Runs main.js's real global Cmd or Ctrl keydown handler against fakes.
 // `calls` records every command the handler triggers, in order.
-export function shortcutHarness({ editing = null, savingChanges = false, revertingSelection = false, modalOpen = false, coverPreviewOpen = false, startupRecoveryBlocked = false } = {}) {
+export function shortcutHarness({ editing = null, savingChanges = false, revertingSelection = false, modalOpen = false, coverPreviewOpen = false, startupRecoveryBlocked = false, shortcutsOpen = false } = {}) {
   const calls = [];
   let handler;
   const context = {
@@ -20,12 +20,14 @@ export function shortcutHarness({ editing = null, savingChanges = false, reverti
     openMusic: () => calls.push("open"),
     invalidateSelectionBounds() {}, refreshSelection() {}, editable: ["title"],
     coverPreviewIsTopmost: () => coverPreviewOpen && !modalOpen,
+    shortcutsOpen: () => shortcutsOpen,
+    showShortcuts: () => calls.push("shortcuts"),
     restoreCoverPreviewSelection: () => calls.push("restore preview selection"),
   };
   runMainSlices(context, [
     'document.addEventListener("keydown", event => {\n  if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;',
     "function handleSelectionEscape(",
-  ]);
+  ], ["function isShortcutsKey(", "showShortcutsAction.onclick ="]);
   const press = (key, init = {}) => {
     const event = { key, metaKey: true, ctrlKey: false, shiftKey: false, target: { closest: () => null }, prevented: false, preventDefault() { this.prevented = true; }, ...init };
     handler(event);

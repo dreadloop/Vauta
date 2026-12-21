@@ -104,7 +104,7 @@ test("the cover preview has a caption, step arrows, Replace, and Save cover art,
     readFile(path.join(projectRoot, "styles.css"), "utf8"),
   ]);
 
-  assert.match(html, /data-action="preview"[^>]*>[\s\S]*?<span data-label>Preview<\/span>[\s\S]*?<kbd data-shortcut="preview">Space<\/kbd><\/button>/);
+  assert.match(html, /data-action="preview"[^>]*>[\s\S]*?<span data-label>Preview<\/span>[\s\S]*?<kbd data-shortcut="preview"><\/kbd><\/button>/);
   assert.match(html, /data-action="extract-cover"[\s\S]+?Save cover art…[\s\S]+?data-action="remove"/);
   assert.match(html, /id="cover-preview-modal"[\s\S]+?aria-label="Cover art preview"/);
   assert.match(html, /id="previous-cover-preview"[^>]*aria-label="Previous track"[\s\S]+?id="cover-preview-card"[^>]*tabindex="-1" data-initial-focus[\s\S]+?id="next-cover-preview"[^>]*aria-label="Next track"/);

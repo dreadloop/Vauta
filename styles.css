@@ -2033,6 +2033,143 @@ body > footer #track-count {
 }
 
 /* Fits inside the backdrop's 24px padding, as the Custom layout card does. */
+/* Keyboard shortcuts sheet: groups flow into two columns when there is room, and
+   each key is a small raised cap so the keys read apart from their labels. */
+.shortcuts-card {
+  width: min(720px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  padding: var(--space-20) var(--space-24) var(--space-24);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  outline: none;
+}
+
+.shortcuts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  margin-bottom: var(--space-12);
+}
+
+.shortcuts-header h2 {
+  margin: 0;
+}
+
+.shortcuts-close {
+  width: 28px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+
+.shortcuts-close:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
+  color: var(--text);
+}
+
+.shortcuts-close svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+}
+
+.shortcut-groups {
+  min-height: 0;
+  overflow: auto;
+  columns: 2 280px;
+  column-gap: var(--space-32);
+}
+
+/* Padding, not margin, spaces each group: a column break drops the margin at
+   the top of the second column, which would misalign the two headings. */
+.shortcut-group {
+  break-inside: avoid;
+  padding: var(--space-4) 0 var(--space-16);
+}
+
+.shortcut-group h3 {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.shortcut-group dl {
+  margin: 0;
+}
+
+.shortcut-row {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  border-top: 1px solid var(--line);
+}
+
+.shortcut-row dt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4) 0;
+}
+
+.shortcut-context {
+  color: var(--faint);
+  font-size: var(--text-caption);
+}
+
+.shortcut-row dd {
+  margin: 0;
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+}
+
+.shortcut-row kbd,
+#show-shortcuts kbd {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 var(--space-6);
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 var(--text-small)/1 var(--font-ui);
+  white-space: nowrap;
+}
+
+#show-shortcuts {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+}
+
+#show-shortcuts kbd {
+  min-width: 0;
+  height: 18px;
+  padding: 0 var(--space-4);
+  border-bottom-width: 1px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
 .import-details-card {
   width: min(680px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);

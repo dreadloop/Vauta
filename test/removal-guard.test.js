@@ -36,7 +36,7 @@ function removalHarness(tracks) {
     status: text => log.push(`status:${text}`),
   };
   runMainSlices(context,
-    ["function runContextMenuAction(", "const shortcutModifier ="],
+    ["function runContextMenuAction(", "// Menu key hints come from the same table"],
     ["function removeRowsUnchecked(", '$("#remove-rows").onclick =']);
   return { context, log, warning };
 }
