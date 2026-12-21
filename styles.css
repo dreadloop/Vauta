@@ -1,7 +1,7 @@
 /* Shared light and dark tokens live in tokens.css, which loads first. */
 
 :root {
-  --selected-strong: #dbe7fb;
+  --selected-strong: #c1dbff;
   --find: #b08500;
   --find-faint: #fff9df;
   --find-soft: #fff3bf;
@@ -11,11 +11,11 @@
 }
 
 :root.window-inactive {
-  --selected-strong: #e2e2dd;
+  --selected-strong: #dcdcdc;
 }
 
 :root.dark {
-  --selected-strong: #2d4263;
+  --selected-strong: #24426f;
   --find: #e8bf3a;
   --find-faint: #2a2510;
   --find-soft: #3a3210;
@@ -25,7 +25,7 @@
 }
 
 :root.dark.window-inactive {
-  --selected-strong: #3b3e37;
+  --selected-strong: #353535;
 }
 
 html {
@@ -2216,7 +2216,7 @@ body > footer #track-count {
   place-items: center;
   border-color: rgb(255 255 255 / 0.30);
   border-radius: 50%;
-  background: rgb(18 20 18 / 0.76);
+  background: rgb(18 18 18 / 0.76);
   color: #ffffff;
   box-shadow: 0 3px 10px rgb(0 0 0 / 0.38);
 }
@@ -2243,7 +2243,7 @@ body > footer #track-count {
 .cover-preview-close:hover:not(:disabled),
 .cover-preview-action:hover:not(:disabled) {
   border-color: #ffffff;
-  background: rgb(18 20 18 / 0.94);
+  background: rgb(18 18 18 / 0.94);
 }
 
 @media (prefers-reduced-motion: reduce) {

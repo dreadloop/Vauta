@@ -1209,7 +1209,9 @@ it is open. The canonical resolution (`resolveTheme` / `isDarkTheme`) lives in
 the theme class is applied before `styles.css` paints. Theme colors, radii,
 shadows, the spacing steps, the five type sizes, control heights, icon sizes, the
 focus ring, and motion durations are defined in `tokens.css`, which both windows
-load after `theme-init.js`. Window stylesheets use those tokens instead of new
+load after `theme-init.js`. The palette is Graphite: surfaces, text, and lines are
+pure grays in both themes, so cover art and the state colors carry the color.
+Window stylesheets use those tokens instead of new
 pixel values, and `test/visual-system.test.js` checks that the control and dialog
 rules the two windows share stay identical. `theme-init.js` also adds the
 `window-inactive` class on the window's `blur` event and removes it on `focus`;

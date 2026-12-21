@@ -5,6 +5,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Changed
+
+- The light and dark themes use neutral gray Graphite colors, and selected cells
+  stand out more in the light theme.
+
 ## 1.3.1
 
 See [Vauta 1.3.1](docs/releases/1.3.1.md) for download instructions.

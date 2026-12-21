@@ -152,6 +152,27 @@ test("text and filled controls keep readable contrast in both themes", () => {
   }
 });
 
+test("the Graphite palette keeps neutral grays and a visible selection in both themes", () => {
+  const channels = color => [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16));
+  for (const theme of ["light", "dark"]) {
+    const token = themeTokens(theme);
+    // Surfaces, text, and lines are pure grays, so cover art carries the color.
+    for (const name of ["--bg", "--surface", "--surface-strong", "--surface-muted", "--surface-raised", "--text", "--muted", "--faint", "--line", "--line-strong"]) {
+      const [red, green, blue] = channels(token(name));
+      assert(red === green && green === blue, `${name} is ${token(name)} in the ${theme} theme, not a neutral gray`);
+    }
+    // Muted and faint text are separate steps, and faint is the lighter one.
+    assert(contrast(token("--muted"), token("--faint")) >= 1.2, `--muted and --faint look the same in the ${theme} theme`);
+    // The selection fill stands apart from the grid even without its outline,
+    // including the gray fill shown while another window is in front.
+    const inactive = rootVariables(tokensStylesheet, theme === "dark" ? ":root.dark.window-inactive" : ":root.window-inactive");
+    for (const [label, fill] of [["active", token("--selected")], ["inactive", inactive["--selected"]]]) {
+      const ratio = contrast(fill, token("--surface"));
+      assert(ratio >= 1.2, `the ${label} selection fill is ${ratio.toFixed(2)}:1 against the surface in the ${theme} theme`);
+    }
+  }
+});
+
 test("a disabled link button is dimmed only by the shared disabled opacity", () => {
   assert.equal(declared(formatterStylesheet, ".link-button:disabled", "color"), declared(formatterStylesheet, "button", "color"));
 });
