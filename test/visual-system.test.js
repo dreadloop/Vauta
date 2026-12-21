@@ -82,7 +82,7 @@ function rule(css, selector) {
 test("tokens.css defines the shared visual vocabulary for both themes", () => {
   for (const selector of [":root", ":root.dark"]) {
     const tokens = rootVariables(tokensStylesheet, selector);
-    for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--faint", "--line", "--accent", "--accent-fill", "--accent-fill-hover", "--on-accent", "--selected", "--hover", "--warn", "--warn-text", "--warn-soft", "--danger", "--success"]) {
+    for (const token of ["--bg", "--surface", "--surface-strong", "--text", "--muted", "--faint", "--line", "--accent", "--accent-fill", "--accent-fill-hover", "--on-accent", "--selected", "--hover", "--warn", "--warn-text", "--warn-soft", "--unsaved", "--unsaved-text", "--unsaved-soft", "--danger", "--success"]) {
       assert(tokens[token], `${token} is missing from tokens.css ${selector}`);
     }
   }
@@ -136,6 +136,7 @@ test("text and filled controls keep readable contrast in both themes", () => {
       ["--on-accent", "--accent-fill"],
       ["--on-accent", "--accent-fill-hover"],
       ["--warn-text", "--warn-soft"],
+      ["--unsaved-text", "--unsaved-soft"],
       ["--text", "--find-faint"],
       ["--text", "--find-soft"],
       ["--text", "--find-strong"],
@@ -169,6 +170,20 @@ test("the Graphite palette keeps neutral grays and a visible selection in both t
     for (const [label, fill] of [["active", token("--selected")], ["inactive", inactive["--selected"]]]) {
       const ratio = contrast(fill, token("--surface"));
       assert(ratio >= 1.2, `the ${label} selection fill is ${ratio.toFixed(2)}:1 against the surface in the ${theme} theme`);
+    }
+  }
+});
+
+test("unsaved edits and warnings use separate colors", () => {
+  // Unsaved edits are routine, so they keep their own amber; load and recovery warnings take the warning tokens.
+  // The cell corner and the count badge are checked with the other unsaved-work rules.
+  assert.equal(declared(stylesheet, "td.row-number.row-dirty", "box-shadow"), "inset 3px 0 0 var(--unsaved)");
+  assert.equal(declared(stylesheet, ".load-error td.row-number", "background"), "var(--warn-soft)");
+  assert.equal(declared(stylesheet, ".status-indicator", "background"), "var(--warn)");
+  for (const theme of ["light", "dark"]) {
+    const token = themeTokens(theme);
+    for (const name of ["", "-text", "-soft"]) {
+      assert.notEqual(token(`--warn${name}`), token(`--unsaved${name}`), `--warn${name} and --unsaved${name} match in the ${theme} theme`);
     }
   }
 });
@@ -400,11 +415,11 @@ test("dialogs share one action row with the confirming action last", () => {
 test("unsaved work remains visible at both cell and session scope", () => {
   // The count text, the Save fill, and the labels are run by test/dirty-state-controls.test.js.
   assert.match(html, /id="dirty-count" class="dirty-count hidden">0 unsaved<\/span>/);
-  assert.match(declared(stylesheet, "td.cell.dirty::after", "border-top") || "", /var\(--warn\)$/, "a dirty cell carries a warning corner");
+  assert.match(declared(stylesheet, "td.cell.dirty::after", "border-top") || "", /var\(--unsaved\)$/, "a dirty cell carries an unsaved corner");
   assert.equal(declared(stylesheet, "td.cell.dirty::after", "pointer-events"), "none");
   assert.equal(declared(stylesheet, "td.cell.dirty::after", "border-radius"), undefined, "the dirty marker is a corner, not a dot");
-  assert.equal(declared(stylesheet, ".dirty-count", "background"), "var(--warn-soft)");
-  assert.equal(declared(stylesheet, ".dirty-count", "color"), "var(--warn-text)");
+  assert.equal(declared(stylesheet, ".dirty-count", "background"), "var(--unsaved-soft)");
+  assert.equal(declared(stylesheet, ".dirty-count", "color"), "var(--unsaved-text)");
 });
 test("both workflows retain visible identity and accessible reduced-motion treatment", () => {
   // The empty screen draws the label from the icon source, without its app-icon tile.

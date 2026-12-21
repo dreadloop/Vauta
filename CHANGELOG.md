@@ -9,6 +9,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - The light and dark themes use neutral gray Graphite colors, and selected cells
   stand out more in the light theme.
+- Load and recovery warnings use a redder orange than the amber unsaved-edit
+  marks, and dark-theme Find highlights are a cleaner yellow.
 
 ## 1.3.1
 

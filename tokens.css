@@ -20,9 +20,13 @@
   /* The outline of a selected range and the underline of a sorted column. */
   --selection-edge: var(--accent);
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
-  --warn: #d27908;
-  --warn-text: #944e00;
-  --warn-soft: #ffedd3;
+  /* Warnings are a redder orange than unsaved edits, so the two never read alike. */
+  --warn: #d05418;
+  --warn-text: #a73b15;
+  --warn-soft: #ffe8db;
+  --unsaved: #d27908;
+  --unsaved-text: #944e00;
+  --unsaved-soft: #ffedd3;
   --danger: #b6322d;
   --success: #177c52;
   /* Spacing steps for gaps, padding, and margins. Use the step, not a new pixel value. */
@@ -98,9 +102,12 @@
   --on-accent: #ffffff;
   --selected: #1d3559;
   --hover: color-mix(in srgb, var(--text) 8%, transparent);
-  --warn: #eea753;
-  --warn-text: #efb062;
-  --warn-soft: #3e290f;
+  --warn: #f78955;
+  --warn-text: #fc9664;
+  --warn-soft: #462314;
+  --unsaved: #eea753;
+  --unsaved-text: #efb062;
+  --unsaved-soft: #3e290f;
   --danger: #f47b74;
   --success: #6bcf9d;
   --backdrop: rgb(0 0 0 / 0.50);

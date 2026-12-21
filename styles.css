@@ -17,11 +17,11 @@
 :root.dark {
   --selected-strong: #24426f;
   --find: #e8bf3a;
-  --find-faint: #2a2510;
-  --find-soft: #3a3210;
-  --find-strong: #5e5014;
-  --find-mark: #574812;
-  --find-mark-current: #7a6312;
+  --find-faint: #2b2506;
+  --find-soft: #3d3200;
+  --find-strong: #614f00;
+  --find-mark: #594800;
+  --find-mark-current: #7b6400;
 }
 
 :root.dark.window-inactive {
@@ -1361,7 +1361,7 @@ td.cell.dirty::after {
   right: 0;
   width: 0;
   height: 0;
-  border-top: 9px solid var(--warn);
+  border-top: 9px solid var(--unsaved);
   border-left: 9px solid transparent;
   pointer-events: none;
 }
@@ -1569,7 +1569,7 @@ tbody tr.save-error td.row-number.row-selected {
 
 /* The gutter flags every row with unsaved edits, so one column shows them all. */
 td.row-number.row-dirty {
-  box-shadow: inset 3px 0 0 var(--warn);
+  box-shadow: inset 3px 0 0 var(--unsaved);
 }
 
 :is(.load-error, .save-error) td.row-number svg {
@@ -1811,8 +1811,8 @@ body > footer #track-count {
 .dirty-count {
   padding: var(--space-2) var(--space-8);
   border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn-text);
+  background: var(--unsaved-soft);
+  color: var(--unsaved-text);
   font-weight: 600;
 }
 
