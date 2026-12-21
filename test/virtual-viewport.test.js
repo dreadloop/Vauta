@@ -63,7 +63,7 @@ test("a new row size keeps the top visible row in place and rebuilds the mounted
     rowSizes, rowSize: "compact", rowHeight: 32, renderedStructureVersion: 7,
     grid: { scrollTop: 32 * 40 + 8 },
     document: { documentElement: { dataset: { rowSize: "compact" } } },
-    render: () => calls.push(["render", context.renderedStructureVersion, context.rowHeight]),
+    render: () => calls.push(["render", context.rowHeight, context.grid.scrollTop]),
     artworkDropPreview: { invalidatePosition: () => calls.push(["invalidate"]) },
   };
   vm.createContext(context);
@@ -72,8 +72,11 @@ test("a new row size keeps the top visible row in place and rebuilds the mounted
   assert.equal(context.rowSize, "comfortable");
   assert.equal(context.rowHeight, 44);
   assert.equal(context.document.documentElement.dataset.rowSize, "comfortable");
-  assert.deepEqual(calls, [["render", -1, 44], ["invalidate"]], "rows are rebuilt at the new height");
-  assert.equal(context.grid.scrollTop, Math.round((40 + 8 / 32) * 44), "row 40 stays at the top");
+  const target = Math.round((40 + 8 / 32) * 44);
+  assert.equal(context.renderedStructureVersion, -1, "every mounted row is rebuilt");
+  assert.deepEqual(calls, [["render", 44, 32 * 40 + 8], ["render", 44, target], ["invalidate"]],
+    "the last render mounts rows around the restored scroll position, not the old one");
+  assert.equal(context.grid.scrollTop, target, "row 40 stays at the top");
   calls.length = 0;
   context.applyRowSize("comfortable");
   context.applyRowSize("huge");

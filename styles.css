@@ -225,6 +225,11 @@ html[data-platform="macos"][data-startup-mode="recovery"]:not([data-fullscreen="
   box-shadow: var(--shadow-modal);
 }
 
+/* A card that holds focus only so keys stay inside its dialog draws no ring. */
+.modal-card[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .startup-recovery-mark {
   display: grid;
   place-items: center;
@@ -2085,9 +2090,14 @@ body > footer #track-count {
   stroke-linecap: round;
 }
 
-.shortcut-groups {
+/* The columns keep their natural height and the body scrolls them. A column box
+   with a fixed height would add columns sideways instead, off the card's edge. */
+.shortcuts-body {
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+}
+
+.shortcut-groups {
   columns: 2 280px;
   column-gap: var(--space-32);
 }
@@ -2445,8 +2455,8 @@ body > footer #track-count {
   background: rgb(18 18 18 / 0.94);
 }
 
-/* While a drag is over the window, the whole preview is its drop target. */
-.drop-active .cover-preview-card {
+/* While an image is dragged over the window, the whole preview is its drop target. */
+.cover-preview-card.artwork-drop-target {
   box-shadow: 0 0 0 3px var(--success), 0 0 28px color-mix(in srgb, var(--success) 40%, transparent);
 }
 

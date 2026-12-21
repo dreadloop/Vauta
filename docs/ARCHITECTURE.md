@@ -192,7 +192,8 @@ The viewport
 height is cached from the grid's `ResizeObserver` and shared by the scroll path,
 so a scroll event does not re-read layout metrics for every range calculation.
 The same observer feeds a deterministic column layout: Artwork remains 45 pixels
-(36-pixel thumbnails with 4-pixel padding on each side and a 1-pixel column divider),
+(a 36-pixel slot with 4-pixel padding on each side and a 1-pixel column divider; the
+cover inside it is 24 pixels in Compact rows and 36 in Comfortable rows),
 the saved Row number and visible metadata widths remain explicit, and Filename
 receives all residual viewport width down to a 110-pixel minimum. The table then
 grows beyond the viewport instead of redistributing another column, producing
@@ -678,12 +679,15 @@ At startup, prior-session directories at least 24 hours old are treated as stale
 newer directories are preserved so another active process or parallel test run
 keeps ownership of its artwork.
 
-Every native file dialog starts from `file_dialog` in `lib.rs` inside an async
-command. Tauri runs synchronous commands on the main thread, and on Linux rfd waits
-for the desktop portal there, so a synchronous picker froze the window until it
-closed. On Linux the dialog is also attached to the window that opened it, so the
-portal centers it over that window and keeps it above. macOS dialogs stay
-unattached panels rather than sheets.
+The cover-art dialogs and the Windows and Linux Open file and folder pickers start
+from `file_dialog` in `lib.rs` inside an async command. Tauri runs synchronous
+commands on the main thread, and on Linux rfd waits for the desktop portal there, so
+a synchronous picker froze the window until it closed. On Linux the dialog is also
+attached to the window that opened it, so the portal centers it over that window and
+keeps it above. On macOS, `file_dialog` sets no parent and rfd opens its dialogs as
+sheets on the main window. The macOS Open command does not use `file_dialog`:
+`select_music_paths` runs one `NSOpenPanel` modally, so a single panel can choose
+files and folders together.
 
 Cover-art selection, drop normalization, and export run as Tauri async commands.
 Their native dialogs are awaited through rfd's async API so no async-runtime

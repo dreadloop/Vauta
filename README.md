@@ -67,7 +67,7 @@ downloads have not been verified.
 Prerequisites:
 
 - Node.js with npm;
-- a Rust toolchain; and
+- a Rust toolchain, 1.92 or newer; and
 - the operating-system dependencies listed in the
   [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 

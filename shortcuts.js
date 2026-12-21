@@ -1,6 +1,6 @@
 import { shortcutLabel } from "./track-state.js";
 
-// One table of keyboard shortcuts feeds the shortcuts sheet and the key hints in
+// One table of Vauta's own keyboard shortcuts feeds the shortcuts sheet and the key hints in
 // Vauta's menus, so the two cannot disagree. Each entry lists the key labels a
 // person presses on that platform; an entry with no labels is left out there.
 
@@ -20,7 +20,8 @@ const shortcutKeyLabels = {
   cellMenu: platform => (isMacPlatform(platform) ? ["⇧F10"] : ["Menu", "Shift+F10"]),
   edit: platform => [isMacPlatform(platform) ? "↩" : "Enter"],
   finishEdit: platform => [isMacPlatform(platform) ? "↩" : "Enter", "Esc"],
-  clear: platform => [isMacPlatform(platform) ? "⌫" : "Backspace"],
+  clear: platform => (isMacPlatform(platform) ? ["⌫", "⌦"] : ["Backspace", "Delete"]),
+  lineBreak: platform => [isMacPlatform(platform) ? "⇧↩" : "Shift+Enter"],
   copy: platform => [shortcutLabel("C", platform)],
   paste: platform => [shortcutLabel("V", platform)],
   revert: platform => [shortcutLabel("R", platform)],
@@ -29,7 +30,7 @@ const shortcutKeyLabels = {
   replace: platform => [shortcutLabel("F", platform, { shift: true })],
   nextMatch: platform => (isMacPlatform(platform) ? ["↩", "⇧↩"] : ["Enter", "Shift+Enter"]),
   preview: () => ["Space"],
-  stepPreview: () => ["←", "→"],
+  stepPreview: () => ["←↑↓→"],
   replaceCover: platform => [shortcutLabel("V", platform)],
   closePreview: () => ["Space", "Esc"],
 };
@@ -59,6 +60,7 @@ const shortcutGroups = [
   { title: "Editing", items: [
     ["edit", "Edit a cell, or start typing"],
     ["finishEdit", "Finish or cancel an edit"],
+    ["lineBreak", "New line", "In Comment or Lyrics"],
     ["clear", "Clear selected cells"],
     ["copy", "Copy"],
     ["paste", "Paste"],
@@ -68,7 +70,7 @@ const shortcutGroups = [
   { title: "Find", items: [
     ["find", "Find"],
     ["replace", "Find and replace"],
-    ["nextMatch", "Next or previous match"],
+    ["nextMatch", "Next or previous match", "In the Find field"],
   ] },
   { title: "Cover art", items: [
     ["preview", "Preview the cover", "On an Art cell"],

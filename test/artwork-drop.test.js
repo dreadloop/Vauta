@@ -539,7 +539,7 @@ test("main.js gives the drop preview and the drop handler the same blocker", () 
     scheduleUiCallback() {}, cancelUiCallback() {}, artworkDropTarget() {}, resolveArtworkDragCoordinates() {},
     getCurrentWindow() {}, invoke() {}, listenWithRetry() {}, status() {}, statusError() {}, addPaths() {}, runPendingEdit() {},
     trackStructureVersion: 0, registerActiveTempCoverPath() {}, releaseActiveTempCoverPath() {}, preserveOriginalCovers() {},
-    updateTracks() {}, render() {}, coverPreviewDropTrackId() {},
+    updateTracks() {}, render() {}, coverPreviewDropTrackId() {}, artworkHoverTarget() {},
     createArtworkDropPreview: options => { previewOptions = options; return {}; },
     installArtworkDrop: options => { dropOptions = options; },
   };
@@ -556,6 +556,36 @@ test("main.js gives the drop preview and the drop handler the same blocker", () 
   assert.equal(previewOptions.blocked(), false);
   assert.equal(dropOptions.isBlocked(), false);
   assert.equal(dropOptions.previewDropTrackId, context.coverPreviewDropTrackId, "an open cover preview receives drops");
+});
+
+test("an open cover preview is the hover target, so only an image drag lights its card", () => {
+  const card = { id: "card" };
+  const cell = { id: "cell" };
+  let previewTrack;
+  let modalOpen = false;
+  const context = {
+    coverPreviewCard: card,
+    coverPreviewDropTrackId: () => previewTrack,
+    document: { querySelector: selector => (selector === ".modal:not(.hidden)" && modalOpen ? {} : null) },
+    artworkDropTarget: () => cell,
+  };
+  runMainSlices(context, ["function artworkHoverTarget(", "function coverPreviewDropTrackId("]);
+  assert.equal(context.artworkHoverTarget({ x: 1, y: 1 }), cell);
+  modalOpen = true;
+  assert.equal(context.artworkHoverTarget({ x: 1, y: 1 }), null, "another dialog hides the grid's drop targets");
+  previewTrack = 7;
+  assert.equal(context.artworkHoverTarget({ x: 1, y: 1 }), card);
+
+  const h = harness();
+  h.hit(card);
+  card.classes = new Set();
+  card.classList = { add: name => card.classes.add(name), remove: name => card.classes.delete(name) };
+  h.preview.nativeHover({ type: "enter", paths: ["/tmp/track.mp3"], position: { x: 1, y: 1 } });
+  h.flush();
+  assert.equal(card.classes.has("artwork-drop-target"), false, "an audio drag leaves the preview unmarked");
+  h.preview.nativeHover({ type: "enter", paths: ["/tmp/cover.png"], position: { x: 1, y: 1 } });
+  h.flush();
+  assert.equal(card.classes.has("artwork-drop-target"), true);
 });
 
 test("the drop highlight follows native drags and clears when they end or are blocked", async () => {

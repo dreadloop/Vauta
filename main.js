@@ -115,6 +115,7 @@ const trackCount = $("#track-count");
 const dropZone = $("#drop-zone");
 const statusEl = $("#status");
 const progressModal = $("#progress-modal");
+const progressCard = $("#progress-card");
 const progressBar = $("#progress-bar");
 const progressText = $("#progress-text");
 const saveErrorModal = $("#save-error-modal");
@@ -135,7 +136,7 @@ const artworkDropPreview = createArtworkDropPreview({
   schedule: scheduleUiCallback,
   cancel: cancelUiCallback,
   blocked: artworkDropBlocked,
-  targetAtPoint: position => document.querySelector(".modal:not(.hidden)") ? null : artworkDropTarget(document, position),
+  targetAtPoint: artworkHoverTarget,
   resolvePosition: position => resolveArtworkDragCoordinates({ document, navigator, window }, position),
 });
 const contextMenu = $("#cell-context-menu");
@@ -801,7 +802,7 @@ function updateControls() {
     button.disabled = saveWaiting || savingChanges || revertingSelection || filenameRenameInProgress || startupRecoveryBlocked;
   });
   cleanList.disabled = !hasTracks || savingChanges || revertingSelection || filenameRenameInProgress;
-  openDirectory.disabled = filenameRenameInProgress;
+  openDirectory.disabled = filenameRenameInProgress || savingChanges || revertingSelection;
   openMusicEmpty.disabled = filenameRenameInProgress;
   pickFilesEmpty.disabled = filenameRenameInProgress;
   pickFoldersEmpty.disabled = filenameRenameInProgress;
@@ -1243,8 +1244,11 @@ function applyRowSize(size) {
   rowHeight = rowSizes[size].rowHeight;
   document.documentElement.dataset.rowSize = size;
   renderedStructureVersion = -1;
+  // The first render sizes the spacers for the new height, so the scroll
+  // position below is not clamped; the second mounts the rows around it.
   render();
   grid.scrollTop = Math.round(topRow * rowHeight);
+  render();
   artworkDropPreview.invalidatePosition();
 }
 function scheduleVirtualRender() {
@@ -2068,10 +2072,20 @@ function shortcutsOpen() {
 }
 function showShortcuts() {
   if (shortcutsOpen() || document.querySelector(".modal:not(.hidden)")) return;
-  showModal(shortcutsModal);
+  // Commit a cell edit first, as Settings does. Its editor would otherwise
+  // commit on blur and pull focus back to the grid behind the sheet. An edit
+  // that fails validation keeps its editor and the sheet stays closed.
+  const editing = Boolean(state.editing);
+  if (editing && !finishActiveEdit()) return;
+  showModal(shortcutsModal, editing ? $("#grid-wrap") : null);
 }
 function closeShortcuts() {
   if (shortcutsOpen()) hideModal(shortcutsModal);
+}
+// The global shortcut handler owns this key, so one press never closes and reopens the sheet.
+function toggleShortcuts() {
+  if (!shortcutsOpen()) showShortcuts();
+  else if (!document.querySelector(".modal:not(.hidden):not(#shortcuts-modal)")) closeShortcuts();
 }
 // Cmd or Ctrl with / toggles the sheet. Keyboards that need Shift for "/" report "?".
 function isShortcutsKey(event) {
@@ -2084,7 +2098,7 @@ shortcutsModal.addEventListener("pointerdown", event => {
 });
 document.addEventListener("keydown", event => {
   if (!shortcutsOpen() || document.querySelector(".modal:not(.hidden):not(#shortcuts-modal)")) return;
-  if (event.key === "Escape" || isShortcutsKey(event)) {
+  if (event.key === "Escape") {
     event.preventDefault();
     closeShortcuts();
   }
@@ -2253,13 +2267,21 @@ function restoreCoverPreviewSelection() {
   const key = editable.includes(coverPreviewSelectionKey) ? coverPreviewSelectionKey : "coverPath";
   if (!state.selected.hasCell(track.id, key)) selectCell(row, key, false, { focusGrid: false });
 }
+// An open cover preview takes any drop, so its card is the hover target. The
+// drop preview marks a target only while the drag holds an image, so audio and
+// other files never light the card.
+function artworkHoverTarget(position) {
+  if (coverPreviewDropTrackId() !== undefined) return coverPreviewCard;
+  return document.querySelector(".modal:not(.hidden)") ? null : artworkDropTarget(document, position);
+}
 function coverPreviewDropTrackId() {
   return coverPreviewTrackId !== null && coverPreviewIsTopmost() ? coverPreviewTrackId : undefined;
 }
 // Replaces the previewed track's cover only, never the rest of the grid selection.
 function replacePreviewedCover(source) {
   const trackId = coverPreviewTrackId;
-  if (trackId === null || savingChanges || revertingSelection) return Promise.resolve();
+  // A drop onto the preview is refused during a filename rename, so Replace and paste are too.
+  if (trackId === null || savingChanges || revertingSelection || filenameRenameInProgress) return Promise.resolve();
   const pasting = source === "paste";
   return runPendingEdit(async () => {
     try {
@@ -2440,6 +2462,9 @@ let saveProgressRevealTimer = null;
 function showSaveProgress() {
   progressModal.classList.remove("revealed");
   showModal(progressModal);
+  // Take focus now, not on the next frame as other dialogs do, so keys typed
+  // during the save cannot reach a focused field such as Find behind the card.
+  progressCard.focus();
   saveProgressRevealTimer = setTimeout(() => {
     saveProgressRevealTimer = null;
     progressModal.classList.add("revealed");
@@ -3037,10 +3062,11 @@ document.addEventListener("keydown", event => {
     return;
   }
   if (isShortcutsKey(event)) {
-    // An open sheet closes itself; any other dialog keeps the key.
-    if (!shortcutsOpen()) {
+    // The sheet toggles; any other open dialog keeps the key.
+    const otherDialog = document.querySelector(".modal:not(.hidden):not(#shortcuts-modal)");
+    if (!otherDialog) {
       event.preventDefault();
-      showShortcuts();
+      toggleShortcuts();
     }
     return;
   }

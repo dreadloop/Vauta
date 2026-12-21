@@ -490,6 +490,13 @@ test("a background window grays its selection, focus ring, and default buttons b
     const inactive = rootVariables(tokensStylesheet, selector);
     for (const token of ["--selected", "--selection-edge", "--focus-ring"]) assert(inactive[token], `${selector} must set ${token}`);
     for (const token of ["--warn", "--danger", "--success", "--accent-fill"]) assert.equal(inactive[token], undefined, `${selector} must keep ${token}`);
+    // A focus ring and selection outline are non-text indicators, so they need 3:1 against what they sit on.
+    const theme = { ...rootVariables(tokensStylesheet, ":root"), ...(selector.includes("dark") ? rootVariables(tokensStylesheet, ":root.dark") : {}) };
+    const ring = inactive["--focus-ring"].match(/#[0-9a-f]{6}/i)[0];
+    assert.equal(inactive["--selection-edge"], ring, `${selector} draws the selection outline and focus ring alike`);
+    for (const background of ["--bg", "--surface"]) {
+      assert(contrast(ring, theme[background]) >= 3, `${selector} ring on ${background} is ${contrast(ring, theme[background]).toFixed(2)}:1`);
+    }
   }
   for (const css of [stylesheet, formatterStylesheet]) {
     assert.match(css, /:root\.window-inactive button\.primary:not\(:disabled\) \{\s*border-color:\s*var\(--line\);\s*background:\s*var\(--surface-strong\);\s*color:\s*var\(--text\);/);

@@ -91,6 +91,15 @@ test("Save is disabled without tracks and while an operation runs", () => {
   }
 });
 
+test("Open is disabled while a save, revert, or filename rename runs", () => {
+  for (const [blocker, disabled] of [[null, false], ["savingChanges", true], ["revertingSelection", true], ["filenameRenameInProgress", true]]) {
+    const toolbar = toolbarContext([track(1)]);
+    if (blocker) toolbar[blocker] = true;
+    toolbar.updateControls();
+    assert.equal(toolbar.openDirectory.disabled, disabled, String(blocker));
+  }
+});
+
 function spyCounter() {
   const counter = { bumps: 0, bump() { counter.bumps += 1; }, countOf: () => 0 };
   return counter;
@@ -208,15 +217,17 @@ test("the save card blocks input at once and appears only if the save outlasts t
   const calls = [];
   const context = {
     progressModal: { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } },
+    progressCard: { focus: () => calls.push(["focus card"]) },
+    SAVE_PROGRESS_REVEAL_DELAY_MS: 500,
     showModal: modal => calls.push(["show", modal]), hideModal: modal => calls.push(["hide", modal]),
     setTimeout: (callback, delay) => { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
     clearTimeout: id => timers.delete(id),
   };
-  run(context, ["const SAVE_PROGRESS_REVEAL_DELAY_MS", 'void listenWithRetry("track-save-progress"']);
+  run(context, ["function showSaveProgress()", 'void listenWithRetry("track-save-progress"']);
 
-  // A quick save: the modal opens to block input, the timer is cancelled, and the card never shows.
+  // A quick save: the modal opens and takes focus at once to block input, the timer is cancelled, and the card never shows.
   context.showSaveProgress();
-  assert.deepEqual(calls, [["show", context.progressModal]]);
+  assert.deepEqual(calls, [["show", context.progressModal], ["focus card"]]);
   assert.equal(classes.has("revealed"), false);
   assert.equal([...timers.values()][0].delay, 500);
   context.hideSaveProgress();

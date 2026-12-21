@@ -176,13 +176,17 @@ export async function runCoverPreview(browser, fixture) {
   assert.match(shown.alt, /^Cover art for \S/);
   // The dialog moves focus on the next animation frame, which a cached image can
   // beat, so wait for the focus instead of reading it with the loaded image.
+  // Focus starts on the card, so no button shows a ring and Space can close it.
   await browser.waitUntil(
-    async () => (await previewState(browser)).focus === "close-cover-preview",
+    async () => (await previewState(browser)).focus === "cover-preview-card",
     5_000,
-    "Expected the dialog to focus its close button",
+    "Expected the dialog to focus its cover card",
   );
-  await browser.pressTab();
-  assert.equal((await previewState(browser)).focus, "extract-cover-preview", "Save cover art is reachable by keyboard");
+  // With one track the step arrows are hidden, so Tab reaches the three card buttons in order.
+  for (const id of ["close-cover-preview", "replace-cover-preview", "extract-cover-preview"]) {
+    await browser.pressTab();
+    assert.equal((await previewState(browser)).focus, id, `${id} is reachable by keyboard`);
+  }
   await browser.click("#cover-preview-image");
   assert.equal((await previewState(browser)).open, true, "A click on the image keeps the preview open");
   await browser.click("#close-cover-preview");

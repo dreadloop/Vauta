@@ -21,12 +21,17 @@ test("the sheet groups shortcuts and labels them for the platform", () => {
   assert.deepEqual(macKeys.shortcuts, ["⌘/"]);
   assert.deepEqual(macKeys.undo, ["⌘Z", "⇧⌘Z"]);
   assert.deepEqual(macKeys.preview, ["Space"]);
+  assert.deepEqual(macKeys.stepPreview, ["←↑↓→"], "the preview steps with all four arrows");
+  assert.deepEqual(macKeys.clear, ["⌫", "⌦"], "Delete clears cells as Backspace does");
+  assert.deepEqual(macKeys.lineBreak, ["⇧↩"]);
 
   const windows = flat("Win32");
   assert.equal(windows.settings, undefined, "Settings has no shortcut outside macOS, so the sheet leaves it out");
   assert.deepEqual(windows.shortcuts, ["Ctrl+/"]);
   assert.deepEqual(windows.replace, ["Ctrl+Shift+F"]);
   assert.deepEqual(windows.cellMenu, ["Menu", "Shift+F10"]);
+  assert.deepEqual(windows.clear, ["Backspace", "Delete"]);
+  assert.deepEqual(windows.lineBreak, ["Shift+Enter"]);
   assert.deepEqual(flat("Linux x86_64"), windows);
 
   const preview = mac.find(group => group.title === "Cover art").items[0];
@@ -71,54 +76,80 @@ test("the sheet renders each group as a titled list of labels and key caps", () 
   assert.equal(art.children[0].textContent, "On an Art cell");
 });
 
-test("Cmd or Ctrl+/ opens the sheet, also where the keyboard reports ?", () => {
+test("Cmd or Ctrl+/ reaches the sheet's toggle, also where the keyboard reports ?", () => {
   for (const init of [{}, { key: "?", shiftKey: true }, { metaKey: false, ctrlKey: true }]) {
     const { calls, press } = shortcutHarness();
     assert.equal(press(init.key || "/", init).prevented, true, JSON.stringify(init));
     assert.deepEqual(calls, ["shortcuts"]);
   }
-  const open = shortcutHarness({ shortcutsOpen: true });
-  assert.equal(open.press("/").prevented, false, "an open sheet handles the key itself");
-  assert.deepEqual(open.calls, []);
+  const covered = shortcutHarness({ modalOpen: true });
+  assert.equal(covered.press("/").prevented, false, "another open dialog keeps the key");
+  assert.deepEqual(covered.calls, []);
   const altered = shortcutHarness();
   altered.press("/", { altKey: true });
   assert.deepEqual(altered.calls, []);
 });
 
-function sheetHarness() {
-  const handlers = {};
+// Loads the sheet's code and the real global Cmd or Ctrl handler together and
+// sends each key through every keydown listener in registration order, as the
+// browser does, so one listener cannot undo another's work unnoticed.
+function sheetHarness({ editing = null, finishes = true } = {}) {
+  const listeners = [];
   const log = [];
   const classes = new Set(["hidden"]);
   let otherModal = false;
   const modal = {
     classList: { contains: name => classes.has(name) },
-    addEventListener: (type, callback) => { handlers[`modal.${type}`] = callback; },
+    addEventListener: (type, callback) => { if (type === "pointerdown") listeners.backdrop = callback; },
   };
   const buttons = {};
+  const grid = { id: "grid-wrap" };
+  const state = { editing, tracks: [], selected: { selectAll() {} } };
   const context = {
-    shortcutsModal: modal, showShortcutsAction: {},
-    $: selector => (buttons[selector] ||= {}),
+    shortcutsModal: modal, showShortcutsAction: {}, state, startupRecoveryBlocked: false, savingChanges: false, revertingSelection: false,
+    $: selector => (selector === "#grid-wrap" ? grid : (buttons[selector] ||= {})),
+    finishActiveEdit: () => { log.push("finish edit"); if (finishes) state.editing = null; return finishes; },
     document: {
-      addEventListener: (type, callback) => { handlers[type] = callback; },
+      addEventListener: (type, callback) => { if (type === "keydown") listeners.push(callback); },
       querySelector: selector => {
         if (selector === ".modal:not(.hidden)") return !classes.has("hidden") || otherModal ? {} : null;
         if (selector === ".modal:not(.hidden):not(#shortcuts-modal)") return otherModal ? {} : null;
         throw new Error(selector);
       },
     },
-    showModal: () => { classes.delete("hidden"); log.push("show"); },
+    showModal: (_modal, returnFocus) => { classes.delete("hidden"); log.push(returnFocus ? `show, return to ${returnFocus.id}` : "show"); },
     hideModal: () => { classes.add("hidden"); log.push("hide"); },
+    coverPreviewIsTopmost: () => false,
   };
-  runMainSlices(context, ["function shortcutsOpen()", "const coverPreviewModal ="]);
+  runMainSlices(context,
+    ["function shortcutsOpen()", "const coverPreviewModal ="],
+    ['document.addEventListener("keydown", event => {\n  if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;', "function handleSelectionEscape("]);
   const key = (name, init = {}) => {
-    const event = { key: name, metaKey: false, ctrlKey: false, altKey: false, prevented: false, preventDefault() { this.prevented = true; }, ...init };
-    handlers.keydown(event);
+    const event = {
+      key: name, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, prevented: false,
+      target: { closest: () => null },
+      get defaultPrevented() { return this.prevented; },
+      preventDefault() { this.prevented = true; }, ...init,
+    };
+    for (const listener of listeners) listener(event);
     return event;
   };
-  return { context, handlers, log, key, buttons, modal, isOpen: () => !classes.has("hidden"), setOtherModal: open => { otherModal = open; } };
+  return { context, listeners, log, key, buttons, modal, isOpen: () => !classes.has("hidden"), setOtherModal: open => { otherModal = open; } };
 }
 
-test("the sheet opens from Settings and closes with Escape, Cmd or Ctrl+/, its button, or the backdrop", () => {
+test("Cmd or Ctrl+/ opens and then closes the sheet with every listener running", () => {
+  const h = sheetHarness();
+  assert.equal(h.listeners.length, 2, "the sheet's listener and the global handler both run");
+  for (const init of [{ metaKey: true }, { ctrlKey: true }]) {
+    assert.equal(h.key("/", init).prevented, true);
+    assert.equal(h.isOpen(), true, JSON.stringify(init));
+    assert.equal(h.key("/", init).prevented, true);
+    assert.equal(h.isOpen(), false, `a second press closes the sheet: ${JSON.stringify(init)}`);
+  }
+  assert.deepEqual(h.log, ["show", "hide", "show", "hide"]);
+});
+
+test("the sheet opens from Settings and closes with Escape, its button, or the backdrop", () => {
   const h = sheetHarness();
   h.context.showShortcutsAction.onclick();
   assert.equal(h.isOpen(), true);
@@ -130,18 +161,26 @@ test("the sheet opens from Settings and closes with Escape, Cmd or Ctrl+/, its b
   assert.equal(h.isOpen(), false);
 
   h.context.showShortcuts();
-  assert.equal(h.key("/", { metaKey: true }).prevented, true);
-  assert.equal(h.isOpen(), false);
-
-  h.context.showShortcuts();
   h.buttons["#close-shortcuts"].onclick();
   assert.equal(h.isOpen(), false);
 
   h.context.showShortcuts();
-  h.handlers["modal.pointerdown"]({ target: {} });
+  h.listeners.backdrop({ target: {} });
   assert.equal(h.isOpen(), true, "a press inside the card keeps the sheet open");
-  h.handlers["modal.pointerdown"]({ target: h.modal });
+  h.listeners.backdrop({ target: h.modal });
   assert.equal(h.isOpen(), false);
+});
+
+test("opening the sheet from a cell editor commits the edit first and returns focus to the grid", () => {
+  const h = sheetHarness({ editing: { trackId: 1, key: "title" } });
+  h.key("/", { metaKey: true, target: { closest: selector => (/input/.test(selector) ? {} : null) } });
+  assert.deepEqual(h.log, ["finish edit", "show, return to grid-wrap"]);
+  assert.equal(h.isOpen(), true);
+
+  const invalid = sheetHarness({ editing: { trackId: 1, key: "year" }, finishes: false });
+  invalid.key("/", { metaKey: true });
+  assert.deepEqual(invalid.log, ["finish edit"], "an edit that fails validation keeps its editor and the sheet stays closed");
+  assert.equal(invalid.isOpen(), false);
 });
 
 test("the sheet does not open over another dialog or close under one", () => {
@@ -153,6 +192,7 @@ test("the sheet does not open over another dialog or close under one", () => {
   h.context.showShortcuts();
   h.setOtherModal(true);
   assert.equal(h.key("Escape").prevented, false);
+  assert.equal(h.key("/", { metaKey: true }).prevented, false);
   assert.equal(h.isOpen(), true);
 });
 
@@ -165,5 +205,8 @@ test("Settings offers the sheet and the page holds its dialog", async () => {
   assert.match(html, /id="shortcuts-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">\s*<div class="modal-card shortcuts-card" tabindex="-1" data-initial-focus>/);
   assert.match(html, /id="close-shortcuts"[^>]*aria-label="Close keyboard shortcuts"/);
   assert.match(styles, /\.shortcut-groups \{[^}]*columns:\s*2 280px;/);
+  assert.doesNotMatch(styles.match(/\.shortcut-groups \{[^}]*\}/)[0], /overflow|height/, "a height on the column box would overflow sideways");
+  assert.match(styles, /\.shortcuts-body \{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+  assert.match(html, /<div class="shortcuts-body"><div id="shortcut-groups" class="shortcut-groups"><\/div><\/div>/);
   assert.match(styles, /\.shortcut-group \{[^}]*break-inside:\s*avoid;/);
 });

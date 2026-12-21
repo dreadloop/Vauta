@@ -386,7 +386,8 @@ prove that the asynchronous native resize has finished.
 
 The cover journeys open the preview from the context menu and from the keyboard,
 check that its image is the track's embedded artwork at full size rather than the grid
-thumbnail, and check focus on open and after each of the close button, Escape, and a
+thumbnail, and check focus on open (the cover card), the Tab order through the close,
+Replace, and Save cover art buttons, and focus after each of the close button, Escape, and a
 backdrop click. An unsaved replacement previews as the replacement, and Save writes the
 same bytes. The native Save dialog cannot be driven by WebDriver, so
 `set_e2e_cover_export_path` answers it. A directory makes `extract_cover_art` write

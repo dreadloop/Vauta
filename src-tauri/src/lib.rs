@@ -567,8 +567,8 @@ fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// thread. On Linux, rfd waits for the desktop portal, and a dialog opened from
 /// a synchronous command, which Tauri runs on the main thread, froze the window
 /// until the picker closed. Linux also attaches the dialog to its window, so the
-/// portal centers it over Vauta and keeps it above. macOS keeps its unattached
-/// panels rather than turning them into sheets.
+/// portal centers it over Vauta and keeps it above. On macOS no parent is set,
+/// and rfd opens the dialog as a sheet on the main window.
 pub(crate) fn file_dialog(window: &tauri::WebviewWindow) -> rfd::AsyncFileDialog {
     let dialog = rfd::AsyncFileDialog::new();
     #[cfg(target_os = "linux")]

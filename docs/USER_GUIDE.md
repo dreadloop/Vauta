@@ -539,8 +539,9 @@ transaction waits for it to finish and surfaces any errors before asking again.
   [Fields](#fields). Each checkbox shows or hides its column at once; press
   **Done** or **Escape** when finished. Art, Title, and Filename are always shown,
   and columns keep a fixed order.
-- **Shortcuts → Show** in Settings, or **Ctrl/Cmd+/**, opens a sheet of every
-  keyboard shortcut, labeled for your platform. Some keyboards need Shift to type
+- **Shortcuts → Show** in Settings, or **Ctrl/Cmd+/**, opens a sheet of Vauta's
+  keyboard shortcuts, labeled for your platform. Standard window and app commands
+  such as Quit or Minimize keep their usual keys and are not listed. Some keyboards need Shift to type
   /; Vauta accepts that combination too. **Escape**, **Ctrl/Cmd+/**, the close
   button, or a click outside the sheet closes it.
   Switching layouts preserves hidden unsaved

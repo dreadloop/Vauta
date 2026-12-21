@@ -10,7 +10,11 @@ export function shortcutHarness({ editing = null, savingChanges = false, reverti
     state: { editing, tracks: [], selected: { selectAll() {} } },
     document: {
       addEventListener: (type, callback) => { if (type === "keydown") handler = callback; },
-      querySelector: selector => (selector === ".modal:not(.hidden)" && (modalOpen || coverPreviewOpen) ? {} : null),
+      querySelector: selector => {
+        if (selector === ".modal:not(.hidden)") return modalOpen || coverPreviewOpen || shortcutsOpen ? {} : null;
+        if (selector === ".modal:not(.hidden):not(#shortcuts-modal)") return modalOpen || coverPreviewOpen ? {} : null;
+        return null;
+      },
     },
     $: selector => ({ click: () => calls.push(`click ${selector}`), focus() {} }),
     undoAction: { click: () => calls.push("undo") },
@@ -20,8 +24,7 @@ export function shortcutHarness({ editing = null, savingChanges = false, reverti
     openMusic: () => calls.push("open"),
     invalidateSelectionBounds() {}, refreshSelection() {}, editable: ["title"],
     coverPreviewIsTopmost: () => coverPreviewOpen && !modalOpen,
-    shortcutsOpen: () => shortcutsOpen,
-    showShortcuts: () => calls.push("shortcuts"),
+    toggleShortcuts: () => calls.push("shortcuts"),
     restoreCoverPreviewSelection: () => calls.push("restore preview selection"),
   };
   runMainSlices(context, [

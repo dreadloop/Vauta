@@ -19,7 +19,8 @@ the lockfile. Routine Cargo test, build, and lint scripts pass `--locked`; updat
 the Rust lockfile explicitly when intentionally changing Rust dependencies.
 `id3` and the WebDriver plugin are exact pins. Before raising them, review
 `id3_limits.rs` preflight/parser framing parity and verify a clean desktop E2E
-build for the WebDriver plugin. CI configures Node.js 24 and installs stable Rust;
+build for the WebDriver plugin. CI configures Node.js 24 and installs stable Rust. `Cargo.toml` declares the
+minimum Rust version, currently 1.92 because rfd 0.18 requires it;
 the workflow files record the runner configuration.
 
 ## Common commands
