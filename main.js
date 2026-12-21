@@ -799,8 +799,10 @@ function updateControls() {
   find.updateControls();
   const changedTracks = dirtyCounter.countOf(state.tracks);
   void syncDocumentEdited(changedTracks > 0);
-  saveLabel.textContent = "Save all";
-  saveButton.setAttribute("aria-label", "Save all");
+  // A quick save shows no dialog, so the button itself says that one is running.
+  const saveText = savingChanges ? "Saving…" : "Save all";
+  saveLabel.textContent = saveText;
+  saveButton.setAttribute("aria-label", saveText);
   saveButton.classList.toggle("has-unsaved-changes", changedTracks > 0);
   dirtyCount.textContent = `${changedTracks.toLocaleString()} unsaved track${changedTracks === 1 ? "" : "s"}`;
   dirtyCount.classList.toggle("hidden", changedTracks === 0);
@@ -2233,6 +2235,25 @@ function flushSaveProgress() {
   progressBar.style.width = `${percent}%`;
   progressText.textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
 }
+// Most saves finish before anyone could read a dialog, so the progress card
+// blocks input at once but stays invisible, and fades in only for a save that
+// is still running after the delay. A brief card flashed the whole window.
+const SAVE_PROGRESS_REVEAL_DELAY_MS = 500;
+let saveProgressRevealTimer = null;
+function showSaveProgress() {
+  progressModal.classList.remove("revealed");
+  showModal(progressModal);
+  saveProgressRevealTimer = setTimeout(() => {
+    saveProgressRevealTimer = null;
+    progressModal.classList.add("revealed");
+  }, SAVE_PROGRESS_REVEAL_DELAY_MS);
+}
+function hideSaveProgress() {
+  clearTimeout(saveProgressRevealTimer);
+  saveProgressRevealTimer = null;
+  hideModal(progressModal);
+  progressModal.classList.remove("revealed");
+}
 void listenWithRetry("track-save-progress", event => {
   const { jobId, completed, total } = event.payload;
   if (jobId !== activeSaveJob || !total) return;
@@ -2286,7 +2307,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
   savingChanges = true;
   updateControls();
   activeSaveJob = `${Date.now()}-${crypto.randomUUID()}`;
-  showModal(progressModal);
+  showSaveProgress();
   progressText.textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
   progressBar.style.width = "0%";
   progressBar.classList.add("indeterminate");
@@ -2342,7 +2363,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
       for (const track of removed) saveRemovalIds.delete(track.id);
       if (removed.length) status(`Removed ${removed.length} track${removed.length === 1 ? "" : "s"} from the list.${saveFailureRecords.length ? ` ${saveFailureRecords.length} track${saveFailureRecords.length === 1 ? "" : "s"} could not be saved and ${saveFailureRecords.length === 1 ? "remains" : "remain"} in the list.` : ""}`);
     }
-    hideModal(progressModal);
+    hideSaveProgress();
     updateControls();
     continueQueuedClose();
   }

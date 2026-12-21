@@ -151,7 +151,7 @@ function saveHarness() {
     savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
     activeSaveJob: null, saveProgressFrame: null, selectionControlsCacheValid: true, closeRequestedAfterSave: false,
     crypto: { randomUUID: () => "test-job" }, console,
-    updateControls() {}, showModal() {}, hideModal() {}, status() {}, render() {},
+    updateControls() {}, showModal() {}, hideModal() {}, showSaveProgress() {}, hideSaveProgress() {}, status() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false,
     releaseActiveTempCoverPath() {}, invalidateCells() {}, dirtyCounter: { bump() {} },
     progressModal: {}, progressText: {}, progressBar: { style: {}, classList: { add() {}, toggle() {} } },

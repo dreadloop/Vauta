@@ -1855,6 +1855,20 @@ body > footer #track-count {
   backdrop-filter: blur(3px);
 }
 
+/* The save card blocks input as soon as a save starts, but main.js reveals it
+   only when the save outlasts a short delay, so quick saves do not dim and blur
+   the window. Only opacity animates; the backdrop switches on while invisible. */
+#progress-modal {
+  cursor: progress;
+  transition: opacity var(--motion-base) ease-out;
+}
+
+#progress-modal:not(.revealed) {
+  opacity: 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
 .modal-card {
   width: min(460px, calc(100vw - 32px));
   padding: var(--space-24);

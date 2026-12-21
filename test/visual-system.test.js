@@ -188,6 +188,15 @@ test("unsaved edits and warnings use separate colors", () => {
   }
 });
 
+test("the save card stays invisible until main.js reveals it, and only its opacity animates", () => {
+  const hidden = rule(stylesheet, "#progress-modal:not(.revealed)");
+  assert.equal(declaration(hidden, "opacity"), "0");
+  assert.equal(declaration(hidden, "background"), "transparent");
+  assert.equal(declaration(hidden, "backdrop-filter"), "none");
+  assert.equal(declared(stylesheet, "#progress-modal", "transition"), "opacity var(--motion-base) ease-out");
+  assert.equal(declared(stylesheet, "#progress-modal", "cursor"), "progress");
+});
+
 test("a disabled link button is dimmed only by the shared disabled opacity", () => {
   assert.equal(declared(formatterStylesheet, ".link-button:disabled", "color"), declared(formatterStylesheet, "button", "color"));
 });

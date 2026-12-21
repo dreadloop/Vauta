@@ -188,6 +188,49 @@ test("a filename rename invalidates the cached dirty count only when a track cha
   assert.equal(run1(false).counter.bumps, 0);
 });
 
+test("Save reads Saving… while a save runs and Save all otherwise", () => {
+  const context = toolbarContext([dirtyTrack(1)]);
+  context.savingChanges = true;
+  context.updateControls();
+  assert.equal(context.elements.saveLabel.textContent, "Saving…");
+  assert.equal(context.elements.saveButton.attributes["aria-label"], "Saving…");
+  assert.equal(context.elements.saveButton.disabled, true);
+  context.savingChanges = false;
+  context.updateControls();
+  assert.equal(context.elements.saveLabel.textContent, "Save all");
+  assert.equal(context.elements.saveButton.attributes["aria-label"], "Save all");
+});
+
+test("the save card blocks input at once and appears only if the save outlasts the delay", () => {
+  const timers = new Map();
+  let nextTimer = 0;
+  const classes = new Set();
+  const calls = [];
+  const context = {
+    progressModal: { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } },
+    showModal: modal => calls.push(["show", modal]), hideModal: modal => calls.push(["hide", modal]),
+    setTimeout: (callback, delay) => { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
+    clearTimeout: id => timers.delete(id),
+  };
+  run(context, ["const SAVE_PROGRESS_REVEAL_DELAY_MS", 'void listenWithRetry("track-save-progress"']);
+
+  // A quick save: the modal opens to block input, the timer is cancelled, and the card never shows.
+  context.showSaveProgress();
+  assert.deepEqual(calls, [["show", context.progressModal]]);
+  assert.equal(classes.has("revealed"), false);
+  assert.equal([...timers.values()][0].delay, 500);
+  context.hideSaveProgress();
+  assert.equal(timers.size, 0, "finishing the save cancels the reveal");
+  assert.equal(classes.has("revealed"), false);
+
+  // A slow save: the card is revealed once the delay passes and reset when the save ends.
+  context.showSaveProgress();
+  [...timers.values()][0].callback();
+  assert.equal(classes.has("revealed"), true);
+  context.hideSaveProgress();
+  assert.equal(classes.has("revealed"), false, "the next save starts hidden again");
+});
+
 function saveContext(result) {
   const live = track(1);
   Object.assign(live, trackState.trackPatch(live, { title: "Edited" }));
@@ -198,7 +241,7 @@ function saveContext(result) {
     queueTempCoverCleanup() {}, forgetTrackCoverLoads() {}, removeTracks() {}, showSaveErrors() {},
     savingChanges: false, revertingSelection: false, filenameRenameInProgress: false, activeSaveJob: null, saveProgressFrame: null,
     selectionControlsCacheValid: true, closeRequestedAfterSave: false, crypto: { randomUUID: () => "job" },
-    updateControls() {}, showModal() {}, hideModal() {}, status() {}, statusError() {}, render() {},
+    updateControls() {}, showModal() {}, hideModal() {}, showSaveProgress() {}, hideSaveProgress() {}, status() {}, statusError() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false, releaseActiveTempCoverPath() {}, invalidateCells() {},
     dirtyCounter: counter, progressModal: {}, progressText: {}, progressBar: { style: {}, classList: { add() {}, toggle() {} } }, flushSaveProgress() {}, continueQueuedClose() {},
     enforceHistoryBudget() {}, invoke: async () => result(live),

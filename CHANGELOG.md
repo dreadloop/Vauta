@@ -20,6 +20,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   stand out more in the light theme.
 - Load and recovery warnings use a redder orange than the amber unsaved-edit
   marks, and dark-theme Find highlights are a cleaner yellow.
+- Saving no longer dims and blurs the window for a moment. **Save all** reads
+  **Saving…** while a save runs, and the progress dialog appears only for a save
+  that takes longer than half a second.
 
 ## 1.3.1
 
