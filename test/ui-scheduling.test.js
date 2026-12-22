@@ -141,7 +141,7 @@ test("save progress keeps plain rAF scheduling and draws the latest count once p
   const frames = [];
   let listener;
   const context = { countText,
-    activeSaveJob: 7, pendingSaveProgress: { jobId: null, completed: 0, total: 0 },
+    activeSaveJob: 7, PREPARING_PERCENT: 90, pendingSaveProgress: { jobId: null, phase: "", completed: 0, total: 0 },
     progressBar: { style: {}, classList: { add() {}, toggle() {} } }, progressText: { textContent: "" },
     listenWithRetry: (name, callback) => { assert.equal(name, "track-save-progress"); listener = callback; return Promise.resolve(); },
     requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
@@ -149,16 +149,22 @@ test("save progress keeps plain rAF scheduling and draws the latest count once p
     statusError() {},
   };
   runMainSlices(context, ["let saveProgressFrame = null;", "async function saveAll("]);
-  listener({ payload: { jobId: 7, completed: 1, total: 4 } });
-  listener({ payload: { jobId: 7, completed: 3, total: 4 } });
-  listener({ payload: { jobId: 6, completed: 4, total: 4 } });
+  listener({ payload: { jobId: 7, phase: "preparing", completed: 1, total: 4 } });
+  listener({ payload: { jobId: 7, phase: "preparing", completed: 2, total: 4 } });
+  listener({ payload: { jobId: 6, phase: "preparing", completed: 4, total: 4 } });
   assert.equal(frames.length, 1);
   frames.shift()();
-  assert.equal(context.progressText.textContent, "Saving 3 of 4 tracks…");
-  assert.equal(context.progressBar.style.width, "75%");
+  assert.equal(context.progressText.textContent, "Preparing 2 of 4 tracks…");
+  assert.equal(context.progressBar.style.width, "45%");
 
-  listener({ payload: { jobId: 7, completed: 4, total: 4 } });
+  listener({ payload: { jobId: 7, phase: "installing", completed: 0, total: 3 } });
   assert.equal(frames.length, 1, "a later event schedules a fresh frame");
+  frames.shift()();
+  assert.equal(context.progressText.textContent, "Saving 0 of 3 tracks…", "a track that could not be prepared leaves the total");
+  assert.equal(context.progressBar.style.width, "90%", "the bar does not go back when replacing starts");
+  listener({ payload: { jobId: 7, phase: "installing", completed: 3, total: 3 } });
+  frames.shift()();
+  assert.equal(context.progressBar.style.width, "100%");
 });
 
 test("the e2e harness activates the native window before every sequential journey", () => {

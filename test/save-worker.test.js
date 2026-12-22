@@ -19,24 +19,28 @@ test("disk-heavy saving runs outside the Tauri command thread", async () => {
   assert.match(command, /save_tracks_blocking\(admission\.tracks, job_id, app\.clone\(\)\)/);
 });
 
-test("save progress counts only tracks that reached installation", async () => {
+test("installation progress counts only tracks that reached it, and staging reports as preparing", async () => {
   const source = await readFile(path.join(projectRoot, "src-tauri", "src", "save_transaction.rs"), "utf8");
   const saveWorker = source.match(/fn save_tracks_blocking\([\s\S]+?\n\}/)?.[0];
 
   assert(saveWorker, "blocking save worker was not found");
   assert.match(saveWorker, /let install_total = prepared\.len\(\);/);
-  assert.match(saveWorker, /completed: 0,[\s\S]+?total: install_total/);
-  assert.match(saveWorker, /completed: installed \+ 1,[\s\S]+?total: install_total/);
-  assert.doesNotMatch(saveWorker, /let total = tracks\.len\(\);/);
+  const reports = [...saveWorker.matchAll(/emit_save_progress\(([\s\S]+?)\);/g)].map(match => match[1].replace(/\s+/g, " ").replace(/^ |,? $/g, ""));
+  assert.deepEqual(reports, [
+    "&app, &job_id, SavePhase::Preparing, completed, tracks.len()",
+    "&app, &job_id, SavePhase::Installing, 0, install_total",
+    "&app, &job_id, SavePhase::Installing, installed + 1, install_total",
+  ]);
 });
 
-test("save staging runs on bounded worker threads while keeping result order", async () => {
+// The Rust test staging_reports_every_attempt_in_order_and_keeps_results_index_ordered
+// covers result order; how many threads run is visible only in the source.
+test("save staging runs on bounded worker threads", async () => {
   const source = await readFile(path.join(projectRoot, "src-tauri", "src", "save_transaction.rs"), "utf8");
-  const saveWorker = source.match(/fn save_tracks_blocking\([\s\S]+?\n\}/)?.[0];
+  const staging = source.match(/fn stage_tracks\([\s\S]+?\n\}/)?.[0];
 
-  assert(saveWorker, "blocking save worker was not found");
-  assert.match(saveWorker, /std::thread::scope/);
-  assert.match(saveWorker, /std::thread::available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
-  assert.match(saveWorker, /\(0\.\.tracks\.len\(\)\)\.map\(\|_\| None\)\.collect::<Vec<_>>\(\)/);
-  assert.match(saveWorker, /results[\s\S]+?\.lock\(\)[\s\S]+?unwrap_or_else\(std::sync::PoisonError::into_inner\)\[index\] = Some\(result\)/);
+  assert(staging, "staging worker was not found");
+  assert.match(staging, /std::thread::scope/);
+  assert.match(staging, /std::thread::available_parallelism\(\)[\s\S]+?\.clamp\(1, 8\)/);
+  assert.match(staging, /for _ in 0\.\.worker_count/);
 });

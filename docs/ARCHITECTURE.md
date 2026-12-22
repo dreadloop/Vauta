@@ -401,7 +401,10 @@ Rust emits:
 
 - `track-load-progress`: ordered track batches plus scan/load counters, completion,
   limit status, and categorized, bounded import issues;
-- `track-save-progress`: installed/total counts for the current job;
+- `track-save-progress`: `{jobId, phase, completed, total}`. In the `preparing` phase
+  `completed` counts staging attempts, failures included, and nothing on disk has
+  changed yet; in `installing` it counts replaced originals of the tracks that
+  were prepared. Events are at least 100 ms apart while preparing;
 - `artwork-drag-hint`: `{sessionId, phase, hasImageFile}` on the main window;
   phases are `enter`, `leave`, and `drop`, and the session ID rejects stale hints;
 - `filename-rename-plan-progress`: completed/total tag reads for the active preview;

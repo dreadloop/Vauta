@@ -480,7 +480,8 @@ corner earmark. On macOS, the red window close button also shows the native
 unsaved-change dot while any track is dirty. Saving, undoing, or reverting all
 changes clears it; failed or partially saved edits keep it visible.
 Vauta ignores clicks and edits while a save runs. A save that is still running
-after half a second shows a progress dialog that tracks the installation phase. Preparation failures are shown per
+after half a second shows a progress dialog that counts tracks as Vauta prepares their new files, then as
+it replaces the originals. Preparation failures are shown per
 file. If a failure occurs after a multi-file installation starts, Vauta rolls that
 prepared batch back.
 

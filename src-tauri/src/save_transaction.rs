@@ -144,10 +144,20 @@ impl SaveResult {
     }
 }
 
+/// `Preparing` counts attempted staged copies, before any original changes.
+/// `Installing` counts originals replaced.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SavePhase {
+    Preparing,
+    Installing,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveProgress {
     job_id: String,
+    phase: SavePhase,
     completed: usize,
     total: usize,
 }
@@ -799,6 +809,75 @@ pub(crate) fn prepare_save(index: usize, track: &TrackSaveInfo) -> Result<Prepar
     .map_err(|error| error.to_string())
 }
 
+/// Stages each file before its original moves. A failure here affects only that
+/// track; the remaining safely staged tracks can still be saved. Staging is
+/// disk-bound and independent per track, so it runs on bounded worker threads;
+/// results stay index-ordered so conflict resolution can rely on deterministic
+/// ordering. `on_attempted` receives the number of tracks attempted so far,
+/// failures included, one call at a time and in increasing order.
+fn stage_tracks(
+    tracks: &[TrackSaveInfo],
+    planned_paths: &[(PathBuf, PathBuf)],
+    on_attempted: impl FnMut(usize) + Send,
+) -> Vec<Result<PreparedSave, SaveFailure>> {
+    let worker_count = std::thread::available_parallelism()
+        .map(|parallelism| parallelism.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let results = Mutex::new((0..tracks.len()).map(|_| None).collect::<Vec<_>>());
+    let attempted = Mutex::new((0_usize, on_attempted));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= tracks.len() {
+                    break;
+                }
+                let track = &tracks[index];
+                let (staged, backup) = &planned_paths[index];
+                let result = prepare_save_at(index, track, staged.clone(), backup.clone())
+                    .map_err(|error| error.failure(index, track.filename.clone()));
+                results
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)[index] = Some(result);
+                let mut attempted = attempted
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                attempted.0 += 1;
+                let completed = attempted.0;
+                (attempted.1)(completed);
+            });
+        }
+    });
+    results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(100);
+
+fn emit_save_progress(
+    app: &tauri::AppHandle,
+    job_id: &str,
+    phase: SavePhase,
+    completed: usize,
+    total: usize,
+) {
+    let _ = app.emit(
+        "track-save-progress",
+        SaveProgress {
+            job_id: job_id.to_string(),
+            phase,
+            completed,
+            total,
+        },
+    );
+}
+
 fn save_tracks_blocking(
     tracks: Vec<TrackSaveInfo>,
     job_id: String,
@@ -860,40 +939,14 @@ fn save_tracks_blocking(
     };
     let mut preparation_guard = SavePreparationGuard(Some(preparation_path));
 
-    // Stage each file before moving its original. A failure here affects only that
-    // track; the remaining safely staged tracks can still be saved. Staging is
-    // disk-bound and independent per track, so it runs on bounded worker threads;
-    // results stay index-ordered so the conflict resolution below can rely on
-    // deterministic ordering.
-    let worker_count = std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(1)
-        .clamp(1, 8);
-    let staged: Vec<Option<Result<PreparedSave, SaveFailure>>> = {
-        let results = Mutex::new((0..tracks.len()).map(|_| None).collect::<Vec<_>>());
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for _ in 0..worker_count {
-                scope.spawn(|| loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= tracks.len() {
-                        break;
-                    }
-                    let track = &tracks[index];
-                    let (staged, backup) = &planned_paths[index];
-                    let result = prepare_save_at(index, track, staged.clone(), backup.clone())
-                        .map_err(|error| error.failure(index, track.filename.clone()));
-                    results
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)[index] = Some(result);
-                });
-            }
-        });
-        results
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
-    for result in staged.into_iter().flatten() {
+    let mut last_staging_emit = Instant::now();
+    let staged = stage_tracks(&tracks, &planned_paths, |completed| {
+        if last_staging_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+            emit_save_progress(&app, &job_id, SavePhase::Preparing, completed, tracks.len());
+            last_staging_emit = Instant::now();
+        }
+    });
+    for result in staged {
         match result {
             Ok(save) => prepared.push(save),
             Err(failure) => failed.push(failure),
@@ -935,14 +988,7 @@ fn save_tracks_blocking(
     }
 
     let install_total = prepared.len();
-    let _ = app.emit(
-        "track-save-progress",
-        SaveProgress {
-            job_id: job_id.clone(),
-            completed: 0,
-            total: install_total,
-        },
-    );
+    emit_save_progress(&app, &job_id, SavePhase::Installing, 0, install_total);
     let journal = SaveJournal::from_prepared(&prepared);
     let journal_path = match create_save_journal(&app_data_dir, &journal) {
         Ok(path) => path,
@@ -1024,7 +1070,6 @@ fn save_tracks_blocking(
         return transaction_failure_result(&tracks, &prepared, failed, None, root_error);
     }
 
-    const INSTALL_EMIT_INTERVAL: Duration = Duration::from_millis(100);
     const INSTALL_EMIT_STRIDE: usize = 64;
     let mut last_install_emit = Instant::now();
     for (installed, save) in prepared.iter().enumerate() {
@@ -1049,15 +1094,14 @@ fn save_tracks_blocking(
         let is_final_install = installed + 1 == install_total;
         if is_final_install
             || installed % INSTALL_EMIT_STRIDE == 0
-            || last_install_emit.elapsed() >= INSTALL_EMIT_INTERVAL
+            || last_install_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
         {
-            let _ = app.emit(
-                "track-save-progress",
-                SaveProgress {
-                    job_id: job_id.clone(),
-                    completed: installed + 1,
-                    total: install_total,
-                },
+            emit_save_progress(
+                &app,
+                &job_id,
+                SavePhase::Installing,
+                installed + 1,
+                install_total,
             );
             last_install_emit = Instant::now();
         }
@@ -3479,6 +3523,44 @@ mod tests {
         );
         assert!(first_save.backup.exists());
         assert!(second_save.backup.exists());
+    }
+
+    #[test]
+    fn staging_reports_every_attempt_in_order_and_keeps_results_index_ordered() {
+        let root = TestDirectory::new();
+        let mut tracks = Vec::new();
+        for index in 0..24 {
+            let filename = format!("track-{index}.mp3");
+            if index != 5 {
+                write_tagged_mp3(&root.0.join(&filename), Vec::new());
+            }
+            tracks.push(track_to_save(&root.0, &filename));
+        }
+        let planned = tracks
+            .iter()
+            .map(|_| {
+                (
+                    super::transaction_path(&root.0, ".staged").unwrap(),
+                    super::transaction_path(&root.0, ".backup").unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut reported = Vec::new();
+
+        let staged = super::stage_tracks(&tracks, &planned, |completed| reported.push(completed));
+
+        assert_eq!(reported, (1..=24).collect::<Vec<_>>());
+        let indexes = staged
+            .iter()
+            .map(|result| match result {
+                Ok(save) => (save.index, true),
+                Err(failure) => (failure.index, false),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            indexes,
+            (0..24).map(|index| (index, index != 5)).collect::<Vec<_>>()
+        );
     }
 
     #[test]

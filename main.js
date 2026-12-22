@@ -2425,17 +2425,23 @@ function dismissSaveErrors() {
 $("#close-save-errors").onclick = dismissSaveErrors;
 // Closing discards the retry choices, so a stray click on the backdrop does not.
 installDialogDismissal({ document, modal: saveErrorModal, dismiss: dismissSaveErrors, backdrop: false });
-const pendingSaveProgress = { jobId: null, completed: 0, total: 0 };
+// Preparing the replacement files takes nearly all of a save, so it fills most
+// of the bar. Replacing the originals fills the rest.
+const PREPARING_PERCENT = 90;
+const pendingSaveProgress = { jobId: null, phase: "", completed: 0, total: 0 };
 let saveProgressFrame = null;
 function flushSaveProgress() {
   saveProgressFrame = null;
-  const { jobId, completed, total } = pendingSaveProgress;
+  const { jobId, phase, completed, total } = pendingSaveProgress;
   pendingSaveProgress.jobId = null;
   if (jobId !== activeSaveJob || !total) return;
-  const percent = Math.round((completed / total) * 100);
+  const preparing = phase === "preparing";
+  const percent = Math.round(preparing
+    ? (completed / total) * PREPARING_PERCENT
+    : PREPARING_PERCENT + (completed / total) * (100 - PREPARING_PERCENT));
   progressBar.classList.toggle("indeterminate", percent === 0);
   progressBar.style.width = `${percent}%`;
-  progressText.textContent = `Saving ${completed.toLocaleString()} of ${countText(total, "track")}…`;
+  progressText.textContent = `${preparing ? "Preparing" : "Saving"} ${completed.toLocaleString()} of ${countText(total, "track")}…`;
 }
 // Most saves finish before anyone could read a dialog, so the progress card
 // blocks input at once but stays invisible, and fades in only for a save that
@@ -2460,9 +2466,10 @@ function hideSaveProgress() {
   progressModal.classList.remove("revealed");
 }
 void listenWithRetry("track-save-progress", event => {
-  const { jobId, completed, total } = event.payload;
+  const { jobId, phase, completed, total } = event.payload;
   if (jobId !== activeSaveJob || !total) return;
   pendingSaveProgress.jobId = jobId;
+  pendingSaveProgress.phase = phase;
   pendingSaveProgress.completed = completed;
   pendingSaveProgress.total = total;
   if (saveProgressFrame === null) saveProgressFrame = requestAnimationFrame(flushSaveProgress);
@@ -2513,7 +2520,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
   updateControls();
   activeSaveJob = `${Date.now()}-${crypto.randomUUID()}`;
   showSaveProgress();
-  progressText.textContent = `Saving ${countText(changed.length, "track")}…`;
+  progressText.textContent = `Preparing ${countText(changed.length, "track")}…`;
   progressBar.style.width = "0%";
   progressBar.classList.add("indeterminate");
   try {

@@ -10,6 +10,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - **Home**, **End**, **Page Up**, **Page Down**, and **Ctrl/Cmd+Arrow** move
   around the grid, and **Shift** with any of them extends the selection.
 
+### Changed
+
+- The save progress bar now moves while Vauta prepares the new files, which is
+  most of a long save, instead of only at the end.
+
 ### Fixed
 
 - Pasting or typing Track # and Track Total together, or Disc # and Disc Total,
