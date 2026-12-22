@@ -57,9 +57,9 @@ Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
 
 ## Downloads
 
-Vauta 1.4.0 targets Apple Silicon Macs. The app is ad hoc signed and is not
+Vauta 1.4.1 targets Apple Silicon Macs. The app is ad hoc signed and is not
 notarized by Apple. See [GitHub Releases](https://github.com/dreadloop/Vauta/releases)
-for published downloads and the [release notes](docs/releases/1.4.0.md) for
+for published downloads and the [release notes](docs/releases/1.4.1.md) for
 installation instructions and known limits. Windows, Linux, and Intel Mac
 downloads have not been verified.
 

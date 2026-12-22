@@ -5,6 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+## 1.4.1
+
+See [Vauta 1.4.1](docs/releases/1.4.1.md) for download instructions.
+
 ### Added
 
 - **Home**, **End**, **Page Up**, **Page Down**, and **Ctrl/Cmd+Arrow** move
