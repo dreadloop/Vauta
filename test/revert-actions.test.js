@@ -24,7 +24,7 @@ function controlsHarness({ cells = ["title"], tracks = [track({ title: "Edited",
     if (!elements.has(selector)) elements.set(selector, { disabled: null, textContent: "", classList: { toggle() {} }, toggleAttribute() {} });
     return elements.get(selector);
   };
-  const context = {
+  const context = { countText: trackState.countText,
     editable, selectionRect: null,
     state: { selected, editing: null, tracks, tracksById: new Map(tracks.map(item => [item.id, item])), rowsByTrackId: new Map(tracks.map((item, row) => [item.id, row])) },
     saveWaiting: false, savingChanges: false, revertingSelection: false,

@@ -124,9 +124,14 @@ export function recoveryWorkflowLabel(workflow) {
   return workflow === "filenameRename" ? "Filename rename" : workflow === "save" ? "Save" : "Startup";
 }
 
+// A count with its noun, such as "1 track" or "12,000 tracks".
+export function countText(count, noun) {
+  return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 export function removalWarning(changed, selected) {
   const subject = selected === 1 ? "Removing this track" : "Removing the selected tracks";
-  return `${changed} selected track${changed === 1 ? " has" : "s have"} unsaved changes. ${subject} will discard those changes.`;
+  return `${countText(changed, "selected track")} ${changed === 1 ? "has" : "have"} unsaved changes. ${subject} will discard those changes.`;
 }
 
 // Reserve both current and saved strings at each field's largest admitted

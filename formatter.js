@@ -1,5 +1,5 @@
 import { installZoomControls } from "./zoom.js";
-import { errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, isDarkTheme, resolveTheme } from "./track-state.js";
+import { countText, errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, isDarkTheme, resolveTheme } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 // Must match the refusal in begin_filename_rename (src-tauri/src/lib.rs).
@@ -32,7 +32,7 @@ const schemeInput = $("#filename-scheme");
 function locked() { return state.applying || state.confirming || state.closed; }
 function updating() { return state.processing || previewTimer !== null || state.revision !== state.processedRevision; }
 function canRename() { return !locked() && !updating() && Boolean(state.preview?.readyCount); }
-function fileCountText(count) { return `${count.toLocaleString()} file${count === 1 ? "" : "s"}`; }
+function fileCountText(count) { return countText(count, "file"); }
 
 function rowControl(path, kind) {
   return [...document.querySelectorAll(`[data-row-action="${kind}"]`)].find(button => button.dataset.sourcePath === path);
@@ -125,7 +125,7 @@ function refreshCounts() {
       : current.waiting ? `Fix the filename pattern to preview ${fileCountText(current.waiting)}`
       : state.completed ? `${current.renamed.toLocaleString()} renamed · ${current.unchanged.toLocaleString()} unchanged · ${current.failed.toLocaleString()} not renamed`
         // The filters above carry the counts; this line adds only what the rename will leave out.
-        : current.failed ? (current.ready ? `${current.failed.toLocaleString()} problem file${current.failed === 1 ? "" : "s"} will be skipped` : "No files can be renamed")
+        : current.failed ? (current.ready ? `${countText(current.failed, "problem file")} will be skipped` : "No files can be renamed")
           : current.ready ? "" : "Every filename already matches the pattern";
 }
 
@@ -511,7 +511,7 @@ $("#rename-files").onclick = () => {
   $("#warning-title").textContent = `${label}?`;
   $("#accept-warning").textContent = label;
   const problems = formatterCounts(state.entries).failed;
-  $("#warning-skipped").textContent = `${problems.toLocaleString()} problem file${problems === 1 ? " will" : "s will"} be skipped.`;
+  $("#warning-skipped").textContent = `${countText(problems, "problem file")} will be skipped.`;
   $("#warning-skipped").classList.toggle("hidden", !problems);
   $("#formatter-app").inert = true;
   $("#warning-modal").classList.remove("hidden");

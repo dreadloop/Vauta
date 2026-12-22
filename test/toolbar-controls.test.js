@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { createCellSelection, selectionRectangleDelta } from "../track-state.js";
+import { countText, createCellSelection, selectionRectangleDelta } from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
 
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
@@ -24,7 +24,7 @@ function selectionControlsContext(overrides = {}) {
     return buttons.get(selector);
   };
   const selected = createCellSelection(["title", "artist"]);
-  const context = {
+  const context = { countText,
     $: button, buttons,
     state: { editing: null, selected },
     saveWaiting: false, savingChanges: false, revertingSelection: false,
@@ -90,7 +90,7 @@ test("Clear selection button clears the selection and cancels a drag in progress
 
 function cleanListContext({ tracks, savingChanges = false, revertingSelection = false }) {
   const calls = [];
-  const context = {
+  const context = { countText,
     cleanList: {}, state: { tracks }, savingChanges, revertingSelection, calls,
     closeToolsMenu: () => calls.push("closeToolsMenu"),
     removeTracks: removed => calls.push(["removeTracks", removed.map(track => track.id)]),

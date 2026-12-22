@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { createDirtyCounter } from "../track-state.js";
+import { countText, createDirtyCounter } from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
 
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
@@ -90,7 +90,7 @@ test("the indicator and the Save controls read the same cached dirty count", () 
   const tracks = [{ dirty: true }, { dirty: false }, { dirty: true }];
   const dirtyCounter = createDirtyCounter();
   const dirtyCount = element();
-  const context = {
+  const context = { countText,
     artworkDropPreview: { refresh() {} }, state: { tracks }, saveWaiting: false, savingChanges: false, revertingSelection: false,
     filenameRenameInProgress: false, startupRecoveryBlocked: false,
     saveButton: element(), saveErrorModal: element(), cleanList: element(), openDirectory: element(), openMusicEmpty: element(),

@@ -36,7 +36,7 @@ function toolbarContext(tracks) {
   };
   const disabledButton = () => ({ disabled: null });
   const documentEdited = [];
-  const context = {
+  const context = { countText: trackState.countText,
     ...elements, elements, documentEdited,
     artworkDropPreview: { refresh() {} }, state: { tracks }, saveWaiting: false, savingChanges: false, revertingSelection: false,
     filenameRenameInProgress: false, startupRecoveryBlocked: false,

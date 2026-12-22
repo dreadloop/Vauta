@@ -1,4 +1,5 @@
 import vm from "node:vm";
+import { countText } from "../track-state.js";
 import { sourceSection } from "./helpers/source-section.js";
 import { runMainSlices } from "./helpers/main-slices.js";
 import assert from "node:assert/strict";
@@ -139,7 +140,7 @@ test("drag painting uses the hidden-aware scheduler and cancelling a drag cancel
 test("save progress keeps plain rAF scheduling and draws the latest count once per frame", () => {
   const frames = [];
   let listener;
-  const context = {
+  const context = { countText,
     activeSaveJob: 7, pendingSaveProgress: { jobId: null, completed: 0, total: 0 },
     progressBar: { style: {}, classList: { add() {}, toggle() {} } }, progressText: { textContent: "" },
     listenWithRetry: (name, callback) => { assert.equal(name, "track-save-progress"); listener = callback; return Promise.resolve(); },

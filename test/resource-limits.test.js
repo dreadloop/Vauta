@@ -249,7 +249,7 @@ test("OS-open rejections remain a session report and do not contaminate another 
   const h = startupOpenHarness();
   h.fire("open-paths-rejected", 3);
   assert.match(h.status(), /^3 file-open requests/);
-  const context = { MAX_SESSION_TRACKS: 50000, MAX_IMPORT_ISSUE_DETAILS: 100,
+  const context = { countText: model.countText, MAX_SESSION_TRACKS: 50000, MAX_IMPORT_ISSUE_DETAILS: 100,
     state: { tracks: [], loadingJobs: new Map([[1, { loaded: 0, issueCounts: { ...counts }, localIssues: [] }]]) },
     status: message => messages.push(message), listenWithRetry: () => Promise.resolve(),
     statusWithImportIssues() { assert.fail("A clean import inherited unrelated queue failures"); },

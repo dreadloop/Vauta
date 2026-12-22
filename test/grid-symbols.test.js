@@ -142,7 +142,7 @@ test("a track whose save failed keeps a labelled warning until it saves or its e
 test("Save is marked as holding unsaved changes only while a track is dirty", () => {
   const classes = new Map();
   const control = () => ({ disabled: false, textContent: "", setAttribute() {}, classList: { toggle() {} } });
-  const context = {
+  const context = { countText: state.countText,
     artworkDropPreview: { refresh() {} },
     state: { tracks: [{}] },
     saveWaiting: false, savingChanges: false, revertingSelection: false, filenameRenameInProgress: false, startupRecoveryBlocked: false,

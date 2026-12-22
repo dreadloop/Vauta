@@ -1,5 +1,5 @@
 import {
-  createBoundedSearchIndex, createFieldMaskIndex, fieldMaskIncludes, fillEmptyAction,
+  countText, createBoundedSearchIndex, createFieldMaskIndex, fieldMaskIncludes, fillEmptyAction,
   findEmptyFieldMatches, findMatchIndexFromAnchor, findReplaceAction, findTextSpans, findTrackMatches,
   isImeKey, maxFindReplaceUndoBytes, tagFieldDefinitions,
 } from "./track-state.js";
@@ -78,11 +78,11 @@ export function installFindReplace({
     else replaceAll.removeAttribute("title");
     if (emptyMode) {
       if (!hasMatches) findResults.textContent = "No empty fields";
-      else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length.toLocaleString()} empty field${findState.matches.length === 1 ? "" : "s"}`;
+      else if (findState.currentIndex < 0) findResults.textContent = countText(findState.matches.length, "empty field");
       else findResults.textContent = `${(findState.currentIndex + 1).toLocaleString()} of ${findState.matches.length.toLocaleString()}`;
     } else if (!findState.query) findResults.textContent = "";
     else if (!hasMatches) findResults.textContent = "No matching fields";
-    else if (findState.currentIndex < 0) findResults.textContent = `${findState.matches.length.toLocaleString()} matching field${findState.matches.length === 1 ? "" : "s"}`;
+    else if (findState.currentIndex < 0) findResults.textContent = countText(findState.matches.length, "matching field");
     else findResults.textContent = `${(findState.currentIndex + 1).toLocaleString()} of ${findState.matches.length.toLocaleString()}`;
   }
   // Matched text is wrapped in <mark> so the hit shows inside the cell. Only
@@ -405,8 +405,8 @@ export function installFindReplace({
   });
 
   function replacementStatus(plan, emptyMode = findState.emptyFields) {
-    const fields = `${plan.fieldCount} field${plan.fieldCount === 1 ? "" : "s"}`;
-    const tracks = `${plan.trackCount} track${plan.trackCount === 1 ? "" : "s"}`;
+    const fields = countText(plan.fieldCount, "field");
+    const tracks = countText(plan.trackCount, "track");
     return emptyMode ? `Filled ${fields} across ${tracks}.` : `Replaced text in ${fields} across ${tracks}.`;
   }
   function noChangeStatus(emptyMode = findState.emptyFields) {

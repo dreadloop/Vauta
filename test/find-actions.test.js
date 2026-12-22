@@ -216,7 +216,7 @@ test("a render repaints Find highlights only when they are stale, after the cell
 test("the toolbar refresh updates Find along with the history and selection controls", () => {
   const log = [];
   const element = () => ({ disabled: null, textContent: "", classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [] });
-  const context = {
+  const context = { countText: state.countText,
     artworkDropPreview: { refresh() {} }, state: { tracks: [] }, saveWaiting: false, savingChanges: false, revertingSelection: false,
     filenameRenameInProgress: false, startupRecoveryBlocked: false,
     saveButton: element(), saveErrorModal: element(), cleanList: element(), openDirectory: element(), openMusicEmpty: element(),

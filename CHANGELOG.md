@@ -17,6 +17,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   refused at once instead of failing when you save.
 - **Escape** now closes the list of tracks that could not be saved and, on Windows
   and Linux, the Open dialog, as it does every other dialog.
+- Large counts in messages and dialogs are grouped, such as "Saved 12,000 tracks."
 
 ## 1.4.0
 

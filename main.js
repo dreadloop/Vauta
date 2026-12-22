@@ -10,7 +10,7 @@ import { renderShortcutSheet, shortcutKeys } from "./shortcuts.js";
 import { installDialogDismissal } from "./dialogs.js";
 import { installCustomLayoutDialog } from "./custom-layout.js";
 import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, changedCellCount, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, mergeTrackUpdates, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, changedCellCount, columnLayout, columnWidthDefaults, columnWidthMinimums, countText, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, mergeTrackUpdates, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -672,11 +672,11 @@ function coverPreparationProgress() {
     const now = Date.now();
     if (finished > 0 && finished < total && now - lastReport < COVER_PROGRESS_INTERVAL_MS) return;
     lastReport = now;
-    status(`Preparing original cover art (${finished} of ${total})…`);
+    status(`Preparing original cover art (${finished.toLocaleString()} of ${total.toLocaleString()})…`);
   };
 }
 function confirmCoverChangeWithoutUndo(kind, count) {
-  const tracks = `${count.toLocaleString()} track${count === 1 ? "" : "s"}`;
+  const tracks = countText(count, "track");
   const clearing = kind === "clear";
   $("#cover-undo-title").textContent = `${clearing ? "Clear" : "Replace"} artwork on ${tracks} without undo?`;
   $("#cover-undo-warning").textContent =
@@ -780,7 +780,7 @@ function undo() {
   if (!action) return status("Nothing to undo.");
   if (historyActionTouchesDeletingCover(action)) return status("Artwork cleanup is in progress. Try Undo again when it finishes.");
   if (!applyAction(action, false)) return;
-  state.undo.pop(); state.redo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal. Skipped restoring ${action.skippedRestorations} track${action.skippedRestorations === 1 ? "" : "s"} already open.` : "Undid last change.");
+  state.undo.pop(); state.redo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal. Skipped restoring ${countText(action.skippedRestorations, "track")} already open.` : "Undid last change.");
 }
 function redo() {
   const action = state.redo.at(-1);
@@ -817,9 +817,9 @@ function updateControls() {
   saveLabel.textContent = saveText;
   saveButton.setAttribute("aria-label", saveText);
   saveButton.classList.toggle("has-unsaved-changes", changedTracks > 0);
-  dirtyCount.textContent = `${changedTracks.toLocaleString()} unsaved track${changedTracks === 1 ? "" : "s"}`;
+  dirtyCount.textContent = countText(changedTracks, "unsaved track");
   dirtyCount.classList.toggle("hidden", changedTracks === 0);
-  trackCount.textContent = `${state.tracks.length.toLocaleString()} track${state.tracks.length === 1 ? "" : "s"}`;
+  trackCount.textContent = countText(state.tracks.length, "track");
 }
 function createSpacerRow() {
   const row = document.createElement("tr");
@@ -1449,7 +1449,7 @@ function commitEdit(value, focusGrid = true) {
   }
   stopEditing(); render();
   // updateTracks skips cells that already hold the typed value.
-  if (result && targets.length > 1) status(`Changed ${result.toLocaleString()} cell${result === 1 ? "" : "s"}.`);
+  if (result && targets.length > 1) status(`Changed ${countText(result, "cell")}.`);
   // Re-establish grid focus after replacing the input so the cell selection,
   // rather than the input's text selection, is what remains visible.
   if (focusGrid) {
@@ -1573,7 +1573,7 @@ async function pickCoverImpl(row) {
     const coverTracks = coverTrackIds.map(id => state.tracksById.get(id)).filter(Boolean);
     await installCoverImage(path, coverTracks, {
       reportProgress: coverTracks.length > 1,
-      successStatus: coverTracks.length > 1 ? `Changed cover art on ${coverTracks.length} tracks.` : "",
+      successStatus: coverTracks.length > 1 ? `Changed cover art on ${countText(coverTracks.length, "track")}.` : "",
     });
   } catch (error) {
     statusError("Could not select cover art.", error);
@@ -1692,17 +1692,17 @@ function flushLoadProgress() {
       const issues = [...progress.issues, ...job.localIssues].slice(0, MAX_IMPORT_ISSUE_DETAILS);
       const notLoaded = counts.unsupported + counts.duplicate + counts.access;
       const issueTotal = notLoaded + counts.tagRead;
-      const notLoadedWarning = notLoaded ? ` ${notLoaded} item${notLoaded === 1 ? " was" : "s were"} not loaded.` : "";
-      const tagWarning = counts.tagRead ? ` ${counts.tagRead} track${counts.tagRead === 1 ? "" : "s"} loaded with unreadable metadata and cannot be saved.` : "";
+      const notLoadedWarning = notLoaded ? ` ${countText(notLoaded, "item")} ${notLoaded === 1 ? "was" : "were"} not loaded.` : "";
+      const tagWarning = counts.tagRead ? ` ${countText(counts.tagRead, "track")} loaded with unreadable metadata and cannot be saved.` : "";
       const finalStatus = progress.limitReached
         ? `Import stopped at Vauta's ${MAX_SESSION_TRACKS.toLocaleString()}-file import limit. ${state.tracks.length.toLocaleString()} tracks are open.${notLoadedWarning}${tagWarning}`
-        : `Loaded ${job.loaded.toLocaleString()} track${job.loaded === 1 ? "" : "s"} after scanning ${progress.scanned.toLocaleString()} file${progress.scanned === 1 ? "" : "s"}.${notLoadedWarning}${tagWarning}`;
+        : `Loaded ${countText(job.loaded, "track")} after scanning ${countText(progress.scanned, "file")}.${notLoadedWarning}${tagWarning}`;
       if (issueTotal) {
         statusWithImportIssues(finalStatus, counts, issues);
       } else {
         status(finalStatus);
       }
-    } else status(`Loaded ${job.loaded.toLocaleString()} track${job.loaded === 1 ? "" : "s"}; scanned ${progress.scanned.toLocaleString()} file${progress.scanned === 1 ? "" : "s"}…`);
+    } else status(`Loaded ${countText(job.loaded, "track")}; scanned ${countText(progress.scanned, "file")}…`);
   });
   if (added) render();
   void startupOpen.drainDeferredOpenPaths();
@@ -1773,10 +1773,10 @@ importDetailsButton.onclick = () => {
   const total = notLoadedCount + counts.tagRead;
   const shown = issues.length;
   const summaryParts = [];
-  if (notLoadedCount) summaryParts.push(`${notLoadedCount} item${notLoadedCount === 1 ? " was" : "s were"} not loaded`);
-  if (counts.tagRead) summaryParts.push(`${counts.tagRead} track${counts.tagRead === 1 ? " was" : "s were"} loaded with warnings`);
+  if (notLoadedCount) summaryParts.push(`${countText(notLoadedCount, "item")} ${notLoadedCount === 1 ? "was" : "were"} not loaded`);
+  if (counts.tagRead) summaryParts.push(`${countText(counts.tagRead, "track")} ${counts.tagRead === 1 ? "was" : "were"} loaded with warnings`);
   const detailNote = shown < total
-    ? ` Showing ${shown.toLocaleString()} detail${shown === 1 ? "" : "s"}; remaining details were omitted.` : "";
+    ? ` Showing ${countText(shown, "detail")}; remaining details were omitted.` : "";
   $("#import-details-summary").textContent = `${summaryParts.join("; ")}.${detailNote}`;
   const notLoadedIssues = issues.filter(issue => issue.category !== "tagRead");
   const loadedWarningIssues = issues.filter(issue => issue.category === "tagRead");
@@ -2346,7 +2346,7 @@ cleanList.onclick = () => {
   const cleanTracks = state.tracks.filter(track => !track.dirty);
   if (!cleanTracks.length) return status("Only tracks with unsaved changes remain in the list.");
   removeTracks(cleanTracks);
-  status(`Removed ${cleanTracks.length} unchanged track${cleanTracks.length === 1 ? "" : "s"} from the list.`);
+  status(`Removed ${countText(cleanTracks.length, "unchanged track")} from the list.`);
 };
 $("#cancel-remove").onclick = () => { pendingRemovalTracks = null; hideModal(removeModal); };
 $("#confirm-remove").onclick = () => {
@@ -2394,7 +2394,7 @@ function showSaveErrors() {
   saveErrorModal.setAttribute("aria-describedby", eligible.length ? "save-error-summary save-overwrite-warning" : "save-error-summary");
   const bulk = $("#save-vauta-values-all");
   bulk.classList.toggle("hidden", eligible.length < 2);
-  bulk.textContent = `Save Vauta values for all ${eligible.length} files`;
+  bulk.textContent = `Save Vauta values for all ${countText(eligible.length, "file")}`;
   updateControls();
   showModal(saveErrorModal);
 }
@@ -2435,7 +2435,7 @@ function flushSaveProgress() {
   const percent = Math.round((completed / total) * 100);
   progressBar.classList.toggle("indeterminate", percent === 0);
   progressBar.style.width = `${percent}%`;
-  progressText.textContent = `Saving ${completed} of ${total} track${total === 1 ? "" : "s"}…`;
+  progressText.textContent = `Saving ${completed.toLocaleString()} of ${countText(total, "track")}…`;
 }
 // Most saves finish before anyone could read a dialog, so the progress card
 // blocks input at once but stays invisible, and fades in only for a save that
@@ -2491,7 +2491,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
     saveRemovalIds.clear();
     if (removeAfterSave) {
       const remaining = removeTracks(targets, true);
-      status(`Removed ${targets.length - remaining} track${targets.length - remaining === 1 ? "" : "s"} from the list.`);
+      status(`Removed ${countText(targets.length - remaining, "track")} from the list.`);
     } else status("There are no changes to save.");
     if (closeAfterSave) closeRequestedAfterSave = true;
     continueQueuedClose(); return true;
@@ -2513,7 +2513,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
   updateControls();
   activeSaveJob = `${Date.now()}-${crypto.randomUUID()}`;
   showSaveProgress();
-  progressText.textContent = `Saving ${changed.length} track${changed.length === 1 ? "" : "s"}…`;
+  progressText.textContent = `Saving ${countText(changed.length, "track")}…`;
   progressBar.style.width = "0%";
   progressBar.classList.add("indeterminate");
   try {
@@ -2544,7 +2544,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
       invalidateCells(track.id);
     }
     const saved = result.successful.length, failed = saveFailureRecords.length;
-    status(failed ? `Saved ${saved} track${saved === 1 ? "" : "s"}; ${failed} ${failed === 1 ? "remains" : "remain"} unsaved.` : `Saved ${saved} track${saved === 1 ? "" : "s"}.`, failed ? "" : "success");
+    status(failed ? `Saved ${countText(saved, "track")}; ${failed.toLocaleString()} ${failed === 1 ? "remains" : "remain"} unsaved.` : `Saved ${countText(saved, "track")}.`, failed ? "" : "success");
     render();
     if (failed) { if (!startupRecoveryBlocked) showSaveErrors(); return false; }
     return true;
@@ -2566,7 +2566,7 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
       removeTracks(removeOnSuccess, true);
       const removed = removeOnSuccess.filter(track => !state.tracksById.has(track.id));
       for (const track of removed) saveRemovalIds.delete(track.id);
-      if (removed.length) status(`Removed ${removed.length} track${removed.length === 1 ? "" : "s"} from the list.${saveFailureRecords.length ? ` ${saveFailureRecords.length} track${saveFailureRecords.length === 1 ? "" : "s"} could not be saved and ${saveFailureRecords.length === 1 ? "remains" : "remain"} in the list.` : ""}`);
+      if (removed.length) status(`Removed ${countText(removed.length, "track")} from the list.${saveFailureRecords.length ? ` ${countText(saveFailureRecords.length, "track")} could not be saved and ${saveFailureRecords.length === 1 ? "remains" : "remain"} in the list.` : ""}`);
     }
     hideSaveProgress();
     updateControls();
@@ -2711,7 +2711,7 @@ function updateSelectionControls() {
   const revertEnabled = controls.revertable && !blocked;
   const clearEnabled = controls.clearable && !blocked;
   const removeEnabled = controls.removable && !blocked;
-  selectionCount.textContent = selectedCount ? `${selectedCount.toLocaleString()} cell${selectedCount === 1 ? "" : "s"} selected` : "";
+  selectionCount.textContent = selectedCount ? `${countText(selectedCount, "cell")} selected` : "";
   selectionCount.classList.toggle("hidden", !selectedCount);
   $("#grid-wrap").classList.toggle("has-selection", selectedCount > 0);
   $("#copy-selected").disabled = !copyEnabled;
@@ -3174,7 +3174,7 @@ const filenameRenameFinishedListenerReady = listenWithRetry("filename-rename-fin
   filenameRenameInProgress = false;
   void startupOpen.drainDeferredOpenPaths();
   status(updated.length
-    ? `Updated ${updated.length} open track${updated.length === 1 ? "" : "s"} after renaming.`
+    ? `Updated ${countText(updated.length, "open track")} after renaming.`
     : "Filename operation finished. Check the result in the formatter.");
   render();
   continueQueuedClose();

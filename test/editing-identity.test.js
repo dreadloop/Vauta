@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { trackTarget } from "../track-state.js";
+import { countText, trackTarget } from "../track-state.js";
 import { mainSource, plain, runMainSlices } from "./helpers/main-slices.js";
 
 function track(id) { return { id, title: `Title ${id}`, filename: `${id}.mp3` }; }
@@ -169,7 +169,7 @@ test("choosing cover art resolves its targets by track ID after the native dialo
 test("choosing cover art for several tracks reports progress and a summary", async () => {
   const tracks = [track(1), track(2)];
   const installed = [];
-  const context = {
+  const context = { countText,
     savingChanges: false, revertingSelection: false,
     state: { tracks, tracksById: new Map(tracks.map(item => [item.id, item])) },
     selectedCells: () => [{ trackId: 2, key: "coverPath" }],

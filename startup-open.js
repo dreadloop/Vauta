@@ -1,4 +1,4 @@
-import { errorDetails, errorPresentation, maxDeferredOpenPathBytes, recoveryWorkflowLabel } from "./track-state.js";
+import { countText, errorDetails, errorPresentation, maxDeferredOpenPathBytes, recoveryWorkflowLabel } from "./track-state.js";
 
 // Startup recovery and the queue of paths opened by the operating system. They
 // share one gate: nothing opens until recovery is clear, and recovery clearing
@@ -37,8 +37,7 @@ export function installStartupOpen({
   function reportRejectedOpenPaths(count) {
     if (!Number.isSafeInteger(count) || count <= 0) return;
     rejectedOpenPathCount += count;
-    const single = rejectedOpenPathCount === 1;
-    status(`${rejectedOpenPathCount} file-open request${single ? " was" : "s were"} not loaded. Rename any file whose name has unsupported characters, or reopen the files after the current import or recovery finishes.`);
+    status(`${countText(rejectedOpenPathCount, "file-open request")} ${rejectedOpenPathCount === 1 ? "was" : "were"} not loaded. Rename any file whose name has unsupported characters, or reopen the files after the current import or recovery finishes.`);
   }
   async function drainDeferredOpenPaths() {
     if (drainingDeferredOpenPaths || isRecoveryBlocked() || isFilenameRenameInProgress()) return;
@@ -81,7 +80,7 @@ export function installStartupOpen({
   }
   function startupRecoveryDetails(statusValue) {
     const issueLines = statusValue.issues.map(issue => `${recoveryWorkflowLabel(issue.workflow)}: ${errorDetails(issue.message)}`);
-    if (statusValue.omittedIssueCount) issueLines.push(`${statusValue.omittedIssueCount} more recovery problem${statusValue.omittedIssueCount === 1 ? " was" : "s were"} omitted.`);
+    if (statusValue.omittedIssueCount) issueLines.push(`${countText(statusValue.omittedIssueCount, "more recovery problem")} ${statusValue.omittedIssueCount === 1 ? "was" : "were"} omitted.`);
     return [`Recovery folder: ${statusValue.recoveryDirectory}`, ...issueLines].join("\n");
   }
   function setRecoverySummary(message) {
@@ -114,9 +113,7 @@ export function installStartupOpen({
     document.querySelectorAll(".modal:not(.hidden)").forEach(modal => modal.classList.add("hidden"));
     document.documentElement.dataset.startupMode = "recovery";
     const count = statusValue.issues.length + (statusValue.omittedIssueCount || 0);
-    setRecoverySummary(count === 1
-      ? "1 unresolved recovery problem."
-      : `${count} unresolved recovery problems.`);
+    setRecoverySummary(`${countText(count, "unresolved recovery problem")}.`);
     startupRecovery.dataset.actionError = "";
     startupRecoveryDirectory.textContent = `Recovery folder: ${statusValue.recoveryDirectory}`;
     startupRecoveryIssues.replaceChildren(...statusValue.issues.map(issue => {
