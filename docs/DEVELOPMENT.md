@@ -78,7 +78,8 @@ listed in `build.frontendDist` in `src-tauri/tauri.conf.json`. The
 - Put pure, deterministic editing/state logic in `track-state.js` and export it for
   Node tests.
 - Keep DOM wiring, Tauri calls, and session orchestration in `main.js`. Cohesive
-  UI controllers such as `zoom.js`, `toolbar-fit.js`, `artwork-drop.js`, `startup-open.js`, `menus.js`,
+  UI controllers such as `zoom.js`, `toolbar-fit.js`, `artwork-drop.js`, `startup-open.js`,
+  `cover-preview.js`, `menus.js`,
   `settings-panel.js`, `custom-layout.js`, `dialogs.js`, `find-replace.js`, and `shortcuts.js`, and the temporary cover ownership and load queue in
   `cover-store.js`, may
   own their bounded interaction state; `main.js` connects them to the editor and

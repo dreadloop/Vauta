@@ -569,7 +569,7 @@ test("an open cover preview is the hover target, so only an image drag lights it
     document: { querySelector: selector => (selector === ".modal:not(.hidden)" && modalOpen ? {} : null) },
     artworkDropTarget: () => cell,
   };
-  runMainSlices(context, ["function artworkHoverTarget(", "function coverPreviewDropTrackId("]);
+  runMainSlices(context, ["function artworkHoverTarget(", '$("#clear-tag").onclick =']);
   assert.equal(context.artworkHoverTarget({ x: 1, y: 1 }), cell);
   modalOpen = true;
   assert.equal(context.artworkHoverTarget({ x: 1, y: 1 }), null, "another dialog hides the grid's drop targets");

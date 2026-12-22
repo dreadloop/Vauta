@@ -127,7 +127,7 @@ function sheetHarness({ editing = null, finishes = true } = {}) {
     coverPreviewIsTopmost: () => false,
   };
   runMainSlices(context,
-    ["function shortcutsOpen()", "const coverPreviewModal ="],
+    ["function shortcutsOpen()", "const coverPreviewCard ="],
     ['document.addEventListener("keydown", event => {\n  if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;', "function handleSelectionEscape("]);
   const key = (name, init = {}) => {
     const event = {

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { runMainSlices } from "./helpers/main-slices.js";
+import { installCoverPreview } from "../cover-preview.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -41,24 +41,21 @@ function previewHarness({ cover = "/tmp/cover.jpg", ensure = async () => "/tmp/l
   };
   let otherModalOpen = false;
   const context = {
-    state, editable: ["coverPath", "title", "artist"],
-    coverPreviewModal: modal, coverPreviewCard: elements.card, coverPreviewImage: image, coverPreviewLoading: elements.loading,
-    coverPreviewEmpty: elements.empty, coverPreviewEmptyTitle: elements.emptyTitle, coverPreviewTitle: elements.title,
-    coverPreviewMeta: elements.meta, previousCoverPreviewAction: elements.previous, nextCoverPreviewAction: elements.next,
-    replaceCoverPreviewAction: elements.replace, extractCoverPreviewAction: elements.extract,
-    savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
-    $: selector => {
-      if (selector === "#close-cover-preview") return elements.close;
-      if (selector === "#choose-cover-preview") return elements.choose;
-      throw new Error(selector);
+    state, editableFields: () => ["coverPath", "title", "artist"],
+    isBusy: () => context.savingChanges || context.revertingSelection || context.filenameRenameInProgress,
+    elements: {
+      coverPreviewModal: modal, coverPreviewCard: elements.card, coverPreviewImage: image, coverPreviewLoading: elements.loading,
+      coverPreviewEmpty: elements.empty, coverPreviewEmptyTitle: elements.emptyTitle, coverPreviewTitle: elements.title,
+      coverPreviewMeta: elements.meta, previousCoverPreviewAction: elements.previous, nextCoverPreviewAction: elements.next,
+      replaceCoverPreviewAction: elements.replace, extractCoverPreviewAction: elements.extract,
+      closeCoverPreviewAction: elements.close, chooseCoverPreviewAction: elements.choose,
     },
+    savingChanges: false, revertingSelection: false, filenameRenameInProgress: false,
     document: {
       addEventListener: (type, callback) => { handlers[`document.${type}`] = callback; },
       querySelector: selector => (selector === ".modal:not(.hidden):not(#cover-preview-modal)" && otherModalOpen ? {} : null),
     },
-    setTimeout: callback => { timers.push(callback); return timers.length; },
-    clearTimeout: () => {},
-    currentCoverKey: track => track.coverKey ?? track.coverPath ?? "",
+    window: { setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout: () => {} },
     showModal: target => { modalClasses.remove("hidden"); log.push("showModal"); return target; },
     hideModal: () => { modalClasses.add("hidden"); log.push("hideModal"); },
     selectCell: (row, key, additive, options) => log.push(`select:${row}:${key}:${additive}:${JSON.stringify(options)}`),
@@ -78,7 +75,7 @@ function previewHarness({ cover = "/tmp/cover.jpg", ensure = async () => "/tmp/l
     status: text => log.push(`status:${text}`),
     statusError: (text, error) => log.push(`error:${text}:${error.message}`),
   };
-  runMainSlices(context, ["const COVER_PREVIEW_PENDING_DELAY_MS", '$("#clear-tag").onclick =']);
+  Object.assign(context, installCoverPreview({ ...context, invoke: (...args) => context.invoke(...args) }));
   const track = (values = {}) => {
     const value = { ...list[0], ...values };
     state.tracks[state.rowsByTrackId.get(value.id) ?? 0] = value;

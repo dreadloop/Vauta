@@ -129,7 +129,7 @@ specificity is ignored. Use it instead of matching the text around a rule.
 `toolbar-responsive.test.js` and `visual-system.test.js` keep only static contracts
 (tokens, contrast, ARIA, state CSS). `e2e/toolbar.e2e.js` and `e2e/find.e2e.js` own the
 toolbar and Find geometry. `e2e/cover-preview.e2e.js` owns the cover preview dialog and cover
-extraction end to end. `cover-preview.test.js` remains for `main.js` branches that a journey
+extraction end to end. `cover-preview.test.js`, which imports `cover-preview.js`, remains for branches that a journey
 cannot time or force, such as a stale preview response or a cover that fails to load.
 `capabilities.test.js` pins the explicit production permission allowlist (no
 `core:default`, menu, tray, or event emission) and the e2e-only capability contents.
