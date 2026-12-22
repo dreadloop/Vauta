@@ -43,7 +43,7 @@ Select the four Slow Water artist cells and type "The Paper Lanterns" so the sta
 
 ## Animation
 
-Use the dark theme. Draw an SVG pointer in the page and move it a few pixels per frame. Make the same edit, glide to `#save-all`, press it, and wait for "Saved 3 tracks.". Convert the frames to sRGB, drop the first 8, and build with:
+Use the dark theme. Draw a 13x18 CSS pixel SVG pointer in the page, about the size of the real one, and move it a few pixels per frame. Set `pointer-events: none` on `html` and `body` so the real mouse cannot highlight a row. Make the same edit, glide to `#save-all`, press it, and wait for "Saved 3 tracks.". Convert the frames to sRGB, drop the first 8, and build with:
 
 ```sh
 gifski --fps 12 --width 1000 --quality 90 -o batch-edit.gif frames/*.png
