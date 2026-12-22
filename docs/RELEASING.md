@@ -2,7 +2,7 @@
 
 ## Current distribution
 
-Vauta 1.3.1 targets Apple Silicon Macs. It is ad hoc signed, not Apple
+Vauta 1.4.0 targets Apple Silicon Macs. It is ad hoc signed, not Apple
 Developer ID signed or notarized. Windows, Linux, Intel Macs, and older macOS
 versions still need release verification. The application identifier remains
 `com.vauta`, preserving its existing application-data and recovery location.

@@ -19,7 +19,8 @@ Vauta edits:
 It can open individual MP3, M4A, and FLAC files, recursively scan folders, accept files opened by the
 operating system, and apply edits across multiple selected cells. Sorting,
 copy/paste, drag-and-drop, find and replace, undo/redo, selective revert, light and dark
-themes with an automatic system option, and cover previews are built in.
+themes with an automatic system option, two row sizes, and cover previews that step from
+track to track are built in.
 
 ![Selecting four artist cells, typing one name into all of them, and saving the changed tracks](docs/images/batch-edit.gif)
 
@@ -56,9 +57,9 @@ Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
 
 ## Downloads
 
-Vauta 1.3.1 targets Apple Silicon Macs. The app is ad hoc signed and is not
+Vauta 1.4.0 targets Apple Silicon Macs. The app is ad hoc signed and is not
 notarized by Apple. See [GitHub Releases](https://github.com/dreadloop/Vauta/releases)
-for published downloads and the [release notes](docs/releases/1.3.1.md) for
+for published downloads and the [release notes](docs/releases/1.4.0.md) for
 installation instructions and known limits. Windows, Linux, and Intel Mac
 downloads have not been verified.
 

@@ -5,6 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+## 1.4.0
+
+See [Vauta 1.4.0](docs/releases/1.4.0.md) for download instructions.
+
 ### Added
 
 - **Settings > Row size** offers **Comfortable** rows, 44 pixels tall with
