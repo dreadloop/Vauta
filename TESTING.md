@@ -8,7 +8,7 @@ successful return values.
 
 | Command | Purpose |
 | --- | --- |
-| `npm run check` | Rust formatting, packaged JavaScript syntax, frontend tests, Rust tests, and clippy with warnings denied |
+| `npm run check` | Rust formatting, packaged JavaScript syntax and names, frontend tests, Rust tests, and clippy with warnings denied |
 | `npm run test:frontend` | Fast JavaScript behavior and integration tests |
 | `npm run test:rust` | Native metadata, filesystem, recovery, and platform tests |
 | `npm run test:e2e` | Build and drive the test-only desktop application |

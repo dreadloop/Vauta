@@ -11,6 +11,7 @@
     "test:all": "npm run test:frontend && npm run test:rust",
     "test:frontend": "node --test",
     "check:frontend:syntax": "node --check main.js && node --check formatter.js && node --check theme-init.js && node --check track-state.js && node --check zoom.js && node --check window-chrome.js && node --check toolbar-fit.js && node --check artwork-drop.js && node --check startup-open.js && node --check cover-store.js && node --check cover-preview.js && node --check menus.js && node --check settings-panel.js && node --check custom-layout.js && node --check dialogs.js && node --check find-replace.js && node --check shortcuts.js",
+    "check:frontend:names": "node scripts/check-frontend-names.mjs",
     "test:frontend:coverage": "node --test --experimental-test-coverage",
     "benchmark:performance": "node --expose-gc benchmark/performance.mjs",
     "benchmark:save": "cargo test --release --locked --manifest-path src-tauri/Cargo.toml save_benchmark -- --ignored --nocapture",
@@ -20,13 +21,14 @@
     "test:e2e:full": "npm run build:e2e && node e2e/run.js --full-matrix",
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check",
     "lint:rust": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "check": "npm run format:rust && npm run check:frontend:syntax && npm run test:all && npm run lint:rust",
+    "check": "npm run format:rust && npm run check:frontend:syntax && npm run check:frontend:names && npm run test:all && npm run lint:rust",
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "node scripts/tauri-build.mjs",
     "release:macos": "node scripts/release-macos.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.6"
+    "@tauri-apps/cli": "^2.12.6",
+    "typescript": "^7.1.2"
   }
 }

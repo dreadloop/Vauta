@@ -33,8 +33,9 @@ the workflow files record the runner configuration.
 | `npm run fixtures:artwork` | Regenerate dedicated artwork PNGs and embedded FLAC fixture pictures |
 | `npm run release:macos` | Build and verify an ad hoc signed Apple Silicon app, DMG, ZIP, and checksums |
 | `npm test` | Run JavaScript and Rust tests |
-| `npm run check` | Check Rust formatting and packaged JavaScript syntax, then run JavaScript tests, Rust tests, and strict Rust clippy |
+| `npm run check` | Check Rust formatting and packaged JavaScript syntax and names, then run JavaScript tests, Rust tests, and strict Rust clippy |
 | `npm run check:frontend:syntax` | Parse every packaged JavaScript module with Node without executing it |
+| `npm run check:frontend:names` | Use TypeScript to find undefined names and broken imports in every packaged JavaScript module; it does not check types |
 | `npm run test:frontend` | Run Node tests |
 | `npm run test:frontend:coverage` | Run Node tests with coverage |
 | `npm run benchmark:performance` | Run diagnostic 50,000-track frontend measurements |
