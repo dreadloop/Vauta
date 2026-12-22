@@ -55,6 +55,7 @@ handoff. No test should read or write a personal music library.
 | Temporary cover ownership, cleanup batching, retry limits, or Undo and Redo while a cover is being deleted | `test/temp-cover-lifecycle.test.js`, which imports `cover-store.js` |
 | Menu keyboard navigation, the Tools menu, or the cell context menu's positioning, focus return, and dismissal | `test/menus.test.js`, which imports `menus.js` |
 | The Settings panel, theme choice and storage, system appearance, or the stored tag layout | `test/settings-panel.test.js`, which imports `settings-panel.js` |
+| Escape and backdrop dismissal shared by the dialogs | `test/dialogs.test.js`, which imports `dialogs.js` |
 | The Custom layout dialog | `test/custom-layout.test.js`, which imports `custom-layout.js` |
 | A tag field's mapping, value rules, multi-values, or totals | Native `tag_fields` tests and the `save_transaction` round-trip tests (`every_tag_field_saves_reads_back_and_clears_in_every_format`), plus `normalizeFieldValue` tests in `test/track-state.test.js` |
 | Find bar and menu behavior, result text, match navigation, Replace, the undo budget dialog, or Find keyboard and IME handling | `test/find-replace.test.js`, which imports `find-replace.js`; the Find markup and `main.js` wiring are source checks in `test/find-actions.test.js` |

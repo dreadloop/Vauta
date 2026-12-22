@@ -15,6 +15,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Pasting or typing Track # and Track Total together, or Disc # and Disc Total,
   now works when the cells start blank. Pasting a total beside a blank number is
   refused at once instead of failing when you save.
+- **Escape** now closes the list of tracks that could not be saved and, on Windows
+  and Linux, the Open dialog, as it does every other dialog.
 
 ## 1.4.0
 

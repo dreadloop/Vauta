@@ -25,6 +25,12 @@ export function createFakeDom() {
       assert.equal(selector, ".modal:not(.hidden)");
       return document.modalOpen ? {} : null;
     },
+    // The open dialog, when a test shows a specific one instead of only setting modalOpen.
+    openModal: null,
+    querySelectorAll(selector) {
+      assert.equal(selector, ".modal:not(.hidden)");
+      return document.modalOpen ? [document.openModal || {}] : [];
+    },
     addEventListener(name, handler, options) {
       documentListeners.push({ name, handler, capture: options === true || options?.capture === true });
     },

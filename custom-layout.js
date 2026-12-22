@@ -1,3 +1,4 @@
+import { installDialogDismissal } from "./dialogs.js";
 import { customLayoutFields, customLayoutGroups, tagFieldDefinitions } from "./track-state.js";
 
 // The Custom layout dialog. Each checkbox shows or hides one column and applies
@@ -42,13 +43,6 @@ export function installCustomLayoutDialog({ document, modal, groups, openButton,
   });
   openButton.addEventListener("click", open);
   doneButton.addEventListener("click", close);
-  modal.addEventListener("pointerdown", event => {
-    if (event.target === modal) close();
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || event.defaultPrevented || modal.classList.contains("hidden")) return;
-    event.preventDefault();
-    close();
-  });
+  installDialogDismissal({ document, modal, dismiss: close });
   return { open, close, sync };
 }

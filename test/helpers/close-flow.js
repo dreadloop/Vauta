@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import * as trackState from "../../track-state.js";
+import { installDialogDismissal } from "../../dialogs.js";
 import { sourceSection } from "./source-section.js";
 
 const main = await readFile(new URL("../../main.js", import.meta.url), "utf8");
@@ -16,7 +17,11 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
   const handlers = new Map();
   const modal = (selector, hidden) => {
     const classes = new Set(hidden ? ["hidden"] : []);
-    return { selector, classes, classList: { contains: value => classes.has(value) } };
+    const presses = [];
+    return {
+      selector, classes, classList: { contains: value => classes.has(value) },
+      addEventListener: (_type, listener) => presses.push(listener), press: event => presses.forEach(listener => listener(event)),
+    };
   };
   const $ = selector => {
     if (!elements.has(selector)) elements.set(selector, { selector });
@@ -25,6 +30,8 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
   elements.set("#save-error-modal", modal("#save-error-modal", !saveErrorsOpen));
   elements.set("#close-modal", modal("#close-modal", true));
 
+  const openModals = () => ["#save-error-modal", "#close-modal"].map($).filter(({ classes }) => !classes.has("hidden"));
+  const keydown = [];
   const toolsItem = { disabled: false };
   const state = { tracks, undo: [], redo: [], trackPaths: new Set() };
   const context = vm.createContext({
@@ -44,6 +51,7 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
     find: { invalidateSearchText() {}, refreshResults() {} },
     dirtyCounter: { bump() {} }, filenameContentWidthCache: { invalidate() {} },
     startupOpen: { drainDeferredOpenPaths: async () => { events.push(["drainDeferredOpenPaths"]); } },
+    installDialogDismissal, document: { addEventListener: (_type, listener) => keydown.push(listener), querySelectorAll: () => openModals() },
     toolsMenu: { querySelector: () => toolsItem },
     console,
   });
@@ -57,6 +65,11 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
     closeQueued: () => run("closeRequestedAfterSave"),
     requestClose: () => run("requestAppClose()"),
     continueQueuedClose: () => run("continueQueuedClose()"),
+    press: key => {
+      const event = { key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      keydown.forEach(listener => listener(event));
+      return event;
+    },
     dismissSaveErrors: () => $("#close-save-errors").onclick(),
     fire: (name, payload) => handlers.get(name)({ payload }),
     hasListener: name => handlers.has(name),

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import * as model from "../track-state.js";
+import { installDialogDismissal } from "../dialogs.js";
 import { sourceSection } from "./helpers/source-section.js";
 import { coverStoreHarness } from "./helpers/cover-store.js";
 import { runMainSlices } from "./helpers/main-slices.js";
@@ -454,7 +455,11 @@ test("the cover confirmation settles from Confirm, Cancel, the backdrop, or Esca
       classList: { contains: name => name === "hidden" && hidden.value },
       addEventListener: (type, callback) => { assert.equal(type, "pointerdown"); backdropListener = callback; },
     },
-    document: { addEventListener: (type, callback) => { assert.equal(type, "keydown"); keydownListener = callback; } },
+    document: {
+      addEventListener: (type, callback) => { assert.equal(type, "keydown"); keydownListener = callback; },
+      querySelectorAll: () => (hidden.value ? [] : [context.coverUndoModal]),
+    },
+    installDialogDismissal,
   };
   runMainSlices(context, ['$("#confirm-cover-without-undo").onclick =', "const UI_WATCHDOG_MS ="]);
 

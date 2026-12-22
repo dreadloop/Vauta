@@ -17,6 +17,7 @@ const cargo = await readFile(new URL("../src-tauri/Cargo.toml", import.meta.url)
 function pickerHarness({ platform = "MacIntel", blocked = false, renameInProgress = false, invoke = async () => ["/isolated/a.mp3"] } = {}) {
   const elements = new Map();
   const events = [];
+  const dismissals = new Map();
   const element = selector => {
     if (!elements.has(selector)) {
       const classes = new Set();
@@ -25,16 +26,17 @@ function pickerHarness({ platform = "MacIntel", blocked = false, renameInProgres
     return elements.get(selector);
   };
   const context = {
-    navigator: { platform }, $: element, startupRecoveryBlocked: blocked, filenameRenameInProgress: renameInProgress,
+    navigator: { platform }, document: {}, $: element, startupRecoveryBlocked: blocked, filenameRenameInProgress: renameInProgress,
     openDirectory: element("#open-directory"), openMusicEmpty: element("#open-music-empty"),
     pickFilesEmpty: element("#pick-files-empty"), pickFoldersEmpty: element("#pick-folders-empty"),
     invoke: async command => { events.push(["invoke", command]); return invoke(command); },
     addPaths: paths => { events.push(["addPaths", [...paths]]); }, statusError: () => events.push(["statusError"]),
+    installDialogDismissal: ({ modal, dismiss, backdrop = true }) => { dismissals.set(modal.selector, { dismiss, backdrop }); },
     showModal: modal => events.push(["showModal", modal.selector]), hideModal: modal => events.push(["hideModal", modal.selector]),
   };
   vm.createContext(context);
   vm.runInContext(functionSource('const openModal = $("#open-modal");', "function updateDragSelection("), context);
-  return { elements, events, element, context };
+  return { elements, events, element, context, dismissals };
 }
 
 test("macOS Open uses one native picker for supported audio files and folders", async () => {
@@ -84,6 +86,14 @@ test("other platforms keep a simplified chooser and direct empty-state actions",
     const modalButton = typeof control !== "string";
     assert.deepEqual(h.events, [...(modalButton ? [["hideModal", "#open-modal"]] : []), ["invoke", command], ["addPaths", ["/isolated/a.mp3"]]]);
   }
+});
+
+test("Escape or a backdrop press cancels the Open chooser", () => {
+  const h = pickerHarness({ platform: "Win32" });
+  const { dismiss, backdrop } = h.dismissals.get("#open-modal");
+  assert.equal(backdrop, true);
+  dismiss();
+  assert.deepEqual(h.events, [["hideModal", "#open-modal"]], "nothing is opened");
 });
 
 test("empty state uses Vauta's identity, a clear instruction, and direct local pickers", () => {

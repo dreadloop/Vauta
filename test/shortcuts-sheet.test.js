@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { installDialogDismissal } from "../dialogs.js";
 import { fileURLToPath } from "node:url";
 import { renderShortcutSheet, shortcutKeys, shortcutSheetGroups } from "../shortcuts.js";
 import { zoomShortcutAction } from "../track-state.js";
@@ -118,7 +119,9 @@ function sheetHarness({ editing = null, finishes = true } = {}) {
         if (selector === ".modal:not(.hidden):not(#shortcuts-modal)") return otherModal ? {} : null;
         throw new Error(selector);
       },
+      querySelectorAll: () => [...(classes.has("hidden") ? [] : [modal]), ...(otherModal ? [{}] : [])],
     },
+    installDialogDismissal,
     showModal: (_modal, returnFocus) => { classes.delete("hidden"); log.push(returnFocus ? `show, return to ${returnFocus.id}` : "show"); },
     hideModal: () => { classes.add("hidden"); log.push("hide"); },
     coverPreviewIsTopmost: () => false,

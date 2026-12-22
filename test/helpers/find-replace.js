@@ -127,11 +127,13 @@ export function findHarness({ tracks = [], fields = searchableFields, mountedRow
     showModal(modal) {
       log.modals.push("show");
       dom.document.modalOpen = true;
+      dom.document.openModal = modal;
       modal.classes.delete("hidden");
     },
     hideModal(modal) {
       log.modals.push("hide");
       dom.document.modalOpen = false;
+      dom.document.openModal = null;
       modal.classes.add("hidden");
     },
     closeToolsMenu: () => { log.closedTools += 1; },

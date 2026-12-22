@@ -50,7 +50,8 @@ test("opening the dialog ticks the current columns, and each change applies at o
   let current = state.fieldsForTagLayout("spotify");
   const keydown = [];
   installCustomLayoutDialog({
-    document: { createElement: element, createTextNode: text => ({ text }), addEventListener: (name, handler) => keydown.push(handler) },
+    document: { createElement: element, createTextNode: text => ({ text }), addEventListener: (name, handler) => keydown.push(handler),
+      querySelectorAll: () => (modal.classList.contains("hidden") ? [] : [modal]) },
     modal, groups, openButton, doneButton,
     currentFields: () => current,
     applyFields(next) { applied.push(next); current = state.fieldsForTagLayout("custom", next); },

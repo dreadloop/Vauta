@@ -56,6 +56,21 @@ test("a queued close waits while save errors are showing and resumes when they a
   assert.equal(h.quits(), 1);
 });
 
+test("Escape closes the save errors as Close does, and a prompt above them takes Escape first", () => {
+  const h = closeFlowHarness({ saveErrorsOpen: true });
+  h.context.saveErrorModal.press({ target: h.context.saveErrorModal });
+  assert.equal(h.context.saveFailureRecords.length, 1, "a backdrop press keeps the retry choices");
+
+  h.$("#close-modal").classes.delete("hidden");
+  assert.equal(h.press("Escape").defaultPrevented, false, "the dialog on top owns Escape");
+  assert.equal(h.context.saveFailureRecords.length, 1);
+
+  h.$("#close-modal").classes.add("hidden");
+  assert.equal(h.press("Escape").defaultPrevented, true);
+  assert.equal(h.context.saveFailureRecords.length, 0);
+  assert.equal(h.context.saveErrorModal.classes.has("hidden"), true);
+});
+
 test("close requests also wait for an external filename transaction", () => {
   const h = closeFlowHarness();
   h.context.filenameRenameInProgress = true;

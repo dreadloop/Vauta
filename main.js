@@ -7,6 +7,7 @@ import { createCoverStore } from "./cover-store.js";
 import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
 import { renderShortcutSheet, shortcutKeys } from "./shortcuts.js";
+import { installDialogDismissal } from "./dialogs.js";
 import { installCustomLayoutDialog } from "./custom-layout.js";
 import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "./settings-panel.js";
 import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, changedCellCount, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, mergeTrackUpdates, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
@@ -1206,14 +1207,7 @@ const { close: closeSettingsPanel, toggle: toggleSettingsPanel } = installSettin
 });
 $("#confirm-cover-without-undo").onclick = () => settleCoverConfirmation(true);
 $("#cancel-cover-without-undo").onclick = () => settleCoverConfirmation(false);
-coverUndoModal.addEventListener("pointerdown", event => {
-  if (event.target === coverUndoModal) settleCoverConfirmation(false);
-});
-document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || coverUndoModal.classList.contains("hidden")) return;
-  event.preventDefault();
-  settleCoverConfirmation(false);
-});
+installDialogDismissal({ document, modal: coverUndoModal, dismiss: () => settleCoverConfirmation(false) });
 const UI_WATCHDOG_MS = 100;
 function scheduleUiCallback(callback) {
   let fired = false;
@@ -1799,14 +1793,7 @@ importDetailsButton.onclick = () => {
   showModal(importDetailsModal, importDetailsButton);
 };
 $("#close-import-details").onclick = closeImportDetails;
-importDetailsModal.addEventListener("pointerdown", event => {
-  if (event.target === importDetailsModal) closeImportDetails();
-});
-document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || importDetailsModal.classList.contains("hidden")) return;
-  event.preventDefault();
-  closeImportDetails();
-});
+installDialogDismissal({ document, modal: importDetailsModal, dismiss: closeImportDetails });
 
 const openModal = $("#open-modal");
 const isMacOS = navigator.platform.startsWith("Mac");
@@ -1841,6 +1828,7 @@ openMusicEmpty.onclick = openMusic;
 pickFilesEmpty.onclick = selectFiles;
 pickFoldersEmpty.onclick = selectFolders;
 $("#close-open-modal").onclick = () => hideModal(openModal);
+installDialogDismissal({ document, modal: openModal, dismiss: () => hideModal(openModal) });
 $("#pick-files").onclick = () => { hideModal(openModal); void selectFiles(); };
 $("#pick-folders").onclick = () => { hideModal(openModal); void selectFolders(); };
 function updateDragSelection(clientX, clientY, clampToGrid = false) {
@@ -2095,16 +2083,7 @@ function isShortcutsKey(event) {
 }
 showShortcutsAction.onclick = showShortcuts;
 $("#close-shortcuts").onclick = closeShortcuts;
-shortcutsModal.addEventListener("pointerdown", event => {
-  if (event.target === shortcutsModal) closeShortcuts();
-});
-document.addEventListener("keydown", event => {
-  if (!shortcutsOpen() || document.querySelector(".modal:not(.hidden):not(#shortcuts-modal)")) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeShortcuts();
-  }
-});
+installDialogDismissal({ document, modal: shortcutsModal, dismiss: closeShortcuts });
 const coverPreviewModal = $("#cover-preview-modal");
 const coverPreviewCard = $("#cover-preview-card");
 const coverPreviewImage = $("#cover-preview-image");
@@ -2444,6 +2423,8 @@ function dismissSaveErrors() {
   continueQueuedClose();
 }
 $("#close-save-errors").onclick = dismissSaveErrors;
+// Closing discards the retry choices, so a stray click on the backdrop does not.
+installDialogDismissal({ document, modal: saveErrorModal, dismiss: dismissSaveErrors, backdrop: false });
 const pendingSaveProgress = { jobId: null, completed: 0, total: 0 };
 let saveProgressFrame = null;
 function flushSaveProgress() {
@@ -3062,14 +3043,8 @@ $("#close-save").onclick = async () => {
   hideModal(closeModal);
   await saveAll(null, { closeAfterSave: true });
 };
-// Escape always takes the choice that changes nothing, whichever button is the default.
-document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || event.defaultPrevented) return;
-  const cancel = !closeModal.classList.contains("hidden") ? $("#close-cancel") : !removeModal.classList.contains("hidden") ? $("#cancel-remove") : null;
-  if (!cancel) return;
-  event.preventDefault();
-  cancel.click();
-});
+installDialogDismissal({ document, modal: closeModal, dismiss: () => $("#close-cancel").click(), backdrop: false });
+installDialogDismissal({ document, modal: removeModal, dismiss: () => $("#cancel-remove").click(), backdrop: false });
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey) || startupRecoveryBlocked) return;
   const key = event.key.toLowerCase();

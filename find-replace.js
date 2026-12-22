@@ -3,6 +3,7 @@ import {
   findEmptyFieldMatches, findMatchIndexFromAnchor, findReplaceAction, findTextSpans, findTrackMatches,
   isImeKey, maxFindReplaceUndoBytes, tagFieldDefinitions,
 } from "./track-state.js";
+import { installDialogDismissal } from "./dialogs.js";
 import { enabledMenuItems, installMenuKeyboard, setMenuExpanded } from "./menus.js";
 
 // Owns the Find bar, the Find menu, Replace, and the Find state. main.js reads
@@ -481,14 +482,7 @@ export function installFindReplace({
     hideModal(replaceUndoModal);
     if (pending) applyReplacement(pending.plan, pending.mode, { undoable: false, emptyMode: pending.emptyMode });
   };
-  replaceUndoModal.addEventListener("pointerdown", event => {
-    if (event.target === replaceUndoModal) cancelReplaceWithoutUndo.click();
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || replaceUndoModal.classList.contains("hidden")) return;
-    event.preventDefault();
-    cancelReplaceWithoutUndo.click();
-  });
+  installDialogDismissal({ document, modal: replaceUndoModal, dismiss: () => cancelReplaceWithoutUndo.click() });
 
   return {
     state: findState,
