@@ -13,7 +13,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 ### Changed
 
 - The save progress bar now moves while Vauta prepares the new files, which is
-  most of a long save, instead of only at the end.
+  most of a long save, instead of only at the end. Screen readers can read it.
 
 ### Fixed
 

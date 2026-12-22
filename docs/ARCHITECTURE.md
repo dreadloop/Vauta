@@ -121,9 +121,10 @@ cleanup. Sorting and sorted imports remap keyboard focus and the selection ancho
 and invalidate cached row rectangles.
 
 `#grid-wrap` is the grid's only tab stop; cells use `tabindex="-1"`. With nothing
-selected, the first Arrow key or Enter selects the first visible cell. `cellForMoveKey`
-maps Arrow, Home, End, Page Up, and Page Down, with or without Cmd/Ctrl, to the
-target cell; Shift extends the range there. These moves and Tab scroll the grid vertically with
+selected, the first Arrow key or Enter selects the first visible cell, and Home,
+End, and the Page keys keep the webview's own scrolling. `cellForMoveKey`
+maps Arrow, Home, and End, with or without Cmd/Ctrl, and plain Page Up and Page
+Down to the target cell; Shift extends the range there. These moves and Tab scroll the grid vertically with
 `revealRow` and sideways with `pinnedRevealScrollLeft` in `track-state.js`, which
 wraps `horizontalRevealScrollLeft`. Starting an edit reveals the cell's column the
 same way. Mouse clicks that only select do not scroll sideways. Tab at the last cell and Shift+Tab at the first

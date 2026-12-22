@@ -154,7 +154,7 @@ function saveHarness() {
     updateControls() {}, showModal() {}, hideModal() {}, showSaveProgress() {}, hideSaveProgress() {}, status() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false,
     releaseActiveTempCoverPath() {}, invalidateCells() {}, dirtyCounter: { bump() {} },
-    progressModal: {}, progressText: {}, progressBar: { style: {}, classList: { add() {}, toggle() {} } },
+    progressModal: {}, progressText: {}, progressBar: { removeAttribute() {}, style: {}, classList: { add() {}, toggle() {} } },
     flushSaveProgress() {}, continueQueuedClose() {},
     enforceHistoryBudget() {},
     invoke: async (_command, args) => {

@@ -2247,7 +2247,9 @@ function flushSaveProgress() {
     : PREPARING_PERCENT + (completed / total) * (100 - PREPARING_PERCENT));
   progressBar.classList.toggle("indeterminate", percent === 0);
   progressBar.style.width = `${percent}%`;
+  progressBar.setAttribute("aria-valuenow", String(percent));
   progressText.textContent = `${preparing ? "Preparing" : "Saving"} ${completed.toLocaleString()} of ${countText(total, "track")}…`;
+  progressBar.setAttribute("aria-valuetext", progressText.textContent);
 }
 // Most saves finish before anyone could read a dialog, so the progress card
 // blocks input at once but stays invisible, and fades in only for a save that
@@ -2328,6 +2330,9 @@ async function saveAll(tracksToSave = null, { overwriteRevisions = null, removeA
   showSaveProgress();
   progressText.textContent = `Preparing ${countText(changed.length, "track")}…`;
   progressBar.style.width = "0%";
+  // No value yet, so assistive technology reads the bar as indeterminate too.
+  progressBar.removeAttribute("aria-valuenow");
+  progressBar.removeAttribute("aria-valuetext");
   progressBar.classList.add("indeterminate");
   try {
     const result = await invoke("save_tracks", { tracks: submitted, jobId: activeSaveJob });

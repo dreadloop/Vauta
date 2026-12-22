@@ -114,7 +114,8 @@ Use:
 - **Ctrl/Cmd+Arrow** to move to the edge of the grid, **Home** and **End** to move
   to the start or end of the row, **Ctrl/Cmd+Home** and **Ctrl/Cmd+End** to move to
   the first or last cell, and **Page Up** and **Page Down** to move by a page. Hold
-  **Shift** with any of them to extend the selection;
+  **Shift** with any of them to extend the selection. With nothing selected, **Home**,
+  **End**, and the Page keys only scroll the grid;
 - **Tab** and **Shift+Tab** to move to the next or previous cell. At the last cell,
   **Tab** moves focus to the next control, and **Shift+Tab** at the first cell moves
   it to the previous control;

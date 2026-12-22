@@ -142,7 +142,7 @@ test("save progress keeps plain rAF scheduling and draws the latest count once p
   let listener;
   const context = { countText,
     activeSaveJob: 7, PREPARING_PERCENT: 90, pendingSaveProgress: { jobId: null, phase: "", completed: 0, total: 0 },
-    progressBar: { style: {}, classList: { add() {}, toggle() {} } }, progressText: { textContent: "" },
+    progressBar: { style: {}, classList: { add() {}, toggle() {} }, attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } }, progressText: { textContent: "" },
     listenWithRetry: (name, callback) => { assert.equal(name, "track-save-progress"); listener = callback; return Promise.resolve(); },
     requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
     setTimeout: () => { throw new Error("save progress must not use the watchdog timer"); },
@@ -156,6 +156,7 @@ test("save progress keeps plain rAF scheduling and draws the latest count once p
   frames.shift()();
   assert.equal(context.progressText.textContent, "Preparing 2 of 4 tracks…");
   assert.equal(context.progressBar.style.width, "45%");
+  assert.deepEqual(context.progressBar.attributes, { "aria-valuenow": "45", "aria-valuetext": "Preparing 2 of 4 tracks…" });
 
   listener({ payload: { jobId: 7, phase: "installing", completed: 0, total: 3 } });
   assert.equal(frames.length, 1, "a later event schedules a fresh frame");

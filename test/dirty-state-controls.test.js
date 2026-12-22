@@ -254,7 +254,7 @@ function saveContext(result) {
     selectionControlsCacheValid: true, closeRequestedAfterSave: false, crypto: { randomUUID: () => "job" },
     updateControls() {}, showModal() {}, hideModal() {}, showSaveProgress() {}, hideSaveProgress() {}, status() {}, statusError() {}, render() {},
     finishActiveEdit: () => true, retainActiveTempCoverPath: () => false, releaseActiveTempCoverPath() {}, invalidateCells() {},
-    dirtyCounter: counter, progressModal: {}, progressText: {}, progressBar: { style: {}, classList: { add() {}, toggle() {} } }, flushSaveProgress() {}, continueQueuedClose() {},
+    dirtyCounter: counter, progressModal: {}, progressText: {}, progressBar: { removeAttribute() {}, style: {}, classList: { add() {}, toggle() {} } }, flushSaveProgress() {}, continueQueuedClose() {},
     enforceHistoryBudget() {}, invoke: async () => result(live),
   };
   run(context, ["const pendingEditOperations =", "function clearCells("], ["async function saveAll(", "\nsaveButton.onclick"]);
