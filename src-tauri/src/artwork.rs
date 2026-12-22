@@ -11,8 +11,6 @@
 //! - `TEMP_FILE_COUNTER` is shared with `fs_durable::transaction_path` and the
 //!   test directories, so neither module depends on the other.
 //! - The text clipboard commands and `MAX_CLIPBOARD_TEXT_BYTES` carry no artwork.
-//! - `MAX_PARSED_TAG_CACHE_BYTES` is the metadata size limit, not an artwork
-//!   limit (see `tag_cache.rs`).
 //! - `prepare_save_at` and `admit_save_tracks` stay with the save protocol in
 //!   `save_transaction.rs`. They call `read_artwork_file`, `cover_mime_type`, and
 //!   `session_cover_source`.

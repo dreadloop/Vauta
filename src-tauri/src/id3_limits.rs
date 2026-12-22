@@ -195,7 +195,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
             .map_err(|error| format!("Could not read ID3 tags: {error}"));
     }
     let size = synchsafe(&header[6..])?;
-    if size > crate::MAX_PARSED_TAG_CACHE_BYTES {
+    if size > crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES {
         return Err("Stored ID3 metadata exceeds the 128 MiB limit.".to_string());
     }
     let length = size + header.len();
@@ -211,7 +211,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
     snapshot[..10].copy_from_slice(&header);
     file.read_exact(&mut snapshot[10..])
         .map_err(|_| invalid())?;
-    validate_snapshot(&snapshot, crate::MAX_PARSED_TAG_CACHE_BYTES)?;
+    validate_snapshot(&snapshot, crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES)?;
     Tag::read_from2(Cursor::new(snapshot))
         .map(Some)
         .map_err(|error| format!("Could not read ID3 tags: {error}"))
@@ -451,7 +451,9 @@ mod tests {
         tag.set_title("Keep this title");
         let plain = encoded(&tag, Version::Id3v24, false, false);
         let mut oversized = plain[..6].to_vec();
-        oversized.extend(safe_size(crate::MAX_PARSED_TAG_CACHE_BYTES + 1));
+        oversized.extend(safe_size(
+            crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES + 1,
+        ));
         let mut trailing = plain.clone();
         trailing.extend(b"TIT");
         let size = safe_size(trailing.len() - 10);
@@ -506,7 +508,8 @@ mod tests {
         let mut compressor =
             flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
         io::copy(
-            &mut io::repeat(b'x').take(crate::MAX_PARSED_TAG_CACHE_BYTES as u64 + 1),
+            &mut io::repeat(b'x')
+                .take(crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES as u64 + 1),
             &mut compressor,
         )
         .unwrap();

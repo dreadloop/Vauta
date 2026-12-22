@@ -3,7 +3,7 @@ use crate::fs_durable::sync_directory;
 use crate::tag_fields::{
     canonical_value, is_valid_date, requested_number, TagField, VALUE_SEPARATOR,
 };
-use crate::{artwork::MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
+use crate::{artwork::MAX_ARTWORK_BYTES, retained_bytes::MAX_PARSED_TAG_CACHE_BYTES};
 use id3::{
     frame::{Picture, PictureType},
     v1, Encoder as Id3Encoder, Tag as Id3Tag, TagLike, Version,
@@ -276,7 +276,7 @@ impl AudioMetadata {
                 .map(Self::Flac),
             None => Err("Unsupported audio file type".to_string()),
         }?;
-        let retained = crate::retained_audio_metadata_bytes(&metadata)
+        let retained = crate::retained_bytes::retained_audio_metadata_bytes(&metadata)
             .ok_or_else(|| "Could not measure decoded metadata safely".to_string())?;
         if retained > MAX_PARSED_TAG_CACHE_BYTES {
             return Err("Decoded metadata exceeds the 128 MiB limit.".to_string());
@@ -402,7 +402,7 @@ impl AudioMetadata {
     }
 
     fn validate_write_size(&self) -> Result<(), String> {
-        if crate::retained_audio_metadata_bytes(self)
+        if crate::retained_bytes::retained_audio_metadata_bytes(self)
             .is_none_or(|bytes| bytes > MAX_PARSED_TAG_CACHE_BYTES)
         {
             return Err("Metadata exceeds the 128 MiB limit for saving.".to_string());
@@ -1810,7 +1810,7 @@ mod tests {
         declare_whole_id3v2_region, existing_id3v2_region, mp3_tag_padding,
         parse_raw_vorbis_comment, replace_flac_rewrite, validate_m4a_metadata_allocations,
     };
-    use crate::{artwork::MAX_ARTWORK_BYTES, MAX_PARSED_TAG_CACHE_BYTES};
+    use crate::{artwork::MAX_ARTWORK_BYTES, retained_bytes::MAX_PARSED_TAG_CACHE_BYTES};
     use std::{
         fs::{self, File, OpenOptions},
         io::{Seek, SeekFrom, Write},

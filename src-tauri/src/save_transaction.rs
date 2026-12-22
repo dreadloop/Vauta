@@ -1274,7 +1274,7 @@ mod tests {
         write_tagged_mp3, TestDirectory,
     };
     use crate::{
-        retained_audio_metadata_bytes, MAX_MULTILINE_FIELD_CODE_UNITS,
+        retained_bytes::retained_audio_metadata_bytes, MAX_MULTILINE_FIELD_CODE_UNITS,
         MAX_STARTUP_RECOVERY_MESSAGE_BYTES, MAX_TRACK_FIELD_CODE_UNITS,
     };
     use id3::{

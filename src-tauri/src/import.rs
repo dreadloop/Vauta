@@ -11,8 +11,7 @@
 //!   and recovery records also use it.
 //! - `is_ignored_discovered_entry`, which the formatter's discovery shares with
 //!   `scan_folder_entries`.
-//! - The retained-byte accounting and `validate_request_strings`, which saves and
-//!   the metadata readers share.
+//! - `validate_request_strings`, which saves and the metadata readers share.
 //! - Tests that cover imports together with the session registry.
 //!
 //! `SaveSourceFingerprint` lives in `save_transaction.rs`; imports read it to

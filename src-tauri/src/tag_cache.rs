@@ -7,13 +7,16 @@
 //! through `ParsedTagCacheInvalidator`. An in-flight read that missed before an
 //! invalidation must not insert its older parse afterward, which the cache
 //! generation enforces. `MAX_PARSED_TAG_CACHE_BYTES` and the retained-byte
-//! accounting stay in `lib.rs` because `audio_metadata.rs` and `id3_limits.rs`
-//! also use them as the metadata size limit.
+//! accounting are in `retained_bytes.rs`, because `audio_metadata.rs` and
+//! `id3_limits.rs` also use them as the metadata size limit.
 
 use super::{
-    add_retained_bytes, artwork::artwork_cache_key, audio_metadata::AudioMetadata,
-    retained_audio_metadata_bytes, save_transaction::SaveSourceFingerprint,
-    MAX_PARSED_TAG_CACHE_BYTES,
+    artwork::artwork_cache_key,
+    audio_metadata::AudioMetadata,
+    retained_bytes::{
+        add_retained_bytes, retained_audio_metadata_bytes, MAX_PARSED_TAG_CACHE_BYTES,
+    },
+    save_transaction::SaveSourceFingerprint,
 };
 use std::{
     collections::{BTreeMap, HashMap},
