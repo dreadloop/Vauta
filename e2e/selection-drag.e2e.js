@@ -177,6 +177,45 @@ export async function runSelectionDrag(browser) {
   assert.equal(keyboard.reverseGrid, "title", "Shift+Tab should move backward in the grid");
   assert.equal(keyboard.reverseEdit, "coverPath", "Shift+Tab should move backward after committing an edit");
   assert.equal(keyboard.forwardGrid, "title", "Tab should move forward in the grid");
+  // Home, End, and the page keys move the selection with the viewport.
+  const active = () => browser.executeSync(`
+    const cells = [...document.querySelectorAll("td.cell.selected")];
+    const grid = document.querySelector("#grid-wrap").getBoundingClientRect();
+    const last = cells.at(-1)?.getBoundingClientRect();
+    return {
+      row: Number(cells[0]?.closest("tr").dataset.row), key: cells[0]?.dataset.key,
+      count: document.querySelector("#selection-count").textContent,
+      visible: Boolean(last) && last.top >= grid.top && last.bottom <= grid.bottom,
+    };
+  `);
+  assert.equal(await browser.executeSync('return document.querySelector("#track-grid thead th").getBoundingClientRect().height'), 32,
+    "the header must measure what main.js subtracts when it scrolls a row into view");
+  // The WebDriver plugin has no codes for these keys.
+  const pressKey = (key, { shift = false, control = false } = {}) => browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    document.querySelector("#grid-wrap").dispatchEvent(new KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, key: arguments[0], shiftKey: arguments[1], ctrlKey: arguments[2],
+    }));
+    requestAnimationFrame(() => requestAnimationFrame(() => done()));
+  `, [key, shift, control]);
+  // The edit above returned focus to the grid, and WebKit then reveals the grid's
+  // focus once on a timer. A scroll made before that runs would be overridden.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  await pressKey("Home", { control: true });
+  assert.deepEqual(await active(), { row: 0, key: "coverPath", count: "1 cell selected", visible: true });
+  await pressKey("End");
+  assert.deepEqual(await active(), { row: 0, key: "filename", count: "1 cell selected", visible: true });
+  await pressKey("PageDown");
+  const paged = await active();
+  assert(paged.row > 1 && paged.row < 39, `Page Down should move by one page: ${JSON.stringify(paged)}`);
+  assert.equal(paged.visible, true);
+  await pressKey("PageUp");
+  assert.equal((await active()).row, 0);
+  await pressKey("ArrowDown", { control: true });
+  assert.deepEqual(await active(), { row: 39, key: "filename", count: "1 cell selected", visible: true });
+  await pressKey("ArrowUp", { control: true, shift: true });
+  assert.equal((await active()).count, "40 cells selected", "Shift extends the selection to the edge");
+  await pressKey("End");
   const selectionSnapshot = () => browser.executeSync(`
     return {
       count: document.querySelector("#selection-count").textContent,

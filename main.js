@@ -157,7 +157,7 @@ const clearContextSeparator = contextMenu.querySelector('[data-section="clear"]'
 // Virtual scrolling needs the height in pixels; styles.css draws the same height
 // from --row-height for the current html[data-row-size].
 let rowHeight = rowSizes[rowSize].rowHeight;
-const HEADER_HEIGHT = 28;
+const HEADER_HEIGHT = 32;
 const SELECTION_DRAG_THRESHOLD = 3;
 const MIN_ROW_OVERSCAN = 24;
 const VIEWPORT_OVERSCAN_MULTIPLIER = 3;

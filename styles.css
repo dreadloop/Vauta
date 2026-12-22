@@ -1157,7 +1157,7 @@ th {
   position: sticky;
   top: 0;
   z-index: 3;
-  height: 28px;
+  height: 32px;
   padding: 0 var(--space-12);
   border-right: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
   border-bottom: 1px solid var(--line-strong);
@@ -1610,7 +1610,8 @@ th[data-column] {
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  padding: var(--space-8) var(--space-16) var(--space-8) var(--space-12);
+  /* No vertical padding: it would stretch the header past the height main.js scrolls by. */
+  padding: 0 var(--space-16) 0 var(--space-12);
   overflow: hidden;
   border: 0;
   border-radius: 0;

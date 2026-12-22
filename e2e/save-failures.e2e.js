@@ -14,7 +14,8 @@ export async function runMissingPeer(browser, fixture) {
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Healthy saved");
   assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
   assert.equal(existsSync(fixture.fixturePaths[1]), false);
-  await browser.click("#close-save-errors");
+  await browser.pressEscape();
+  assert.match(await browser.attribute("#save-error-modal", "class"), /\bhidden\b/, "Escape closes the save errors");
   await browser.waitForText("#dirty-count", "1 unsaved track");
 }
 
