@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Vauta disk image, 16 and 32 points</title>
+  <defs>
+    <linearGradient id="black" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262628" stop-opacity="1"/><stop offset="1" stop-color="#0c0c0d" stop-opacity="1"/></linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfbfc" stop-opacity="1"/><stop offset="1" stop-color="#e2e3e6" stop-opacity="1"/></linearGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd766" stop-opacity="1"/><stop offset="0.55" stop-color="#f4a13c" stop-opacity="1"/><stop offset="1" stop-color="#d06a2b" stop-opacity="1"/></linearGradient>
+  </defs>
+  <circle cx="62" cy="62" r="58" fill="url(#black)"/>
+  <circle cx="62" cy="62" r="56" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="4"/>
+  <circle cx="62" cy="62" r="34.8" fill="url(#label)"/>
+  <g transform="translate(62 62) scale(1.10828025477707) translate(-48.500 -50)">
+  <path fill="#141416" transform="translate(-2.5 0)" d="M49 30H56V61C56 67 49 71 42 70C36 69 33 66 34 62C35 57 42 54 49 56ZM56 30C58 35 65 37 67 43C68 47 66 51 62 53C63 47 58 44 56 43Z" /></g>
+  <circle cx="101" cy="101" r="27" fill="#000" opacity=".25"/>
+  <circle cx="101" cy="101" r="24" fill="url(#badge)"/>
+  <g transform="translate(101 101) scale(1.2)" fill="#262628" stroke="#262628" stroke-width="2" stroke-linejoin="round">
+    <path d="M0-10L10 3H-10Z"/>
+    <path d="M-10 8H10V11H-10Z"/>
+  </g>
+</svg>

@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { assertReleasePrivacy } from "./publication-privacy.mjs";
 
@@ -95,6 +96,55 @@ async function verifyAppPrivacy(directory, privatePaths) {
   }
 }
 
+async function withMountedImage(image, mount, access, action) {
+  await mkdir(mount, { recursive: true });
+  execFileSync("/usr/bin/hdiutil", ["attach", access, "-noverify", "-noautoopen", "-nobrowse", "-quiet", "-mountpoint", mount, image]);
+  try {
+    return await action();
+  } finally {
+    // Spotlight can hold a new volume for a moment, so detaching may need a retry.
+    for (let attempt = 1; ; attempt += 1) {
+      const detached = spawnSync("/usr/bin/hdiutil", ["detach", "-quiet", mount]);
+      if (detached.status === 0) break;
+      if (attempt === 5) throw new Error("The disk image could not be unmounted.");
+      await delay(1000);
+    }
+  }
+}
+
+// The Tauri bundler always reuses the app icon for the mounted disk and has no
+// setting for another one. Rewrite the finished image with its own icon.
+export async function replaceVolumeIcon(image, icon) {
+  const bytes = await readFile(icon);
+  const work = await mkdtemp(path.join(tmpdir(), "vauta-disk-image-"));
+  const mount = path.join(work, "mount");
+  const volumeIcon = path.join(mount, ".VolumeIcon.icns");
+  const convert = (source, target, format) => execFileSync("/usr/bin/hdiutil",
+    ["convert", source, "-quiet", "-format", ...format, "-o", target]);
+  try {
+    const writable = path.join(work, "writable.dmg");
+    const finished = path.join(work, "finished.dmg");
+    convert(image, writable, ["UDRW"]);
+    await withMountedImage(writable, mount, "-readwrite", async () => {
+      // Writing in place keeps the Finder attributes that the bundler set.
+      await writeFile(volumeIcon, bytes, { flag: "r+" })
+        .catch(() => { throw new Error("The disk image has no volume icon to replace."); });
+      await truncate(volumeIcon, bytes.length);
+      await rm(path.join(mount, ".fseventsd"), { recursive: true, force: true });
+    });
+    convert(writable, finished, ["UDZO", "-imagekey", "zlib-level=9"]);
+    await withMountedImage(finished, mount, "-readonly", async () => {
+      if (!bytes.equals(await readFile(volumeIcon))) throw new Error("The disk image icon was not replaced.");
+      for (const name of (await readdir(mount)).filter(entry => entry.endsWith(".app"))) {
+        execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", path.join(mount, name)]);
+      }
+    });
+    await copyFile(finished, image);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 async function release() {
   if (process.platform !== "darwin") throw new Error("Build macOS releases on macOS.");
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -143,6 +193,7 @@ async function release() {
   const zipName = `Vauta_${version}_aarch64.app.zip`;
   const zipPath = path.join(output, zipName);
   await copyFile(path.join(bundle, "dmg", dmgName), path.join(output, dmgName));
+  await replaceVolumeIcon(path.join(output, dmgName), path.join(root, "src-tauri", "icons", "disk-image.icns"));
   await rm(zipPath, { force: true });
   run("ditto", ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--keepParent", app, zipPath]);
   const checksums = [];

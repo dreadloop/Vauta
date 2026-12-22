@@ -5,6 +5,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Changed
+
+- The mounted macOS disk image has its own icon, a record with an eject badge, so it
+  no longer looks like the app.
+
 ## 1.4.1
 
 See [Vauta 1.4.1](docs/releases/1.4.1.md) for download instructions.

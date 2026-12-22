@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, validateReleaseVersion, verifyAppIcon, writeIconCompilerWrapper } from "../scripts/release-macos.mjs";
+import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, replaceVolumeIcon, validateReleaseVersion, verifyAppIcon, writeIconCompilerWrapper } from "../scripts/release-macos.mjs";
 import { iconCompilerEnvironment } from "../scripts/tauri-build.mjs";
 import { assertReleasePrivacy } from "../scripts/publication-privacy.mjs";
 
@@ -91,6 +92,50 @@ test("production binary checks cover every e2e-gated native command", async () =
     assert.throws(() => assertProductionCommands(Buffer.from(`\0${command}\0`)), /test-only commands/);
   }
   assert.doesNotThrow(() => assertProductionCommands(Buffer.from("save_tracks\0get_zoom\0")));
+});
+
+test("the release disk image gets its own volume icon and keeps its other files", {
+  skip: process.platform !== "darwin" && "Disk images need macOS",
+}, async () => {
+  const work = await mkdtemp(path.join(tmpdir(), "vauta-volume-icon-"));
+  const hdiutil = (...args) => execFileSync("/usr/bin/hdiutil", args, { stdio: "pipe" });
+  const icon = new URL("../src-tauri/icons/disk-image.icns", import.meta.url);
+  const build = async (name, files) => {
+    const source = path.join(work, name);
+    await mkdir(source);
+    for (const [file, contents] of Object.entries(files)) await writeFile(path.join(source, file), contents);
+    const image = path.join(work, `${name}.dmg`);
+    // hdiutil create takes several seconds for each image; makehybrid does not.
+    hdiutil("makehybrid", "-quiet", "-hfs", "-hfs-volume-name", "Vauta test", "-o", image, source);
+    return image;
+  };
+  try {
+    // The old icon is longer than the new one, so leftover bytes would show.
+    const image = await build("complete", { ".VolumeIcon.icns": Buffer.alloc(1_000_000, 7), "notes.txt": "kept" });
+    await replaceVolumeIcon(image, icon);
+    const mount = path.join(work, "mount");
+    await mkdir(mount);
+    hdiutil("attach", "-readonly", "-nobrowse", "-noautoopen", "-quiet", "-mountpoint", mount, image);
+    try {
+      // Compare as booleans: printing the difference between large files takes minutes.
+      assert((await readFile(path.join(mount, ".VolumeIcon.icns"))).equals(await readFile(icon)), "The volume icon was not replaced");
+      assert.equal(await readFile(path.join(mount, "notes.txt"), "utf8"), "kept");
+    } finally {
+      hdiutil("detach", "-quiet", "-force", mount);
+    }
+    const plain = await build("plain", { "notes.txt": "kept" });
+    const before = await readFile(plain);
+    await assert.rejects(replaceVolumeIcon(plain, icon), /no volume icon to replace/);
+    assert((await readFile(plain)).equals(before), "A failed replacement must leave the image unchanged");
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test("the disk image icon uses the app's note at every size", async () => {
+  const read = name => readFile(new URL(`../src-tauri/icons/${name}`, import.meta.url), "utf8");
+  const note = (await read("signal-label.svg")).match(/<path fill="#191d21"[^>]* d="([^"]+)"/)[1];
+  for (const name of ["disk-image.svg", "disk-image-small.svg"]) assert((await read(name)).includes(note), name);
 });
 
 test("release versions reject mismatched tags and path-like input", () => {

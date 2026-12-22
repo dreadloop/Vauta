@@ -59,10 +59,11 @@ overlay. It clears inherited Apple credentials and alternate Tauri configuration
 then checks the ad hoc signing identity, Apple Silicon architecture, version, and
 bundled notices. Compiler path mappings remove local home, temporary, and project
 paths from the binary. The command rejects private paths or identifying PNG
-metadata in the app and rejects known test-only commands. ZIP creation omits
-extended attributes and resource forks. A failed build removes stale release
-downloads rather than leaving an older file ready for upload.
-Production never enables the test-only `e2e` feature.
+metadata in the app and rejects known test-only commands. It gives the disk image
+its own volume icon, then mounts the result to check the icon and the app
+signature. ZIP creation omits extended attributes and resource forks. A failed
+build removes stale release downloads rather than leaving an older file ready for
+upload. Production never enables the test-only `e2e` feature.
 
 The Apple Silicon bundle declares macOS 11.0 as its technical minimum, matching
 the binary's architecture requirement. That declaration is not evidence of testing

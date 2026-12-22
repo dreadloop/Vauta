@@ -10,6 +10,14 @@ generates `icon-source.png`, the desktop PNG/ICNS/ICO files, the Linux PNG famil
 creates temporary mobile and Windows Store outputs but does not retain them.
 The generator removes its temporary directory after success or failure.
 
+[`disk-image.svg`](../src-tauri/icons/disk-image.svg) is the icon of the mounted macOS
+disk image, a record with an eject badge. `disk-image-small.svg` is a simpler drawing for
+16 and 32 points, without grooves and with a larger label. The generator combines both into
+`disk-image.icns`. They carry their own copy of the note; `test/release.test.js` fails if it
+differs from `signal-label.svg`. The Tauri bundler can only reuse the app icon there, so
+`npm run release:macos` replaces it in the finished image. Images from `npm run build` keep
+the app icon.
+
 The level tag has a single graphite music note and a Honey to ember gradient
 (`#ffe178`, `#f4a13c`, `#c75b26`). The stem's center aligns with the icon's
 horizontal center. The note is opaque so Icon Composer does not

@@ -15,6 +15,25 @@ function generate(source, output, sizes = []) {
   });
 }
 
+// An ICNS file is a list of typed images. The small artwork replaces the 16 and
+// 32 point entries, where the full drawing's grooves blur together.
+const smallIconTypes = new Set(["is32", "s8mk", "il32", "l8mk", "ic11", "ic12"]);
+function icnsEntries(file) {
+  const entries = new Map();
+  for (let offset = 8; offset < file.length; offset += file.readUInt32BE(offset + 4)) {
+    entries.set(file.toString("ascii", offset, offset + 4), file.subarray(offset, offset + file.readUInt32BE(offset + 4)));
+  }
+  return entries;
+}
+function combineIcns(large, small) {
+  const smallEntries = icnsEntries(small);
+  const body = Buffer.concat([...icnsEntries(large)].map(([type, entry]) => smallIconTypes.has(type) ? smallEntries.get(type) : entry));
+  const header = Buffer.alloc(8);
+  header.write("icns", "ascii");
+  header.writeUInt32BE(body.length + 8, 4);
+  return Buffer.concat([header, body]);
+}
+
 try {
   const mark = await readFile(path.join(icons, "signal-label.svg"), "utf8");
   const contents = mark.replace(/^<svg\b[^>]*>\s*/, "").replace(/\s*<\/svg>\s*$/, "");
@@ -55,6 +74,13 @@ ${contents}
   const linux = path.join(temporary, "linux");
   const linuxSizes = [32, 64, 128, 256, 512];
   generate(linuxSource, linux, linuxSizes);
+
+  const disk = path.join(temporary, "disk");
+  generate(path.join(icons, "disk-image.svg"), disk);
+  const smallDisk = path.join(temporary, "disk-small");
+  generate(path.join(icons, "disk-image-small.svg"), smallDisk);
+  await writeFile(path.join(icons, "disk-image.icns"), combineIcns(
+    await readFile(path.join(disk, "icon.icns")), await readFile(path.join(smallDisk, "icon.icns"))));
 
   for (const name of ["32x32.png", "128x128.png", "128x128@2x.png", "icon.png", "icon.icns"]) {
     await copyFile(path.join(desktop, name), path.join(icons, name));
