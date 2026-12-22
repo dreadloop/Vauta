@@ -111,11 +111,37 @@ struct SaveFailure {
     error: String,
 }
 
+impl SaveFailure {
+    fn other(index: usize, filename: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            kind: SaveFailureKind::Other,
+            observed_source_revision: None,
+            index,
+            filename: filename.into(),
+            error: error.into(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SaveResult {
     successful: Vec<SaveSuccess>,
     failed: Vec<SaveFailure>,
+}
+
+impl SaveResult {
+    /// Nothing was saved, and every track has the same reason.
+    fn all_failed(tracks: &[TrackSaveInfo], error: String) -> Self {
+        Self {
+            successful: Vec::new(),
+            failed: tracks
+                .iter()
+                .enumerate()
+                .map(|(index, track)| SaveFailure::other(index, &track.filename, &error))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -506,13 +532,7 @@ fn transaction_failure_result(
         } else {
             root_error.clone()
         };
-        SaveFailure {
-            kind: SaveFailureKind::Other,
-            observed_source_revision: None,
-            index: save.index,
-            filename: tracks[save.index].filename.clone(),
-            error,
-        }
+        SaveFailure::other(save.index, &tracks[save.index].filename, error)
     }));
     SaveResult {
         successful: Vec::new(),
@@ -796,20 +816,10 @@ fn save_tracks_blocking(
     let app_data_dir = match transaction_data_dir(&app) {
         Ok(directory) => directory,
         Err(error) => {
-            return SaveResult {
-                successful: Vec::new(),
-                failed: tracks
-                    .iter()
-                    .enumerate()
-                    .map(|(index, track)| SaveFailure {
-                        kind: SaveFailureKind::Other,
-                        observed_source_revision: None,
-                        index,
-                        filename: track.filename.clone(),
-                        error: format!("Could not prepare the save recovery record: {error}"),
-                    })
-                    .collect(),
-            }
+            return SaveResult::all_failed(
+                &tracks,
+                format!("Could not prepare the save recovery record: {error}"),
+            )
         }
     };
     let planned_paths = tracks
@@ -827,20 +837,10 @@ fn save_tracks_blocking(
     let planned_paths = match planned_paths {
         Ok(paths) => paths,
         Err(error) => {
-            return SaveResult {
-                successful: Vec::new(),
-                failed: tracks
-                    .iter()
-                    .enumerate()
-                    .map(|(index, track)| SaveFailure {
-                        kind: SaveFailureKind::Other,
-                        observed_source_revision: None,
-                        index,
-                        filename: track.filename.clone(),
-                        error: format!("Could not reserve temporary files for saving: {error}"),
-                    })
-                    .collect(),
-            }
+            return SaveResult::all_failed(
+                &tracks,
+                format!("Could not reserve temporary files for saving: {error}"),
+            )
         }
     };
     let preparation_path = match create_save_preparation_manifest(
@@ -852,20 +852,10 @@ fn save_tracks_blocking(
     ) {
         Ok(path) => path,
         Err(error) => {
-            return SaveResult {
-                successful: Vec::new(),
-                failed: tracks
-                    .iter()
-                    .enumerate()
-                    .map(|(index, track)| SaveFailure {
-                        kind: SaveFailureKind::Other,
-                        observed_source_revision: None,
-                        index,
-                        filename: track.filename.clone(),
-                        error: format!("Could not prepare the save recovery record: {error}"),
-                    })
-                    .collect(),
-            }
+            return SaveResult::all_failed(
+                &tracks,
+                format!("Could not prepare the save recovery record: {error}"),
+            )
         }
     };
     let mut preparation_guard = SavePreparationGuard(Some(preparation_path));
@@ -925,13 +915,11 @@ fn save_tracks_blocking(
     let conflicts = filename_conflict_reasons(&changes, inspect_destination);
     prepared.retain(|save| {
         if let Some(error) = conflicts.get(&save.index) {
-            failed.push(SaveFailure {
-                kind: SaveFailureKind::Other,
-                observed_source_revision: None,
-                index: save.index,
-                filename: tracks[save.index].filename.clone(),
-                error: error.clone(),
-            });
+            failed.push(SaveFailure::other(
+                save.index,
+                &tracks[save.index].filename,
+                error.clone(),
+            ));
             let _ = fs::remove_file(&save.staged);
             false
         } else {
@@ -1136,24 +1124,18 @@ fn admit_save_tracks(tracks: Vec<TrackSaveInfo>, registry: &SessionFileRegistry)
                 *counts.entry(track.path.clone()).or_insert(0_usize) += 1;
                 candidates.push((index, track));
             }
-            Err(error) => admission.failed.push(SaveFailure {
-                kind: SaveFailureKind::Other,
-                observed_source_revision: None,
-                index,
-                filename: track.filename,
-                error,
-            }),
+            Err(error) => admission
+                .failed
+                .push(SaveFailure::other(index, track.filename, error)),
         }
     }
     for (index, track) in candidates {
         if counts[&track.path] > 1 {
-            admission.failed.push(SaveFailure {
-                kind: SaveFailureKind::Other,
-                observed_source_revision: None,
+            admission.failed.push(SaveFailure::other(
                 index,
-                filename: track.filename,
-                error: "The same file was included more than once in this save.".to_string(),
-            });
+                track.filename,
+                "The same file was included more than once in this save.",
+            ));
         } else {
             admission.indexes.push(index);
             admission.tracks.push(track);
@@ -3506,13 +3488,7 @@ mod tests {
             prepared_save(&root.0, 0, "saved-a.mp3"),
             prepared_save(&root.0, 2, "saved-b.mp3"),
         ];
-        let failed = vec![SaveFailure {
-            kind: SaveFailureKind::Other,
-            observed_source_revision: None,
-            index: 1,
-            filename: "failed.mp3".to_string(),
-            error: "Could not stage file".to_string(),
-        }];
+        let failed = vec![SaveFailure::other(1, "failed.mp3", "Could not stage file")];
 
         let result = committed_save_result(&prepared, failed);
 
@@ -3541,13 +3517,11 @@ mod tests {
             prepared_save(&root.0, 1, "rolled-back.mp3"),
             prepared_save(&root.0, 2, "root-failure.mp3"),
         ];
-        let failed = vec![SaveFailure {
-            kind: SaveFailureKind::Other,
-            observed_source_revision: None,
-            index: 0,
-            filename: tracks[0].filename.clone(),
-            error: "Could not stage file".to_string(),
-        }];
+        let failed = vec![SaveFailure::other(
+            0,
+            &tracks[0].filename,
+            "Could not stage file",
+        )];
         let root_error = "Could not install the prepared replacement file: disk disconnected. Some files could not be restored: disk disconnected.".to_string();
 
         let result =
