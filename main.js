@@ -9,7 +9,7 @@ import { installFindReplace } from "./find-replace.js";
 import { renderShortcutSheet, shortcutKeys } from "./shortcuts.js";
 import { installCustomLayoutDialog } from "./custom-layout.js";
 import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, changedCellCount, columnLayout, columnWidthDefaults, columnWidthMinimums, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, mergeTrackUpdates, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
@@ -640,18 +640,18 @@ function stopEditing() {
   if (state.editing) invalidateCells(state.editing.trackId, [state.editing.key]);
   state.editing = null;
 }
-// Returns null for invalid input, false for an unchanged edit, and true for a recorded edit.
+// Returns null for invalid input, false for an unchanged edit, and otherwise
+// the number of cells that changed.
 // With { undoable: false } the change is applied without a history entry and
 // both stacks are cleared, as for an over-budget Replace all.
 function updateTracks(updates, { undoable = true } = {}) {
   // History stores only user-editable values. Derived save state must be
   // recalculated against the latest savedValues when an action is replayed.
   const normalizedUpdates = [];
-  for (const update of updates) {
-    if (!update) continue;
-    const normalized = normalizeTrackValues(update.track, update.values);
+  for (const { track, values } of mergeTrackUpdates(updates.filter(Boolean))) {
+    const normalized = normalizeTrackValues(track, values);
     if (normalized.error) { status(normalized.error); return null; }
-    normalizedUpdates.push({ ...update, values: normalized.values });
+    normalizedUpdates.push({ track, values: normalized.values });
   }
   const changes = normalizedUpdates.map(({ track, values }) => createTrackChange(track, values)).filter(Boolean);
   if (!changes.length) return false;
@@ -662,7 +662,7 @@ function updateTracks(updates, { undoable = true } = {}) {
     clearHistory();
     queueTempCoverCleanup(coverPathsInAction(action));
   }
-  return changes.length;
+  return changes.reduce((count, change) => count + changedCellCount(change), 0);
 }
 const COVER_PROGRESS_INTERVAL_MS = 100;
 function coverPreparationProgress() {
@@ -1413,13 +1413,15 @@ function commitEdit(value, focusGrid = true) {
   // Shift+Enter in a Comment or Lyrics editor types into every selected cell,
   // and a one-line field cannot open a value with line breaks once saved.
   const hasLineBreak = /[\r\n]/.test(value);
-  const valueError = (targets.length ? targets : [fallback]).map(target => {
-    if (hasLineBreak && !tagFieldDefinitions[target.key]?.multiline) {
-      return `${tagFieldDefinitions[target.key]?.label ?? "This field"} cannot hold line breaks. Remove them, or select only Comment or Lyrics cells.`;
-    }
-    const track = state.tracks[targetForTrackId(target.trackId, target.key)?.row ?? row];
-    return target.key === "filename" || !track ? "" : normalizeTrackValues(track, { [target.key]: value }).error;
-  }).find(Boolean);
+  const cells = targets.length ? targets : [fallback];
+  const oneLineCell = hasLineBreak ? cells.find(cell => !tagFieldDefinitions[cell.key]?.multiline) : null;
+  const tagUpdates = cells.filter(cell => cell.key !== "filename").flatMap(cell => {
+    const track = state.tracks[targetForTrackId(cell.trackId, cell.key)?.row ?? row];
+    return track ? [{ track, values: { [cell.key]: value } }] : [];
+  });
+  const valueError = oneLineCell
+    ? `${tagFieldDefinitions[oneLineCell.key]?.label ?? "This field"} cannot hold line breaks. Remove them, or select only Comment or Lyrics cells.`
+    : mergeTrackUpdates(tagUpdates).map(({ track, values }) => normalizeTrackValues(track, values).error).find(Boolean);
   if (valueError) {
     status(valueError);
     const input = body.querySelector("td.cell .cell-editor");
@@ -1428,7 +1430,7 @@ function commitEdit(value, focusGrid = true) {
     return false;
   }
   try {
-    for (const target of targets.length ? targets : [fallback]) {
+    for (const target of cells) {
       if (target.key === "filename") filenameForTrack(state.tracks[targetForTrackId(target.trackId, target.key)?.row ?? row], value);
     }
   } catch (error) {
@@ -1438,7 +1440,7 @@ function commitEdit(value, focusGrid = true) {
     scheduleUiCallback(() => input?.focus());
     return false;
   }
-  const result = updateTracks((targets.length ? targets : [fallback]).map(({ trackId: targetId, key: targetKey }) => {
+  const result = updateTracks(cells.map(({ trackId: targetId, key: targetKey }) => {
     const target = targetForTrackId(targetId, targetKey);
     if (!target) return null;
     const { row: targetRow } = target;

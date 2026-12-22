@@ -387,11 +387,6 @@ export function normalizeFieldValue(field, value) {
 
 const numberTotals = Object.freeze([["trackNumber", "trackTotal"], ["discNumber", "discTotal"]]);
 
-// Normalizes the tag values an edit applies to one track. A value equal to the
-// saved one is kept as read, even when it does not follow the field's rules,
-// so reverting or reapplying a file's own value always works. A total needs
-// its number: clearing a number also clears its total, and a total cannot be
-// entered while the number is blank.
 // A value error from one of several tracks, with that track's filename, so
 // the user can find the track that blocked the whole action.
 function manyTrackValuesError(track, error, trackCount) {
@@ -399,6 +394,24 @@ function manyTrackValuesError(track, error, trackCount) {
   return `${error.replace(/\.$/, "")} (${track.filename}).`;
 }
 
+// Combines the updates for each track. A number and its total are checked
+// against each other, so one action's cells must be judged together, not one
+// at a time against the track's current values.
+export function mergeTrackUpdates(updates) {
+  const merged = new Map();
+  for (const { track, values } of updates) {
+    const existing = merged.get(track);
+    if (existing) Object.assign(existing, values);
+    else merged.set(track, { ...values });
+  }
+  return [...merged].map(([track, values]) => ({ track, values }));
+}
+
+// Normalizes the tag values an edit applies to one track. A value equal to the
+// saved one is kept as read, even when it does not follow the field's rules,
+// so reverting or reapplying a file's own value always works. A total needs
+// its number: clearing a number also clears its total, and a total cannot be
+// entered while the number is blank.
 export function normalizeTrackValues(track, values) {
   const normalized = { ...values };
   for (const key of Object.keys(values)) {
@@ -1193,9 +1206,10 @@ export function pasteTrackUpdates(tracks, targets, fields, bounds, matrix) {
 // The first invalid value in a paste, found before any original cover is
 // extracted or any confirmation is shown. updateTracks rejects the same values.
 export function pasteValueError(updates) {
-  for (const { track, values } of updates) {
+  const merged = mergeTrackUpdates(updates);
+  for (const { track, values } of merged) {
     const normalized = normalizeTrackValues(track, values);
-    if (normalized.error) return manyTrackValuesError(track, normalized.error, updates.length);
+    if (normalized.error) return manyTrackValuesError(track, normalized.error, merged.length);
   }
   return "";
 }
@@ -1675,6 +1689,11 @@ export function createTrackChange(track, values) {
     after.coverKey = values.coverKey ?? values.coverPath ?? "";
   }
   return Object.keys(after).some(key => before[key] !== after[key]) ? { id: track.id, before, after } : null;
+}
+
+export function changedCellCount({ before, after }) {
+  const changed = key => before[key] !== after[key] || (key === "coverPath" && before.coverKey !== after.coverKey);
+  return supportedEditableTrackFields.filter(key => Object.hasOwn(after, key) && changed(key)).length;
 }
 
 export function applyTrackChange(track, change, forward) {

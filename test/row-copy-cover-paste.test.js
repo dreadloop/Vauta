@@ -309,3 +309,31 @@ test("the copied row's cover survives cleanup until the next copy replaces it", 
     assert.deepEqual(covers.removedBatches(), [["/tmp/original-1.jpg"]], "replacing the copy releases the old file");
   });
 });
+
+// A plain text paste over the two columns of a number and its total.
+async function pastePair(values, text, keys = ["trackNumber", "trackTotal"]) {
+  const track = destination(1, values);
+  const h = harness([track], { rowCopy: null, clipboard: { count: 5, text } });
+  h.context.clipboardSelectionSnapshot = () => ({
+    tracks: [track], fields: keys, targets: keys.map(key => ({ row: 0, key })),
+    bounds: { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 1 },
+  });
+  await h.context.pasteSelection();
+  return { values: keys.map(key => track[key] || ""), status: h.statuses.at(-1), undo: h.state.undo.length };
+}
+
+test("pasting a number and its total together checks the pasted pair", async () => {
+  const pasted = { values: ["5", "12"], status: "Pasted cell values.", undo: 1 };
+  assert.deepEqual(await pastePair({}, "5\t12"), pasted);
+  assert.deepEqual(await pastePair({}, "5\t12", ["discNumber", "discTotal"]), pasted);
+  assert.deepEqual(await pastePair({ trackNumber: "3", trackTotal: "10" }, "\t12"),
+    { values: ["3", "10"], status: "Enter a Track # before a Track Total.", undo: 0 },
+    "a total whose number the same paste clears would be refused by the save");
+});
+
+test("the row-copy paste check judges a pasted number and total together", () => {
+  const track = destination(1);
+  const updates = [{ track, values: { trackNumber: "5" } }, { track, values: { trackTotal: "12" } }];
+  assert.equal(model.pasteValueError(updates), "");
+  assert.equal(model.pasteValueError(updates.slice(1)), "Enter a Track # before a Track Total.");
+});

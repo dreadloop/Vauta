@@ -98,3 +98,44 @@ test("a multi-cell edit reports only the cells it changed", () => {
   assert.deepEqual(edit(["New", "Old"], "New"), { statuses: ["Changed 1 cell."], dirty: 1 });
   assert.deepEqual(edit(["New", "New"], "New"), { statuses: [], dirty: 0 });
 });
+
+// Runs the real updateTracks and commitEdit with `keys` selected on every track.
+function editSelection(tracks, keys, value) {
+  const statuses = [];
+  const rowOf = id => tracks.findIndex(item => item.id === id);
+  const input = { setAttribute() {}, focus() {} };
+  const context = { ...state, state: { tracks, editing: { trackId: tracks[0].id, key: keys[0] } }, savingChanges: false,
+    editingTarget: () => ({ row: 0, key: keys[0] }), displayValue: (item, key) => item[key] || "",
+    selectedCells: () => tracks.flatMap(({ id }) => keys.map(key => ({ trackId: id, key }))),
+    targetForTrackId: id => ({ row: rowOf(id) }), body: { querySelector: () => input },
+    applyAction(action, forward) {
+      action.changes.forEach(change => state.applyTrackChange(tracks[rowOf(change.id)], change, forward));
+      return true;
+    },
+    scheduleUiCallback: callback => callback(),
+    record() {}, stopEditing() {}, render() {}, status: message => { statuses.push(message); } };
+  vm.createContext(context);
+  vm.runInContext(functionSource("function updateTracks(", "const COVER_PROGRESS_INTERVAL_MS"), context);
+  vm.runInContext(functionSource("function commitEdit(", "function nextCellInRowOrder("), context);
+  return { committed: context.commitEdit(value, false), statuses };
+}
+
+test("typing into a blank number and its total together fills both, in either order", () => {
+  for (const keys of [["trackNumber", "trackTotal"], ["discTotal", "discNumber"]]) {
+    const tracks = [track({ id: 1 }), track({ id: 2 })];
+    assert.deepEqual(editSelection(tracks, keys, "3"), { committed: true, statuses: ["Changed 4 cells."] });
+    for (const item of tracks) assert.deepEqual(keys.map(key => item[key]), ["3", "3"]);
+  }
+});
+
+test("typing into a total alone is still refused while its number is blank", () => {
+  const live = track();
+  assert.deepEqual(editSelection([live], ["trackTotal"], "3"),
+    { committed: false, statuses: ["Enter a Track # before a Track Total."] });
+  assert.equal(live.trackTotal || "", "");
+});
+
+test("a multi-cell edit counts every changed cell on a track, not the track", () => {
+  assert.deepEqual(editSelection([track({ title: "Same", artist: "A", album: "B" })], ["title", "artist", "album"], "Same").statuses,
+    ["Changed 2 cells."]);
+});

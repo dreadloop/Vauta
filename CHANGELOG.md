@@ -5,6 +5,12 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Fixed
+
+- Pasting or typing Track # and Track Total together, or Disc # and Disc Total,
+  now works when the cells start blank. Pasting a total beside a blank number is
+  refused at once instead of failing when you save.
+
 ## 1.4.0
 
 See [Vauta 1.4.0](docs/releases/1.4.0.md) for download instructions.
