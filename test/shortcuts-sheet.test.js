@@ -24,6 +24,7 @@ test("the sheet groups shortcuts and labels them for the platform", () => {
   assert.deepEqual(macKeys.stepPreview, ["←↑↓→"], "the preview steps with all four arrows");
   assert.deepEqual(macKeys.clear, ["⌫", "⌦"], "Delete clears cells as Backspace does");
   assert.deepEqual(macKeys.lineBreak, ["⇧↩"]);
+  assert.deepEqual(macKeys.moveToEdge, ["⌘←↑↓→"]);
 
   const windows = flat("Win32");
   assert.equal(windows.settings, undefined, "Settings has no shortcut outside macOS, so the sheet leaves it out");
@@ -32,6 +33,7 @@ test("the sheet groups shortcuts and labels them for the platform", () => {
   assert.deepEqual(windows.cellMenu, ["Menu", "Shift+F10"]);
   assert.deepEqual(windows.clear, ["Backspace", "Delete"]);
   assert.deepEqual(windows.lineBreak, ["Shift+Enter"]);
+  assert.deepEqual(windows.moveToEdge, ["Ctrl+←↑↓→"]);
   assert.deepEqual(flat("Linux x86_64"), windows);
 
   const preview = mac.find(group => group.title === "Cover art").items[0];

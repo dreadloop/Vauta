@@ -5,7 +5,7 @@ import { runMainSlices } from "./main-slices.js";
 // Calls to selection, edit, and menu functions are recorded as plain arrays.
 export const gridEditable = ["coverPath", "title", "artist", "album", "filename"];
 
-export function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, rows = 10, editing = null, selectionAnchor = selected, activeCell = selected } = {}) {
+export function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, rows = 10, editing = null, selectionAnchor = selected, activeCell = selected, visibleRows = 5 } = {}) {
   const calls = [];
   // Clone into this realm so deepEqual does not compare vm-realm prototypes.
   const record = (...args) => calls.push(JSON.parse(JSON.stringify(args)));
@@ -15,6 +15,8 @@ export function gridHarness({ selected = null, scrollTop = 0, scrollLeft = 0, ro
     editable: gridEditable,
     isImeKey,
     rowHeight: 44,
+    HEADER_HEIGHT: 28,
+    viewportHeight: () => 28 + 44 * visibleRows,
     activeCell,
     selectionAnchor,
     savingChanges: false,

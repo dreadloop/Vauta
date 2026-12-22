@@ -111,6 +111,10 @@ Use:
 - arrow keys to move between cells, or **Shift+Arrow** to extend the selection.
   With nothing selected, the first arrow key or **Enter** selects the first
   visible cell once the grid has focus;
+- **Ctrl/Cmd+Arrow** to move to the edge of the grid, **Home** and **End** to move
+  to the start or end of the row, **Ctrl/Cmd+Home** and **Ctrl/Cmd+End** to move to
+  the first or last cell, and **Page Up** and **Page Down** to move by a page. Hold
+  **Shift** with any of them to extend the selection;
 - **Tab** and **Shift+Tab** to move to the next or previous cell. At the last cell,
   **Tab** moves focus to the next control, and **Shift+Tab** at the first cell moves
   it to the previous control;

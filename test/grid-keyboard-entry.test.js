@@ -86,6 +86,43 @@ test("Arrow moves reveal the target column, including when extending a range", (
   assert.deepEqual(extend.calls.at(-1), ["revealColumn", 4]);
 });
 
+test("Home, End, Page Up, Page Down, and Cmd/Ctrl move the active cell across the grid", () => {
+  const cases = [
+    ["Home", {}, 40, "coverPath"],
+    ["End", {}, 40, "filename"],
+    ["Home", { ctrlKey: true }, 0, "coverPath"],
+    ["End", { metaKey: true }, 99, "filename"],
+    ["PageUp", {}, 36, "artist"],
+    ["PageDown", {}, 44, "artist"],
+    ["ArrowUp", { metaKey: true }, 0, "artist"],
+    ["ArrowDown", { ctrlKey: true }, 99, "artist"],
+    ["ArrowLeft", { metaKey: true }, 40, "coverPath"],
+    ["ArrowRight", { ctrlKey: true }, 40, "filename"],
+  ];
+  for (const [key, init, row, column] of cases) {
+    const label = `${key} ${JSON.stringify(init)}`;
+    const move = gridHarness({ selected: { row: 40, key: "artist" }, rows: 100 });
+    assert.equal(move.press(key, init).prevented, true, label);
+    assert.deepEqual(move.calls, [["selectCell", row, column, false, { revealHorizontally: true }]], label);
+
+    const extend = gridHarness({ selected: { row: 40, key: "artist" }, rows: 100 });
+    extend.press(key, { ...init, shiftKey: true });
+    assert.deepEqual(extend.calls[0], ["selectRange", { row: 40, key: "artist" }, { row, key: column }, false, true], label);
+  }
+});
+
+test("page moves stop at the first and last track and always move at least one row", () => {
+  const top = gridHarness({ selected: { row: 1, key: "title" } });
+  top.press("PageUp");
+  assert.equal(top.calls[0][1], 0);
+  const bottom = gridHarness({ selected: { row: 8, key: "title" } });
+  bottom.press("PageDown");
+  assert.equal(bottom.calls[0][1], 9);
+  const short = gridHarness({ selected: { row: 5, key: "title" }, visibleRows: 1 });
+  short.press("PageDown");
+  assert.equal(short.calls[0][1], 6);
+});
+
 test("the ContextMenu key and Shift+F10 open the cell menu for the active cell", () => {
   for (const [key, init] of [["ContextMenu", {}], ["F10", { shiftKey: true }]]) {
     const { calls, press } = gridHarness({ selected: { row: 3, key: "title" } });

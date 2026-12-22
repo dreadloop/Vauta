@@ -2603,6 +2603,28 @@ function firstVisibleCell() {
   if (column < 0) column = 0;
   return { row, key: editable[column] };
 }
+// Where a movement key takes the active cell, or null for any other key.
+// Cmd/Ctrl+Arrow goes to the edge of the grid. Home and End stay in the row,
+// and with Cmd/Ctrl go to the first or last cell of the grid.
+function cellForMoveKey(e, row, column) {
+  const toEdge = e.metaKey || e.ctrlKey;
+  const lastRow = state.tracks.length - 1;
+  const lastColumn = editable.length - 1;
+  // One row stays in view as context, so a page is a row short of the viewport.
+  const pageRows = Math.max(1, Math.floor((viewportHeight() - HEADER_HEIGHT) / rowHeight) - 1);
+  switch (e.key) {
+    case "ArrowUp": row = toEdge ? 0 : row - 1; break;
+    case "ArrowDown": row = toEdge ? lastRow : row + 1; break;
+    case "ArrowLeft": column = toEdge ? 0 : column - 1; break;
+    case "ArrowRight": column = toEdge ? lastColumn : column + 1; break;
+    case "Home": column = 0; if (toEdge) row = 0; break;
+    case "End": column = lastColumn; if (toEdge) row = lastRow; break;
+    case "PageUp": if (toEdge) return null; row -= pageRows; break;
+    case "PageDown": if (toEdge) return null; row += pageRows; break;
+    default: return null;
+  }
+  return { row: Math.max(0, Math.min(lastRow, row)), column: Math.max(0, Math.min(lastColumn, column)) };
+}
 $("#grid-wrap").addEventListener("keydown", e => {
   if (isImeKey(e)) return;
   if (state.editing || savingChanges || revertingSelection) return;
@@ -2622,6 +2644,7 @@ $("#grid-wrap").addEventListener("keydown", e => {
   const { row: r, key } = focused;
   const col = editable.indexOf(key);
   const preserveSelection = state.selected.size > 1;
+  const move = cellForMoveKey(e, r, col);
   if (e.key === "Delete" || e.key === "Backspace") {
     void clearCells(selectedCells());
     e.preventDefault();
@@ -2637,16 +2660,14 @@ $("#grid-wrap").addEventListener("keydown", e => {
   } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
     openContextMenuForActiveCell(focused);
     e.preventDefault();
-  } else if (e.key.startsWith("Arrow")) {
-    const nextRow = Math.max(0, Math.min(state.tracks.length - 1, r + (e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0)));
-    const nextCol = Math.max(0, Math.min(editable.length - 1, col + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0)));
-    const target = { row: nextRow, key: editable[nextCol] };
+  } else if (move) {
+    const target = { row: move.row, key: editable[move.column] };
     if (e.shiftKey) {
       selectRange(selectionAnchor || { row: r, key }, target, false, true);
       activeCell = target;
-      if (revealRow(nextRow)) render();
-      revealColumn(nextCol);
-    } else selectCell(nextRow, target.key, false, { revealHorizontally: true });
+      if (revealRow(move.row)) render();
+      revealColumn(move.column);
+    } else selectCell(move.row, target.key, false, { revealHorizontally: true });
     e.preventDefault();
   } else if (e.key === " " && key === "coverPath" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     // Space on an Art cell previews its cover, like Quick Look. In a text cell it still starts an edit.

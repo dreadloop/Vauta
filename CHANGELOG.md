@@ -5,6 +5,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Added
+
+- **Home**, **End**, **Page Up**, **Page Down**, and **Ctrl/Cmd+Arrow** move
+  around the grid, and **Shift** with any of them extends the selection.
+
 ### Fixed
 
 - Pasting or typing Track # and Track Total together, or Disc # and Disc Total,
