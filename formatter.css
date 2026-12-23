@@ -649,7 +649,7 @@ button.primary:disabled {
   z-index: 5;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--surface-strong) 93%, transparent);
+  background: color-mix(in srgb, var(--selected) 30%, var(--surface-strong));
   color: var(--accent);
   font-size: var(--text-title);
   font-weight: 600;

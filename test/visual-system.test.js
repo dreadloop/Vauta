@@ -594,3 +594,12 @@ test("the filename pattern field shows one focus ring", () => {
   assert.equal(declared(formatterStylesheet, "#filename-scheme:focus", "border-color"), undefined);
   assert.equal(declared(formatterStylesheet, "#filename-scheme:focus-visible", "outline-offset"), "-1px");
 });
+
+test("the formatter's drop prompt covers the text behind it", () => {
+  const cover = declared(formatterStylesheet, ".drop-hint", "background");
+  assert.doesNotMatch(cover, /transparent/);
+  for (const theme of ["light", "dark"]) {
+    const resolve = themeTokens(theme);
+    assert(contrast(resolve(declared(formatterStylesheet, ".drop-hint", "color")), resolve(cover)) >= 4.5, theme);
+  }
+});

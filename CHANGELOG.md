@@ -27,6 +27,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - **Import details** opens at its title when it lists both skipped files and warnings.
 - Tabbing into the track grid shows a focus ring, and the rings around the formatter's
   list and pattern field are drawn cleanly.
+- Dragging files over the formatter no longer shows two messages on top of each other.
 
 ## 1.4.1
 
