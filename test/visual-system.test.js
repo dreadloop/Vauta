@@ -613,3 +613,42 @@ test("an empty cover preview caption keeps its height", () => {
   assert.equal(declared(stylesheet, ".cover-preview-meta:empty", "display"), undefined);
   assert.equal(declared(stylesheet, ".cover-preview-meta:empty::before", "content"), '"\\00a0"');
 });
+
+test("a drop-down's options and its field start their text at the same place", () => {
+  const space = step => Number(step.match(/^var\(--space-(\d+)\)$/)[1]);
+  const field = declared(stylesheet, ".select-field select", "padding").split(" ");
+  const option = declared(stylesheet, ".select-menu-option", "padding").split(" ");
+  const menu = declared(stylesheet, ".select-menu", "padding");
+  assert.equal(space(option[3]), 8, "options are inset like the other menus' items");
+  assert.equal(space(field[3]), space(menu) + space(option[3]));
+});
+
+test("placeholders in the Find bar keep AA contrast", () => {
+  for (const theme of ["light", "dark"]) {
+    const resolve = themeTokens(theme);
+    assert(contrast(resolve(declared(stylesheet, ".find-bar input::placeholder", "color")), resolve("--surface-strong")) >= 4.5, theme);
+  }
+});
+
+test("an expanded multi-line editor covers the grid lines beside it", () => {
+  const expanded = ".cell textarea.cell-editor[data-expanded]";
+  assert.equal(declared(stylesheet, expanded, "left"), "-1px");
+  assert.equal(declared(stylesheet, expanded, "width"), "calc(100% + 2px)");
+  // The extra pixel on each side goes to padding, so the text does not rewrap.
+  assert.equal(declaredPixels(stylesheet, expanded, "padding-inline"), 13);
+});
+
+test("ticked Custom layout boxes keep the app's blue in the dark theme", () => {
+  assert.equal(declared(stylesheet, ".custom-layout-option input:checked", "color-scheme"), "light");
+});
+
+test("both windows give dialogs the same width and a filled Close button", () => {
+  for (const css of [stylesheet, formatterStylesheet]) assert.match(declared(css, ".modal-card", "width"), /^min\(460px, /);
+  for (const [markup, id] of [[html, "close-import-details"], [html, "close-save-errors"], [formatterHtml, "close-error-details"]]) {
+    assert.match(markup, new RegExp(`<button id="${id}" class="primary"`));
+  }
+});
+
+test("the Track Total column is wide enough for its heading", () => {
+  assert(tagFieldDefinitions.trackTotal.width >= 120);
+});

@@ -31,6 +31,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Switching from the dark to the light theme at 80% zoom no longer leaves a dark line
   under the toolbar.
 - The cover preview stays still when you step to a track with no artist or album.
+- Find placeholders are easier to read, drop-down text has more room, open Comment and
+  Lyrics editors have straight sides, dark Custom layout checkboxes show their ticks,
+  and the Track Total heading is no longer cut off.
+- The formatter's dialogs match the main window's width and Close button.
 
 ## 1.4.1
 

@@ -13,7 +13,7 @@ export const tagFieldDefinitions = Object.freeze({
   genre: Object.freeze({ label: "Genre", column: "genre", searchable: true, kind: "text", group: "General", width: 180, minWidth: 110 }),
   year: Object.freeze({ label: "Year", column: "year", searchable: true, kind: "date", group: "General", width: 100, minWidth: 70 }),
   trackNumber: Object.freeze({ label: "Track #", column: "track_number", searchable: true, kind: "number", group: "Numbering", width: 100, minWidth: 70 }),
-  trackTotal: Object.freeze({ label: "Track Total", column: "track_total", searchable: true, kind: "number", group: "Numbering", width: 110, minWidth: 70 }),
+  trackTotal: Object.freeze({ label: "Track Total", column: "track_total", searchable: true, kind: "number", group: "Numbering", width: 120, minWidth: 70 }),
   discNumber: Object.freeze({ label: "Disc #", column: "disc_number", searchable: true, kind: "number", group: "Numbering", width: 90, minWidth: 70 }),
   discTotal: Object.freeze({ label: "Disc Total", column: "disc_total", searchable: true, kind: "number", group: "Numbering", width: 110, minWidth: 70 }),
   composer: Object.freeze({ label: "Composer", column: "composer", searchable: true, kind: "text", group: "Credits", width: 200, minWidth: 110 }),
