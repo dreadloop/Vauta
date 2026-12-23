@@ -13,6 +13,11 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   Vauta's other menus, instead of using the system menu, which macOS drew over the
   field and off to the left.
 
+### Fixed
+
+- In the dark theme, dividers and button outlines in menus, Settings, and dialogs are
+  as easy to see as in the light theme.
+
 ## 1.4.1
 
 See [Vauta 1.4.1](docs/releases/1.4.1.md) for download instructions.

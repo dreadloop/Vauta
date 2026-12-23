@@ -517,3 +517,17 @@ test("the column header casts a shadow only while rows are scrolled beneath it",
   context.grid.scrollTop = 0; context.update();
   assert.deepEqual([...classes], []);
 });
+
+test("lines on raised panels stand out as much in the dark theme as in the light one", () => {
+  const panels = tokensStylesheet.match(/:root\.dark :is\(([^)]+)\) \{\s*--line:\s*(#[0-9a-f]{6});\s*\}/);
+  assert(panels, "tokens.css lightens --line on dark raised panels");
+  const selectors = panels[1].split(",").map(selector => selector.trim());
+  for (const css of [stylesheet, formatterStylesheet]) {
+    for (const { selectors: raised, declarations } of parseRules(css)) {
+      if (declarations.get("background") !== "var(--surface-raised)") continue;
+      for (const selector of raised.filter(each => /^\.[\w-]+$/.test(each))) assert(selectors.includes(selector), `${selector} keeps the grid's line color`);
+    }
+  }
+  const ratio = (line, theme) => contrast(line, themeTokens(theme)("--surface-raised"));
+  assert(ratio(panels[2], "dark") >= ratio(themeTokens("light")("--line"), "light") - 0.02);
+});
