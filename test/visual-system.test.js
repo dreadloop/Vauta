@@ -603,3 +603,8 @@ test("the formatter's drop prompt covers the text behind it", () => {
     assert(contrast(resolve(declared(formatterStylesheet, ".drop-hint", "color")), resolve(cover)) >= 4.5, theme);
   }
 });
+
+test("the toolbar casts nothing over the grid below it", () => {
+  assert.equal(declared(stylesheet, ".toolbar", "box-shadow"), undefined);
+  assert.equal(declared(stylesheet, ".toolbar", "border-bottom"), "1px solid var(--line)");
+});
