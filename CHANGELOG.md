@@ -25,6 +25,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The formatter's **Ready** filter turns bold when selected, like the other filters.
 - Pointing at a new filename in the formatter shows the full name when it is cut off.
 - **Import details** opens at its title when it lists both skipped files and warnings.
+- Tabbing into the track grid shows a focus ring, and the rings around the formatter's
+  list and pattern field are drawn cleanly.
 
 ## 1.4.1
 

@@ -576,3 +576,21 @@ test("the two Import details lists share the window height when both show", () =
   assert.match(shared, /section:not\(\.hidden\) ~ section:not\(\.hidden\) \.import-issue-list/, "the second list shrinks");
   assert.match(shared, /section:not\(\.hidden\):has\(~ section:not\(\.hidden\)\) \.import-issue-list/, "the first list shrinks");
 });
+
+test("the grid and formatter list draw their focus rings above their rows", () => {
+  const level = (css, selector) => Number(declared(css, selector, "z-index"));
+  const gridRing = "main:has(> .grid-wrap:not(.has-selection):focus-visible)::after";
+  const listRing = ".result-table:has(.result-scroll:focus-visible)::after";
+  for (const [css, ring, parent] of [[stylesheet, gridRing, "main"], [formatterStylesheet, listRing, ".result-table"]]) {
+    assert.equal(declared(css, ring, "outline"), "var(--focus-ring)", ring);
+    assert.equal(declared(css, ring, "pointer-events"), "none", ring);
+    assert.equal(declared(css, parent, "position"), "relative", parent);
+  }
+  assert(level(stylesheet, gridRing) > level(stylesheet, "td.cell.multiline-editing"), "the ring clears every grid layer");
+  assert(level(stylesheet, gridRing) < level(stylesheet, ".modal"), "dialogs cover the ring");
+});
+
+test("the filename pattern field shows one focus ring", () => {
+  assert.equal(declared(formatterStylesheet, "#filename-scheme:focus", "border-color"), undefined);
+  assert.equal(declared(formatterStylesheet, "#filename-scheme:focus-visible", "outline-offset"), "-1px");
+});

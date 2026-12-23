@@ -192,8 +192,9 @@ button.primary:disabled {
   font-family: var(--font-mono);
 }
 
-#filename-scheme:focus {
-  border-color: var(--accent);
+/* The ring covers the border, so the field does not show two lines. */
+#filename-scheme:focus-visible {
+  outline-offset: -1px;
 }
 
 #filename-scheme[aria-invalid="true"] {
@@ -347,14 +348,20 @@ button.primary:disabled {
 }
 
 /* The ring is drawn inside so it cannot cover the neighbouring segment or be clipped. */
-.filters button:focus-visible,
-.result-table:has(.result-scroll:focus-visible) {
+.filters button:focus-visible {
   outline-offset: -2px;
 }
 
-/* The header covers the top of the list's own ring, so the whole table carries it. */
-.result-table:has(.result-scroll:focus-visible) {
+/* The header and rows cover the list's own ring, so the table draws it above them. */
+.result-table:has(.result-scroll:focus-visible)::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
   outline: var(--focus-ring);
+  outline-offset: -2px;
+  pointer-events: none;
 }
 
 .result-scroll:focus-visible {
@@ -393,6 +400,7 @@ button.primary:disabled {
 }
 
 .result-table {
+  position: relative;
   min-height: 0;
   flex: 1;
   display: flex;

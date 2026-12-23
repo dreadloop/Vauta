@@ -101,8 +101,7 @@ button:active:not(:disabled) {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-summary:focus-visible,
-.grid-wrap:focus-visible {
+summary:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
@@ -1097,6 +1096,7 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
 /* Empty state and grid */
 
 main {
+  position: relative;
   grid-row: 3;
   min-height: 0;
   overflow: hidden;
@@ -1187,14 +1187,16 @@ main {
   background: var(--surface-strong);
 }
 
-/* The parent clips overflow, so an outside ring would be invisible. */
-.grid-wrap:focus-visible {
+/* Rows and headers cover an outline on the grid itself, so the ring is drawn
+   above them. Selected cells already show where keyboard input goes. */
+main:has(> .grid-wrap:not(.has-selection):focus-visible)::after {
+  content: "";
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  outline: var(--focus-ring);
   outline-offset: -2px;
-}
-
-/* Selected cells already show where keyboard input goes. */
-.grid-wrap.has-selection:focus-visible {
-  outline: none;
+  pointer-events: none;
 }
 
 table {
