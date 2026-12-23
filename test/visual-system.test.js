@@ -570,3 +570,9 @@ test("formatter filters style their counts without changing the Ready label", ()
   assert.equal(declared(formatterStylesheet, ".filters button > span:last-child", "font-weight"), "400");
   for (const [, label, count] of formatterHtml.matchAll(/data-filter="(\w+)"[^>]*>(?:.*?)<span id="([\w-]+)">0<\/span><\/button>/g)) assert.equal(count, `count-${label}`, "the count is the last span");
 });
+
+test("the two Import details lists share the window height when both show", () => {
+  const shared = stylesheet.match(/([^{}]+)\{\s*max-height:\s*clamp\(90px, calc\(\(100vh - 290px\) \/ 2\), 360px\);\s*\}/)?.[1] || "";
+  assert.match(shared, /section:not\(\.hidden\) ~ section:not\(\.hidden\) \.import-issue-list/, "the second list shrinks");
+  assert.match(shared, /section:not\(\.hidden\):has\(~ section:not\(\.hidden\)\) \.import-issue-list/, "the first list shrinks");
+});

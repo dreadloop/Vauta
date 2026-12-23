@@ -2314,6 +2314,13 @@ body > footer #track-count {
   max-height: min(360px, 38vh);
 }
 
+/* With both lists showing, 290px holds the rest of the card, so the title and
+   Close stay in view together. */
+.import-details-card section:not(.hidden) ~ section:not(.hidden) .import-issue-list,
+.import-details-card section:not(.hidden):has(~ section:not(.hidden)) .import-issue-list {
+  max-height: clamp(90px, calc((100vh - 290px) / 2), 360px);
+}
+
 .save-error-list {
   max-height: max(180px, 40vh);
   margin-top: var(--space-12);

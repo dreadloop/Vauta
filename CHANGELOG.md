@@ -24,6 +24,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The keyboard shortcuts sheet shows every shortcut at the default window size.
 - The formatter's **Ready** filter turns bold when selected, like the other filters.
 - Pointing at a new filename in the formatter shows the full name when it is cut off.
+- **Import details** opens at its title when it lists both skipped files and warnings.
 
 ## 1.4.1
 
