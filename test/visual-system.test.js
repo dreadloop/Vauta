@@ -531,3 +531,10 @@ test("lines on raised panels stand out as much in the dark theme as in the light
   const ratio = (line, theme) => contrast(line, themeTokens(theme)("--surface-raised"));
   assert(ratio(panels[2], "dark") >= ratio(themeTokens("light")("--line"), "light") - 0.02);
 });
+
+test("the # and Art headings line up with the numbers and covers below them", () => {
+  assert.equal(declared(stylesheet, "th.row-number", "text-align"), declared(stylesheet, "td.row-number", "text-align"));
+  assert.equal(declared(stylesheet, "th.row-number", "padding-right"), "var(--space-6)");
+  assert.equal(declared(stylesheet, 'th[data-column="cover_path"] .column-sort', "justify-content"), "center");
+  assert.equal(declared(stylesheet, 'th[data-column="cover_path"] .sort-indicator', "position"), "absolute", "the hidden arrow must not shift the label");
+});

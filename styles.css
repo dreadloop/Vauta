@@ -1229,6 +1229,11 @@ th {
   letter-spacing: 0.015em;
 }
 
+th.row-number {
+  padding-right: var(--space-6);
+  text-align: right;
+}
+
 td {
   height: var(--row-height);
   padding: var(--space-4) var(--space-12);
@@ -1550,9 +1555,14 @@ td.cell[data-key="coverPath"] {
 
 th[data-column="cover_path"] .column-sort {
   justify-content: center;
-  gap: var(--space-4);
   padding-right: var(--space-4);
   padding-left: var(--space-4);
+}
+
+/* Outside the row's layout, so the hidden arrow does not push the label off center. */
+th[data-column="cover_path"] .sort-indicator {
+  position: absolute;
+  right: -1px;
 }
 
 .cell .cell-editor {
