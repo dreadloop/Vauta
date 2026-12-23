@@ -713,6 +713,36 @@ export function menuFocusIndex(key, currentIndex, itemCount) {
   return null;
 }
 
+// Places a drop-down's menu against its field, in viewport pixels. The menu goes
+// below the field, above when only that side fits, and otherwise fills the
+// roomier side and scrolls.
+export function selectMenuPlacement(field, menu, viewport, { gap = 4, margin = 6 } = {}) {
+  const below = viewport.height - field.bottom - gap - margin;
+  const above = field.top - gap - margin;
+  const opensBelow = menu.height <= below || (menu.height > above && below >= above);
+  const height = Math.max(0, Math.min(menu.height, opensBelow ? below : above));
+  return {
+    left: Math.max(margin, Math.min(field.left, viewport.width - menu.width - margin)),
+    top: opensBelow ? field.bottom + gap : field.top - gap - height,
+    maxHeight: height,
+  };
+}
+
+// The option that typed text jumps to, or -1. One letter, or the same letter
+// again, moves on to the next option starting with it; more text narrows the
+// match from the current option.
+export function typeaheadIndex(labels, currentIndex, typed) {
+  const text = typed.toLocaleLowerCase();
+  const query = [...text].every(letter => letter === text[0]) ? text.slice(0, 1) : text;
+  if (!query) return -1;
+  const start = Math.max(0, currentIndex + (query.length === 1 ? 1 : 0));
+  for (let offset = 0; offset < labels.length; offset += 1) {
+    const index = (start + offset) % labels.length;
+    if (labels[index].trim().toLocaleLowerCase().startsWith(query)) return index;
+  }
+  return -1;
+}
+
 function normalizedFindText(value, caseSensitive = false) {
   const normalized = String(value ?? "").normalize("NFKC");
   return caseSensitive ? normalized : normalized.toLocaleLowerCase();

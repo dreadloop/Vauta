@@ -1,5 +1,5 @@
-import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "../../menus.js";
-import { createFakeDom, fakeElement, menuItem } from "./fake-dom.js";
+import { installCellContextMenu, installColumnContextMenu, installSelectMenu, installToolsMenu } from "../../menus.js";
+import { createFakeDom, fakeElement, keyEvent, menuItem } from "./fake-dom.js";
 
 // The Tools menu with fakes for what main.js injects. The trigger and every item
 // sit inside .tools-toolbar, as they do in index.html.
@@ -86,5 +86,53 @@ export function columnMenuHarness() {
     dom, grid, button, item, label, menu, log, api,
     isOpen: () => !menu.classes.has("hidden"),
     click: action => menu.emit("click", { target: { closest: () => (action === null ? null : { dataset: { action } }) } }),
+  };
+}
+
+// A drop-down in a field near the top of the window. The menu and its options are
+// the elements installSelectMenu creates.
+export function selectMenuHarness({ labels = ["All fields", "Artist", "Album", "Album Artist"], disabled = [], value = labels[0] } = {}) {
+  const dom = createFakeDom();
+  const created = [];
+  const log = { events: [] };
+  dom.window.Event = class { constructor(type, { bubbles }) { Object.assign(this, { type, bubbles }); } };
+  const container = fakeElement(dom);
+  container.append = (...children) => { container.children.push(...children); };
+  dom.document.createElement = () => {
+    const element = fakeElement(dom);
+    Object.defineProperty(element, "className", {
+      set(names) { element.classes.clear(); names.split(" ").forEach(name => element.classes.add(name)); },
+    });
+    element.closest = selector => (element.classes.has(selector.slice(1)) ? element : null);
+    element.getBoundingClientRect = () => ({ width: 124, height: 160 });
+    element.contains = node => node === element || element.children.includes(node);
+    created.push(element);
+    return element;
+  };
+  const select = fakeElement(dom, { name: "select" });
+  Object.assign(select, {
+    parentElement: container, value,
+    options: labels.map(label => ({ value: label, textContent: label, disabled: disabled.includes(label) })),
+    getBoundingClientRect: () => ({ left: 100, right: 224, top: 50, bottom: 80, width: 124 }),
+    dispatchEvent(event) { log.events.push(`${event.type}:${select.value}:${event.bubbles}`); },
+  });
+  select.setAttribute("aria-label", "Find in");
+  select.setAttribute("title", "Choose fields to search");
+  const api = installSelectMenu({ document: dom.document, window: dom.window, select });
+  const [backdrop, menu] = created;
+  const event = (extra = {}) => ({ button: 0, timeStamp: 0, ...keyEvent(null), ...extra });
+  const send = (target, name, extra) => { const sent = event(extra); target.emit(name, sent); return sent; };
+  return {
+    dom, select, menu, backdrop, log, api,
+    isOpen: () => !menu.classes.has("hidden"),
+    option: label => menu.children.find(child => child.textContent === label),
+    focused: () => dom.document.activeElement?.textContent || dom.document.activeElement?.name,
+    press: extra => send(select, "mousedown", extra),
+    key: (key, extra) => send(select, "keydown", { key, ...extra }),
+    menuKey: (key, extra) => send(menu, "keydown", { key, ...extra }),
+    menuMouse: (name, target, extra) => send(menu, name, { target, ...extra }),
+    pressOutside: () => send(backdrop, "mousedown"),
+    releaseOutside: (clientX, clientY) => send(backdrop, "mouseup", { clientX, clientY }),
+    windowKey: key => { const sent = event({ key }); dom.fireWindow("keydown", sent); return sent; },
   };
 }

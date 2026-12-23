@@ -4,7 +4,7 @@ import { installToolbarFit } from "./toolbar-fit.js";
 import { artworkDropTarget, createArtworkDropPreview, installArtworkDrop, resolveArtworkDragCoordinates } from "./artwork-drop.js";
 import { installStartupOpen } from "./startup-open.js";
 import { createCoverStore } from "./cover-store.js";
-import { installCellContextMenu, installColumnContextMenu, installToolsMenu } from "./menus.js";
+import { installCellContextMenu, installColumnContextMenu, installSelectMenu, installToolsMenu } from "./menus.js";
 import { installFindReplace } from "./find-replace.js";
 import { renderShortcutSheet, shortcutKeys } from "./shortcuts.js";
 import { installCoverPreview } from "./cover-preview.js";
@@ -234,6 +234,8 @@ function modalFocusableElements(modal) {
     .filter(element => !element.disabled && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
 }
 function showModal(modal, explicitReturnFocus = null) {
+  // Focus goes back to the drop-down first, so the dialog can return it there.
+  selectMenus.forEach(menu => menu.close());
   const returnFocus = explicitReturnFocus || (settingsPanel.contains(document.activeElement) ? settingsAction : document.activeElement);
   closeSettingsPanel();
   modalReturnFocus ||= returnFocus;
@@ -2943,6 +2945,7 @@ function installSelectPointerFocus(target) {
   }, true);
 }
 installSelectPointerFocus(document);
+const selectMenus = [...document.querySelectorAll("select")].map(select => installSelectMenu({ document, window, select }));
 // Reserve Escape for editor actions even when there is no selection to clear.
 // Keep this separate: preventing default before document handlers would mask
 // whether an edit, menu, or dialog has already consumed the event.

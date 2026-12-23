@@ -15,7 +15,7 @@ test("close prompt focuses Save and close while other modals keep their first co
   const first = { getClientRects: () => [{}], hasAttribute: () => false, focus() { focused = "first"; } };
   const continuation = { getClientRects: () => [{}], hasAttribute: () => true, focus() { focused = "continue"; } };
   const context = { document: {activeElement: {}, querySelector: () => null},
-    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, getComputedStyle: () => ({ visibility: "visible" }), requestAnimationFrame: callback => callback() };
+    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, selectMenus: [], getComputedStyle: () => ({ visibility: "visible" }), requestAnimationFrame: callback => callback() };
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
@@ -37,7 +37,7 @@ test("overlapping save modals retain the original focus target until the last cl
   const modal = () => { const value = {querySelector: () => null, classList: {remove: () => visible.add(value), add: () => visible.delete(value)}}; return value; };
   const first = modal(), second = modal();
   const context = { document: {activeElement: {focus: () => focused++}, querySelector: () => visible.size ? {} : null},
-    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, requestAnimationFrame() {} };
+    settingsPanel: {contains: () => false}, closeSettingsPanel() {}, selectMenus: [], requestAnimationFrame() {} };
   context.statusError = (fallback, error) => context.status(state.errorPresentation(error, fallback).message);
   vm.createContext(context);
   vm.runInContext(functionSource("let modalReturnFocus =", 'function trapModalFocus('), context);
@@ -45,6 +45,21 @@ test("overlapping save modals retain the original focus target until the last cl
   context.document.activeElement = {focus() {throw new Error("Focus returned to hidden progress dialog");}};
   context.showModal(second); context.hideModal(first);
   assert.equal(focused, 0); context.hideModal(second); assert.equal(focused, 1);
+});
+
+test("a dialog that opens over a drop-down's menu returns focus to the drop-down", () => {
+  const focused = [];
+  const field = { focus() { focused.push("field"); } };
+  const option = { focus() { focused.push("hidden option"); } };
+  const document = { activeElement: option, querySelector: () => null };
+  const context = { document, settingsPanel: { contains: () => false }, closeSettingsPanel() {}, requestAnimationFrame() {},
+    selectMenus: [{ close() { document.activeElement = field; } }] };
+  vm.createContext(context);
+  vm.runInContext(functionSource("let modalReturnFocus =", "function trapModalFocus("), context);
+  const dialog = { classList: { add() {}, remove() {} } };
+  context.showModal(dialog);
+  context.hideModal(dialog);
+  assert.deepEqual(focused, ["field"]);
 });
 
 test("a drop-down picked with the mouse hides its ring until a navigation key or focus leaves", () => {

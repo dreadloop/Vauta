@@ -881,7 +881,8 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   min-width: 100px;
 }
 
-/* Select fields share one appearance on every platform; the options list stays native. */
+/* Select fields and their menus share one appearance on every platform. menus.js
+   draws the menu, because a system menu cannot be aligned with its field. */
 
 .select-field {
   position: relative;
@@ -917,6 +918,65 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   stroke-linejoin: round;
   transform: translateY(-50%);
   pointer-events: none;
+}
+
+.select-menu-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+}
+
+/* menus.js sets the position, the field's width as the minimum, and the height
+   that fits. The border and paddings add up to the field's own, so option names
+   line up with its text and the check with its chevron. */
+.select-menu {
+  position: fixed;
+  z-index: 31;
+  padding: var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.select-menu-option {
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-4);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Focus follows the pointer, so this is the only highlight. */
+.select-menu-option:focus {
+  outline: none;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.select-menu-option[aria-disabled="true"] {
+  cursor: default;
+  opacity: var(--disabled-opacity);
+}
+
+.select-menu-option[aria-selected="true"]::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  flex: none;
+  margin: -2px 4px 0 0;
+  border: solid currentColor;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
 }
 
 /* Appearance panel */

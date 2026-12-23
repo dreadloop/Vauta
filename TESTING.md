@@ -53,7 +53,7 @@ handoff. No test should read or write a personal music library.
 | Artwork drop routing, the 50,000-item drop bound, drop blockers, or the drag highlight | `test/artwork-drop.test.js`, which imports `artwork-drop.js` |
 | Cover load queue bounds, embedded and preview cover loads, original-cover preservation, or saved-cover restore | `test/cover-load-queue.test.js`, which imports `cover-store.js` |
 | Temporary cover ownership, cleanup batching, retry limits, or Undo and Redo while a cover is being deleted | `test/temp-cover-lifecycle.test.js`, which imports `cover-store.js` |
-| Menu keyboard navigation, the Tools menu, or the cell context menu's positioning, focus return, and dismissal | `test/menus.test.js`, which imports `menus.js` |
+| Menu keyboard navigation, the Tools menu, drop-down menus, or the cell context menu's positioning, focus return, and dismissal | `test/menus.test.js`, which imports `menus.js`; drop-down alignment at each zoom in normal and minimum-size windows is a desktop journey (`e2e/select-menus.e2e.js`) |
 | The Settings panel, theme choice and storage, system appearance, or the stored tag layout | `test/settings-panel.test.js`, which imports `settings-panel.js` |
 | Escape and backdrop dismissal shared by the dialogs | `test/dialogs.test.js`, which imports `dialogs.js` |
 | The Custom layout dialog | `test/custom-layout.test.js`, which imports `custom-layout.js` |

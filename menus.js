@@ -1,4 +1,4 @@
-import { menuFocusIndex } from "./track-state.js";
+import { menuFocusIndex, selectMenuPlacement, typeaheadIndex } from "./track-state.js";
 
 // Wires Arrow, Home, End, and Escape for a menu. With a trigger, ArrowDown and
 // ArrowUp on it open the menu and focus the first or last item. With
@@ -177,4 +177,179 @@ export function installColumnContextMenu({ document, window, menu, togglePin }) 
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close();
   });
   return { show, close };
+}
+
+const TYPEAHEAD_RESET_MS = 1000;
+
+// Draws a drop-down's menu in the page, because the system menu cannot be
+// aligned with its field or styled on every supported platform. The <select>
+// stays the field: it keeps the value, options, and disabled state, and it sends
+// the usual input and change events. Its options are read each time it opens.
+//
+// VoiceOver's press action opens the system menu instead. WebKit handles it
+// without sending the page an event, and that menu is fully accessible.
+export function installSelectMenu({ document, window, select }) {
+  const field = select.parentElement;
+  // Covers the window while the menu is open, so a press outside only closes the
+  // menu. It sits inside the field, so Settings does not see an outside press.
+  const backdrop = document.createElement("div");
+  backdrop.className = "select-menu-backdrop hidden";
+  const menu = document.createElement("div");
+  menu.className = "select-menu hidden";
+  menu.setAttribute("role", "listbox");
+  menu.setAttribute("aria-label", select.getAttribute("aria-label"));
+  field.append(backdrop, menu);
+
+  let rows = [];
+  let usedPointer = false;
+  let typed = "";
+  let typedAt = 0;
+  let pointerX = null;
+  let pointerY = null;
+  const isOpen = () => !menu.classList.contains("hidden");
+  const enabledRows = () => rows.filter(row => !row.option.disabled).map(row => row.element);
+
+  function close() {
+    if (!isOpen()) return;
+    const heldFocus = menu.contains(document.activeElement);
+    menu.classList.add("hidden");
+    backdrop.classList.add("hidden");
+    setMenuExpanded(select, false);
+    if (!heldFocus) return;
+    select.focus({ preventScroll: true });
+    // main.js hides the focus ring of a drop-down used with the mouse.
+    if (usedPointer) select.dataset.pointerFocus = "";
+  }
+  function open() {
+    rows = [...select.options].map(option => {
+      const element = document.createElement("div");
+      element.className = "select-menu-option";
+      element.tabIndex = -1;
+      element.textContent = option.textContent;
+      element.setAttribute("role", "option");
+      element.setAttribute("aria-selected", String(option.value === select.value));
+      if (option.disabled) element.setAttribute("aria-disabled", "true");
+      return { element, option };
+    });
+    menu.replaceChildren(...rows.map(row => row.element));
+    typed = "";
+    pointerX = null;
+    pointerY = null;
+    const anchor = select.getBoundingClientRect();
+    menu.style.minWidth = `${anchor.width}px`;
+    menu.style.maxHeight = "";
+    menu.classList.remove("hidden");
+    backdrop.classList.remove("hidden");
+    // Rounded up, because a height even slightly short of the options would scroll.
+    const { width, height } = menu.getBoundingClientRect();
+    const place = selectMenuPlacement(anchor, { width: Math.ceil(width), height: Math.ceil(height) },
+      { width: window.innerWidth, height: window.innerHeight });
+    menu.style.left = `${place.left}px`;
+    menu.style.top = `${place.top}px`;
+    menu.style.maxHeight = `${place.maxHeight}px`;
+    setMenuExpanded(select, true);
+    (rows.find(row => row.option.value === select.value && !row.option.disabled)?.element || enabledRows()[0])?.focus();
+  }
+  function choose(element) {
+    const row = rows.find(each => each.element === element);
+    if (!isOpen() || !row || row.option.disabled) return;
+    const { value } = row.option;
+    close();
+    if (value === select.value) return;
+    select.value = value;
+    select.dispatchEvent(new window.Event("input", { bubbles: true }));
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  }
+
+  // Preventing these defaults keeps the system menu closed.
+  select.addEventListener("mousedown", event => {
+    if (event.button !== 0 || select.disabled) return;
+    event.preventDefault();
+    usedPointer = true;
+    open();
+  });
+  select.addEventListener("keydown", event => {
+    if (event.metaKey || event.ctrlKey || select.disabled) return;
+    if (!["ArrowDown", "ArrowUp", " ", "Enter", "F4"].includes(event.key)) return;
+    event.preventDefault();
+    usedPointer = false;
+    open();
+  });
+
+  // Registered before installMenuKeyboard, so a Tab that closes counts as a key.
+  menu.addEventListener("keydown", () => { usedPointer = false; });
+  installMenuKeyboard(menu, { items: enabledRows, close, closeOnTab: true });
+  menu.addEventListener("keydown", event => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.timeStamp - typedAt > TYPEAHEAD_RESET_MS) typed = "";
+    const items = enabledRows();
+    const labels = items.map(item => item.textContent);
+    // Space chooses, unless it continues a typed name such as "Album Artist".
+    if (event.key === "Enter" || (event.key === " " && (!typed || typeaheadIndex(labels, 0, `${typed} `) < 0))) {
+      event.preventDefault();
+      choose(document.activeElement);
+      return;
+    }
+    if ([...event.key].length !== 1) return;
+    event.preventDefault();
+    typed += event.key;
+    typedAt = event.timeStamp;
+    items[typeaheadIndex(labels, items.indexOf(document.activeElement), typed)]?.focus();
+  });
+  // Settings and Find close on Escape too, Settings from a document capture
+  // listener, so an open menu takes the key before either of them.
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !isOpen()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    usedPointer = false;
+    close();
+  }, true);
+
+  // The highlight is the focused option, so the mouse and keyboard share one.
+  // Opening or scrolling under a still pointer also sends mousemove, which must
+  // not move it, so the first event only records where the pointer is.
+  menu.addEventListener("mousemove", event => {
+    const moved = pointerX !== null && (event.clientX !== pointerX || event.clientY !== pointerY);
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    if (!moved) return;
+    const element = event.target.closest(".select-menu-option");
+    if (enabledRows().includes(element) && element !== document.activeElement) element.focus({ preventScroll: true });
+  });
+  menu.addEventListener("mousedown", event => event.preventDefault());
+  // Choosing on release also allows press, drag to an option, and let go. The
+  // click covers assistive technology, which sends no mouse events.
+  for (const name of ["mouseup", "click"]) {
+    menu.addEventListener(name, event => {
+      if (event.button !== 0) return;
+      usedPointer = true;
+      choose(event.target.closest(".select-menu-option"));
+    });
+  }
+  backdrop.addEventListener("mousedown", event => {
+    event.preventDefault();
+    usedPointer = true;
+    close();
+  });
+
+  // A drag released outside the menu cancels it. The backdrop also covers the
+  // field, where the release of the click that opened the menu lands.
+  backdrop.addEventListener("mouseup", event => {
+    const { left, right, top, bottom } = select.getBoundingClientRect();
+    if (event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom) return;
+    usedPointer = true;
+    close();
+  });
+
+  menu.addEventListener("focusout", event => {
+    if (!menu.contains(event.relatedTarget)) close();
+  });
+  window.addEventListener("blur", close);
+  // A zoom change or window resize moves the field, and so does scrolling Settings.
+  window.addEventListener("resize", close);
+  document.addEventListener("scroll", event => {
+    if (event.target.contains(select)) close();
+  }, true);
+  return { close };
 }

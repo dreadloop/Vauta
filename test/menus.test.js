@@ -3,7 +3,7 @@ import test from "node:test";
 import { enabledMenuItems, installMenuKeyboard, setMenuExpanded } from "../menus.js";
 import { createFakeDom, fakeElement, keyEvent, menuItem, targetWithin } from "./helpers/fake-dom.js";
 import { runMainSlices } from "./helpers/main-slices.js";
-import { columnMenuHarness, contextMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
+import { columnMenuHarness, contextMenuHarness, selectMenuHarness, toolsMenuHarness } from "./helpers/menus.js";
 
 function keyboardHarness({ withTrigger = true, closeOnTab = false, labels = ["a", "b", "c"] } = {}) {
   const dom = createFakeDom();
@@ -432,4 +432,197 @@ test("the column menu closes on outside presses, window blur, and focus moving e
   assert.equal(h.isOpen(), true, "a mouse press clears focus without leaving the menu");
   h.menu.emit("focusout", { relatedTarget: fakeElement(h.dom) });
   assert.equal(h.isOpen(), false);
+});
+
+test("a drop-down opens Vauta's menu instead of the system one, on its current choice", () => {
+  const openers = [h => h.press(), ...["ArrowDown", "ArrowUp", " ", "Enter", "F4"].map(key => h => h.key(key))];
+  for (const openMenu of openers) {
+    const h = selectMenuHarness({ value: "Album" });
+    assert.equal(openMenu(h).prevented, true, "the system menu stays closed");
+    assert.equal(h.isOpen(), true);
+    assert.equal(h.focused(), "Album");
+    assert.equal(h.select.getAttribute("aria-expanded"), "true");
+    assert.equal(h.menu.getAttribute("role"), "listbox");
+    assert.equal(h.menu.getAttribute("aria-label"), "Find in");
+    assert.deepEqual(h.menu.children.map(option => [option.getAttribute("role"), option.getAttribute("aria-selected")]),
+      [["option", "false"], ["option", "false"], ["option", "true"], ["option", "false"]]);
+  }
+});
+
+test("a disabled drop-down, another mouse button, and other keys leave the menu closed", () => {
+  const h = selectMenuHarness();
+  assert.equal(h.press({ button: 2 }).prevented, false);
+  assert.equal(h.key("Tab").prevented, false);
+  assert.equal(h.key("ArrowDown", { metaKey: true }).prevented, false);
+  h.select.disabled = true;
+  h.press();
+  h.key(" ");
+  assert.equal(h.isOpen(), false);
+});
+
+test("choosing an option returns focus, then sends one input and one change event", () => {
+  const choices = [
+    h => { h.menuKey("ArrowDown"); h.menuKey("Enter"); },
+    h => { h.menuKey("ArrowDown"); h.menuKey(" "); },
+    // A mouse sends both events; assistive technology sends only the click.
+    h => { const option = h.option("Artist"); h.menuMouse("mouseup", option); h.menuMouse("click", option); },
+    h => h.menuMouse("click", h.option("Artist")),
+  ];
+  for (const chooseArtist of choices) {
+    const h = selectMenuHarness();
+    h.press();
+    chooseArtist(h);
+    assert.equal(h.isOpen(), false);
+    assert.equal(h.focused(), "select");
+    assert.equal(h.select.value, "Artist");
+    assert.deepEqual(h.log.events, ["input:Artist:true", "change:Artist:true"]);
+    assert.equal(h.select.getAttribute("aria-expanded"), "false");
+  }
+});
+
+test("choosing the current option closes the menu without a change event", () => {
+  const h = selectMenuHarness();
+  h.press();
+  h.menuKey("Enter");
+  assert.equal(h.isOpen(), false);
+  assert.deepEqual(h.log.events, []);
+});
+
+test("Escape closes only the drop-down's menu", () => {
+  const h = selectMenuHarness();
+  assert.equal(h.windowKey("Escape").stopped, false, "a closed menu leaves Escape to Settings and Find");
+  h.key(" ");
+  h.menuKey("ArrowDown");
+  const event = h.windowKey("Escape");
+  assert.deepEqual([event.prevented, event.stopped], [true, true]);
+  assert.equal(h.isOpen(), false);
+  assert.equal(h.focused(), "select");
+  assert.equal(h.select.value, "All fields");
+});
+
+test("a press outside, Tab, a window resize, or a dialog closes the menu and returns focus", () => {
+  const closers = [h => h.pressOutside(), h => h.menuKey("Tab"), h => h.dom.fireWindow("resize"), h => h.dom.fireWindow("blur"), h => h.api.close()];
+  for (const closeMenu of closers) {
+    const h = selectMenuHarness();
+    h.press();
+    closeMenu(h);
+    assert.equal(h.isOpen(), false);
+    assert.equal(h.backdrop.classes.has("hidden"), true);
+    assert.equal(h.focused(), "select");
+    assert.deepEqual(h.log.events, []);
+  }
+});
+
+test("the menu closes without taking focus back when focus moves elsewhere", () => {
+  const h = selectMenuHarness();
+  const elsewhere = fakeElement(h.dom, { name: "elsewhere" });
+  h.press();
+  h.menu.emit("focusout", { relatedTarget: h.option("Artist") });
+  assert.equal(h.isOpen(), true, "moving between options keeps it open");
+  elsewhere.focus();
+  h.menu.emit("focusout", { relatedTarget: elsewhere });
+  assert.equal(h.isOpen(), false);
+  assert.equal(h.focused(), "elsewhere");
+});
+
+test("only scrolling something that holds the field closes the menu", () => {
+  const h = selectMenuHarness();
+  h.press();
+  h.dom.fireDocument("scroll", { target: { contains: () => false } });
+  assert.equal(h.isOpen(), true);
+  h.dom.fireDocument("scroll", { target: { contains: node => node === h.select } });
+  assert.equal(h.isOpen(), false);
+});
+
+test("the focus ring stays hidden after a mouse choice and returns after a keyboard one", () => {
+  const h = selectMenuHarness();
+  h.press();
+  h.menuMouse("mouseup", h.option("Artist"));
+  assert.equal(h.select.dataset.pointerFocus, "");
+  delete h.select.dataset.pointerFocus;
+  h.press();
+  h.menuKey("ArrowDown");
+  h.menuKey("Enter");
+  assert.equal(Object.hasOwn(h.select.dataset, "pointerFocus"), false);
+  h.press();
+  h.menuKey("Tab");
+  assert.equal(Object.hasOwn(h.select.dataset, "pointerFocus"), false, "Tab is a key too");
+});
+
+test("typing jumps to an option, and Space continues a typed name", () => {
+  const h = selectMenuHarness();
+  h.key(" ");
+  for (const [index, letter] of [..."album a"].entries()) h.menuKey(letter, { timeStamp: 5000 + index });
+  assert.equal(h.focused(), "Album Artist");
+  assert.equal(h.isOpen(), true);
+  h.menuKey(" ", { timeStamp: 9000 });
+  assert.equal(h.select.value, "Album Artist", "after a pause, Space chooses");
+});
+
+test("Space right after typing chooses when no option's name continues with a space", () => {
+  const h = selectMenuHarness({ labels: ["Spotify", "Apple Music"] });
+  h.key(" ");
+  h.menuKey("a", { timeStamp: 5000 });
+  h.menuKey(" ", { timeStamp: 5200 });
+  assert.equal(h.isOpen(), false);
+  assert.equal(h.select.value, "Apple Music");
+});
+
+test("releasing a drag outside cancels the menu, but releasing the opening click does not", () => {
+  const h = selectMenuHarness();
+  h.press();
+  h.releaseOutside(160, 65);
+  assert.equal(h.isOpen(), true, "the release over the field belongs to the opening click");
+  h.releaseOutside(600, 400);
+  assert.equal(h.isOpen(), false);
+  assert.equal(h.focused(), "select");
+  assert.deepEqual(h.log.events, []);
+});
+
+test("disabled options are skipped and cannot be chosen", () => {
+  const h = selectMenuHarness({ disabled: ["Artist"] });
+  h.press();
+  assert.equal(h.option("Artist").getAttribute("aria-disabled"), "true");
+  h.menuKey("ArrowDown");
+  assert.equal(h.focused(), "Album");
+  h.menuMouse("mousemove", h.option("Artist"), { clientX: 1, clientY: 1 });
+  h.menuMouse("mousemove", h.option("Artist"), { clientX: 1, clientY: 2 });
+  assert.equal(h.focused(), "Album");
+  h.menuMouse("mouseup", h.option("Artist"));
+  assert.equal(h.isOpen(), true);
+  assert.equal(h.select.value, "All fields");
+});
+
+test("the highlight follows the pointer but not a scroll beneath it", () => {
+  const h = selectMenuHarness();
+  h.press();
+  h.menuMouse("mousemove", h.option("Album"), { clientX: 5, clientY: 89 });
+  assert.equal(h.focused(), "All fields", "a menu opening under a still pointer keeps its highlight");
+  h.menuMouse("mousemove", h.option("Album"), { clientX: 5, clientY: 90 });
+  assert.equal(h.focused(), "Album");
+  h.menuKey("ArrowDown");
+  h.menuMouse("mousemove", h.option("Artist"), { clientX: 5, clientY: 90 });
+  assert.equal(h.focused(), "Album Artist");
+});
+
+test("reopening reads the drop-down's current options and value", () => {
+  const h = selectMenuHarness();
+  h.press();
+  h.pressOutside();
+  h.select.options = [{ value: "Genre", textContent: "Genre", disabled: false }];
+  h.select.value = "Genre";
+  h.press();
+  assert.deepEqual(h.menu.children.map(option => option.textContent), ["Genre"]);
+  assert.equal(h.focused(), "Genre");
+});
+
+test("main.js gives every drop-down the menu, and closes it before showing a dialog", () => {
+  const selects = ["one", "two"];
+  const installed = [];
+  const context = {
+    document: { querySelectorAll: selector => (selector === "select" ? selects : []) }, window: {},
+    installSelectMenu: options => { installed.push(options.select); return { close() {} }; },
+  };
+  runMainSlices(context, ["const selectMenus = ", "// Reserve Escape for editor actions"]);
+  assert.deepEqual(installed, selects);
 });

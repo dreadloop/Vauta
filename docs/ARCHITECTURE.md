@@ -48,7 +48,7 @@ controls do not depend on duplicated height calculations.
 | `startup-open.js` | Startup recovery screen and its Retry recovery, Show recovery files, Copy details, and Quit actions, plus the bounded queue of paths opened by the operating system, drained only once recovery is clear |
 | `cover-store.js` | Ownership of temporary cover files (which operations hold a path, delayed bounded cleanup, retry limits) and the bounded cover load queue with the embedded-cover load, preview load, original-cover preservation, and saved-cover restore built on it |
 | `cover-preview.js` | The cover preview dialog: loading and showing one track's full-size cover, its caption, stepping, Replace and paste, Save cover art, and its own keys. It returns the hooks `main.js` needs to route drops, Undo, and rendering to an open preview |
-| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), and the column header menu with its single Pin column or Unpin column item |
+| `menus.js` | `installMenuKeyboard` (Arrow, Home, End, Escape, and optional Tab handling shared by the Find, Tools, cell context, and column header menus) and `enabledMenuItems`, plus the Tools menu (open, close, focus return, outside-click close, and the Automatic Filename Formatter item), the cell context menu (positioning, focus return, outside-click, blur, and focus-out close, and routing a clicked item to `main.js`), the column header menu with its single Pin column or Unpin column item, and the drop-down menus (`installSelectMenu`) |
 | `settings-panel.js` | The Settings panel (open, close, placement under the Settings button, focus return, Escape, and outside-click close), the theme radio group with its `vauta-theme` storage and system appearance listener, the tag layout control's change wiring, the Row size radio group, and the storage helpers for the `vauta-tag-layout`, `vauta-row-size`, and `vauta-pinned-column` settings |
 | `custom-layout.js` | The Custom layout dialog: one checkbox per optional field, grouped by `customLayoutGroups`; each change applies the layout at once through `main.js` |
 | `dialogs.js` | `installDialogDismissal`: Escape, and by default a backdrop press, dismiss the topmost dialog through the choice that changes nothing. The cover preview handles its own keys, because Space and the arrows act there too |
@@ -337,6 +337,19 @@ the cell, and refreshes the item labels before calling `show`. The menu runs a c
 item through `runAction` after it closes and returns focus to the grid, and `main.js`
 dispatches the action. The Find menu lives with the Find bar in `find-replace.js` and uses
 `installMenuKeyboard` from `menus.js`.
+
+`installSelectMenu` draws the menu of each `<select>` in the page. A system menu cannot be
+aligned with its field, and styling the real one with `appearance: base-select` needs
+Safari 27 or Chromium 135, while Vauta supports macOS 11 and Linux's WebKitGTK. The
+`<select>` stays the field: it keeps the value, options, and disabled state, and sends
+`input` and `change`, so code that reads or sets it needs no special handling. The menu
+reads the options each time it opens. `selectMenuPlacement` in `track-state.js` puts it
+below the field, or above when only that side fits, and it scrolls when neither does.
+While it is open, a window capture listener takes Escape before Settings and Find, and a
+backdrop inside the field takes an outside press, so either closes only the menu. Focus
+leaving the menu, window blur, a resize or zoom change, and scrolling Settings close it
+too. VoiceOver's press action still opens the system menu, because WebKit handles it
+without sending the page an event.
 
 `find-replace.js` exports `installFindReplace`, which owns the Find state object and the
 folded search index and returns `state`, `open`, `closeMenu`, `updateControls`,

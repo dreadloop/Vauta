@@ -26,6 +26,7 @@ import { runAlacSmoke } from "./m4a.e2e.js";
 import { createMixedFixture } from "./mixed-fixture.js";
 import { runMixedSave } from "./mixed-save.e2e.js";
 import { runZoom, runZoomLayout, runZoomMenuFallback } from "./zoom.e2e.js";
+import { runSelectMenus } from "./select-menus.e2e.js";
 import { runResponsiveToolbar } from "./toolbar.e2e.js";
 import { runWindowChrome, runRecoveryChrome } from "./window-chrome.e2e.js";
 import { runWindowGeometry } from "./window-geometry.e2e.js";
@@ -347,6 +348,11 @@ await runJourney(
 await runJourney(
   "Vauta kept its compact toolbar and contextual actions usable at every supported width.",
   runResponsiveToolbar,
+);
+await runJourney(
+  "Vauta aligned each drop-down menu with its field at every zoom in normal and minimum-size windows, and closed only the menu on Escape or an outside press.",
+  runSelectMenus,
+  { batchSize: 6 },
 );
 await runJourney(
   "Vauta pinned Title or Filename at the grid's edge while it scrolled sideways, and Arrow keys revealed columns beside it.",

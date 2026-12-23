@@ -1595,3 +1595,29 @@ test("counts are grouped and agree with their noun", () => {
   assert.equal(countText(0, "track"), "0 tracks");
   assert.equal(countText(12000, "unsaved track"), `${(12000).toLocaleString()} unsaved tracks`);
 });
+
+test("a drop-down's menu opens below its field, above when only that fits, and always inside the window", () => {
+  const viewport = { width: 640, height: 320 };
+  const field = (left, top) => ({ left, top, bottom: top + 30 });
+  const menu = height => ({ width: 124, height });
+  assert.deepEqual(state.selectMenuPlacement(field(100, 50), menu(160), viewport), { left: 100, top: 84, maxHeight: 160 });
+  assert.deepEqual(state.selectMenuPlacement(field(100, 250), menu(160), viewport), { left: 100, top: 86, maxHeight: 160 });
+  // Neither side fits: use the roomier one and scroll.
+  assert.deepEqual(state.selectMenuPlacement(field(100, 100), menu(400), viewport), { left: 100, top: 134, maxHeight: 180 });
+  assert.deepEqual(state.selectMenuPlacement(field(100, 200), menu(400), viewport), { left: 100, top: 6, maxHeight: 190 });
+  assert.equal(state.selectMenuPlacement(field(600, 50), menu(160), viewport).left, 510);
+  assert.equal(state.selectMenuPlacement(field(-20, 50), menu(160), viewport).left, 6);
+});
+
+test("typing in a drop-down's menu cycles on one letter and narrows on more", () => {
+  const labels = ["All fields", "Title", "Artist", "Album", "Album Artist"];
+  assert.equal(state.typeaheadIndex(labels, 0, "a"), 2);
+  assert.equal(state.typeaheadIndex(labels, 2, "aa"), 3);
+  assert.equal(state.typeaheadIndex(labels, 4, "a"), 0, "wraps to the start");
+  assert.equal(state.typeaheadIndex(labels, 2, "AL"), 3);
+  assert.equal(state.typeaheadIndex(labels, 3, "alb"), 3, "keeps an option that still matches");
+  assert.equal(state.typeaheadIndex(labels, 3, "album a"), 4);
+  assert.equal(state.typeaheadIndex(labels, 0, "x"), -1);
+  assert.equal(state.typeaheadIndex(labels, -1, "t"), 1);
+  assert.equal(state.typeaheadIndex([], -1, "a"), -1);
+});
