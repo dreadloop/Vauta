@@ -23,6 +23,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The toolbar no longer shifts sideways for a moment each time you save.
 - The keyboard shortcuts sheet shows every shortcut at the default window size.
 - The formatter's **Ready** filter turns bold when selected, like the other filters.
+- Pointing at a new filename in the formatter shows the full name when it is cut off.
 
 ## 1.4.1
 

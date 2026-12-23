@@ -629,3 +629,12 @@ test("formatter preview and confirmed apply stay exclusive across asynchronous r
   assert.equal(ui.state.entries[0].status, "renamed");
   assert.equal(ui.state.entries[0].sourcePath, "/fixture/Title.mp3");
 });
+
+test("a new filename carries its full text as a tooltip, and a reason keeps its own", async () => {
+  const clash = { ...second, status: "failed", reason: "Another selected file generates the same filename." };
+  const ui = await planned([ready, clash], () => undefined);
+  const [plain, failed] = ui.$("#result-rows").children.map(row => row.children[2]);
+  assert.equal(plain.children[0].title, ready.proposedFilename);
+  assert.equal(failed.children[0].title, ready.proposedFilename);
+  assert.equal(failed.title, clash.reason);
+});

@@ -166,7 +166,8 @@ function renderRows() {
     const main = document.createElement("span");
     main.className = "filename";
     main.textContent = entry.proposedFilename || "—";
-    if (!entry.proposedFilename) main.classList.add("placeholder");
+    if (entry.proposedFilename) main.title = entry.proposedFilename;
+    else main.classList.add("placeholder");
     proposal.append(main);
     const guidance = errorDetails(entry.reason).split(": ", 1)[0];
     const explanation = entry.reason
