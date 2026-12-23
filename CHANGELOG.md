@@ -21,6 +21,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Unsaved rows keep the line under their row number.
 - The outline around selected cells no longer has small gaps at the grid lines.
 - The toolbar no longer shifts sideways for a moment each time you save.
+- The keyboard shortcuts sheet shows every shortcut at the default window size.
 
 ## 1.4.1
 

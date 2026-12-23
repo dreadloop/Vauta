@@ -558,3 +558,9 @@ test("Save all reserves the width of its Saving… label unless it shows only an
   assert.equal(declared(stylesheet, '.toolbar:not([data-compact~="primary"]) .toolbar-save', "min-width"), "96px");
   assert.equal(declared(stylesheet, ".toolbar-save", "min-width"), undefined);
 });
+
+test("shortcut rows are short enough for the sheet to fit the default window", () => {
+  assert.equal(declaredPixels(stylesheet, ".shortcut-row", "min-height"), 28);
+  assert.equal(declared(stylesheet, ".shortcut-row dt", "padding"), "var(--space-2) 0");
+  assert.equal(declared(stylesheet, ".shortcut-group:last-child", "padding-bottom"), "0");
+});

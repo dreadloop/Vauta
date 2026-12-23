@@ -2199,6 +2199,10 @@ body > footer #track-count {
   padding: var(--space-4) 0 var(--space-16);
 }
 
+.shortcut-group:last-child {
+  padding-bottom: 0;
+}
+
 .shortcut-group h3 {
   margin: 0 0 var(--space-4);
   color: var(--muted);
@@ -2210,8 +2214,9 @@ body > footer #track-count {
   margin: 0;
 }
 
+/* These heights let the whole sheet fit the default 720 px window. */
 .shortcut-row {
-  min-height: 30px;
+  min-height: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2223,7 +2228,7 @@ body > footer #track-count {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--space-4) 0;
+  padding: var(--space-2) 0;
 }
 
 .shortcut-context {
