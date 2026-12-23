@@ -1294,10 +1294,10 @@ td.cell.selected {
   border-right-color: var(--selection-edge);
   background: var(--selected);
   box-shadow:
-    inset 0 var(--edge-top) 0 0 var(--selection-edge),
-    inset 0 calc(-1 * var(--edge-bottom)) 0 0 var(--edge-bottom-color),
     inset var(--edge-left) 0 0 0 var(--selection-edge),
-    inset calc(-1 * var(--edge-right)) 0 0 0 var(--selection-edge);
+    inset calc(-1 * var(--edge-right)) 0 0 0 var(--selection-edge),
+    inset 0 var(--edge-top) 0 0 var(--selection-edge),
+    inset 0 calc(-1 * var(--edge-bottom)) 0 0 var(--edge-bottom-color);
 }
 
 td.before-selected {
@@ -1315,7 +1315,19 @@ td.cell.selected.joins-left {
 
 td.cell.selected.joins-right {
   --edge-right: 0px;
-  border-right-color: var(--seam);
+  /* Shadows stop at the border, so a seam drawn as one would cut the outline.
+     This paints the seam under a clear border and turns it blue at each edge.
+     Longhands leave the fill to the Find match rules. */
+  border-right-color: transparent;
+  background-image: linear-gradient(
+    var(--selection-edge) 0 var(--edge-top),
+    var(--seam) var(--edge-top) calc(100% - var(--edge-bottom)),
+    var(--edge-bottom-color) calc(100% - var(--edge-bottom))
+  );
+  background-origin: border-box;
+  background-position: right;
+  background-size: 1px 100%;
+  background-repeat: no-repeat;
 }
 
 td.cell.selected.joins-above {
@@ -1459,11 +1471,11 @@ tbody tr td.cell.find-current {
 }
 
 .find-empty-fields tbody tr td.cell.find-match {
-  background: var(--find-soft);
+  background-color: var(--find-soft);
 }
 
 .find-empty-fields tbody tr td.cell.find-current {
-  background: var(--find-strong);
+  background-color: var(--find-strong);
 }
 
 td.cell mark.find-text {

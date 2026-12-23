@@ -364,8 +364,8 @@ test("find matches are yellow so they cannot be mistaken for unsaved edits", () 
   // A text match fills its cell faintly and marks the text; an empty-field match has only the fill.
   assert.match(stylesheet, /tbody tr td\.cell\.find-match \{\s*background:\s*var\(--find-faint\);/);
   assert.match(stylesheet, /tbody tr td\.cell\.find-current \{\s*background:\s*var\(--find-soft\);/);
-  assert.match(stylesheet, /\.find-empty-fields tbody tr td\.cell\.find-match \{\s*background:\s*var\(--find-soft\);/);
-  assert.match(stylesheet, /\.find-empty-fields tbody tr td\.cell\.find-current \{\s*background:\s*var\(--find-strong\);/);
+  assert.match(stylesheet, /\.find-empty-fields tbody tr td\.cell\.find-match \{\s*background-color:\s*var\(--find-soft\);/);
+  assert.match(stylesheet, /\.find-empty-fields tbody tr td\.cell\.find-current \{\s*background-color:\s*var\(--find-strong\);/);
   assert.match(stylesheet, /td\.cell mark\.find-text \{[^}]*background:\s*var\(--find-mark\);[^}]*color:\s*inherit;/);
   assert.match(stylesheet, /td\.cell\.find-current mark\.find-text \{\s*background:\s*var\(--find-mark-current\);/);
   // The mark must stand out from the faint cell fill it sits on.
@@ -538,4 +538,18 @@ test("the # and Art headings line up with the numbers and covers below them", ()
   assert.equal(declared(stylesheet, "th.row-number", "padding-right"), "var(--space-6)");
   assert.equal(declared(stylesheet, 'th[data-column="cover_path"] .column-sort', "justify-content"), "center");
   assert.equal(declared(stylesheet, 'th[data-column="cover_path"] .sort-indicator', "position"), "absolute", "the hidden arrow must not shift the label");
+});
+
+test("grid lines do not cut through the outline of a selected range", () => {
+  const shadows = declared(stylesheet, "td.cell.selected", "box-shadow").split(/,\s*(?=inset)/);
+  const bottom = shadows.findIndex(shadow => shadow.includes("--edge-bottom-color"));
+  for (const edge of ["--edge-left", "--edge-right"]) assert(shadows.findIndex(shadow => shadow.includes(edge)) < bottom, `${edge} is drawn above the row seam`);
+  // The column seam spans the border, where shadows cannot reach, and ends in the outline color.
+  const seam = "td.cell.selected.joins-right";
+  assert.equal(declared(stylesheet, seam, "border-right-color"), "transparent");
+  assert.equal(declared(stylesheet, seam, "background-origin"), "border-box");
+  assert.match(declared(stylesheet, seam, "background-image"), /var\(--selection-edge\) 0 var\(--edge-top\),\s*var\(--seam\)[\s\S]*var\(--edge-bottom-color\) calc\(100% - var\(--edge-bottom\)\)/);
+  // A shorthand would drop the yellow fill of a selected Find match, or the seam.
+  assert.equal(declared(stylesheet, seam, "background"), undefined);
+  for (const match of ["find-match", "find-current"]) assert.equal(declared(stylesheet, `.find-empty-fields tbody tr td.cell.${match}`, "background"), undefined);
 });
