@@ -30,6 +30,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - Dragging files over the formatter no longer shows two messages on top of each other.
 - Switching from the dark to the light theme at 80% zoom no longer leaves a dark line
   under the toolbar.
+- The cover preview stays still when you step to a track with no artist or album.
 
 ## 1.4.1
 

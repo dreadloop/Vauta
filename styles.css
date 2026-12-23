@@ -2589,8 +2589,9 @@ body > footer #track-count {
   color: rgb(255 255 255 / 0.68);
 }
 
-.cover-preview-meta:empty {
-  display: none;
+/* An empty line keeps its height, so the cover and arrows do not move between tracks. */
+.cover-preview-meta:empty::before {
+  content: "\00a0";
 }
 
 .cover-preview-close,

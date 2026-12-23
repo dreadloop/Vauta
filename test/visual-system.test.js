@@ -608,3 +608,8 @@ test("the toolbar casts nothing over the grid below it", () => {
   assert.equal(declared(stylesheet, ".toolbar", "box-shadow"), undefined);
   assert.equal(declared(stylesheet, ".toolbar", "border-bottom"), "1px solid var(--line)");
 });
+
+test("an empty cover preview caption keeps its height", () => {
+  assert.equal(declared(stylesheet, ".cover-preview-meta:empty", "display"), undefined);
+  assert.equal(declared(stylesheet, ".cover-preview-meta:empty::before", "content"), '"\\00a0"');
+});
