@@ -18,6 +18,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - In the dark theme, dividers and button outlines in menus, Settings, and dialogs are
   as easy to see as in the light theme.
 - The # and Art headings line up with the row numbers and covers below them.
+- Unsaved rows keep the line under their row number.
 
 ## 1.4.1
 

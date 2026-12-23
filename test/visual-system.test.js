@@ -178,7 +178,8 @@ test("the Graphite palette keeps neutral grays and a visible selection in both t
 test("unsaved edits and warnings use separate colors", () => {
   // Unsaved edits are routine, so they keep their own amber; load and recovery warnings take the warning tokens.
   // The cell corner and the count badge are checked with the other unsaved-work rules.
-  assert.equal(declared(stylesheet, "td.row-number.row-dirty", "box-shadow"), "inset 3px 0 0 var(--unsaved)");
+  assert.equal(declared(stylesheet, "td.row-number.row-dirty", "box-shadow").split(/,\s*(?=inset)/)[0], "inset 3px 0 0 var(--unsaved)", "the unsaved bar stays unbroken");
+  assert(declared(stylesheet, "td.row-number.row-dirty", "box-shadow").endsWith(declared(stylesheet, "td", "box-shadow")), "an unsaved row keeps its grid line");
   assert.equal(declared(stylesheet, ".load-error td.row-number", "background"), "var(--warn-soft)");
   assert.equal(declared(stylesheet, ".status-indicator", "background"), "var(--warn)");
   for (const theme of ["light", "dark"]) {
