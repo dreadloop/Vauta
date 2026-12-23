@@ -553,3 +553,8 @@ test("grid lines do not cut through the outline of a selected range", () => {
   assert.equal(declared(stylesheet, seam, "background"), undefined);
   for (const match of ["find-match", "find-current"]) assert.equal(declared(stylesheet, `.find-empty-fields tbody tr td.cell.${match}`, "background"), undefined);
 });
+
+test("Save all reserves the width of its Saving… label unless it shows only an icon", () => {
+  assert.equal(declared(stylesheet, '.toolbar:not([data-compact~="primary"]) .toolbar-save', "min-width"), "96px");
+  assert.equal(declared(stylesheet, ".toolbar-save", "min-width"), undefined);
+});

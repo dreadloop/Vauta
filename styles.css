@@ -386,6 +386,11 @@ html[data-platform="macos"]:not([data-fullscreen="true"]) .toolbar {
   font-weight: 600;
 }
 
+/* Fits "Saving…", so the controls beside the button stay put during a save. */
+.toolbar:not([data-compact~="primary"]) .toolbar-save {
+  min-width: 96px;
+}
+
 .toolbar-save.has-unsaved-changes:not(:disabled) {
   border-color: var(--accent-fill);
   background: var(--accent-fill);

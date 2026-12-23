@@ -20,6 +20,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The # and Art headings line up with the row numbers and covers below them.
 - Unsaved rows keep the line under their row number.
 - The outline around selected cells no longer has small gaps at the grid lines.
+- The toolbar no longer shifts sideways for a moment each time you save.
 
 ## 1.4.1
 
