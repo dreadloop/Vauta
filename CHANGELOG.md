@@ -35,6 +35,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   Lyrics editors have straight sides, dark Custom layout checkboxes show their ticks,
   and the Track Total heading is no longer cut off.
 - The formatter's dialogs match the main window's width and Close button.
+- **Remove cover art** and **Clear** are disabled when no selected track has a cover.
 
 ## 1.4.1
 

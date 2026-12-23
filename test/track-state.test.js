@@ -1621,3 +1621,18 @@ test("typing in a drop-down's menu cycles on one letter and narrows on more", ()
   assert.equal(state.typeaheadIndex(labels, -1, "t"), 1);
   assert.equal(state.typeaheadIndex([], -1, "a"), -1);
 });
+
+test("selectionControlState offers to clear covers only when a selected track has one", () => {
+  const fields = editableTrackFields;
+  const tracks = [track({ id: 1, hasArtwork: false }), track({ id: 2, hasArtwork: false }), track({ id: 3, hasArtwork: true })];
+  const tracksById = new Map(tracks.map(each => [each.id, each]));
+  const rowsByTrackId = new Map(tracks.map((each, row) => [each.id, row]));
+  const clearable = (cells, firstRow, lastRow, lastColumn = 0) => selectionControlState(new Set(cells), tracksById, rowsByTrackId, fields, { firstRow, lastRow, firstColumn: 0, lastColumn }, tracks).clearable;
+  assert.equal(clearable(["1:coverPath"], 0, 0), false);
+  assert.equal(clearable(["1:coverPath", "2:coverPath"], 0, 1), false);
+  assert.equal(clearable(["2:coverPath", "3:coverPath"], 1, 2), true);
+  // A sparse selection takes the slower path.
+  assert.equal(clearable(["1:coverPath", "3:coverPath"], 0, 2), true);
+  assert.equal(clearable(["1:coverPath", "2:filename"], 0, 1, 4), false);
+  assert.equal(clearable(["1:coverPath", "1:title"], 0, 0, 1), true, "text cells still clear");
+});

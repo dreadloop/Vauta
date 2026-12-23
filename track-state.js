@@ -1488,7 +1488,12 @@ export function selectionControlState(selected, tracksById, rowsByTrackId, field
   if (!bounds || !selected.size) return { clearable: false, revertable: false, removable: false };
   if (isFullRectangleSelection(selected, bounds, fields)) {
     const filenameCol = fields.indexOf("filename");
-    const clearable = !(bounds.firstColumn === bounds.lastColumn && bounds.firstColumn === filenameCol);
+    const onlyColumn = bounds.firstColumn === bounds.lastColumn ? bounds.firstColumn : -1;
+    let clearable = onlyColumn === -1 || onlyColumn !== filenameCol;
+    if (onlyColumn !== -1 && fields[onlyColumn] === "coverPath") {
+      clearable = false;
+      for (let row = bounds.firstRow; row <= bounds.lastRow && !clearable; row++) clearable = Boolean(tracks[row]?.hasArtwork);
+    }
     let revertable = false;
     for (let row = bounds.firstRow; row <= bounds.lastRow; row++) {
       const track = tracks[row];
@@ -1502,7 +1507,7 @@ export function selectionControlState(selected, tracksById, rowsByTrackId, field
   }
   let clearable = false, revertable = false, removable = false;
   for (const { trackId, key } of selectedCellEntries(selected, fields)) {
-    if (!clearable && key !== "filename") clearable = true;
+    if (!clearable && key !== "filename") clearable = key !== "coverPath" || Boolean(tracksById.get(trackId)?.hasArtwork);
     const target = selectedTrackField(trackId, key, tracksById);
     if (target) {
       removable = true;
