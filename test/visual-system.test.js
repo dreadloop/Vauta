@@ -564,3 +564,9 @@ test("shortcut rows are short enough for the sheet to fit the default window", (
   assert.equal(declared(stylesheet, ".shortcut-row dt", "padding"), "var(--space-2) 0");
   assert.equal(declared(stylesheet, ".shortcut-group:last-child", "padding-bottom"), "0");
 });
+
+test("formatter filters style their counts without changing the Ready label", () => {
+  assert.equal(declared(formatterStylesheet, ".filters span", "font-weight"), undefined);
+  assert.equal(declared(formatterStylesheet, ".filters button > span:last-child", "font-weight"), "400");
+  for (const [, label, count] of formatterHtml.matchAll(/data-filter="(\w+)"[^>]*>(?:.*?)<span id="([\w-]+)">0<\/span><\/button>/g)) assert.equal(count, `count-${label}`, "the count is the last span");
+});

@@ -22,6 +22,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The outline around selected cells no longer has small gaps at the grid lines.
 - The toolbar no longer shifts sideways for a moment each time you save.
 - The keyboard shortcuts sheet shows every shortcut at the default window size.
+- The formatter's **Ready** filter turns bold when selected, like the other filters.
 
 ## 1.4.1
 

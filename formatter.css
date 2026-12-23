@@ -386,7 +386,7 @@ button.primary:disabled {
   background: color-mix(in srgb, var(--text) 18%, var(--surface-raised));
 }
 
-.filters span {
+.filters button > span:last-child {
   margin-left: var(--space-4);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
