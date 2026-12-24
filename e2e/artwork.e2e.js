@@ -173,7 +173,7 @@ export async function runArtworkDropTarget(browser, fixture) {
   await browser.waitForElement("#remove-modal:not(.hidden)");
   await drag("enter", 3, 0.5, undefined, true); await expectNoTarget();
   await drag("drop", 3, 0.5, undefined, true);
-  await waitForStatus(browser, "Drop the image onto an artwork cell.");
+  await waitForStatus(browser, "Drop the image onto an Art cell.");
   assert.deepEqual(await Promise.all([0, 1, 2, 3, 4, 5].map(row => browser.attribute(coverAtRow(row), "data-value"))), beforeModal);
   await browser.click("#cancel-remove");
   await drag("enter", 1, 0.9, [fixture.fixturePath]);
@@ -496,7 +496,7 @@ export async function runMacosFileDropRouting(browser, fixture) {
     assert.equal(error, null);
   };
   await drop([artwork], 'td.cell[data-key="title"]');
-  await waitForStatus(browser, "Drop the image onto an artwork cell.");
+  await waitForStatus(browser, "Drop the image onto an Art cell.");
   assert.equal(await browser.text("#track-count"), "6 tracks");
   assert.equal(await browser.executeSync(`return [...document.querySelectorAll('td.cell[data-key="coverPath"]')].every(cell => cell.dataset.value === "||none");`), true);
   await drop([artwork], coverSelector, ["Wrong.PNG"]);
@@ -563,7 +563,7 @@ export async function runAuthoritativeArtwork(browser, fixture) {
   assert.equal(fixture.read(fixture.fixturePath).artwork.length, 0);
   assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Keep Vauta text");
   assert.equal(fixture.read(fixture.fixturePath).audioHash, fixture.audioHash);
-  await browser.waitUntil(async () => await browser.executeSync('const cell = document.querySelector(arguments[0]); return !cell.querySelector("img") && cell.querySelector(".cover-placeholder")?.getAttribute("aria-label") === "No artwork"', [selector]), 5000, "Vauta must stop displaying externally removed artwork");
+  await browser.waitUntil(async () => await browser.executeSync('const cell = document.querySelector(arguments[0]); return !cell.querySelector("img") && cell.querySelector(".cover-placeholder")?.getAttribute("aria-label") === "No cover art"', [selector]), 5000, "Vauta must stop displaying externally removed artwork");
   await waitForDocumentEdited(browser, false);
 }
 

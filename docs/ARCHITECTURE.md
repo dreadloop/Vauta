@@ -306,7 +306,7 @@ replacement in place.
 operating-system open paths. `main.js` still owns the `startupRecoveryBlocked` flag
 because many editor actions refuse to run while it is set. It gives the module a
 reader and a writer for that flag, the filename-rename flag, `addPaths`, the status
-functions, and a callback that settles an open artwork prompt and clears the close-prompt
+functions, and a callback that settles an open cover art prompt and clears the close-prompt
 state when recovery blocks the editor. The module registers the `open-paths`,
 `open-paths-rejected`, and `recovery-required` listeners and awaits the
 `track-load-progress` registration from `main.js` before it takes native launch

@@ -99,10 +99,10 @@ test("full-quality loads are never dropped for previews and fail clearly when th
     assert.equal(loads.calls.length, 4);
 
     assert.equal(await h.store.ensureTrackCover(tracks[132]), null, "the 133rd queued load is refused");
-    assert.equal(console.error.mock.calls.at(-1).arguments[1].message, "Too many artwork operations are queued. Wait and try again.");
+    assert.equal(console.error.mock.calls.at(-1).arguments[1].message, "Too many cover art operations are queued. Wait and try again.");
     await assert.rejects(
       h.store.loadSavedCoverPaths([tracks[133]]),
-      { message: "Too many artwork operations are queued. Wait and try again." },
+      { message: "Too many cover art operations are queued. Wait and try again." },
     );
     assert.equal(loads.calls.length, 4, "refused loads never reach native code");
 

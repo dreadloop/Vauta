@@ -149,7 +149,7 @@ export function installArtworkDrop({
       // An unresolved image destination must never turn into an audio import.
       const audioPaths = paths.filter(path => !artworkImagePath(path));
       if (audioPaths.length) addPaths(audioPaths);
-      else if (image) status("Drop the image onto an artwork cell.");
+      else if (image) status("Drop the image onto an Art cell.");
     }
   }
   async function handleArtworkDrag(event, updateDragState = true, admitted = false) {
@@ -182,7 +182,7 @@ export function installArtworkDrop({
         if (structureVersion !== getTrackStructureVersion()) throw new Error("The track list changed during the drop. Drop the image again.");
         if (zoomRevision !== document.documentElement?.dataset.zoomRevision) throw new Error("Zoom changed during the drop. Drop the image again.");
         await handleArtworkDrag(resolved, false, true);
-      } catch (error) { statusError("Could not determine the artwork destination.", error); }
+      } catch (error) { statusError("Could not tell which Art cell the image was dropped on.", error); }
     });
   };
   function handleMacosFileDrop(event) {

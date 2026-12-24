@@ -44,7 +44,7 @@ test("every artwork paste entry point uses the native clipboard pipeline", async
   const { context, log } = pasteHarness();
   await context.pasteSelection();
   assert.deepEqual(log, [
-    "snapshot", "status:Processing pasted artwork…", "invoke:paste_cover_art_from_clipboard",
+    "snapshot", "status:Processing pasted image…", "invoke:paste_cover_art_from_clipboard",
     "register:temp-cover.jpg", "prepare:1:replace:true", "update:1=temp-cover.jpg:true", "render",
     "status:Pasted cover art.", "release:temp-cover.jpg:false",
   ]);
@@ -83,7 +83,7 @@ test("text paste reads the event clipboard data, or the native clipboard when th
 test("a failed artwork paste reports the artwork error and installs nothing", async () => {
   const { context, log } = pasteHarness({ invokeResult: new Error("no image") });
   await context.pasteSelection();
-  assert.deepEqual(log, ["snapshot", "status:Processing pasted artwork…", "invoke:paste_cover_art_from_clipboard", "error:Could not paste cover art.:no image"]);
+  assert.deepEqual(log, ["snapshot", "status:Processing pasted image…", "invoke:paste_cover_art_from_clipboard", "error:Could not paste cover art.:no image"]);
 });
 
 test("a declined no-undo confirmation releases the pasted file for deletion", async () => {

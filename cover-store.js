@@ -67,7 +67,7 @@ export function createCoverStore({ invoke, status, getSession, invalidateCells, 
           failedTempCoverCleanup.delete(path);
           if (!tempCoverCleanupFailureReported) {
             tempCoverCleanupFailureReported = true;
-            status("Some temporary artwork could not be removed. Vauta will retry cleanup on a later launch.");
+            status("Some temporary cover art could not be removed. Vauta will retry cleanup on a later launch.");
           }
         }
       }
@@ -142,7 +142,7 @@ export function createCoverStore({ invoke, status, getSession, invalidateCells, 
           if (!coverLoadQueue[index].priority) { previewIndex = index; break; }
         }
         if (previewIndex >= 0) cancelQueuedCoverLoad(previewIndex);
-        else { reject(new Error("Too many artwork operations are queued. Wait and try again.")); return; }
+        else { reject(new Error("Too many cover art operations are queued. Wait and try again.")); return; }
       }
       const task = { command, path, priority, trackId, resolve, reject };
       if (priority) {

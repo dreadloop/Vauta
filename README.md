@@ -29,7 +29,7 @@ library from Title, Artist, Album, Album Artist, Genre, Track #, Disc #, and Yea
 without loading those files into the
 editing grid or rewriting their tags.
 
-Vauta does **not** identify songs, fetch metadata or artwork, play audio, organize a
+Vauta does **not** identify songs, fetch metadata or cover art, play audio, organize a
 library, sync to the cloud, or edit audio data. It has no accounts, analytics,
 telemetry, or network-backed product features.
 
@@ -110,18 +110,18 @@ batch back. A startup recovery pass resolves an interrupted transaction.
 
 A filename-only rename skips the tag rewrite. The staged file is a hard link when
 the filesystem supports one and otherwise a byte-identical copy, so renaming a file
-does not touch its metadata, artwork, or audio bytes. Filename-only MP3 saves preserve
+does not touch its metadata, cover art, or audio bytes. Filename-only MP3 saves preserve
 the original tag version; metadata edits write ID3v2.4 and remove a legacy ID3v1 trailer.
 
 Saving rejects files changed since import or their latest successful save; eligible
 peers can still save. The error dialog offers **Save Vauta values** for each
 externally changed file or all eligible files. This explicitly replaces supported
-text tags with Vauta's current values, including hidden and blank fields. Artwork
+text tags with Vauta's current values, including hidden and blank fields. Cover art
 changes only if edited in Vauta. Another disk change invalidates the retry.
 Remove and reopen a row instead when you want to edit the latest disk values.
 
 Files that fail before the transaction begins—for example because of malformed
-ID3, M4A, or FLAC metadata, an invalid filename, or unreadable artwork—are reported individually and
+ID3, M4A, or FLAC metadata, an invalid filename, or unreadable cover art—are reported individually and
 excluded. Other successfully prepared files can still be committed together.
 
 The Automatic Filename Formatter tool uses its own recoverable rename transaction. It
@@ -136,13 +136,13 @@ of irreplaceable music.
 
 - Audio input: files whose extension is `.mp3`, `.m4a`, or `.flac`, case-insensitively. M4A
   containers may carry AAC or ALAC audio; Vauta never transcodes either codec.
-- Artwork selection/drop: BMP, PNG, JPEG, or WebP. Embedded GIF artwork can be
-  recognized and previewed when safe; user-supplied artwork is normalized to JPEG.
+- Image selection/drop: BMP, PNG, JPEG, or WebP. Embedded GIF cover art can be
+  recognized and previewed when safe; user-supplied images are normalized to JPEG.
 - One session: at most 50,000 unique tracks and 32 queued import requests.
 - Session text: a 128 MiB reservation budget and at most 65,536 UTF-16 code units
   per editable field, or 262,144 for Comment and Lyrics. An oversized edit
   applies no changes.
-- Encoded artwork files and embedded images: at most 32 MiB. Decoded clipboard
+- Encoded image files and embedded images: at most 32 MiB. Decoded clipboard
   images: at most 40 megapixels and 160 MB. Accepted user-supplied images are
   normalized to JPEG and resized to fit within 3000×3000.
 

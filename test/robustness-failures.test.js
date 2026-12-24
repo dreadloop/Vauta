@@ -74,7 +74,7 @@ test("Undo and Redo wait while the cover they restore is being deleted", () => {
     vm.runInContext(sourceSection(source, "function undo() {", "function selectedRows()"), context);
 
     context[name]();
-    assert.deepEqual(statuses, [`Artwork cleanup is in progress. Try ${other} again when it finishes.`]);
+    assert.deepEqual(statuses, [`Cover art cleanup is in progress. Try ${other} again when it finishes.`]);
     assert.deepEqual(applied, [], "the history action is not applied while its cover is deleting");
     assert.equal(context.state[stack].length, 1, "the action stays on its stack");
 

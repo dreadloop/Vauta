@@ -66,11 +66,11 @@ test("cover placeholders show a symbol that matches their artwork state", () => 
   const embedded = { hasArtwork: true, coverKey: state.embeddedArtworkKey };
 
   assert.deepEqual(placeholder(track()),
-    { className: "cover-placeholder", state: "none", label: "No artwork", title: "No artwork", symbols: ["no-artwork"], text: "" });
+    { className: "cover-placeholder", state: "none", label: "No cover art", title: "No cover art", symbols: ["no-artwork"], text: "" });
   assert.deepEqual(placeholder(track({ id: 2, ...embedded, coverPreviewState: "idle" })),
-    { className: "cover-placeholder", state: "loading", label: "Loading artwork…", title: "Loading artwork…", symbols: ["loading"], text: "" });
+    { className: "cover-placeholder", state: "loading", label: "Loading cover art…", title: "Loading cover art…", symbols: ["loading"], text: "" });
   assert.deepEqual(placeholder(track({ id: 3, ...embedded, coverPreviewState: "error" })),
-    { className: "cover-placeholder", state: "unavailable", label: "Artwork unavailable", title: "Artwork unavailable", symbols: ["warning"], text: "" });
+    { className: "cover-placeholder", state: "unavailable", label: "Cover art unavailable", title: "Cover art unavailable", symbols: ["warning"], text: "" });
   // Only artwork that can still load asks for a preview.
   assert.deepEqual(context.requestedPreviews, [2]);
 });

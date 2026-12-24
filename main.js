@@ -205,7 +205,7 @@ async function listenWithRetry(eventName, handler) {
       const labels = {
         "track-load-progress": "import progress", "track-save-progress": "save progress",
         "open-paths": "file opening", "open-paths-rejected": "file-opening limit",
-        "recovery-required": "recovery", "artwork-drag-hint": "artwork drag",
+        "recovery-required": "recovery", "artwork-drag-hint": "image drag",
         "exit-requested": "Quit", "formatter-paths-request": "open-file list",
         "filename-rename-started": "filename rename", "filename-rename-finished": "filename rename",
         "settings-requested": "Settings",
@@ -681,7 +681,7 @@ function coverPreparationProgress() {
 function confirmCoverChangeWithoutUndo(kind, count) {
   const tracks = countText(count, "track");
   const clearing = kind === "clear";
-  $("#cover-undo-title").textContent = `${clearing ? "Clear" : "Replace"} artwork on ${tracks} without undo?`;
+  $("#cover-undo-title").textContent = `${clearing ? "Clear" : "Replace"} cover art on ${tracks} without undo?`;
   $("#cover-undo-warning").textContent =
     "This change cannot be undone, and Vauta clears the undo and redo history. "
     + "Any other selected cells in this action cannot be undone either. Files change only when you save.";
@@ -703,7 +703,7 @@ async function prepareCoverChange(coverTracks, kind, { reportProgress = true } =
   const plan = planOriginalCoverPreservation(coverTracks);
   if (plan.requiresConfirmation) {
     if (pendingCoverConfirmation) {
-      status("Answer the open artwork prompt first.");
+      status("Answer the open cover art question first.");
       return null;
     }
     if (!await confirmCoverChangeWithoutUndo(kind, plan.affected)) {
@@ -781,14 +781,14 @@ function cancelSelectionDrag() {
 function undo() {
   const action = state.undo.at(-1);
   if (!action) return status("Nothing to undo.");
-  if (historyActionTouchesDeletingCover(action)) return status("Artwork cleanup is in progress. Try Undo again when it finishes.");
+  if (historyActionTouchesDeletingCover(action)) return status("Cover art cleanup is in progress. Try Undo again when it finishes.");
   if (!applyAction(action, false)) return;
   state.undo.pop(); state.redo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status(action.skippedRestorations ? `Undid removal. Skipped restoring ${countText(action.skippedRestorations, "track")} already open.` : "Undid last change.");
 }
 function redo() {
   const action = state.redo.at(-1);
   if (!action) return status("Nothing to redo.");
-  if (historyActionTouchesDeletingCover(action)) return status("Artwork cleanup is in progress. Try Redo again when it finishes.");
+  if (historyActionTouchesDeletingCover(action)) return status("Cover art cleanup is in progress. Try Redo again when it finishes.");
   if (!applyAction(action, true)) return;
   state.redo.pop(); state.undo.push(action); enforceHistoryBudget(); clearSelection(); stopEditing(); render(); status("Redid last change.");
 }
@@ -882,9 +882,9 @@ function updateTrackCell(cell, track, row, key) {
   cell.dataset.value = value;
   cell.classList.remove("multiline-editing");
   if (key === "coverPath") {
-    const placeholder = !track.hasArtwork ? { label: "No artwork", state: "none", symbol: "no-artwork" }
-      : track.coverPreviewState === "error" && !track.coverPath ? { label: "Artwork unavailable", state: "unavailable", symbol: "warning" }
-      : { label: "Loading artwork…", state: "loading", symbol: "loading" };
+    const placeholder = !track.hasArtwork ? { label: "No cover art", state: "none", symbol: "no-artwork" }
+      : track.coverPreviewState === "error" && !track.coverPath ? { label: "Cover art unavailable", state: "unavailable", symbol: "warning" }
+      : { label: "Loading cover art…", state: "loading", symbol: "loading" };
     const content = displayCoverPath
       ? Object.assign(document.createElement("img"), { className: "cover", alt: "Cover art", src: assetUrl(displayCoverPath), loading: "lazy", decoding: "async" })
       : Object.assign(document.createElement("span"), { className: "cover-placeholder", title: placeholder.label, ariaLabel: placeholder.label });
@@ -2753,7 +2753,7 @@ async function pasteSelectionImpl(clipboardData, snapshot) {
         await pasteTextWithRowCover(text, snapshot, rowCopy);
         return;
       }
-      status("Processing pasted artwork…");
+      status("Processing pasted image…");
       const path = await invoke("paste_cover_art_from_clipboard");
       await installPastedCover(path, snapshot);
       return;

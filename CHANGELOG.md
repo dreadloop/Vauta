@@ -12,6 +12,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 - The Zoom, Tag layout, and Find field menus line up with their fields and match
   Vauta's other menus, instead of using the system menu, which macOS drew over the
   field and off to the left.
+- Messages always say cover art, not sometimes artwork, and instructions say image for
+  the file you paste or drop.
 
 ### Fixed
 

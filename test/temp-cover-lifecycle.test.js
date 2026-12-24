@@ -233,7 +233,7 @@ test("failed deletions retry up to three attempts, then give up with one notice"
       await retry();
       assert.equal(h.removedBatches().length, 3);
       assert.deepEqual(h.removedBatches().at(-1)?.sort(), ["/tmp/a.jpg", "/tmp/b.jpg"]);
-      assert.deepEqual(h.statuses, ["Some temporary artwork could not be removed. Vauta will retry cleanup on a later launch."]);
+      assert.deepEqual(h.statuses, ["Some temporary cover art could not be removed. Vauta will retry cleanup on a later launch."]);
       await retry();
       assert.equal(h.removedBatches().length, 3, "abandoned files are not retried again");
 

@@ -325,7 +325,7 @@ test("Replace and paste in the preview change only the previewed track's cover",
   h.handlers["document.paste"](paste);
   await flush();
   assert.equal(paste.prevented, true);
-  assert.deepEqual(h.log, ["pending", "status:Processing pasted artwork…", "invoke:paste_cover_art_from_clipboard", "install:/tmp/pasted.jpg:13:Pasted cover art."]);
+  assert.deepEqual(h.log, ["pending", "status:Processing pasted image…", "invoke:paste_cover_art_from_clipboard", "install:/tmp/pasted.jpg:13:Pasted cover art."]);
 
   for (const blocker of ["savingChanges", "revertingSelection", "filenameRenameInProgress"]) {
     h.context[blocker] = true;

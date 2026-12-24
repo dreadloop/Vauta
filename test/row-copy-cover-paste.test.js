@@ -178,7 +178,7 @@ test("above the cover limit the paste asks first, and Cancel pastes neither text
   h.context.clipboardSelectionSnapshot = () => selection(tracks);
   const pasting = h.context.pasteSelection();
   await settle();
-  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace artwork on 201 tracks without undo?");
+  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace cover art on 201 tracks without undo?");
   assert.equal(h.covers.invokes.length, 0, "no original is extracted before the answer");
   h.context.settleCoverConfirmation(false);
   await pasting;

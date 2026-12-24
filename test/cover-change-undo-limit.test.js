@@ -125,7 +125,7 @@ test("Clear above the cover limit asks before extracting and Cancel changes noth
   await h.nextTurn();
 
   assert.equal(h.modalOpen(), true);
-  assert.equal(h.elements.get("#cover-undo-title").textContent, "Clear artwork on 201 tracks without undo?");
+  assert.equal(h.elements.get("#cover-undo-title").textContent, "Clear cover art on 201 tracks without undo?");
   assert.equal(h.elements.get("#confirm-cover-without-undo").textContent, "Clear without undo");
   assert.match(h.elements.get("#cover-undo-warning").textContent, /cannot be undone/);
   assert.deepEqual(h.extracted, [], "originals must not be extracted before the user answers");
@@ -220,7 +220,7 @@ test("Paste above the cover limit asks first; Cancel releases the pasted file an
   await h.nextTurn();
 
   assert.equal(h.modalOpen(), true);
-  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace artwork on 250 tracks without undo?");
+  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace cover art on 250 tracks without undo?");
   assert.equal(h.elements.get("#confirm-cover-without-undo").textContent, "Replace without undo");
   assert.deepEqual(h.extracted, []);
   h.context.settleCoverConfirmation(false);
@@ -339,7 +339,7 @@ test("the picker above the cover limit asks before extracting and Cancel changes
   await h.nextTurn();
 
   assert.equal(h.modalOpen(), true);
-  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace artwork on 201 tracks without undo?");
+  assert.equal(h.elements.get("#cover-undo-title").textContent, "Replace cover art on 201 tracks without undo?");
   assert.deepEqual(h.extracted, [], "originals must not be extracted before the user answers");
   h.context.settleCoverConfirmation(false);
   await picking;
@@ -400,7 +400,7 @@ test("the confirmation counts every track whose artwork the action changes", asy
   const h = harness(tracks);
   const clearing = h.context.clearCellsImpl(coverTargets(tracks));
   await h.nextTurn();
-  assert.equal(h.elements.get("#cover-undo-title").textContent, "Clear artwork on 501 tracks without undo?");
+  assert.equal(h.elements.get("#cover-undo-title").textContent, "Clear cover art on 501 tracks without undo?");
   h.context.settleCoverConfirmation(false);
   await clearing;
 });
@@ -429,7 +429,7 @@ test("a second cover confirmation cannot replace the open one", async () => {
   await h.nextTurn();
   await h.context.clearCellsImpl(coverTargets(tracks));
   assert.equal(h.modalOpen(), true, "the first confirmation stays open");
-  assert.equal(h.statuses.at(-1), "Answer the open artwork prompt first.");
+  assert.equal(h.statuses.at(-1), "Answer the open cover art question first.");
   h.context.settleCoverConfirmation(false);
   await first;
   assert.equal(h.modalOpen(), false);

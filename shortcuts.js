@@ -81,7 +81,7 @@ const shortcutGroups = [
   { title: "Cover art", items: [
     ["preview", "Preview the cover", "On an Art cell"],
     ["stepPreview", "Previous or next track", "In the preview"],
-    ["replaceCover", "Paste a new cover", "In the preview"],
+    ["replaceCover", "Paste a new image", "In the preview"],
     ["closePreview", "Close the preview"],
   ] },
 ];

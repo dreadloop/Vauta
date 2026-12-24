@@ -224,7 +224,7 @@ test("macOS DOM drop snapshots the browser target when hover is absent and never
     snapshots[1].resolve(["/tmp/cover.png"]);
     await outside;
     assert.deepEqual(h.log.imports, [], "An image dropped outside art must never enter audio import");
-    assert.deepEqual(h.log.statuses, ["Drop the image onto an artwork cell."]);
+    assert.deepEqual(h.log.statuses, ["Drop the image onto an Art cell."]);
 
     const mixed = drop(null);
     snapshots[2].resolve(["/tmp/cover.png", "/tmp/track.mp3"]);
@@ -273,7 +273,7 @@ test("dropped audio goes to import and an image goes to the cell under it, never
 
     await drop(["/tmp/cover.png"], h.fakeCell(0, "title"));
     await drop(["/tmp/cover.png"], null);
-    assert.deepEqual(h.log.statuses, ["Drop the image onto an artwork cell.", "Drop the image onto an artwork cell."], platform);
+    assert.deepEqual(h.log.statuses, ["Drop the image onto an Art cell.", "Drop the image onto an Art cell."], platform);
     assert.equal(h.log.updates.length, 1);
     assert.equal(h.log.imports.length, 1, `${platform}: an unresolved image never becomes an audio import`);
 

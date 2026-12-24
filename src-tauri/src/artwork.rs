@@ -182,7 +182,7 @@ const MAX_TEMP_COVER_CLEANUP_PATHS: usize = 512;
 pub(crate) fn remove_temp_cover_images(paths: Vec<String>) -> Result<(), String> {
     if paths.len() > MAX_TEMP_COVER_CLEANUP_PATHS {
         return Err(
-            "Too many temporary artwork paths in one cleanup request (maximum 512)".to_string(),
+            "Too many temporary cover art paths in one cleanup request (maximum 512)".to_string(),
         );
     }
     validate_request_strings(paths.iter().map(String::as_str))?;
@@ -283,7 +283,7 @@ fn export_cover_art_to_path(
     let source = session_cover_source(source)?;
     let bytes = read_artwork_file(source)?;
     inspect_artwork(&bytes)?;
-    image_extension(&bytes).ok_or("Could not identify the artwork format")?;
+    image_extension(&bytes).ok_or("Could not identify the image format")?;
     fs::write(destination.as_ref(), bytes).map_err(|error| {
         format!(
             "Could not save cover art to '{}': {error}",
@@ -306,7 +306,7 @@ fn artwork_decode_limits() -> Limits {
 fn validate_artwork_dimensions(width: u32, height: u32) -> Result<(), String> {
     let pixels = u64::from(width)
         .checked_mul(u64::from(height))
-        .ok_or("Artwork dimensions are too large")?;
+        .ok_or("Cover art dimensions are too large")?;
     if pixels > MAX_ARTWORK_PIXELS {
         Err("Cover art exceeds the 40-megapixel limit.".to_string())
     } else {
@@ -326,7 +326,7 @@ fn inspect_artwork(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
             | ImageFormat::Png
             | ImageFormat::WebP
     ) {
-        return Err("Could not identify the artwork format".to_string());
+        return Err("Could not identify the image format".to_string());
     }
 
     // GIF decoding is deliberately not compiled into the native image pipeline,
@@ -425,7 +425,7 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
     .map_err(|_| "The copied image is too large to process.")?;
     let mut rgb = Vec::new();
     rgb.try_reserve_exact(rgb_bytes)
-        .map_err(|_| "There is not enough memory to process clipboard artwork")?;
+        .map_err(|_| "There is not enough memory to process the clipboard image")?;
     for pixel in rgba.as_chunks::<4>().0 {
         rgb.extend_from_slice(&pixel[..3]);
     }
@@ -494,13 +494,13 @@ fn write_original_preview(data: &[u8], key: &str, extension: &str) -> ThumbnailR
     let path = content_addressed_preview_path(key, extension)?;
     if !path.exists() {
         fs::write(&path, data)
-            .map_err(|error| format!("Could not cache artwork preview: {error}"))?;
+            .map_err(|error| format!("Could not cache cover art preview: {error}"))?;
     }
     Ok(path)
 }
 
 fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
-    let extension = image_extension(data).ok_or("Could not identify the artwork format")?;
+    let extension = image_extension(data).ok_or("Could not identify the image format")?;
     let (format, _, _) = inspect_artwork(data)?;
     if format == ImageFormat::Gif {
         return write_original_preview(data, key, extension);
@@ -513,11 +513,11 @@ fn create_thumbnail(data: &[u8], key: &str) -> ThumbnailResult {
         return Ok(path);
     }
     let file = fs::File::create(&path)
-        .map_err(|error| format!("Could not create artwork thumbnail: {error}"))?;
+        .map_err(|error| format!("Could not create cover art thumbnail: {error}"))?;
     let mut output = BufWriter::new(file);
     if let Err(error) = JpegEncoder::new_with_quality(&mut output, THUMBNAIL_JPEG_QUALITY)
         .encode_image(&image)
-        .map_err(|error| format!("Could not encode artwork thumbnail: {error}"))
+        .map_err(|error| format!("Could not encode cover art thumbnail: {error}"))
         .and_then(|()| {
             output
                 .flush()
@@ -547,7 +547,7 @@ fn cached_artwork_preview(
     loop {
         let (result, evicted) = cache
             .lock()
-            .map_err(|_| "Artwork thumbnail cache is unavailable".to_string())?
+            .map_err(|_| "Cover art thumbnail cache is unavailable".to_string())?
             .acquire(&key);
         for path in evicted {
             let _ = remove_file_if_exists(&path);
@@ -562,7 +562,7 @@ fn cached_artwork_preview(
         if stale {
             cache
                 .lock()
-                .map_err(|_| "Artwork thumbnail cache is unavailable".to_string())?
+                .map_err(|_| "Cover art thumbnail cache is unavailable".to_string())?
                 .remove_if_same(&key, &result);
             continue;
         }
@@ -584,7 +584,7 @@ fn original_image_from_tag(metadata: &AudioMetadata) -> Result<Option<String>, S
         return Ok(None);
     };
     let (_, _, _) = inspect_artwork(data)?;
-    let extension = image_extension(data).ok_or("Could not identify the artwork format")?;
+    let extension = image_extension(data).ok_or("Could not identify the image format")?;
     let path = temp_image_path(extension)?;
     fs::write(&path, data).map_err(|error| format!("Could not extract cover art: {error}"))?;
     Ok(Some(path.to_string_lossy().to_string()))
@@ -641,7 +641,7 @@ pub(crate) async fn load_track_cover(
         original_image_from_tag(&tag)
     })
     .await
-    .map_err(|error| format!("Artwork loading task failed: {error}"))?
+    .map_err(|error| format!("Cover art loading task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -660,7 +660,7 @@ pub(crate) async fn load_track_cover_preview(
         cached_artwork_preview(&tag, artwork_key.as_deref())
     })
     .await
-    .map_err(|error| format!("Artwork preview task failed: {error}"))?
+    .map_err(|error| format!("Cover art preview task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -733,7 +733,7 @@ pub(crate) async fn extract_cover_art(
         let source = session_cover_source(&source_path)?;
         let bytes = read_artwork_file(&source)?;
         inspect_artwork(&bytes)?;
-        let extension = image_extension(&bytes).ok_or("Could not identify the artwork format")?;
+        let extension = image_extension(&bytes).ok_or("Could not identify the image format")?;
         let filter_name = match extension {
             "jpg" => "JPEG image",
             "png" => "PNG image",

@@ -3,11 +3,11 @@
 ## What Vauta changes
 
 Vauta writes the tag fields listed in [Fields](#fields), the file's name, and
-front cover artwork. It leaves the audio payload alone. Fields and filenames in
+front cover art. It leaves the audio payload alone. Fields and filenames in
 the editing grid change on disk only when you save.
 
 Save and closing the app include text you are still typing into a cell and wait for pending
-clipboard or artwork edits to finish. Invalid text, such as a letter in Track # or
+clipboard or cover art edits to finish. Invalid text, such as a letter in Track # or
 `May 1997` in Year, stays in the input so you can correct it or press Escape to cancel. A missing source file is reported
 individually; other eligible changed tracks can still save.
 
@@ -16,8 +16,8 @@ Vauta rejects that row's save and retains its pending edits. Other eligible rows
 can still save. Choose **Save Vauta values** beside a failed file, or use the bulk
 button for all eligible failures, to make Vauta's values authoritative. This writes
 every field in [Fields](#fields) and the requested filename, including blank values
-and fields hidden by your current layout. Artwork changes
-only if you edited it in Vauta; otherwise Vauta keeps the current disk artwork and
+and fields hidden by your current layout. Cover art changes
+only if you edited it in Vauta; otherwise Vauta keeps the current disk cover art and
 refreshes its preview after saving. Audio and unrelated metadata remain preserved.
 
 If the file changes again before or during a retry, Vauta stops and retains your
@@ -99,8 +99,8 @@ select again.
 
 Click a cell to select it. Drag across cells to select a rectangle; hold the
 platform's additive-selection modifier to extend a selection. The default Spotify
-layout orders Artwork, Title, Artist, Album, and Filename. The Apple Music layout
-orders Artwork, Title, Artist, Album Artist, Album, Genre, Track #, and Filename.
+layout orders Art, Title, Artist, Album, and Filename. The Apple Music layout
+orders Art, Title, Artist, Album Artist, Album, Genre, Track #, and Filename.
 The Custom layout shows the columns you choose; see
 [List and appearance controls](#list-and-appearance-controls).
 Use:
@@ -120,7 +120,7 @@ Use:
   **Tab** moves focus to the next control, and **Shift+Tab** at the first cell moves
   it to the previous control;
 - the **Menu** key or **Shift+F10** to open the context menu for the active cell;
-- **Space** on an Art cell to preview its cover; see [Cover artwork](#cover-artwork);
+- **Space** on an Art cell to preview its cover; see [Cover art](#cover-art);
 - **Delete** or **Backspace** to clear selected editable cells;
 - **Escape** to clear selection from the grid or toolbar;
 - **Ctrl/Cmd+F** to find track values;
@@ -371,11 +371,11 @@ context menu, this action is called **Clear value**, **Clear selected values**, 
 **Remove cover art**, according to the selection. Filename cells cannot be
 cleared.
 
-Clearing, pasting, or choosing artwork on cells that already have embedded artwork
+Clearing, pasting, or choosing images on cells that already have cover art
 keeps the originals so Undo can restore them. Clear, Paste, and multi-track picker
 changes show **Preparing original cover art (n of N)…** in the status bar while
-Vauta saves the originals. For more than 200 tracks, Vauta asks **Clear artwork on
-N tracks without undo?** or **Replace artwork on N tracks without undo?** before
+Vauta saves the originals. For more than 200 tracks, Vauta asks **Clear cover art on
+N tracks without undo?** or **Replace cover art on N tracks without undo?** before
 changing anything. Cancel changes nothing. Continuing applies the whole action,
 including any text cells you selected with it, and clears the undo and redo
 history. Files are still unchanged until **Save all** is used.
@@ -390,7 +390,7 @@ menu, and **Ctrl/Cmd+C** or **Ctrl/Cmd+V**. Paste behavior is spreadsheet-like:
   grid boundary.
 
 A single trailing line terminator is ignored, since spreadsheet and text-editor
-copies usually include one. Artwork cells are skipped during text paste.
+copies usually include one. Art cells are skipped during text paste.
 
 A copied cell that contains a line break, a tab, or a leading quote is wrapped in
 quotes, with its own quotes doubled, as spreadsheets do. Pasting reads it back as
@@ -399,12 +399,12 @@ rows. Quotes around plain text, as in `"Heroes"`, stay part of the value. Text w
 line breaks but no tabs, such as lyrics copied from a web page, pastes as one value
 when every selected cell is Comment or Lyrics.
 
-On macOS, copying one row with its cover cell and other cells selected also copies
-the cover. Pasting that copy onto selected cover cells in other rows sets their
-covers along with the text, as one undo step. Cover cells you leave unselected keep
+On macOS, copying one row with its Art cell and other cells selected also copies
+the cover. Pasting that copy onto selected Art cells in other rows sets their
+covers along with the text, as one undo step. Art cells you leave unselected keep
 their covers. The cover is pasted only while the clipboard still holds that copy;
 after another app or a later copy replaces it, and on other platforms, Paste fills
-text only. Pasting onto selected cover cells alone also sets the cover and fills the
+text only. Pasting onto selected Art cells alone also sets the cover and fills the
 cells to their right from the copied text, as any paste fills from its first cell.
 
 Clipboard text is limited to 4 MiB and 250,000 tab-separated cells.
@@ -427,24 +427,24 @@ save; if a track has not been saved during this session, its imported values are
 the baseline. Saving therefore establishes a new value for future reverts.
 
 Saved cover art is restored from the audio file on disk. Vauta does not depend on an old
-temporary artwork file still being available.
+temporary cover art file still being available.
 
-## Cover artwork
+## Cover art
 
-Double-click a cover cell, or select it and press **Enter**, to choose BMP, PNG, JPEG,
-or WebP artwork. When several cover cells are selected, the chosen image applies to
+Double-click an Art cell, or select it and press **Enter**, to choose a BMP, PNG, JPEG,
+or WebP image. When several Art cells are selected, the chosen image applies to
 all of them. The cell context menu's **Edit** action opens the same picker. You can
-also drop an image onto a cover cell or paste an image into one or more selected
-cover cells.
+also drop an image onto an Art cell or paste an image into one or more selected
+Art cells.
 While you drag a local BMP, PNG, JPEG, or WebP file over the grid, a green ring and
-soft glow mark the cover cell that would receive it. This differs from the blue
+soft glow mark the Art cell that would receive it. This differs from the blue
 selection box and leaves your selection unchanged. The cell under the pointer at
 release receives the first supported image in the drop. The highlight marks the
-destination; Vauta still validates the image before replacing artwork.
-Vauta normalizes user-supplied artwork to JPEG and resizes it if necessary.
+destination; Vauta still validates the image before replacing cover art.
+Vauta normalizes user-supplied images to JPEG and resizes them if necessary.
 
 Press **Space** on an Art cell to preview its cover at full size. You can also
-right-click a cover cell, or press the **Menu** key or **Shift+F10** on it, and
+right-click an Art cell, or press the **Menu** key or **Shift+F10** on it, and
 choose **Preview** or **Save cover art…**.
 
 In the preview:
@@ -459,17 +459,17 @@ In the preview:
   previewed track's cover only. The change is unsaved and can be undone, and
   **Ctrl/Cmd+Z** and **Shift+Ctrl/Cmd+Z** work while the preview stays open.
 - The download button opens a native Save dialog for the current full-quality
-  artwork.
+  cover art.
 
 Select
-exactly one cover cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
-system clipboard. Select one or more cover cells and use Paste or **Ctrl/Cmd+V**
-to paste clipboard artwork. On macOS, you can also copy one BMP, PNG, JPEG, or
-WebP file in Finder and paste it into the selected cover cells. Vauta reads the
+exactly one Art cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
+system clipboard. Select one or more Art cells and use Paste or **Ctrl/Cmd+V**
+to paste the clipboard image. On macOS, you can also copy one BMP, PNG, JPEG, or
+WebP file in Finder and paste it into the selected Art cells. Vauta reads the
 image file rather than Finder's file icon. Multiple-file copies are rejected.
-Clearing a cover cell removes embedded artwork from that file when saved. If you never
-change a track's artwork,
-all existing embedded artwork is preserved. If you do change it, Vauta replaces
+Clearing an Art cell removes embedded cover art from that file when saved. If you never
+change a track's cover art,
+all existing embedded cover art is preserved. If you do change it, Vauta replaces
 all ID3 picture frames, M4A `covr` images, or FLAC PICTURE blocks with one front cover.
 
 ## Save and close
@@ -487,7 +487,7 @@ file. If a failure occurs after a multi-file installation starts, Vauta rolls th
 prepared batch back.
 
 Save and Revert are temporarily disabled while Save waits for pending clipboard
-or artwork edits to finish.
+or cover art edits to finish.
 
 An empty filename shows **Filename cannot be empty.** A whitespace-only or dot-only
 filename shows **Filename cannot contain only spaces or periods.** The input stays
@@ -517,7 +517,7 @@ transaction waits for it to finish and surfaces any errors before asking again.
   disk. The context menu states the number of affected tracks when several rows
   are represented by the selection.
 - **Tools → Remove unchanged tracks** removes all tracks that have no unsaved changes.
-- Artwork stays at the fixed preview width. Drag the borders after Row number or
+- The Art column stays at the fixed preview width. Drag the borders after Row number or
   any visible metadata column other than Filename to resize it; use Left/Right while a border
   is keyboard-focused for 10-pixel steps, or hold Shift for 1-pixel steps.
   Double-click a border, or press **Enter** while it is focused, to fit the column to
@@ -581,6 +581,6 @@ can scroll to keep its controls reachable.
 ## Privacy
 
 Vauta has no application accounts, telemetry, analytics, cloud synchronization,
-or metadata lookup. Music and artwork processing happens locally. The build tool
+or metadata lookup. Music and cover art processing happens locally. The build tool
 and package manager may access their normal registries during installation or
 builds; that is separate from the packaged app's product behavior.

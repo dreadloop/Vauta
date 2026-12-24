@@ -17,34 +17,33 @@ fn file_source(pasteboard: &NSPasteboard) -> Result<Option<PathBuf>, String> {
     let count = pasteboard.changeCount();
     let items = pasteboard
         .pasteboardItems()
-        .ok_or("Could not read the copied cover-art file.")?;
+        .ok_or("Could not read the copied image file.")?;
     if items.count() != 1 {
-        return Err("Copy exactly one artwork file before pasting".to_string());
+        return Err("Copy exactly one image file before pasting".to_string());
     }
     let value = items
         .objectAtIndex(0)
         .stringForType(file_type)
-        .ok_or("Could not read the copied cover-art file reference.")?;
+        .ok_or("Could not read the copied image file reference.")?;
     // Bound URL parsing and owned path text independently of encoded image limits.
     if value.length() > 32_768 {
-        return Err("The copied cover-art file reference is too long.".to_string());
+        return Err("The copied image file reference is too long.".to_string());
     }
-    let url =
-        NSURL::URLWithString(&value).ok_or("The copied cover-art file reference is invalid.")?;
+    let url = NSURL::URLWithString(&value).ok_or("The copied image file reference is invalid.")?;
     if !url.isFileURL()
         || url.host().is_some_and(|host| {
             let host = host.to_string();
             !host.is_empty() && host != "localhost"
         })
     {
-        return Err("Copy a local cover-art file before pasting.".to_string());
+        return Err("Copy a local image file before pasting.".to_string());
     }
     let path = url
         .path()
-        .ok_or("The copied cover-art reference has no file path.")?;
+        .ok_or("The copied image file reference has no file path.")?;
     if pasteboard.changeCount() != count {
         return Err(
-            "The clipboard changed while Vauta read the copied cover-art file. Copy it again."
+            "The clipboard changed while Vauta read the copied image file. Copy it again."
                 .to_string(),
         );
     }

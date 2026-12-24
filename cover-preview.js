@@ -178,7 +178,7 @@ export function installCoverPreview({
     const pasting = source === "paste";
     return runPendingEdit(async () => {
       try {
-        if (pasting) status("Processing pasted artwork…");
+        if (pasting) status("Processing pasted image…");
         const path = await invoke(pasting ? "paste_cover_art_from_clipboard" : "select_cover_art");
         if (!path) return;
         const track = state.tracksById.get(trackId);

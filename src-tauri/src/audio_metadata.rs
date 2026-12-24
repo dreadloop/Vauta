@@ -1277,7 +1277,9 @@ fn scan_m4a_item(file: &mut File, item: M4aAtom) -> Result<(), String> {
         if item.kind == *b"covr" && child.kind == *b"data" {
             let content_length = child.end - child.content_start;
             if content_length < 8 {
-                return Err("Could not read M4A metadata: an artwork block is invalid.".to_string());
+                return Err(
+                    "Could not read M4A metadata: a cover art block is invalid.".to_string()
+                );
             }
             let image_length = content_length - 8;
             if image_length > MAX_ARTWORK_BYTES as u64 {
