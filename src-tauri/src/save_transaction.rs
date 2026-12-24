@@ -767,8 +767,7 @@ fn prepare_save_at(
     };
 
     if track.cover_changed {
-        // Vauta owns one cover-art slot. Preserve artwork unless the user changes it,
-        // then replace all picture frames with the requested single front cover.
+        // A new cover replaces only the shown one. Clearing removes every picture.
         let artwork = cover.map(|(cover_path, data)| (cover_mime_type(&cover_path), data));
         metadata.replace_artwork(artwork)?;
     }
@@ -2508,10 +2507,13 @@ mod tests {
         let prepared = prepare_save(0, &track).expect("FLAC artwork should be staged");
         assert_eq!(flac_audio_payload(&prepared.staged), original_audio);
         let staged = FlacTag::read_from_path(&prepared.staged).unwrap();
-        assert_eq!(staged.pictures().count(), 1);
-        let picture = staged.pictures().next().unwrap();
-        assert_eq!(picture.picture_type, FlacPictureType::CoverFront);
-        assert_eq!(picture.data, replacement);
+        let pictures = staged.pictures().collect::<Vec<_>>();
+        assert_eq!(pictures.len(), 2);
+        assert_eq!(pictures[0].picture_type, FlacPictureType::CoverFront);
+        assert_eq!(pictures[0].data, replacement);
+        // The fixture's back cover survives the front cover's replacement.
+        assert_eq!(pictures[1].picture_type, FlacPictureType::CoverBack);
+        assert_eq!(Some(pictures[1]), source.pictures().nth(1));
         assert_eq!(
             staged.get_vorbis("ALBUMARTIST").unwrap().next(),
             Some("Canonical artist")
@@ -3037,38 +3039,188 @@ mod tests {
         assert_framed_mp3_save(Version::Id3v24, true, true, 0, &long_title, false);
     }
 
-    #[test]
-    fn preparing_save_replaces_all_embedded_pictures_with_one_front_cover() {
+    /// ID3/FLAC picture type, description, and data. M4A images have neither a
+    /// type nor a description.
+    type EmbeddedPicture = (u8, String, Vec<u8>);
+
+    fn embedded_pictures(path: &Path, extension: &str) -> Vec<EmbeddedPicture> {
+        match extension {
+            "mp3" => Tag::read_from_path(path)
+                .unwrap()
+                .pictures()
+                .map(|picture| {
+                    (
+                        picture.picture_type.into(),
+                        picture.description.clone(),
+                        picture.data.clone(),
+                    )
+                })
+                .collect(),
+            "m4a" => Mp4Tag::read_from_path(path)
+                .unwrap()
+                .artworks()
+                .map(|image| (0, String::new(), image.data.to_vec()))
+                .collect(),
+            _ => FlacTag::read_from_path(path)
+                .unwrap()
+                .pictures()
+                .map(|picture| {
+                    (
+                        picture.picture_type as u8,
+                        picture.description.clone(),
+                        picture.data.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Saves a cover change to a file holding `pictures`, once with a new cover
+    /// and once cleared. Returns the new cover and the pictures left after it.
+    fn change_and_clear_cover(
+        extension: &str,
+        pictures: &[EmbeddedPicture],
+    ) -> (Vec<u8>, Vec<EmbeddedPicture>) {
         let root = TestDirectory::new();
-        let path = root.0.join("track.mp3");
-        let audio = write_tagged_mp3(
-            &path,
-            vec![
-                front_cover(jpeg_bytes(24, 24)),
-                Picture {
-                    mime_type: "image/jpeg".to_string(),
-                    picture_type: PictureType::Artist,
-                    description: "Artist".to_string(),
-                    data: jpeg_bytes(16, 16),
-                },
+        let name = format!("pictures.{extension}");
+        let path = root.0.join(&name);
+        match extension {
+            "mp3" => {
+                fs::write(&path, test_audio_payload()).unwrap();
+                let mut tag = Tag::new();
+                for (kind, description, data) in pictures {
+                    tag.add_frame(Picture {
+                        mime_type: "image/jpeg".to_string(),
+                        picture_type: match kind {
+                            3 => PictureType::CoverFront,
+                            4 => PictureType::CoverBack,
+                            5 => PictureType::Leaflet,
+                            8 => PictureType::Artist,
+                            _ => panic!("unexpected picture type"),
+                        },
+                        description: description.clone(),
+                        data: data.clone(),
+                    });
+                }
+                tag.write_to_path(&path, Version::Id3v24).unwrap();
+            }
+            "m4a" => {
+                write_m4a_fixture(&path, false);
+                let mut tag = Mp4Tag::read_from_path(&path).unwrap();
+                tag.set_artworks(
+                    pictures
+                        .iter()
+                        .map(|(_, _, data)| mp4ameta::Img::jpeg(data.clone())),
+                );
+                tag.write_to_path(&path).unwrap();
+            }
+            _ => {
+                write_flac_fixture(&path);
+                let mut tag = FlacTag::read_from_path(&path).unwrap();
+                tag.remove_blocks(FlacBlockType::Picture);
+                for (kind, description, data) in pictures {
+                    let mut picture = metaflac::block::Picture::new();
+                    picture.mime_type = "image/jpeg".to_string();
+                    picture.picture_type = match kind {
+                        3 => FlacPictureType::CoverFront,
+                        4 => FlacPictureType::CoverBack,
+                        5 => FlacPictureType::Leaflet,
+                        8 => FlacPictureType::Artist,
+                        _ => panic!("unexpected picture type"),
+                    };
+                    picture.description = description.clone();
+                    picture.data = data.clone();
+                    tag.push_block(metaflac::Block::Picture(picture));
+                }
+                tag.write_to_path(&path).unwrap();
+            }
+        }
+        assert_eq!(embedded_pictures(&path, extension), pictures);
+        let payload = |path: &Path| match extension {
+            "mp3" => vec![audio_payload(path)],
+            "m4a" => mdat_payloads(path),
+            _ => vec![flac_audio_payload(path)],
+        };
+        let audio = payload(&path);
+
+        let cover = jpeg_bytes(32, 32);
+        let cover_path = root.0.join("replacement.jpg");
+        fs::write(&cover_path, &cover).unwrap();
+        let mut track = track_matching_disk(&root.0, &name);
+        track.cover_changed = true;
+        track.cover_path = Some(cover_path.to_string_lossy().to_string());
+        let changed = prepare_save(0, &track).expect("cover change should be staged");
+        assert!(changed.has_artwork);
+        assert_eq!(payload(&changed.staged), audio);
+        let readable = root.0.join(format!("changed.{extension}"));
+        fs::copy(&changed.staged, &readable).unwrap();
+        assert_eq!(
+            super::AudioMetadata::read_from_path(&readable)
+                .unwrap()
+                .artwork(),
+            Some(cover.as_slice())
+        );
+        let after_change = embedded_pictures(&changed.staged, extension);
+
+        track.cover_path = None;
+        let cleared = prepare_save(1, &track).expect("cover removal should be staged");
+        assert!(!cleared.has_artwork);
+        assert_eq!(payload(&cleared.staged), audio);
+        assert!(embedded_pictures(&cleared.staged, extension).is_empty());
+
+        (cover, after_change)
+    }
+
+    fn embedded_picture(kind: u8, description: &str, size: u32) -> EmbeddedPicture {
+        (kind, description.to_string(), jpeg_bytes(size, size))
+    }
+
+    #[test]
+    fn changing_a_cover_keeps_other_pictures_and_clearing_removes_them_all() {
+        for extension in ["mp3", "flac"] {
+            let artist = embedded_picture(8, "Artist", 8);
+            let front = embedded_picture(3, "Front", 16);
+            let back = embedded_picture(4, "Back", 24);
+            let (cover, after) =
+                change_and_clear_cover(extension, &[artist.clone(), front, back.clone()]);
+            assert_eq!(after, [(3, String::new(), cover), artist, back]);
+        }
+    }
+
+    #[test]
+    fn changing_an_m4a_cover_replaces_the_first_image_and_keeps_the_rest_in_order() {
+        let image = |size| embedded_picture(0, "", size);
+        let (cover, after) = change_and_clear_cover("m4a", &[image(8), image(16), image(24)]);
+        assert_eq!(after, [(0, String::new(), cover), image(16), image(24)]);
+    }
+
+    #[test]
+    fn changing_a_cover_replaces_the_shown_picture_when_there_is_no_front_cover() {
+        for extension in ["mp3", "flac"] {
+            let artist = embedded_picture(8, "Artist", 8);
+            let back = embedded_picture(4, "Back", 24);
+            let (cover, after) = change_and_clear_cover(extension, &[artist, back.clone()]);
+            assert_eq!(after, [(3, String::new(), cover), back]);
+        }
+    }
+
+    #[test]
+    fn changing_a_flac_cover_replaces_every_front_cover_and_keeps_every_booklet_page() {
+        let pages = [
+            embedded_picture(5, "Page 1", 8),
+            embedded_picture(5, "Page 2", 24),
+        ];
+        let (cover, after) = change_and_clear_cover(
+            "flac",
+            &[
+                embedded_picture(3, "Front", 16),
+                pages[0].clone(),
+                embedded_picture(3, "Another front", 12),
+                pages[1].clone(),
             ],
         );
-        let replacement = jpeg_bytes(32, 32);
-        let replacement_path = root.0.join("replacement.jpg");
-        fs::write(&replacement_path, &replacement).unwrap();
-        let mut track = track_to_save(&root.0, "track.mp3");
-        track.cover_changed = true;
-        track.cover_path = Some(replacement_path.to_string_lossy().to_string());
-
-        let prepared = prepare_save(0, &track).expect("save should be staged");
-
-        assert_eq!(audio_payload(&prepared.staged), audio);
-        let staged_tag = Tag::read_from_path(&prepared.staged).unwrap();
-        let pictures = staged_tag.pictures().collect::<Vec<_>>();
-        assert_eq!(pictures.len(), 1);
-        assert_eq!(pictures[0].picture_type, PictureType::CoverFront);
-        assert_eq!(pictures[0].mime_type, "image/jpeg");
-        assert_eq!(pictures[0].data, replacement);
+        let [first, second] = pages;
+        assert_eq!(after, [(3, String::new(), cover), first, second]);
     }
 
     #[test]

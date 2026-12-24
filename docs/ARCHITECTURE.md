@@ -512,8 +512,8 @@ terminal bounded issue, and cannot leave the FIFO queue marked permanently activ
 
 ## Artwork pipeline
 
-Embedded artwork is not extracted during import. The first supported
-picture is identified as existing artwork; a thumbnail is requested only when its row is
+Embedded artwork is not extracted during import. A supported front
+cover, or else the first supported picture, is identified as existing artwork; a thumbnail is requested only when its row is
 visible. Identical image bytes share a SHA-256-addressed thumbnail. In-flight work
 is coalesced and the completed cache is capped at 512 least-recently-used entries.
 
@@ -901,8 +901,9 @@ container preflight validates top-level and metadata atom bounds, rejects an
 individual `covr` payload above 32 MiB, and rejects more than 128 MiB of cumulative
 item-list data. It does not read or count `mdat` audio payloads. Metadata saves
 write only that item list, leaving chapter atoms, unknown container data, and
-AAC/ALAC `mdat` payloads untouched. Untouched artwork is retained; an explicit
-artwork change replaces all `covr` images with at most one JPEG, PNG, or BMP image.
+AAC/ALAC `mdat` payloads untouched. Untouched artwork is retained. A new
+cover must be a JPEG, PNG, or BMP image; it replaces the shown `covr` image and goes
+ahead of the others. Clearing the cover removes them all.
 
 The FLAC adapter uses `metaflac` for native metadata blocks and edits Vorbis
 Comments and PICTURE blocks only. A field's values are displayed joined; editing
@@ -917,8 +918,9 @@ do not create an additional unrecorded rewrite file,
 so every frame byte is retained without buffering the audio payload. The staged
 file starts with private Unix permissions and inherits the source's file permissions
 before installation, matching MP3/M4A copy-based staging. A front-cover
-picture is preferred for display; an explicit artwork edit replaces every picture
-with at most one front cover.
+picture is preferred for display. A new cover replaces the shown picture and any
+other front cover, and clearing the cover removes every picture; see
+[Artwork](SAFETY_INVARIANTS.md#artwork) rule 2.
 
 Staging is disk-bound and independent per track, so preparation runs on bounded
 worker threads (`clamp(1, 8)`, like import), writing each track's result into its

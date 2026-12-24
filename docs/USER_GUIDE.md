@@ -467,10 +467,10 @@ system clipboard. Select one or more Art cells and use Paste or **Ctrl/Cmd+V**
 to paste the clipboard image. On macOS, you can also copy one BMP, PNG, JPEG, or
 WebP file in Finder and paste it into the selected Art cells. Vauta reads the
 image file rather than Finder's file icon. Multiple-file copies are rejected.
-Clearing an Art cell removes embedded cover art from that file when saved. If you never
-change a track's cover art,
-all existing embedded cover art is preserved. If you do change it, Vauta replaces
-all ID3 picture frames, M4A `covr` images, or FLAC PICTURE blocks with one front cover.
+If you never change a track's cover art, all existing embedded images are preserved.
+Changing the cover replaces the image shown in the Art cell and any other front
+cover. Other embedded images, such as a back cover, stay in the file.
+Clearing an Art cell removes every embedded image from that file when saved.
 
 ## Save and close
 

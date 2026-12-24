@@ -75,7 +75,7 @@ when appropriate, and this document together.
 15. M4A saves rewrite only iTunes-style metadata items. Chapters, unknown
     container data, and every AAC/ALAC `mdat` payload byte remain unchanged.
 16. M4A accepts track numbers only through 65,535. Untouched `covr` images remain
-    intact; an explicit artwork change replaces them with at most one supported image.
+    intact; an explicit artwork change follows [Artwork](#artwork) rule 2.
 17. FLAC saves change only supported Vorbis Comments and, when requested, PICTURE
     blocks. Encoded frames, STREAMINFO, vendor text, unrelated comments, seek
     tables, cue sheets, application/unknown blocks, and padding remain intact.
@@ -203,8 +203,13 @@ without Tauri or a DOM.
 ## Artwork
 
 1. Untouched artwork preserves all original picture frames and bytes.
-2. A deliberate artwork change owns one slot: remove all pictures, then add at most
-   one front cover.
+2. Vauta shows and edits one cover per track: the first supported front cover, or
+   else the first supported picture. A new cover replaces that picture and any other
+   front cover, and keeps every other picture. M4A images have no type, so the new
+   cover goes first and the rest keep their order. Clearing the cover removes every
+   picture, because any left behind would be shown as the cover.
+   Known limit for rules 1 and 2: the pinned ID3 reader keeps only the last MP3
+   picture of each type, so any MP3 tag save drops earlier ones of the same type.
 3. Import must not extract full-size artwork eagerly.
 4. Format-appropriate byte, dimension, pixel, and decoder-allocation limits must
    apply on every ingress and egress path, not only the file picker. Encoded files

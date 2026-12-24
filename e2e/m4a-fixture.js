@@ -67,7 +67,6 @@ export function readM4aFixture(filePath) {
   for (const item of ilst ? atoms(contents, ilst.dataStart, ilst.end) : []) {
     const data = child(contents, item, "data");
     if (!data || data.dataStart + 8 > data.end) continue;
-    const dataType = contents.readUInt32BE(data.dataStart) & 0xffffff;
     const payload = contents.subarray(data.dataStart + 8, data.end);
     const tagKey = textKeys.get(item.type);
     if (tagKey) {
@@ -83,11 +82,16 @@ export function readM4aFixture(filePath) {
       tags.TRCK = total ? `${number}/${total}` : String(number);
     }
     if (item.type === "covr") {
-      artwork.push({
-        mimeType: dataType === 14 ? "image/png" : "image/jpeg",
-        hash: contentHash(payload),
-        dimensions: imageDimensions(payload),
-      });
+      // One covr item holds every image, each in its own data atom.
+      for (const atom of atoms(contents, item.dataStart, item.end)) {
+        if (atom.type !== "data" || atom.dataStart + 8 > atom.end) continue;
+        const image = contents.subarray(atom.dataStart + 8, atom.end);
+        artwork.push({
+          mimeType: (contents.readUInt32BE(atom.dataStart) & 0xffffff) === 14 ? "image/png" : "image/jpeg",
+          hash: contentHash(image),
+          dimensions: imageDimensions(image),
+        });
+      }
     }
   }
   return { tags, artwork, audioHash: mdatHash(filePath) };

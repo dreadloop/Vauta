@@ -14,6 +14,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   field and off to the left.
 - Messages always say cover art, not sometimes artwork, and instructions say image for
   the file you paste or drop.
+- Changing a cover keeps the other images embedded in the file, such as a back cover.
+  Clearing a cover still removes every image.
 
 ### Fixed
 

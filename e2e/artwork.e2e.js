@@ -26,6 +26,12 @@ async function waitForStatus(browser, expected) {
   }
 }
 
+// The cover is each fixture's first image. The FLAC fixture also has a back cover.
+function assertOtherImagesKept(before, saved) {
+  assert.ok(saved.artwork.length, "Expected a saved cover");
+  assert.deepEqual(saved.artwork.slice(1), before.artwork.slice(1), "Expected only the cover image to change");
+}
+
 export async function dropArtwork(browser, artworkPath, selector = coverSelector) {
   const initialCellValue = await browser.attribute(selector, "data-value");
   const dropError = await browser.executeAsync(`
@@ -212,6 +218,7 @@ export async function runArtworkDropTarget(browser, fixture) {
 
 export async function runBmpArtworkDrop(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
+  const before = fixture.read(fixture.fixturePath);
   const bitmap = Buffer.alloc(62);
   bitmap.write("BM"); bitmap.writeUInt32LE(bitmap.length, 2);
   bitmap.writeUInt32LE(54, 10); bitmap.writeUInt32LE(40, 14);
@@ -225,7 +232,7 @@ export async function runBmpArtworkDrop(browser, fixture) {
   await browser.click("#save-all");
   await waitForStatus(browser, "Saved 1 track.");
   const saved = fixture.read(fixture.fixturePath);
-  assert.equal(saved.artwork.length, 1);
+  assertOtherImagesKept(before, saved);
   assert.equal(saved.artwork[0].mimeType, "image/jpeg");
   assert.deepEqual(saved.artwork[0].dimensions, { width: 2, height: 1 });
   assert.equal(saved.audioHash, fixture.audioHash);
@@ -236,6 +243,7 @@ export async function runBmpArtworkDrop(browser, fixture) {
 
 export async function runFinderArtworkPaste(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
+  const before = fixture.read(fixture.fixturePath);
   const artwork = path.join(fixture.directory, "Café #%.PNG");
   copyFileSync(fixture.replacementArtworkPath, artwork);
   const seed = async paths => {
@@ -272,7 +280,7 @@ export async function runFinderArtworkPaste(browser, fixture) {
   await browser.click("#save-all");
   await waitForStatus(browser, "Saved 1 track.");
   const saved = fixture.read(fixture.fixturePath);
-  assert.equal(saved.artwork.length, 1);
+  assertOtherImagesKept(before, saved);
   assert.deepEqual(saved.artwork[0].dimensions, { width: 96, height: 96 }, "paste the referenced artwork, not the competing 1px TIFF icon");
   assert.equal(saved.audioHash, fixture.audioHash);
   await reopenTrack(browser, fixture.fixturePath);
@@ -282,6 +290,7 @@ export async function runFinderArtworkPaste(browser, fixture) {
 
 export async function runArtworkClipboardPaste(browser, fixture) {
   await browser.waitForText("#track-count", "2 tracks");
+  const before = fixture.trackFixtures.map(track => fixture.read(track.path));
   const sourceCover = coverAtRow(0);
   const destinationCover = coverAtRow(1);
   const initialDestinationValue = await browser.attribute(destinationCover, "data-value");
@@ -312,8 +321,7 @@ export async function runArtworkClipboardPaste(browser, fixture) {
   await browser.click("#save-all");
   await waitForStatus(browser, "Saved 2 tracks.");
   const saved = fixture.trackFixtures.map(track => fixture.read(track.path));
-  assert.equal(saved[0].artwork.length, 1);
-  assert.equal(saved[1].artwork.length, 1);
+  saved.forEach((track, index) => assertOtherImagesKept(before[index], track));
   for (const track of saved) {
     assert.equal(track.artwork[0].mimeType, "image/jpeg");
     assert.deepEqual(track.artwork[0].dimensions, { width: 96, height: 96 });
@@ -340,6 +348,7 @@ export async function runArtworkClipboardPaste(browser, fixture) {
 
 export async function runRowCopyWithCover(browser, fixture) {
   await browser.waitForText("#track-count", "2 tracks");
+  const before = fixture.trackFixtures.map(track => fixture.read(track.path));
   const cell = (row, key) => `#track-grid tbody tr[data-row="${row}"] td.cell[data-key="${key}"]`;
   const rowCells = row => ["coverPath", "title", "artist"].map(key => cell(row, key));
   const destinationValues = async () => ({
@@ -402,8 +411,8 @@ export async function runRowCopyWithCover(browser, fixture) {
   assert.equal(destination.tags.TIT2, sourceTitle);
   assert.equal(destination.tags.TPE1, sourceArtist);
   assert.equal(destination.tags.TALB, fixture.trackFixtures[1].tags.TALB);
-  assert.equal(source.artwork.length, 1);
-  assert.equal(destination.artwork.length, 1);
+  assertOtherImagesKept(before[0], source);
+  assertOtherImagesKept(before[1], destination);
   assert.equal(destination.artwork[0].hash, source.artwork[0].hash, "Save wrote the copied cover bytes");
   fixture.trackFixtures.forEach((track, index) => {
     assert.equal([source, destination][index].audioHash, track.audioHash);
@@ -463,7 +472,7 @@ export async function runArtworkReplacement(browser, fixture) {
   await waitForStatus(browser, "Saved 1 track.");
 
   const saved = fixture.read(fixture.fixturePath);
-  assert.equal(saved.artwork.length, 1);
+  assertOtherImagesKept(before, saved);
   assert.equal(saved.artwork[0].mimeType, "image/jpeg");
   assert.notEqual(saved.artwork[0].hash, fixture.originalArtworkHash);
   assert.deepEqual(saved.artwork[0].dimensions, { width: 96, height: 96 });

@@ -30,6 +30,8 @@ const MP3_TAG_HEADROOM_BYTES: u64 = 2048;
 /// size, which also bounds the zero bytes scanned and buffered during a save.
 const MAX_MP3_TAG_PADDING_BYTES: u64 = 1 << 20;
 
+const M4A_ARTWORK: Fourcc = Fourcc(*b"covr");
+
 struct ByteCounter(u64);
 
 impl Write for ByteCounter {
@@ -321,29 +323,26 @@ impl AudioMetadata {
         }
     }
 
+    /// The picture shown as this file's cover. `replace_artwork` replaces the
+    /// same one, so both choose it with `shown_picture`.
     pub(crate) fn artwork(&self) -> Option<&[u8]> {
         match self {
-            Self::Mp3(Some(tag)) => tag
-                .pictures()
-                .filter(|picture| picture.picture_type == PictureType::CoverFront)
-                .chain(tag.pictures())
-                .map(|picture| picture.data.as_slice())
-                .find(|data| supported_image_data(data)),
+            Self::Mp3(Some(tag)) => {
+                shown_picture(tag.pictures().map(mp3_picture)).map(|(_, data)| data)
+            }
             Self::Mp3(None) => None,
-            Self::M4a(tag) => tag
-                .artworks()
-                .map(|image| image.data)
-                .find(|data| supported_image_data(data)),
-            Self::Flac(metadata) => metadata
-                .tag
-                .pictures()
-                .filter(|picture| picture.picture_type == FlacPictureType::CoverFront)
-                .chain(metadata.tag.pictures())
-                .map(|picture| picture.data.as_slice())
-                .find(|data| supported_image_data(data)),
+            Self::M4a(tag) => {
+                shown_picture(tag.artworks().map(|image| (false, image.data))).map(|(_, data)| data)
+            }
+            Self::Flac(metadata) => {
+                shown_picture(metadata.tag.pictures().map(flac_picture)).map(|(_, data)| data)
+            }
         }
     }
 
+    /// Replaces the shown cover and every other front cover with `artwork`, and
+    /// keeps the remaining pictures. `None` removes every picture, because any
+    /// picture left behind would be shown as the cover.
     pub(crate) fn replace_artwork(
         &mut self,
         artwork: Option<(&str, Vec<u8>)>,
@@ -351,37 +350,58 @@ impl AudioMetadata {
         match self {
             Self::Mp3(tag) => {
                 let tag = Self::mp3_tag(tag);
-                tag.remove_all_pictures();
+                let mut kept = tag.remove("APIC");
                 if let Some((mime_type, data)) = artwork {
+                    remove_replaced(&mut kept, |frame| {
+                        frame.content().picture().map_or((false, &[]), mp3_picture)
+                    });
                     tag.add_frame(Picture {
                         mime_type: mime_type.to_string(),
                         picture_type: PictureType::CoverFront,
                         description: String::new(),
                         data,
                     });
+                    // `add_frame` would drop kept pictures that share a type.
+                    tag.extend(kept);
                 }
             }
             Self::M4a(tag) => {
-                tag.remove_artworks();
-                if let Some((_, data)) = artwork {
-                    let image = if data.starts_with(&[0xff, 0xd8, 0xff]) {
-                        Img::jpeg(data)
-                    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-                        Img::png(data)
-                    } else if data.starts_with(b"BM") {
-                        Img::bmp(data)
-                    } else {
-                        return Err("M4A cover art must be JPEG, PNG, or BMP".to_string());
-                    };
-                    tag.set_artwork(image);
-                }
+                let Some((_, data)) = artwork else {
+                    tag.remove_artworks();
+                    return Ok(());
+                };
+                let image = if data.starts_with(&[0xff, 0xd8, 0xff]) {
+                    Img::jpeg(data)
+                } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    Img::png(data)
+                } else if data.starts_with(b"BM") {
+                    Img::bmp(data)
+                } else {
+                    return Err("M4A cover art must be JPEG, PNG, or BMP".to_string());
+                };
+                // `covr` images have no type. The first one is the cover by
+                // convention, so the new cover goes ahead of the kept images.
+                let mut kept = tag.take_data_of(&M4A_ARTWORK).collect::<Vec<_>>();
+                remove_replaced(&mut kept, |data| {
+                    (false, data.image().map_or(&[], |image| image.data))
+                });
+                tag.set_artwork(image);
+                tag.add_all_data(M4A_ARTWORK, kept);
             }
             Self::Flac(metadata) => {
+                let mut kept = match artwork {
+                    Some(_) => metadata.tag.pictures().cloned().collect::<Vec<_>>(),
+                    None => Vec::new(),
+                };
                 metadata.tag.remove_blocks(FlacBlockType::Picture);
                 if let Some((mime_type, data)) = artwork {
+                    remove_replaced(&mut kept, flac_picture);
                     metadata
                         .tag
                         .add_picture(mime_type, FlacPictureType::CoverFront, data);
+                    for picture in kept {
+                        metadata.tag.push_block(FlacBlock::Picture(picture));
+                    }
                 }
             }
         }
@@ -1793,6 +1813,48 @@ fn flac_retained_payload_bytes(tag: &FlacTag) -> Option<usize> {
 
 pub(crate) fn is_supported_audio(path: &Path) -> bool {
     AudioFormat::from_path(path).is_some()
+}
+
+/// Finds the picture to show as the cover, given each picture's front-cover flag
+/// and data: the first supported front cover, or else the first supported picture.
+fn shown_picture<'a>(
+    pictures: impl Iterator<Item = (bool, &'a [u8])>,
+) -> Option<(usize, &'a [u8])> {
+    let mut fallback = None;
+    for (index, (front, data)) in pictures.enumerate() {
+        if supported_image_data(data) {
+            if front {
+                return Some((index, data));
+            }
+            fallback = fallback.or(Some((index, data)));
+        }
+    }
+    fallback
+}
+
+/// Drops the pictures a new cover replaces: the shown one and all front covers.
+fn remove_replaced<T>(pictures: &mut Vec<T>, describe: impl Fn(&T) -> (bool, &[u8])) {
+    let shown = shown_picture(pictures.iter().map(&describe)).map(|(index, _)| index);
+    let mut index = 0;
+    pictures.retain(|picture| {
+        let replaced = Some(index) == shown || describe(picture).0;
+        index += 1;
+        !replaced
+    });
+}
+
+fn mp3_picture(picture: &Picture) -> (bool, &[u8]) {
+    (
+        picture.picture_type == PictureType::CoverFront,
+        &picture.data,
+    )
+}
+
+fn flac_picture(picture: &metaflac::block::Picture) -> (bool, &[u8]) {
+    (
+        picture.picture_type == FlacPictureType::CoverFront,
+        &picture.data,
+    )
 }
 
 fn supported_image_data(data: &[u8]) -> bool {
