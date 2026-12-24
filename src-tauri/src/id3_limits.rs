@@ -201,35 +201,39 @@ fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<Cow<'_, [u8]>, String
     Ok(body)
 }
 
-/// Puts back pictures the parser dropped. It keeps only the last picture of each
-/// type, but a tag may hold several, such as booklet pages, and a save would
-/// erase the rest. `frames` must have passed `validate_frames`.
-fn restore_dropped_pictures(tag: &mut Tag, mut frames: &[u8], version: u8) -> Result<(), String> {
-    let id: &[u8] = if version == 2 { b"PIC" } else { b"APIC" };
-    let mut pictures = Vec::new();
-    while !frames.is_empty() && frames[0] != 0 {
-        let (frame, rest) = split_frame(frames, version)?;
-        if frame.starts_with(id) {
-            pictures.push(frame);
+/// Frames of which a tag may hold several that the parser treats as duplicates,
+/// as (ID3v2.2 ID, later ID). It keeps only the last picture of each type, but a
+/// tag may hold several, such as booklet pages. It keeps only the last timed
+/// lyrics of each language and content type, ignoring their descriptions.
+const REPEATABLE_FRAMES: [(&str, &str); 2] = [("PIC", "APIC"), ("SLT", "SYLT")];
+
+/// Puts back frames the parser dropped, which a save would otherwise erase.
+/// `frames` must have passed `validate_frames`.
+fn restore_dropped_frames(tag: &mut Tag, frames: &[u8], version: u8) -> Result<(), String> {
+    for (short_id, id) in REPEATABLE_FRAMES {
+        let stored_id = if version == 2 { short_id } else { id };
+        let mut stored = Vec::new();
+        let mut remaining = frames;
+        while !remaining.is_empty() && remaining[0] != 0 {
+            let (frame, rest) = split_frame(remaining, version)?;
+            if frame.starts_with(stored_id.as_bytes()) {
+                stored.push(frame);
+            }
+            remaining = rest;
         }
-        frames = rest;
-    }
-    if tag.frames().filter(|frame| frame.id() == "APIC").count() == pictures.len() {
-        return Ok(());
-    }
-    tag.remove("APIC");
-    for picture in pictures {
-        // Parsed as the only frame of its own tag, a picture has nothing to replace.
-        let mut single = vec![b'I', b'D', b'3', version, 0, 0];
-        single.extend(
-            (0..4)
-                .rev()
-                .map(|i| (picture.len() >> (i * 7)) as u8 & 0x7f),
-        );
-        single.extend(picture);
-        let mut parsed = Tag::read_from2(Cursor::new(single))
-            .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-        tag.extend(parsed.remove("APIC"));
+        if tag.frames().filter(|frame| frame.id() == id).count() == stored.len() {
+            continue;
+        }
+        tag.remove(id);
+        for frame in stored {
+            // Parsed as the only frame of its own tag, a frame has nothing to replace.
+            let mut single = vec![b'I', b'D', b'3', version, 0, 0];
+            single.extend((0..4).rev().map(|i| (frame.len() >> (i * 7)) as u8 & 0x7f));
+            single.extend(frame);
+            let mut parsed = Tag::read_from2(Cursor::new(single))
+                .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+            tag.extend(parsed.remove(id));
+        }
     }
     Ok(())
 }
@@ -263,7 +267,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
     let frames = validate_snapshot(&snapshot, crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES)?;
     let mut tag = Tag::read_from2(Cursor::new(&snapshot))
         .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
-    restore_dropped_pictures(&mut tag, &frames, header[3])?;
+    restore_dropped_frames(&mut tag, &frames, header[3])?;
     Ok(Some(tag))
 }
 
@@ -355,6 +359,33 @@ mod tests {
         result
     }
 
+    /// Reads `tag` back from a file in each version, compressed and unsynchronised
+    /// or not. Returns each tag with a description of its encoding.
+    fn read_in_every_encoding(tag: &Tag) -> Vec<(Tag, String)> {
+        let root = crate::test_support::TestDirectory::new();
+        let path = root.0.join("tag.mp3");
+        let mut results = Vec::new();
+        for version in [Version::Id3v22, Version::Id3v23, Version::Id3v24] {
+            for compressed in [false, true] {
+                for unsynchronised in [false, true] {
+                    if version == Version::Id3v22 && compressed {
+                        continue;
+                    }
+                    let mut bytes = encoded(tag, version, compressed, unsynchronised);
+                    bytes.extend([0xff, 0xfb, 0, 0]);
+                    std::fs::write(&path, bytes).unwrap();
+                    results.push((
+                        read(&path).unwrap().unwrap(),
+                        format!(
+                            "{version}, compressed: {compressed}, unsynchronised: {unsynchronised}"
+                        ),
+                    ));
+                }
+            }
+        }
+        results
+    }
+
     #[test]
     fn id3_read_keeps_every_picture_of_the_same_type_in_order() {
         use id3::frame::{Picture, PictureType};
@@ -379,30 +410,41 @@ mod tests {
         tag.extend(pictures);
         tag.set_artist("Artist");
         let expected = tag.pictures().cloned().collect::<Vec<_>>();
-        let root = crate::test_support::TestDirectory::new();
-        let path = root.0.join("pictures.mp3");
-        for version in [Version::Id3v22, Version::Id3v23, Version::Id3v24] {
-            for compressed in [false, true] {
-                for unsynchronised in [false, true] {
-                    if version == Version::Id3v22 && compressed {
-                        continue;
-                    }
-                    let mut bytes = encoded(&tag, version, compressed, unsynchronised);
-                    bytes.extend([0xff, 0xfb, 0, 0]);
-                    std::fs::write(&path, bytes).unwrap();
-                    let read = read(&path).unwrap().unwrap();
-                    let context = format!("{version} {compressed} {unsynchronised}");
-                    let actual = read.pictures().cloned().collect::<Vec<_>>();
-                    assert_eq!(actual.len(), expected.len(), "{context}");
-                    for (actual, expected) in actual.iter().zip(&expected) {
-                        assert_eq!(actual.picture_type, expected.picture_type, "{context}");
-                        assert_eq!(actual.description, expected.description, "{context}");
-                        assert_eq!(actual.data, expected.data, "{context}");
-                    }
-                    assert_eq!(read.title(), Some("Title"), "{context}");
-                    assert_eq!(read.artist(), Some("Artist"), "{context}");
-                }
+        for (read, context) in read_in_every_encoding(&tag) {
+            let actual = read.pictures().cloned().collect::<Vec<_>>();
+            assert_eq!(actual.len(), expected.len(), "{context}");
+            for (actual, expected) in actual.iter().zip(&expected) {
+                assert_eq!(actual.picture_type, expected.picture_type, "{context}");
+                assert_eq!(actual.description, expected.description, "{context}");
+                assert_eq!(actual.data, expected.data, "{context}");
             }
+            assert_eq!(read.title(), Some("Title"), "{context}");
+            assert_eq!(read.artist(), Some("Artist"), "{context}");
+        }
+    }
+
+    #[test]
+    fn id3_read_keeps_timed_lyrics_of_the_same_language_and_type_in_order() {
+        use id3::frame::{SynchronisedLyrics, SynchronisedLyricsType, TimestampFormat};
+        let lyrics = |description: &str, line: &str| {
+            id3::Frame::from(SynchronisedLyrics {
+                lang: "eng".to_string(),
+                timestamp_format: TimestampFormat::Ms,
+                content_type: SynchronisedLyricsType::Lyrics,
+                description: description.to_string(),
+                content: vec![(255, line.to_string()), (65_280, "End".to_string())],
+            })
+        };
+        let mut tag = Tag::new();
+        tag.set_title("Title");
+        tag.extend([lyrics("Album", "One"), lyrics("Live", "Two")]);
+        tag.set_artist("Artist");
+        let expected = tag.synchronised_lyrics().cloned().collect::<Vec<_>>();
+        for (read, context) in read_in_every_encoding(&tag) {
+            let actual = read.synchronised_lyrics().cloned().collect::<Vec<_>>();
+            assert_eq!(actual, expected, "{context}");
+            assert_eq!(read.title(), Some("Title"), "{context}");
+            assert_eq!(read.artist(), Some("Artist"), "{context}");
         }
     }
 

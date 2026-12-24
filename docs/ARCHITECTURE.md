@@ -74,7 +74,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/tag_cache.rs` | Parsed-tag cache for preview and extraction reads: fingerprint-validated entries, LRU eviction, retained-byte budget, and the save-time invalidation guard. The byte limit and accounting are in `retained_bytes.rs` |
 | `src-tauri/src/retained_bytes.rs` | How much memory parsed metadata holds, and `MAX_PARSED_TAG_CACHE_BYTES`, the one limit that the metadata readers, `id3_limits.rs`, and the parsed-tag cache share |
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
-| `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters; also restores same-type pictures the ID3 parser drops |
+| `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters; also restores same-type pictures and timed lyrics the ID3 parser drops |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback, and the pasteboard change count |
 | `src-tauri/src/test_support.rs` | Test-only fixture builders that more than one module's tests share: a disposable directory, MP3 payloads with and without tags, and a JPEG encoder |

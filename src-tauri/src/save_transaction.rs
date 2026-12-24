@@ -3226,7 +3226,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_mp3_text_keeps_every_picture_of_the_same_type() {
+    fn saving_mp3_text_keeps_every_picture_and_timed_lyrics_of_the_same_type() {
         let root = TestDirectory::new();
         let path = root.0.join("booklet.mp3");
         let audio = write_tagged_mp3(&path, Vec::new());
@@ -3241,6 +3241,14 @@ mod tests {
                 })
             }),
         );
+        let timed_lyrics = ["Album", "Live"].map(|description| id3::frame::SynchronisedLyrics {
+            lang: "eng".to_string(),
+            timestamp_format: id3::frame::TimestampFormat::Ms,
+            content_type: id3::frame::SynchronisedLyricsType::Lyrics,
+            description: description.to_string(),
+            content: vec![(1000, "Line".to_string())],
+        });
+        tag.extend(timed_lyrics.clone().map(id3::Frame::from));
         tag.write_to_path(&path, Version::Id3v24).unwrap();
         let mut track = track_matching_disk(&root.0, "booklet.mp3");
         track.tags[TagField::Title] = "New title".to_string();
@@ -3256,6 +3264,9 @@ mod tests {
                 embedded_picture(5, "Page 3", 16),
             ]
         );
+        let staged = crate::id3_limits::read(&prepared.staged).unwrap().unwrap();
+        assert_eq!(staged.title(), Some("New title"));
+        assert!(staged.synchronised_lyrics().eq(&timed_lyrics));
     }
 
     #[test]

@@ -208,8 +208,9 @@ without Tauri or a DOM.
    front cover, and keeps every other picture. M4A images have no type, so the new
    cover goes first and the rest keep their order. Clearing the cover removes every
    picture, because any left behind would be shown as the cover.
-   A file may hold several pictures of one type. The pinned ID3 parser keeps only
-   the last, so `id3_limits.rs` must put back the ones it drops.
+   A file may hold several pictures of one type, or several timed lyrics (`SYLT`) of
+   one language and content type. The pinned ID3 parser keeps only the last, so
+   `id3_limits.rs` must put back the ones it drops.
 3. Import must not extract full-size artwork eagerly.
 4. Format-appropriate byte, dimension, pixel, and decoder-allocation limits must
    apply on every ingress and egress path, not only the file picker. Encoded files
