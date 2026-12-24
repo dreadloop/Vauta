@@ -159,10 +159,10 @@ Vauta is a Tauri v2 desktop app:
 - Node's built-in test runner plus Rust unit/integration tests and an embedded
   WebDriver end-to-end suite.
 
-## AI-assisted development
+## AI use
 
-AI coding tools helped write and review this project's code, tests, and
-documentation. dreadloop directs the work and is responsible for the result.
+This project was written entirely by AI. I made most of the product and design
+calls, but I haven't read or written a single line in this repo... except this one.
 
 ## License
 
