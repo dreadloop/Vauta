@@ -4,9 +4,9 @@ How the README images were made, so they can be recaptured when the editor chang
 
 | File | Size | Shows |
 | --- | --- | --- |
-| `editor-light.png` | 2000x1040 | Twelve tracks in the light theme after a three-cell artist edit |
-| `editor-dark.png` | 2000x1040 | The same state in the dark theme |
-| `batch-edit.gif` | 1000x520, 12 fps | Selecting three artist cells, typing "The Paper Lanterns", and saving |
+| `editor-light.png` | 2040x1060 | Twelve tracks in the light theme after a three-cell artist edit |
+| `editor-dark.png` | 2040x1060 | The same state in the dark theme |
+| `batch-edit.gif` | 1020x530, 12 fps | Selecting four artist cells, typing "The Paper Lanterns", and saving |
 
 ## Ground rules
 
@@ -33,7 +33,7 @@ The inconsistent Slow Water artist spellings and the lowercase "low tide" are in
 
 Build the test binary with `npm run build:e2e`. Launch `src-tauri/target/debug/vauta` with the fixture paths as arguments and the same environment `e2e/run.js` sets: `TAURI_WEBDRIVER_PORT` (a free port), `WDIO_EMBEDDED_SERVER=true`, and `VAUTA_E2E_APP_DATA_DIR` (a temporary folder).
 
-Drive it with `WebDriverClient` from `e2e/webdriver-client.js`: `connect`, `activateWindow`, `waitForStartup`, `waitForText('#track-count', '12 tracks')`, then `setWindowRect(2000, 1040)`. Select cells with `selectCells` from `e2e/journey-helpers.js`. Set the theme by writing `vauta-theme` to `localStorage` and toggling the `dark` class.
+Drive it with `WebDriverClient` from `e2e/webdriver-client.js`: `connect`, `activateWindow`, `waitForStartup`, `waitForText('#track-count', '12 tracks')`, then `setWindowRect(2040, 1060)`. At a width of 1000 CSS pixels or less, the toolbar drops the Revert, Copy, Paste, and Clear labels. Select cells with `selectCells` from `e2e/journey-helpers.js`. Set the theme by writing `vauta-theme` to `localStorage` and toggling the `dark` class.
 
 The end-to-end session replaces the clipboard.
 
@@ -46,7 +46,7 @@ Select the four Slow Water artist cells and type "The Paper Lanterns" so the sta
 Use the dark theme. Draw a 13x18 CSS pixel SVG pointer in the page, about the size of the real one, and move it a few pixels per frame. Set `pointer-events: none` on `html` and `body` so the real mouse cannot highlight a row. Make the same edit, glide to `#save-all`, press it, and wait for "Saved 3 tracks.". Convert the frames to sRGB, drop the first 8, and build with:
 
 ```sh
-gifski --fps 12 --width 1000 --quality 90 -o batch-edit.gif frames/*.png
+gifski --fps 12 --width 1020 --quality 90 -o batch-edit.gif frames/*.png
 ```
 
 ## Before committing
