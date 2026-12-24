@@ -3198,6 +3198,65 @@ mod tests {
     }
 
     #[test]
+    fn an_m4a_cover_without_an_image_format_is_shown_kept_replaced_and_cleared() {
+        use mp4ameta::{Data, Fourcc};
+        let covr = Fourcc(*b"covr");
+        let old = jpeg_bytes(8, 8);
+        let other = jpeg_bytes(16, 16);
+        // Type 0 names no format. Type 12 is GIF, which mp4ameta does not know.
+        for unlabeled in [
+            Data::Reserved(old.clone()),
+            Data::Unknown {
+                code: 12,
+                data: old.clone(),
+            },
+        ] {
+            let root = TestDirectory::new();
+            let path = root.0.join("unlabeled.m4a");
+            let audio = write_m4a_fixture(&path, false);
+            let mut tag = Mp4Tag::read_from_path(&path).unwrap();
+            let images = [unlabeled, Data::Jpeg(other.clone())];
+            tag.set_all_data(covr, images.clone());
+            tag.write_to_path(&path).unwrap();
+
+            assert!(track_info(path.clone()).has_artwork);
+            assert_eq!(
+                super::AudioMetadata::read_from_path(&path)
+                    .unwrap()
+                    .artwork(),
+                Some(old.as_slice())
+            );
+            let saved_images = |staged: &Path| {
+                assert_eq!(mdat_payloads(staged), audio);
+                let tag = Mp4Tag::read_from_path(staged).unwrap();
+                tag.data_of(&covr).cloned().collect::<Vec<_>>()
+            };
+
+            let mut track = track_matching_disk(&root.0, "unlabeled.m4a");
+            track.tags[TagField::Title] = "New title".to_string();
+            let edited = prepare_save(0, &track).unwrap();
+            assert!(edited.has_artwork);
+            assert_eq!(saved_images(&edited.staged), images);
+
+            let cover = jpeg_bytes(32, 32);
+            let cover_path = root.0.join("replacement.jpg");
+            fs::write(&cover_path, &cover).unwrap();
+            track.cover_changed = true;
+            track.cover_path = Some(cover_path.to_string_lossy().to_string());
+            let changed = prepare_save(1, &track).unwrap();
+            assert_eq!(
+                saved_images(&changed.staged),
+                [Data::Jpeg(cover), Data::Jpeg(other.clone())]
+            );
+
+            track.cover_path = None;
+            let cleared = prepare_save(2, &track).unwrap();
+            assert!(!cleared.has_artwork);
+            assert!(saved_images(&cleared.staged).is_empty());
+        }
+    }
+
+    #[test]
     fn changing_a_cover_replaces_the_shown_picture_when_there_is_no_front_cover() {
         for extension in ["mp3", "flac"] {
             let artist = embedded_picture(8, "Artist", 8);

@@ -332,7 +332,7 @@ impl AudioMetadata {
             }
             Self::Mp3(None) => None,
             Self::M4a(tag) => {
-                shown_picture(tag.artworks().map(|image| (false, image.data))).map(|(_, data)| data)
+                shown_picture(tag.data_of(&M4A_ARTWORK).map(m4a_picture)).map(|(_, data)| data)
             }
             Self::Flac(metadata) => {
                 shown_picture(metadata.tag.pictures().map(flac_picture)).map(|(_, data)| data)
@@ -382,9 +382,7 @@ impl AudioMetadata {
                 // `covr` images have no type. The first one is the cover by
                 // convention, so the new cover goes ahead of the kept images.
                 let mut kept = tag.take_data_of(&M4A_ARTWORK).collect::<Vec<_>>();
-                remove_replaced(&mut kept, |data| {
-                    (false, data.image().map_or(&[], |image| image.data))
-                });
+                remove_replaced(&mut kept, m4a_picture);
                 tag.set_artwork(image);
                 tag.add_all_data(M4A_ARTWORK, kept);
             }
@@ -1848,6 +1846,20 @@ fn mp3_picture(picture: &Picture) -> (bool, &[u8]) {
         picture.picture_type == PictureType::CoverFront,
         &picture.data,
     )
+}
+
+/// `covr` images have no picture type. Some files give no image format either, or
+/// one `mp4ameta` does not know, so the bytes alone decide whether to show one.
+fn m4a_picture(data: &Data) -> (bool, &[u8]) {
+    let bytes: &[u8] = match data {
+        Data::Reserved(bytes)
+        | Data::Jpeg(bytes)
+        | Data::Png(bytes)
+        | Data::Bmp(bytes)
+        | Data::Unknown { data: bytes, .. } => bytes,
+        _ => &[],
+    };
+    (false, bytes)
 }
 
 fn flac_picture(picture: &metaflac::block::Picture) -> (bool, &[u8]) {

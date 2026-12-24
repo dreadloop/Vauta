@@ -24,6 +24,7 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   first one, as FLAC does.
 - Saving an MP3 that holds several timed lyrics in the same language keeps all of them
   instead of only the last.
+- Covers in M4A files that do not name their image format now show in the Art column.
 - In the dark theme, dividers and button outlines in menus, Settings, and dialogs are
   as easy to see as in the light theme.
 - The # and Art headings line up with the row numbers and covers below them.

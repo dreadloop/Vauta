@@ -901,7 +901,8 @@ container preflight validates top-level and metadata atom bounds, rejects an
 individual `covr` payload above 32 MiB, and rejects more than 128 MiB of cumulative
 item-list data. It does not read or count `mdat` audio payloads. Metadata saves
 write only that item list, leaving chapter atoms, unknown container data, and
-AAC/ALAC `mdat` payloads untouched. Untouched artwork is retained. A new
+AAC/ALAC `mdat` payloads untouched. A `covr` image is recognized by its bytes, so one
+stored without an image format is still shown. Untouched artwork is retained. A new
 cover must be a JPEG, PNG, or BMP image; it replaces the shown `covr` image and goes
 ahead of the others. Clearing the cover removes them all.
 
