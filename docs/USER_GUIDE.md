@@ -469,7 +469,7 @@ WebP file in Finder and paste it into the selected Art cells. Vauta reads the
 image file rather than Finder's file icon. Multiple-file copies are rejected.
 If you never change a track's cover art, all existing embedded images are preserved.
 Changing the cover replaces the image shown in the Art cell and any other front
-cover. Other embedded images, such as a back cover, stay in the file.
+cover. Other embedded images, such as a back cover or booklet pages, stay in the file.
 Clearing an Art cell removes every embedded image from that file when saved.
 
 ## Save and close

@@ -3045,7 +3045,9 @@ mod tests {
 
     fn embedded_pictures(path: &Path, extension: &str) -> Vec<EmbeddedPicture> {
         match extension {
-            "mp3" => Tag::read_from_path(path)
+            // The plain ID3 reader drops pictures that share a type.
+            "mp3" => crate::id3_limits::read(path)
+                .unwrap()
                 .unwrap()
                 .pictures()
                 .map(|picture| {
@@ -3088,8 +3090,9 @@ mod tests {
             "mp3" => {
                 fs::write(&path, test_audio_payload()).unwrap();
                 let mut tag = Tag::new();
-                for (kind, description, data) in pictures {
-                    tag.add_frame(Picture {
+                // `add_frame` would drop pictures that share a type.
+                tag.extend(pictures.iter().map(|(kind, description, data)| {
+                    id3::Frame::from(Picture {
                         mime_type: "image/jpeg".to_string(),
                         picture_type: match kind {
                             3 => PictureType::CoverFront,
@@ -3100,8 +3103,8 @@ mod tests {
                         },
                         description: description.clone(),
                         data: data.clone(),
-                    });
-                }
+                    })
+                }));
                 tag.write_to_path(&path, Version::Id3v24).unwrap();
             }
             "m4a" => {
@@ -3205,22 +3208,54 @@ mod tests {
     }
 
     #[test]
-    fn changing_a_flac_cover_replaces_every_front_cover_and_keeps_every_booklet_page() {
-        let pages = [
-            embedded_picture(5, "Page 1", 8),
-            embedded_picture(5, "Page 2", 24),
-        ];
-        let (cover, after) = change_and_clear_cover(
-            "flac",
-            &[
-                embedded_picture(3, "Front", 16),
-                pages[0].clone(),
-                embedded_picture(3, "Another front", 12),
-                pages[1].clone(),
-            ],
+    fn changing_a_cover_replaces_every_front_cover_and_keeps_every_booklet_page() {
+        for extension in ["mp3", "flac"] {
+            let first = embedded_picture(5, "Page 1", 8);
+            let second = embedded_picture(5, "Page 2", 24);
+            let (cover, after) = change_and_clear_cover(
+                extension,
+                &[
+                    embedded_picture(3, "Front", 16),
+                    first.clone(),
+                    embedded_picture(3, "Another front", 12),
+                    second.clone(),
+                ],
+            );
+            assert_eq!(after, [(3, String::new(), cover), first, second]);
+        }
+    }
+
+    #[test]
+    fn saving_mp3_text_keeps_every_picture_of_the_same_type() {
+        let root = TestDirectory::new();
+        let path = root.0.join("booklet.mp3");
+        let audio = write_tagged_mp3(&path, Vec::new());
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.extend(
+            [(8, "Page 1"), (12, "Page 2"), (16, "Page 3")].map(|(size, name)| {
+                id3::Frame::from(Picture {
+                    mime_type: "image/jpeg".to_string(),
+                    picture_type: PictureType::Leaflet,
+                    description: name.to_string(),
+                    data: jpeg_bytes(size, size),
+                })
+            }),
         );
-        let [first, second] = pages;
-        assert_eq!(after, [(3, String::new(), cover), first, second]);
+        tag.write_to_path(&path, Version::Id3v24).unwrap();
+        let mut track = track_matching_disk(&root.0, "booklet.mp3");
+        track.tags[TagField::Title] = "New title".to_string();
+
+        let prepared = prepare_save(0, &track).expect("save should be staged");
+
+        assert_eq!(audio_payload(&prepared.staged), audio);
+        assert_eq!(
+            embedded_pictures(&prepared.staged, "mp3"),
+            [
+                embedded_picture(5, "Page 1", 8),
+                embedded_picture(5, "Page 2", 12),
+                embedded_picture(5, "Page 3", 16),
+            ]
+        );
     }
 
     #[test]

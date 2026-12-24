@@ -1,6 +1,6 @@
 //! Bound decoded ID3 data before passing an immutable tag snapshot to the parser.
 use flate2::read::ZlibDecoder;
-use id3::{no_tag_ok, Tag};
+use id3::{no_tag_ok, Tag, TagLike};
 use std::{
     borrow::Cow,
     fs::File,
@@ -63,6 +63,30 @@ fn after_string(bytes: &[u8]) -> Result<&[u8], String> {
     Ok(&bytes[end + 1..])
 }
 
+/// Splits the first frame, with its header, from the frames that follow it.
+fn split_frame(bytes: &[u8], version: u8) -> Result<(&[u8], &[u8]), String> {
+    let header_length = frame_header_length(version);
+    let header = bytes.get(..header_length).ok_or_else(invalid)?;
+    let size = match version {
+        2 => header[3..6]
+            .iter()
+            .fold(0, |size, byte| (size << 8) | usize::from(*byte)),
+        3 => u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize,
+        4 => synchsafe(&header[4..8])?,
+        _ => return Err(invalid()),
+    };
+    let end = header_length.checked_add(size).ok_or_else(invalid)?;
+    bytes.split_at_checked(end).ok_or_else(invalid)
+}
+
+fn frame_header_length(version: u8) -> usize {
+    if version == 2 {
+        6
+    } else {
+        10
+    }
+}
+
 fn validate_frames(
     mut bytes: &[u8],
     version: u8,
@@ -72,20 +96,10 @@ fn validate_frames(
     if depth > MAX_DEPTH {
         return Err("ID3 chapter nesting exceeds the 16-level limit.".to_string());
     }
-    let header_length = if version == 2 { 6 } else { 10 };
     while !bytes.is_empty() && bytes[0] != 0 {
-        let header = bytes.get(..header_length).ok_or_else(invalid)?;
-        let size = match version {
-            2 => header[3..6]
-                .iter()
-                .fold(0, |size, byte| (size << 8) | usize::from(*byte)),
-            3 => u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize,
-            4 => synchsafe(&header[4..8])?,
-            _ => return Err(invalid()),
-        };
-        let end = header_length.checked_add(size).ok_or_else(invalid)?;
-        let mut content = bytes.get(header_length..end).ok_or_else(invalid)?;
-        bytes = &bytes[end..];
+        let (frame, rest) = split_frame(bytes, version)?;
+        let (header, mut content) = frame.split_at(frame_header_length(version));
+        bytes = rest;
         budget.frames += 1;
         if budget.frames > MAX_FRAMES {
             return Err("ID3 metadata contains more than 65,536 frames.".to_string());
@@ -145,7 +159,8 @@ fn validate_frames(
 
 const UNSUPPORTED_V23_EXTENDED_HEADER: &str = "Could not read ID3 tags: Vauta cannot read ID3v2.3 tags with an extended header without losing existing tags. Re-save the tags in another tag editor, then open the file again.";
 
-fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<(), String> {
+/// Checks the tag and returns its frames with any whole-tag unsynchronisation undone.
+fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<Cow<'_, [u8]>, String> {
     let header = bytes.get(..10).ok_or_else(invalid)?;
     let version = header[3];
     if !(2..=4).contains(&version) || (version == 2 && header[5] & 0x40 != 0) {
@@ -169,20 +184,54 @@ fn validate_snapshot(bytes: &[u8], limit: usize) -> Result<(), String> {
         }
         body = body.get(size..).ok_or_else(invalid)?;
     }
-    let unsynchronised;
-    if version != 4 && header[5] & 0x80 != 0 {
-        unsynchronised = deunsynchronise(body);
-        body = &unsynchronised;
-    }
+    let body = if version != 4 && header[5] & 0x80 != 0 {
+        Cow::Owned(deunsynchronise(body))
+    } else {
+        Cow::Borrowed(body)
+    };
     validate_frames(
-        body,
+        &body,
         version,
         0,
         &mut Budget {
             remaining: limit,
             frames: 0,
         },
-    )
+    )?;
+    Ok(body)
+}
+
+/// Puts back pictures the parser dropped. It keeps only the last picture of each
+/// type, but a tag may hold several, such as booklet pages, and a save would
+/// erase the rest. `frames` must have passed `validate_frames`.
+fn restore_dropped_pictures(tag: &mut Tag, mut frames: &[u8], version: u8) -> Result<(), String> {
+    let id: &[u8] = if version == 2 { b"PIC" } else { b"APIC" };
+    let mut pictures = Vec::new();
+    while !frames.is_empty() && frames[0] != 0 {
+        let (frame, rest) = split_frame(frames, version)?;
+        if frame.starts_with(id) {
+            pictures.push(frame);
+        }
+        frames = rest;
+    }
+    if tag.frames().filter(|frame| frame.id() == "APIC").count() == pictures.len() {
+        return Ok(());
+    }
+    tag.remove("APIC");
+    for picture in pictures {
+        // Parsed as the only frame of its own tag, a picture has nothing to replace.
+        let mut single = vec![b'I', b'D', b'3', version, 0, 0];
+        single.extend(
+            (0..4)
+                .rev()
+                .map(|i| (picture.len() >> (i * 7)) as u8 & 0x7f),
+        );
+        single.extend(picture);
+        let mut parsed = Tag::read_from2(Cursor::new(single))
+            .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+        tag.extend(parsed.remove("APIC"));
+    }
+    Ok(())
 }
 
 pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
@@ -211,10 +260,11 @@ pub(crate) fn read(path: &Path) -> Result<Option<Tag>, String> {
     snapshot[..10].copy_from_slice(&header);
     file.read_exact(&mut snapshot[10..])
         .map_err(|_| invalid())?;
-    validate_snapshot(&snapshot, crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES)?;
-    Tag::read_from2(Cursor::new(snapshot))
-        .map(Some)
-        .map_err(|error| format!("Could not read ID3 tags: {error}"))
+    let frames = validate_snapshot(&snapshot, crate::retained_bytes::MAX_PARSED_TAG_CACHE_BYTES)?;
+    let mut tag = Tag::read_from2(Cursor::new(&snapshot))
+        .map_err(|error| format!("Could not read ID3 tags: {error}"))?;
+    restore_dropped_pictures(&mut tag, &frames, header[3])?;
+    Ok(Some(tag))
 }
 
 #[cfg(test)]
@@ -303,6 +353,57 @@ mod tests {
             }
         }
         result
+    }
+
+    #[test]
+    fn id3_read_keeps_every_picture_of_the_same_type_in_order() {
+        use id3::frame::{Picture, PictureType};
+        let picture = |picture_type, data: &[u8]| {
+            id3::Frame::from(Picture {
+                mime_type: "image/jpeg".to_string(),
+                picture_type,
+                description: format!("Picture {}", data.len()),
+                data: data.to_vec(),
+            })
+        };
+        // The 0xff bytes change under unsynchronisation.
+        let pictures = [
+            picture(PictureType::Leaflet, &[0xff, 0xd8, 0xff, 0]),
+            picture(PictureType::CoverFront, &[0xff, 0, 0xff, 0xe0, 1]),
+            picture(PictureType::Leaflet, &[0xff; 6]),
+            picture(PictureType::CoverFront, &[7; 7]),
+            picture(PictureType::Leaflet, &[0xff, 0xd8, 0xff, 0]),
+        ];
+        let mut tag = Tag::new();
+        tag.set_title("Title");
+        tag.extend(pictures);
+        tag.set_artist("Artist");
+        let expected = tag.pictures().cloned().collect::<Vec<_>>();
+        let root = crate::test_support::TestDirectory::new();
+        let path = root.0.join("pictures.mp3");
+        for version in [Version::Id3v22, Version::Id3v23, Version::Id3v24] {
+            for compressed in [false, true] {
+                for unsynchronised in [false, true] {
+                    if version == Version::Id3v22 && compressed {
+                        continue;
+                    }
+                    let mut bytes = encoded(&tag, version, compressed, unsynchronised);
+                    bytes.extend([0xff, 0xfb, 0, 0]);
+                    std::fs::write(&path, bytes).unwrap();
+                    let read = read(&path).unwrap().unwrap();
+                    let context = format!("{version} {compressed} {unsynchronised}");
+                    let actual = read.pictures().cloned().collect::<Vec<_>>();
+                    assert_eq!(actual.len(), expected.len(), "{context}");
+                    for (actual, expected) in actual.iter().zip(&expected) {
+                        assert_eq!(actual.picture_type, expected.picture_type, "{context}");
+                        assert_eq!(actual.description, expected.description, "{context}");
+                        assert_eq!(actual.data, expected.data, "{context}");
+                    }
+                    assert_eq!(read.title(), Some("Title"), "{context}");
+                    assert_eq!(read.artist(), Some("Artist"), "{context}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -19,6 +19,9 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- Saving an MP3 that holds several images of the same type, such as booklet pages, keeps
+  all of them instead of only the last. An MP3 with several front covers now shows the
+  first one, as FLAC does.
 - In the dark theme, dividers and button outlines in menus, Settings, and dialogs are
   as easy to see as in the light theme.
 - The # and Art headings line up with the row numbers and covers below them.
