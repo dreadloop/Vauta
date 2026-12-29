@@ -84,6 +84,7 @@ async function waitForDriver(port, app, spawnError) {
 }
 
 let completedJourneys = 0;
+const failedJourneys = [];
 
 async function runJourney(name, journey, fixtureOptions, fixtureFactory = createFixture, prepareAppData = null) {
   if (journeyFilter && !name.toLowerCase().includes(journeyFilter)) return;
@@ -93,7 +94,7 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
   let app = null;
   let browser = null;
   let appOutput = "";
-  let failure = null;
+  let failed = false;
   let launchCount = 0;
   try {
     const launch = async () => {
@@ -148,7 +149,8 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
         console.error("E2E interaction diagnostics unavailable.");
       }
     }
-    failure = new Error(name, { cause: error });
+    console.error(error);
+    failed = true;
   } finally {
     await browser?.deleteSession().catch(() => {});
     try {
@@ -156,10 +158,12 @@ async function runJourney(name, journey, fixtureOptions, fixtureFactory = create
       if (app) await stopApp(app);
       removeFixtureDirectory(fixture.directory);
     } catch (error) {
-      failure = failure ? new AggregateError([failure, error], name) : error;
+      // An app that is still running could disturb the next journey, so stop here.
+      throw new Error(`Could not clean up after: ${name}`, { cause: error });
     }
   }
-  if (failure) throw failure;
+  // Later journeys use their own app and fixture, so one run reports every failure.
+  if (failed) failedJourneys.push(name);
 }
 
 async function runStartupRecovery(browser, fixture, { appDataDirectory }) {
@@ -445,5 +449,9 @@ await runJourney("[Zoom] Shared controls, native shortcuts, and persisted applic
 await runJourney("[Zoom] Layouts remain reachable across zoom, themes, and tag layouts", runZoomLayout, {batchSize: 80, zoomMenuCase: "missing"});
 await runJourney("[Zoom] Divergent native titles and unavailable menus preserve startup and zoom controls", runZoomMenuFallback, {zoomMenuCases: ["divergent", "unavailable"]});
 
-assert(completedJourneys > 0, `No E2E journeys matched ${JSON.stringify(journeyFilter)}.`);
+assert(completedJourneys + failedJourneys.length > 0, `No E2E journeys matched ${JSON.stringify(journeyFilter)}.`);
 console.log(`Completed ${completedJourneys} E2E journeys${fullMatrix ? " across the full format matrix" : ""} in ${((performance.now() - suiteStarted) / 1000).toFixed(2)}s.`);
+if (failedJourneys.length) {
+  console.error(`${failedJourneys.length} E2E journeys failed:\n${failedJourneys.map(name => `✗ ${name}`).join("\n")}`);
+  process.exitCode = 1;
+}

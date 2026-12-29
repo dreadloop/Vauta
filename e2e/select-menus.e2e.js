@@ -18,7 +18,8 @@ const MENU_STATE = `
   return { ...base, menu: box(menu), field: box(select), option: box(option), textLeft: range.getBoundingClientRect().left,
     fieldTextLeft: select.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
     current: [...menu.querySelectorAll('[aria-selected="true"]')].map(node => node.textContent),
-    scrolls: menu.scrollHeight > menu.clientHeight, contentHeight: menu.scrollHeight + 2, viewport: { width: innerWidth, height: innerHeight } };
+    // Both heights are rounded, so a menu that fits can differ by a pixel at some zooms.
+    scrolls: menu.scrollHeight > menu.clientHeight + 1, contentHeight: menu.scrollHeight + 2, viewport: { width: innerWidth, height: innerHeight } };
 `;
 const menuState = browser => browser.executeSync(MENU_STATE);
 

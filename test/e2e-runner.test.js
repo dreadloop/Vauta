@@ -29,6 +29,8 @@ test("a missing desktop binary reports its spawn failure and removes its fixture
     });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /ENOENT/);
+    const [, failures] = result.stderr.match(/^(\d+) E2E journeys failed:$/m);
+    assert(Number(failures) > 1, "a failure must not stop the journeys after it");
     assert.doesNotMatch(result.stderr, /did not become ready|Unhandled 'error' event/);
     assert.deepEqual(readdirSync(directory), [], "failed launch must clean its isolated audio fixture");
   } finally {
@@ -88,7 +90,7 @@ test("journey restart returns live handles and cleans fixture screenshots", asyn
   } finally { rmSync(directory, {recursive:true, force:true}); }
 });
 
-test("failed journeys collect interaction state while preserving the original failure and cleanup", async () => {
+test("failed journeys report their original failure and interaction state, clean up, and let the suite continue", async () => {
   const runner = readFileSync(new URL("../e2e/run.js", import.meta.url), "utf8");
   for (const unavailable of [false, true]) {
     const errors = [];
@@ -102,7 +104,7 @@ test("failed journeys collect interaction state while preserving the original fa
       },
       deleteSession: async () => { deleted++; },
     };
-    const context = { assert, path, process, performance, journeyFilter: null, completedJourneys: 0,
+    const context = { assert, path, process, performance, journeyFilter: null, completedJourneys: 0, failedJourneys: [],
       appBinaryPath: "test-binary", console: {log() {}, error: value => errors.push(value)},
       createFixture: () => ({directory: "isolated-fixture", fixturePaths: []}),
       availablePort: async () => 1234, waitForDriver: async () => {},
@@ -115,13 +117,16 @@ test("failed journeys collect interaction state while preserving the original fa
     vm.createContext(context);
     vm.runInContext(runner.slice(runner.indexOf("async function runJourney("), runner.indexOf("async function runStartupRecovery(")), context);
     const original = new Error("title did not commit");
-    await assert.rejects(context.runJourney("failed edit", async () => { throw original; }), error => {
-      assert.equal(error.cause, original);
-      return true;
-    });
+    await context.runJourney("failed edit", async () => { throw original; });
+    assert.deepEqual([...context.failedJourneys], ["failed edit"]);
+    assert.equal(context.completedJourneys, 0);
     assert.equal(installed, 1); assert.equal(collected, 1);
     assert.equal(cleaned, 1); assert.equal(stopped, 1); assert.equal(deleted, 1);
     assert.equal(errors[1], unavailable ? "E2E interaction diagnostics unavailable."
       : 'E2E interaction diagnostics: {"focused":false,"editor":{"value":"Golden title"}}');
+    assert.equal(errors[2], original);
+    context.stopApp = async () => { throw new Error("still running"); };
+    await assert.rejects(context.runJourney("stuck app", async () => {}), /Could not clean up after: stuck app/,
+      "an app that may still be running must stop the suite");
   }
 });
