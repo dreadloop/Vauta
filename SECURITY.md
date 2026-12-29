@@ -1,21 +1,19 @@
-# Security
+# Security policy
 
-Vauta processes local audio and artwork. A security report should explain the
-affected version, the expected behavior, and a minimal reproduction using
-synthetic files. Do not include credentials, personal music, private paths, or
-unredacted recovery journals and logs.
+## Supported version
 
-The maintainer supports security fixes for the latest release only.
+Security fixes go into the latest release. Older releases don't get them.
 
-While the repository is private, trusted collaborators should report security
-problems through a [private repository issue](https://github.com/dreadloop/Vauta/issues).
-Those issues are visible to everyone with access to the repository. For a public
-repository, use GitHub's **Security**, then **Report a vulnerability** route after
-private vulnerability reporting is enabled. Never post an undisclosed
-vulnerability in a public issue.
+Released downloads are for Apple Silicon Macs. The
+[release guide](docs/RELEASING.md#advisory-review) lists known dependency
+advisories.
 
-No dedicated security response service or response deadline is promised.
+## Reporting a vulnerability
 
-The first release targets Apple Silicon macOS. Other platform implementations
-remain unverified release targets. Dependency advisories and distribution limits
-are described in the [release guide](docs/RELEASING.md).
+Use **Report a vulnerability** on the repository's
+[Security page](https://github.com/dreadloop/Vauta/security). Only the maintainer
+sees the report. Do not post an undisclosed vulnerability in a public issue.
+
+Include the affected version, what you expected, what happened, and steps that
+reproduce it with synthetic files. Do not include credentials, personal music,
+private paths, or unredacted recovery journals and logs.

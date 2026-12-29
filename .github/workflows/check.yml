@@ -1,8 +1,7 @@
 name: Check
 
-# Manual only. macOS minutes count ten times against this private repository's
-# Actions allowance, and the tag-triggered release workflow already runs this
-# gate. Run `npm run check` locally for everyday changes.
+# Manual only. The tag-triggered release workflow already runs this gate. Run
+# `npm run check` locally for everyday changes.
 on:
   workflow_dispatch:
     inputs:
