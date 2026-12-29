@@ -220,6 +220,29 @@ export class WebDriverClient {
     }
   }
 
+  // The page can report a new zoom before it has resized, so wait for both, then
+  // for the frames that run its resize handlers.
+  async waitForZoom(percent, timeout = 5_000) {
+    let snapshot;
+    try {
+      await this.waitUntil(async () => {
+        snapshot = await this.executeAsync(`
+          const done = arguments[arguments.length - 1];
+          const view = window.__TAURI__.window.getCurrentWindow();
+          Promise.all([view.innerSize(), view.scaleFactor()]).then(([size, scale]) =>
+            done({reported: document.documentElement.dataset.zoomPercent, actual: size.width / scale / innerWidth}),
+            error => done({error: String(error)}));
+        `);
+        if (snapshot.error) throw new Error(snapshot.error);
+        return snapshot.reported === String(percent) && Math.abs(snapshot.actual - percent / 100) < 0.005;
+      }, timeout, `Expected ${percent}% zoom`);
+    } catch (error) {
+      error.message += `: ${JSON.stringify(snapshot)}`;
+      throw error;
+    }
+    await this.executeAsync("const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(done));");
+  }
+
   async waitForStartup(timeout = 15_000) {
     let snapshot;
     try {

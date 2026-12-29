@@ -46,8 +46,7 @@ async function press(browser, selector) {
 
 async function setZoom(browser, percent) {
   await browser.executeSync(`const zoom = document.querySelector("#zoom-level"); zoom.value = arguments[0]; zoom.dispatchEvent(new Event("change", { bubbles: true }));`, [String(percent)]);
-  await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.zoomPercent;") === String(percent), 5_000, `Expected ${percent}% zoom`);
-  await browser.executeAsync("const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(done));");
+  await browser.waitForZoom(percent);
 }
 
 function assertAligned(state, label) {

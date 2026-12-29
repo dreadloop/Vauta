@@ -365,7 +365,7 @@ export async function runColumnPinning(browser) {
   // At the minimum width the Spotify layout fits without scrolling, so 130% zoom
   // supplies the narrow viewport in which every layout scrolls sideways.
   await invoke(browser, "set_zoom", { percent: 130 });
-  await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.zoomPercent;") === "130", 5000, "Expected 130% zoom");
+  await browser.waitForZoom(130);
   await runLayout(browser, "appleMusic", "light");
   await runLayout(browser, "appleMusic", "dark");
   await runLayout(browser, "spotify", "light");

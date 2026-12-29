@@ -124,7 +124,7 @@ export async function runArtworkDropTarget(browser, fixture) {
     }
     // 125% is a defensive macOS browser-target regression outside the product
     // presets. It intentionally bypasses state; macOS never converts native positions.
-    if (zoom !== 1.25) await browser.waitUntil(async () => await browser.executeSync("return document.documentElement.dataset.zoomPercent;") === String(Math.round(zoom * 100)), 5000, "Expected canonical zoom state");
+    if (zoom !== 1.25) await browser.waitForZoom(Math.round(zoom * 100));
     const resizeError = await browser.executeAsync(`
       const done = arguments[arguments.length - 1];
       window.__TAURI__.core.invoke("set_e2e_zoom_window_size", {width: arguments[0], height: arguments[1]})
