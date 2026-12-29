@@ -2,7 +2,7 @@
 
 ## Current distribution
 
-Vauta 1.4.1 targets Apple Silicon Macs. It is ad hoc signed, not Apple
+Vauta 1.4.2 targets Apple Silicon Macs. It is ad hoc signed, not Apple
 Developer ID signed or notarized. Windows, Linux, Intel Macs, and older macOS
 versions still need release verification. The application identifier remains
 `com.vauta`, preserving its existing application-data and recovery location.
@@ -118,16 +118,17 @@ pull requests; dependency updates are not merged automatically.
 Run a maintained secret scanner over the repository history and check
 the npm and Rust lockfiles before release. Keep one-off audit evidence local.
 
-As of 1.4.1, `cargo audit` reports advisories only for crates absent from the normal
-macOS graph: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
-`wayland-scanner`, `event-listener` 5.4.1 and `glib` 0.18.5 unsoundness notices in
-the Linux stack, and unmaintained `zvariant`, `zvariant_derive`, `zbus_names`, and
-`chrono` (Linux) and `proc-macro-error` (build time). The macOS graph includes
-`quick-xml` 0.41.0, which has no advisory, and unmaintained `unic-*` dependencies.
-1.4.1 took the patched `serde_json` release. Review the current advisory database
-and the affected target's normal/build dependencies before each release. Do not
-describe the full Rust lockfile as free of advisories or claim Linux support from
-macOS checks.
+As of 1.4.2, `cargo audit` reports advisories that affect only code outside the macOS
+app: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
+`wayland-scanner`, a `zbus` 5.18.0 denial-of-service advisory and `event-listener`
+5.4.1 and `glib` 0.18.5 unsoundness notices in the Linux stack, a `tao` 0.35.3
+unsoundness notice in its Linux and BSD code, and unmaintained `zvariant`,
+`zvariant_derive`, `zbus_names`, and `chrono` (Linux) and `proc-macro-error` (build
+time). The macOS graph includes `quick-xml` 0.41.0, which has no advisory, and
+unmaintained `unic-*` dependencies. 1.4.2 replaced the withdrawn `serde` 1.0.229 and
+`pin-project-lite` 0.2.17 releases. Review the current advisory database and the
+affected target's normal/build dependencies before each release. Do not describe the
+full Rust lockfile as free of advisories or claim Linux support from macOS checks.
 
 ## Future notarized downloads
 

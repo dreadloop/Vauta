@@ -1,6 +1,6 @@
 [package]
 name = "vauta"
-version = "1.4.1"
+version = "1.4.2"
 description = "A lightweight MP3, M4A, and FLAC tag editor"
 license = "MIT"
 edition = "2021"
