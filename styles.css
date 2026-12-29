@@ -2688,7 +2688,9 @@ body > footer #track-count {
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+    /* A short duration here would make every property transition, since that is
+       the initial transition-property, and layout would settle a frame late. */
+    transition: none !important;
   }
 
   /* The loading mark stays visible as a still frame. */

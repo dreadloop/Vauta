@@ -110,6 +110,18 @@ test("window stylesheets take type sizes, focus rings, and durations from the to
   }
 });
 
+test("Reduce Motion turns transitions off instead of shortening them", () => {
+  // With only a duration set, every property on every element transitions, so
+  // menus open where their field used to be and layout settles a frame late.
+  for (const [name, css] of [["styles.css", stylesheet], ["formatter.css", formatterStylesheet]]) {
+    const start = css.indexOf("@media (prefers-reduced-motion: reduce)");
+    assert(start >= 0, `${name} has no Reduce Motion rules`);
+    const rule = css.slice(start, css.indexOf("}", start));
+    assert.match(rule, /\*::after\s*\{[^}]*[\s;]transition: none !important;/, name);
+    assert.doesNotMatch(rule, /transition-duration:/, name);
+  }
+});
+
 test("the two windows declare their shared controls and dialog parts identically", () => {
   const declarations = (css, selector) => {
     const rules = parseRules(css).filter(each => each.selectors.includes(selector));
