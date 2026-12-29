@@ -70,6 +70,11 @@ export function validateReleaseVersion(version, tag) {
   return version;
 }
 
+// Relative links do not resolve on a GitHub release page.
+export function publishedReleaseNotes(notes, version) {
+  return notes.replaceAll("](../../", `](https://github.com/dreadloop/Vauta/blob/v${version}/`);
+}
+
 export function releaseEnvironment(environment, {
   home = homedir(), temporary = tmpdir(), projectRoot = root,
 } = {}) {
@@ -201,7 +206,7 @@ async function release() {
     checksums.push(`${createHash("sha256").update(await readFile(path.join(output, name))).digest("hex")}  ${name}`);
   }
   await writeFile(path.join(output, "SHA256SUMS.txt"), `${checksums.join("\n")}\n`);
-  await writeFile(path.join(output, "RELEASE_NOTES.md"), notes);
+  await writeFile(path.join(output, "RELEASE_NOTES.md"), publishedReleaseNotes(notes, version));
   console.log(`Release files: ${output}`);
 }
 

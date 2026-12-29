@@ -76,6 +76,10 @@ Files appear under `src-tauri/target/release-assets/<version>/`:
 - `SHA256SUMS.txt`; and
 - `RELEASE_NOTES.md`.
 
+`RELEASE_NOTES.md` is the version's file from `docs/releases/` with its links to
+repository files pointed at the release tag, because relative links do not work on a
+GitHub release page.
+
 Verify the disk image and ZIP contents, then perform the manual release checks in
 [TESTING.md](../TESTING.md). Ad hoc signing does not establish Apple trust or
 notarization. Downloaded copies may need approval through macOS Privacy & Security.

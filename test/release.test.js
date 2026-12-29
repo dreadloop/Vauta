@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { assertIconCatalog, assertProductionCommands, e2eCommands, releaseEnvironment, replaceVolumeIcon, validateReleaseVersion, verifyAppIcon, writeIconCompilerWrapper } from "../scripts/release-macos.mjs";
+import { assertIconCatalog, assertProductionCommands, e2eCommands, publishedReleaseNotes, releaseEnvironment, replaceVolumeIcon, validateReleaseVersion, verifyAppIcon, writeIconCompilerWrapper } from "../scripts/release-macos.mjs";
 import { iconCompilerEnvironment } from "../scripts/tauri-build.mjs";
 import { assertReleasePrivacy } from "../scripts/publication-privacy.mjs";
 
@@ -145,6 +145,14 @@ test("release versions reject mismatched tags and path-like input", () => {
     assert.throws(() => validateReleaseVersion(value));
   }
   assert.throws(() => validateReleaseVersion("1.0.0", "v0.1.0"));
+});
+
+test("published release notes link to repository files at the release tag", async () => {
+  const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const notes = publishedReleaseNotes(
+    await readFile(new URL(`../docs/releases/${version}.md`, import.meta.url), "utf8"), version);
+  assert.match(notes, new RegExp(`\\]\\(https://github\\.com/dreadloop/Vauta/blob/v${version}/CHANGELOG\\.md#`));
+  assert.doesNotMatch(notes, /\]\((?!https:\/\/|#)/);
 });
 
 test("ad hoc releases cannot inherit Apple credentials or alternate build configuration", () => {
