@@ -44,6 +44,30 @@ async function press(browser, selector) {
   `, [selector]);
 }
 
+// Records where the page puts the Find field and an open menu as they change, so
+// a failure shows what moved and when.
+async function startPlacementTrace(browser) {
+  await browser.executeSync(`
+    const started = performance.now();
+    const trace = window.__placementTrace = [];
+    let last = "";
+    const sample = (kind, force = false) => {
+      const field = document.querySelector("#find-field").getBoundingClientRect();
+      const menu = document.querySelector(".select-menu:not(.hidden)");
+      const now = [document.documentElement.dataset.zoomPercent, innerWidth, Math.round(field.left * 10) / 10,
+        menu && Math.round(menu.getBoundingClientRect().left * 10) / 10, menu && menu.style.left];
+      if (!force && String(now) === last) return;
+      last = String(now);
+      trace.push([Math.round(performance.now() - started), kind, ...now]);
+      if (trace.length > 60) trace.shift();
+    };
+    addEventListener("resize", () => sample("resize", true), true);
+    addEventListener("mousedown", () => { sample("before press", true); queueMicrotask(() => sample("after press", true)); }, true);
+    const frame = () => { sample("frame"); requestAnimationFrame(frame); };
+    frame();
+  `);
+}
+
 async function setZoom(browser, percent) {
   await browser.executeSync(`const zoom = document.querySelector("#zoom-level"); zoom.value = arguments[0]; zoom.dispatchEvent(new Event("change", { bubbles: true }));`, [String(percent)]);
   await browser.waitForZoom(percent);
@@ -73,6 +97,7 @@ export async function runSelectMenus(browser) {
 
   // WebDriver sizes the window in physical pixels.
   const scale = await browser.executeAsync("const done = arguments[arguments.length - 1]; window.__TAURI__.window.getCurrentWindow().scaleFactor().then(done);");
+  await startPlacementTrace(browser);
   const zooms = [80, 90, 100, 110, 120, 130, 140, 150];
   const cases = [[1240, 720], [960, 480]].flatMap(([width, height]) => zooms.map(zoom => [width, height, zoom]));
   for (const [width, height, zoom] of cases) {
@@ -83,7 +108,14 @@ export async function runSelectMenus(browser) {
       if (id !== "find-field") await openSettings(browser);
       await press(browser, `#${id}`);
       const state = await menuState(browser);
-      assertAligned(state, `${id} at ${width}x${height}, ${zoom}%`);
+      try {
+        assertAligned(state, `${id} at ${width}x${height}, ${zoom}%`);
+      } catch (error) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const trace = await browser.executeSync("return window.__placementTrace;");
+        console.error(`Placement trace [ms, event, zoom, viewport, field, menu, menu style]: ${JSON.stringify(trace)}`);
+        throw error;
+      }
       // A 4px gap and a 6px margin, as in selectMenuPlacement.
       const fitsBelow = state.contentHeight + 10 <= state.viewport.height - state.field.bottom;
       if (height === 720 && zoom <= 100) assert.equal(fitsBelow, true, `${id} should have room below in a normal window`);
