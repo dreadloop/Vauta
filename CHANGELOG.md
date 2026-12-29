@@ -5,9 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
-## 1.4.2
+## 1.4.3
 
-See [Vauta 1.4.2](docs/releases/1.4.2.md) for download instructions.
+See [Vauta 1.4.3](docs/releases/1.4.3.md) for download instructions. 1.4.2 was tagged but
+never published, so its changes are listed here.
 
 ### Changed
 
@@ -50,6 +51,8 @@ See [Vauta 1.4.2](docs/releases/1.4.2.md) for download instructions.
   and the Track Total heading is no longer cut off.
 - The formatter's dialogs match the main window's width and Close button.
 - **Remove cover art** and **Clear** are disabled when no selected track has a cover.
+- With Reduce Motion turned on, menus and other parts of the main window no longer appear in
+  their old position for a moment before moving.
 
 ## 1.4.1
 
