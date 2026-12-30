@@ -93,6 +93,7 @@ tab (`gh workflow run Check`). Pushes and pull requests do not run it; run
 requests. Its token has read-only repository access.
 Select `desktop_tests` on a manual run to verify the full desktop suite on the
 hosted runner before tagging a release.
+It uses the same macOS version as the release workflow, so keep the two in step.
 Hosted desktop tests use a temporary display mode with room for the requested
 window sizes. The wrapper keeps that mode active for the full unfiltered suite;
 the runner restores it when the wrapper exits. Local display settings do not change.
