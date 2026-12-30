@@ -12,6 +12,8 @@ See [Vauta 1.4.4](docs/releases/1.4.4.md) for download instructions.
 ### Added
 
 - Vauta can be installed with Homebrew: `brew install --cask dreadloop/tap/vauta`.
+- Vauta has Linux packages for 64-bit Intel and AMD computers: a `.deb` for Ubuntu
+  22.04 or newer and Debian 12 or newer, and an `.rpm` for Fedora.
 
 ### Fixed
 

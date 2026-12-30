@@ -60,13 +60,22 @@ Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
 Vauta 1.4.4 targets Apple Silicon Macs. The app is ad hoc signed and is not
 notarized by Apple. See [GitHub Releases](https://github.com/dreadloop/Vauta/releases)
 for published downloads and the [release notes](docs/releases/1.4.4.md) for
-installation instructions and known limits. Windows, Linux, and Intel Mac
-downloads have not been verified.
+installation instructions and known limits. Windows and Intel Mac downloads have
+not been verified.
 
 To install with [Homebrew](https://brew.sh):
 
 ```sh
 brew install --cask dreadloop/tap/vauta
+```
+
+On 64-bit Intel or AMD Linux, use the `.deb` on Ubuntu 22.04 or newer and Debian 12 or
+newer, or the `.rpm` on Fedora. Testing covered the `.deb` on Ubuntu 22.04 and 24.04.
+Install the downloaded file from its folder:
+
+```sh
+sudo apt install ./Vauta_*_amd64.deb
+sudo dnf install ./Vauta-*.x86_64.rpm
 ```
 
 ## Quick start
@@ -175,4 +184,5 @@ calls, but I haven't read or written a single line in this repo... except this o
 [MIT](LICENSE)
 
 See [Project assets](docs/ASSETS.md) for artwork and fixture provenance, and
-[third-party notices](docs/THIRD_PARTY_NOTICES.html) for macOS dependency licenses.
+third-party notices for the [macOS](docs/THIRD_PARTY_NOTICES.html) and
+[Linux](docs/THIRD_PARTY_NOTICES_LINUX.html) dependency licenses.

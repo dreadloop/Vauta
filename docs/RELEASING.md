@@ -3,8 +3,9 @@
 ## Current distribution
 
 Vauta 1.4.4 targets Apple Silicon Macs. It is ad hoc signed, not Apple
-Developer ID signed or notarized. Windows, Linux, Intel Macs, and older macOS
-versions still need release verification. The application identifier remains
+Developer ID signed or notarized. Linux packages cover x86-64 systems with glibc
+2.34 and WebKitGTK 4.1 or newer. Windows, Intel Macs, and older macOS versions
+still need release verification. The application identifier remains
 `com.vauta`, preserving its existing application-data and recovery location.
 
 ## Prepare the version and notes
@@ -23,12 +24,13 @@ Install the notice generator outside the app's dependency graph:
 ```sh
 cargo install --locked --version 0.9.2 --features cli cargo-about
 cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target aarch64-apple-darwin --fail --output-file docs/THIRD_PARTY_NOTICES.html scripts/licenses.hbs
+cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target x86_64-unknown-linux-gnu --fail --output-file docs/THIRD_PARTY_NOTICES_LINUX.html scripts/licenses.hbs
 ```
 
-Regenerate the checked-in notices whenever the Rust lockfile or notice template changes. Normalize
+Regenerate both checked-in notices whenever the Rust lockfile or notice template changes. Normalize
 line endings to LF and remove trailing whitespace without changing license text. The selected
-licenses cover normal macOS dependencies; build tools, test tools, and other
-platform dependencies are excluded. Review generator warnings and retain upstream
+licenses cover each platform's normal dependencies; build tools, test tools, and
+other platforms' dependencies are excluded. Review generator warnings and retain upstream
 copyright notices. Dependency links in the output point to their published source.
 The Tauri bundle includes the generated third-party notices and Vauta's MIT license under
 `Vauta.app/Contents/Resources`.
@@ -85,6 +87,23 @@ Verify the disk image and ZIP contents, then perform the manual release checks i
 notarization. Downloaded copies may need approval through macOS Privacy & Security.
 Do not disable Gatekeeper globally.
 
+## Build the Linux packages
+
+On x86-64 Ubuntu 22.04, or in its container, with the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), `rpm`, and `cpio`:
+
+```sh
+npm ci
+npm run release:linux
+```
+
+Build on 22.04 because the app needs at least the glibc of the system that built it.
+The command stops if the result needs a glibc newer than 2.35. It builds the `.deb` and
+`.rpm`, unpacks both, and applies the same private-path, image-metadata, and test-command
+checks as the macOS release. `Vauta_<version>_amd64.deb`, `Vauta-<version>-1.x86_64.rpm`,
+and `SHA256SUMS-linux.txt` appear under
+`src-tauri/target/release-assets/<version>-linux/`. The packages are not signed.
+
 ## GitHub automation
 
 `Check` runs `npm run check` on macOS only when started manually from the Actions
@@ -108,7 +127,13 @@ only that job can write release contents. Build and test jobs have read-only acc
 The workflow never publishes a draft automatically. Review the downloads and
 release notes before publishing it.
 
-Build and test jobs run on macOS; the draft-release job runs on Ubuntu. Validate
+`Linux packages` runs when a release is published. It builds the packages from the
+release's tag in an Ubuntu 22.04 container, runs the frontend and Rust tests, installs the
+`.deb`, checks that Vauta opens, and adds the files to the published release. It never
+replaces a file that is already there. Starting it manually against a tag builds and checks
+the packages without uploading them.
+
+macOS build and test jobs run on macOS; the draft-release job runs on Ubuntu. Validate
 the workflow logs and downloaded artifacts as part of each release.
 
 Dependabot proposes monthly npm, Cargo, and Actions updates. Review and test those
@@ -120,7 +145,7 @@ Run a maintained secret scanner over the repository history and check
 the npm and Rust lockfiles before release. Keep one-off audit evidence local.
 
 As of 1.4.4, `cargo audit` reports advisories that affect only code outside the macOS
-app: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
+app, most of it in the Linux packages: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
 `wayland-scanner`, `zbus` 5.18.0 and `zvariant` 5.13.1 denial-of-service advisories
 and `event-listener` 5.4.1 and `glib` 0.18.5 unsoundness notices in the Linux stack, a
 `tao` 0.35.3 unsoundness notice in its Linux and BSD code, and unmaintained
@@ -130,7 +155,7 @@ has no advisory, and unmaintained `unic-*` dependencies. The lockfile also holds
 withdrawn releases outside the macOS graph: `async-executor` 1.14.0, `clipboard-win`
 5.4.1, and `field-offset` 0.3.6. Review the current advisory database and the affected
 target's normal/build dependencies before each release. Do not describe the full Rust
-lockfile as free of advisories or claim Linux support from macOS checks.
+lockfile as free of advisories.
 
 ## Future notarized downloads
 

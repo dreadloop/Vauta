@@ -425,8 +425,9 @@ window through macOS `screencapture`; this requires screen-recording access.
 
 Desktop tests have been verified on the maintainer's macOS environment, and the
 unfiltered suite has passed on Ubuntu 24.04 (WebKitGTK 2.52) under Xvfb with Openbox.
-That Linux run does not cover a real desktop session, Wayland, HiDPI scaling, or
-distribution packages. The tests do not certify Windows, Intel Macs, or older
+The installed `.deb` has opened, edited, saved, and reopened all three formats on Ubuntu
+22.04 and 24.04 under the same virtual display. Those Linux runs do not cover a real
+desktop session, Wayland, HiDPI scaling, or installing the `.rpm` on Fedora. The tests do not certify Windows, Intel Macs, or older
 macOS versions. Synthetic browser
 drops verify routing and file results, but actual Finder drags still need a native
 check. Synthetic keyboard events do not prove physical key delivery, native

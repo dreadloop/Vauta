@@ -81,13 +81,14 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/test_support.rs` | Test-only fixture builders that more than one module's tests share: a disposable directory, MP3 payloads with and without tags, and a JPEG encoder |
 | `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction (rollback and cleanup; journal mechanics are in `journal.rs`), and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
-| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations |
+| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations, and the Linux package details and license notices |
 | `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
 | `scripts/release-macos.mjs` | Apple Silicon production packaging, bundle checks, ZIP, and checksums |
+| `scripts/release-linux.mjs` | x86-64 `.deb` and `.rpm` packaging, package checks, and checksums |
 | `scripts/publication-privacy.mjs` | Release byte checks for private build paths and identifying PNG metadata |
 | `src-tauri/icons/signal-label.svg` / `scripts/generate-icons.mjs` | Editable app mark and regeneration of desktop/frontend icon files through the existing Tauri CLI |
-| `about.toml` / `scripts/licenses.hbs` | macOS dependency license selection and notice generation |
-| `.github/workflows/` | Standard quality checks and gated draft macOS releases |
+| `about.toml` / `scripts/licenses.hbs` | Dependency license selection and notice generation for the macOS and Linux downloads |
+| `.github/workflows/` | Standard quality checks, gated draft macOS releases, and Linux packages for published releases |
 | `.github/dependabot.yml` | Monthly dependency and Actions update proposals |
 | `src-tauri/capabilities/default.json` | Explicit narrow frontend permissions for both webviews |
 | `src-tauri/capabilities-e2e/e2e.json` | Test-only webview permissions, loaded only for `e2e` builds |

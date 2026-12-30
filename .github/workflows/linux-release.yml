@@ -1,0 +1,79 @@
+name: Linux packages
+
+# Publishing a release builds the packages from its tag and adds them to it.
+# A manual run builds and checks the packages without uploading them.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    # Building on 22.04 keeps the glibc requirement low. GitHub's own 22.04
+    # runner stops working in April 2027, so use the container image.
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    steps:
+      - name: Install system packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates cpio curl file git \
+            libgtk-3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev pkg-config rpm \
+            dbus openbox xauth xdotool xvfb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run test:all
+      - run: npm run release:linux
+      - name: Install the package and open Vauta
+        run: |
+          apt-get install -y --no-install-recommends ./src-tauri/target/release-assets/*-linux/*.deb
+          xvfb-run -a dbus-run-session -- sh -c '
+            openbox & vauta & sleep 10
+            xdotool search --onlyvisible --name "^Vauta$" && kill -0 $!'
+      - name: Retain the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Vauta-Linux
+          path: src-tauri/target/release-assets/*-linux/
+          if-no-files-found: error
+          retention-days: 7
+
+  upload:
+    if: github.event_name == 'release'
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Vauta-Linux
+          path: packages
+      - name: Verify the checksums
+        run: cd packages && sha256sum -c SHA256SUMS-linux.txt
+      - name: Add the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" packages/*

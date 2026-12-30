@@ -74,6 +74,16 @@ async function setZoom(browser, percent) {
   await browser.waitForZoom(percent);
 }
 
+// WebDriver's own resize includes the window frame on Linux, so size the content directly.
+async function setContentSize(browser, width, height) {
+  const error = await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.__TAURI__.core.invoke("set_e2e_zoom_window_size", { width: arguments[0], height: arguments[1] })
+      .then(() => done(null), error => done(String(error)));
+  `, [width, height]);
+  assert.equal(error, null);
+}
+
 function assertAligned(state, label) {
   const detail = `${label}: ${JSON.stringify(state)}`;
   const close = (a, b) => Math.abs(a - b) <= 1;
@@ -96,13 +106,11 @@ export async function runSelectMenus(browser) {
   await browser.waitForText("#track-count", "6 tracks");
   await browser.click("#find-action");
 
-  // WebDriver sizes the window in physical pixels.
-  const scale = await browser.executeAsync("const done = arguments[arguments.length - 1]; window.__TAURI__.window.getCurrentWindow().scaleFactor().then(done);");
   await startPlacementTrace(browser);
   const zooms = [80, 90, 100, 110, 120, 130, 140, 150];
   const cases = [[1240, 720], [960, 480]].flatMap(([width, height]) => zooms.map(zoom => [width, height, zoom]));
   for (const [width, height, zoom] of cases) {
-    await browser.setWindowRect(width * scale, height * scale);
+    await setContentSize(browser, width, height);
     await browser.waitForNativeWindowSize(width, height);
     await setZoom(browser, zoom);
     for (const id of ["find-field", "zoom-level", "tag-layout"]) {

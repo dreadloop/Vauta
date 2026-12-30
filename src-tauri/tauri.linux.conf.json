@@ -1,6 +1,10 @@
 {
   "bundle": {
     "category": "Music",
+    "publisher": "dreadloop",
+    "homepage": "https://github.com/dreadloop/Vauta",
+    "longDescription": "Edit tags and cover art in MP3, M4A, and FLAC files, one track or many at a time.",
+    "resources": { "../docs/THIRD_PARTY_NOTICES.html": null, "../docs/THIRD_PARTY_NOTICES_LINUX.html": "THIRD_PARTY_NOTICES.html" },
     "linux": {
       "deb": { "desktopTemplate": "linux/vauta.desktop" },
       "rpm": { "desktopTemplate": "linux/vauta.desktop" }
