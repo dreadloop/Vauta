@@ -70,7 +70,10 @@ export async function runFilenameFormatter(browser, fixture) {
       return Boolean(handle);
     }, 15_000, "Expected Automatic Filename Formatter to open");
     await browser.switchToWindow(handle);
-    await browser.waitForElement("#filename-scheme");
+    // The page shows before its script runs, and a click before then is lost. The
+    // script takes focus as its last step.
+    await browser.waitUntil(() => browser.executeSync('return document.activeElement?.id === "formatter-app";'),
+      15_000, "Expected Automatic Filename Formatter to finish loading");
     assert.deepEqual(await browser.executeSync(`
       return {warningHidden: document.querySelector("#warning-modal").classList.contains("hidden"),
         inert: document.querySelector("#formatter-app").inert};

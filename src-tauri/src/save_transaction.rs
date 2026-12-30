@@ -4571,7 +4571,16 @@ mod tests {
             external
                 .set_field(TagField::Artist, "External artist")
                 .unwrap();
+            let edited = fs::metadata(&source).unwrap().modified().unwrap();
             external.write_to_path(&source).unwrap();
+            // The M4A edit keeps the file's size, and both writes can fall within one
+            // tick of the clock behind its timestamp.
+            fs::File::options()
+                .write(true)
+                .open(&source)
+                .unwrap()
+                .set_modified(edited + Duration::from_secs(1))
+                .unwrap();
             let before = fs::read(&source).unwrap();
             let track: TrackSaveInfo = serde_json::from_value(request).unwrap();
             let staged = root.0.join(format!("test.{extension}.staged"));
