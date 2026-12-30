@@ -127,6 +127,16 @@ only that job can write release contents. Build and test jobs have read-only acc
 The workflow never publishes a draft automatically. Review the downloads and
 release notes before publishing it.
 
+Right after publishing, start the Homebrew tap's update:
+
+```sh
+gh workflow run update-casks.yml --repo dreadloop/homebrew-tap
+```
+
+It updates the cask, audits it, test-installs the app, and pushes the change to the tap.
+Confirm that the run succeeds. The tap also checks for new releases once a day, so a
+missed step delays the Homebrew update instead of losing it.
+
 `Linux packages` runs when a release is published. It builds the packages from the
 release's tag in an Ubuntu 22.04 container, runs the frontend and Rust tests, installs the
 `.deb`, checks that Vauta opens, and adds the files to the published release. It never
