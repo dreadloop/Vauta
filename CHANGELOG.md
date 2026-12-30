@@ -20,6 +20,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Fixed
 
+- On macOS, choosing Quit from the Dock again right after cancelling the unsaved-changes
+  prompt asks again instead of doing nothing.
 - Saving works on drives that cannot refuse to replace a file while renaming, such as an
   NTFS drive on Linux, many network folders, and an exFAT drive on macOS. Saves there used
   to fail, and a failed save could leave songs under a hidden backup name.

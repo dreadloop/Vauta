@@ -98,15 +98,20 @@ extern "C-unwind" fn should_terminate(
     let Some(app) = APP.get() else {
         return NSApplicationTerminateReply::TerminateNow;
     };
-    let Some(generation) = pending().begin() else {
-        // The earlier request is still being decided and will settle this too.
-        return NSApplicationTerminateReply::TerminateCancel;
-    };
+    let generation = pending().begin();
+    // Ask on a repeated request too. The prompt the earlier one opened may be
+    // closed by now, and dropping this one would leave Quit doing nothing.
     if let Err(error) = app.emit("exit-requested", ()) {
         eprintln!("Could not ask the editor to quit: {error}");
-        pending().settle();
+        if generation.is_some() {
+            pending().settle();
+        }
         return NSApplicationTerminateReply::TerminateCancel;
     }
+    let Some(generation) = generation else {
+        // AppKit gets one reply, for the earlier request.
+        return NSApplicationTerminateReply::TerminateCancel;
+    };
     std::thread::spawn(move || {
         std::thread::sleep(ANSWER_TIMEOUT);
         if pending().expire(generation) {
