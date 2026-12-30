@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { waitForDocumentEdited } from "./document-edited.js";
@@ -246,6 +246,7 @@ export async function runCopiedArtworkFilePaste(browser, fixture) {
   const before = fixture.read(fixture.fixturePath);
   const artwork = path.join(fixture.directory, "Café #%.PNG");
   copyFileSync(fixture.replacementArtworkPath, artwork);
+  const missing = path.join(fixture.directory, "Missing.png");
   const seed = async paths => {
     const error = await browser.executeAsync(`
       const done = arguments[arguments.length - 1];
@@ -262,13 +263,16 @@ export async function runCopiedArtworkFilePaste(browser, fixture) {
   const pastedValue = await browser.attribute(coverSelector, "data-value");
   for (const [paths, message] of [
     [[artwork, artwork], "exactly one"],
-    [[path.join(fixture.directory, "Missing.png")], "Could not access the cover-art file"],
+    [[missing], "Could not access the cover-art file"],
     [[fixture.fixturePath], "Could not"],
   ]) {
+    // Windows accepts only files that exist, so this one goes missing after the copy.
+    if (paths[0] === missing) copyFileSync(artwork, missing);
     await seed(paths);
+    if (paths[0] === missing) rmSync(missing);
     await browser.click("#paste-selected");
     await browser.waitUntil(async () => (await browser.text("#status")).includes(message), 5000, message);
-    if (paths[0].endsWith("Missing.png")) {
+    if (paths[0] === missing) {
       await browser.click("#import-details");
       const diagnostic = await browser.text("#not-loaded-list .import-issue-reason");
       assert.match(diagnostic, /Could not access the cover-art file/);

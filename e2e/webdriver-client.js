@@ -36,6 +36,8 @@ export class WebDriverClient {
   constructor(port, sessionId) {
     this.baseUrl = `http://127.0.0.1:${port}`;
     this.sessionId = sessionId;
+    this.window = null;
+    this.closedWindows = new Set();
   }
 
   static async connect(port) {
@@ -308,10 +310,12 @@ export class WebDriverClient {
   }
 
   async switchToWindow(handle) {
+    this.window = handle;
     return this.request("POST", this.sessionPath("/window"), { handle });
   }
 
   async closeWindow() {
+    this.closedWindows.add(this.window);
     return this.request("DELETE", this.sessionPath("/window"));
   }
 
@@ -354,7 +358,23 @@ export class WebDriverClient {
   }
 
   async executeAsync(script, args = []) {
+    if (process.platform === "win32" && this.closedWindows.has(this.window)) return this.pollAsync(script, args);
     return this.request("POST", this.sessionPath("/execute/async"), { script, args });
+  }
+
+  // On Windows the WebDriver plugin sets up its async replies once per window
+  // label, so a window that is closed and opened again never gives one.
+  async pollAsync(script, args) {
+    await this.executeSync(`
+      window.vautaE2eAsync = null;
+      (function () { ${script} }).apply(null, [...arguments, value => { window.vautaE2eAsync = { value: value ?? null }; }]);
+    `, args);
+    let result = null;
+    await this.waitUntil(async () => {
+      result = await this.executeSync("return window.vautaE2eAsync;");
+      return result !== null;
+    }, 30_000, "Expected the script to answer");
+    return result.value;
   }
 
   async coverCellDiagnostics(selector) {
