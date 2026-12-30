@@ -22,7 +22,7 @@ function radio(dom, value, name = "theme") {
 
 // The Settings panel with fakes for what main.js injects. getStorage reads
 // `env.storage`, so a test swaps it for a throwing accessor after install.
-export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotify", rowSize = "compact", prefersDark = false } = {}) {
+export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotify", rowSize = "compact", prefersDark = false, nativeThemeFails = false } = {}) {
   const dom = createFakeDom();
   dom.media.matches = prefersDark;
   const env = { storage, getStorageCalls: 0 };
@@ -51,12 +51,17 @@ export function settingsHarness({ storage = memoryStorage(), tagLayout = "spotif
   // Nodes that carry insidePanel stand for the panel's own controls.
   panel.contains = node => node === panel || node?.insidePanel === true;
   const tagLayoutControl = fakeElement(dom, { name: "tag-layout" });
-  const log = { closedFind: 0, closedTools: 0, layouts: [], rowSizes: [], warnings: [] };
+  const log = { nativeThemes: [], closedFind: 0, closedTools: 0, layouts: [], rowSizes: [], warnings: [] };
+  const setNativeTheme = async theme => {
+    log.nativeThemes.push(theme);
+    if (nativeThemeFails) throw new Error("no title bar");
+  };
   const api = installSettingsPanel({
     document: dom.document, window: dom.window, getStorage: () => { env.getStorageCalls += 1; return env.storage; },
     action, panel, themeGroup, tagLayoutControl, tagLayout, rowSizeGroup, rowSize,
     applyRowSize: size => log.rowSizes.push(size),
     applyTagLayout: (layout, options) => log.layouts.push([layout, options]),
+    setNativeTheme,
     closeFindMenu: () => { log.closedFind += 1; },
     closeToolsMenu: () => { log.closedTools += 1; },
     warn: (message, error) => log.warnings.push([message, error?.message]),

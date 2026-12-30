@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { errorDetails, errorPresentation, filenameForTrack, filenameStemError, findReplaceAction, normalizeFieldValue, recoveryWorkflowLabel, removalWarning, shortcutLabel, zoomMenuUnavailableMessage } from "../track-state.js";
+import { errorDetails, errorPresentation, filenameForTrack, filenameStemError, findReplaceAction, normalizeFieldValue, readablePath, recoveryWorkflowLabel, removalWarning, shortcutLabel, zoomMenuUnavailableMessage } from "../track-state.js";
 import * as state from "../track-state.js";
 
 test("error summaries keep the full native diagnostic without exposing Error coercion", () => {
@@ -13,6 +13,8 @@ test("error summaries keep the full native diagnostic without exposing Error coe
   assert.deepEqual(errorPresentation({}, "Could not save this file."), { message: "Could not save this file.", detail: "" });
   assert.equal(errorDetails("Error: Could not open the folder"), "Could not open the folder");
   assert.equal(errorDetails("x".repeat(20_000)).length, 16_384);
+  assert.equal(errorDetails(String.raw`Error: Could not read \\?\C:\Music\a.mp3 or \\?\UNC\nas\music\b.mp3`), String.raw`Could not read C:\Music\a.mp3 or \\nas\music\b.mp3`);
+  assert.equal(readablePath("/home/me/Music/a.mp3"), "/home/me/Music/a.mp3");
 });
 
 test("recovery summaries preserve uncertainty and concrete native guidance", () => {

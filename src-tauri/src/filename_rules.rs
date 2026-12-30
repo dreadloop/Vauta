@@ -309,7 +309,13 @@ mod tests {
         }
         assert_eq!(fs::read(&source).unwrap(), b"source bytes");
         assert_eq!(fs::read(&target).unwrap(), b"existing bytes");
-        assert!(super::inspect_destination(&target.join("child.mp3")).is_err());
+        // Windows reports a file used as a folder as a missing path.
+        let uninspectable = if cfg!(windows) {
+            root.0.join("child?.mp3")
+        } else {
+            target.join("child.mp3")
+        };
+        assert!(super::inspect_destination(&uninspectable).is_err());
     }
 
     #[test]

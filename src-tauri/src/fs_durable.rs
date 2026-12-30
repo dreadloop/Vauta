@@ -9,8 +9,11 @@
 //!   it survives a crash. Windows has no directory fsync, so it flushes a handle
 //!   opened with `FILE_FLAG_BACKUP_SEMANTICS`.
 //! - `rename_without_replace` installs a file only if the target does not
-//!   exist, using `renamex_np`, `renameat2`, or `MoveFileW`. Other platforms
-//!   fall back to a hard link followed by removing the source.
+//!   exist, using `renamex_np`, `renameat2`, or `MoveFileW`. Filesystems without
+//!   an exclusive rename (NTFS-3G, NFS, exFAT on macOS) get
+//!   `rename_through_placeholder`, and rollback uses
+//!   `remove_interrupted_placeholder` to clear what a crash can leave there.
+//! - `copy_extended_attributes` keeps what file managers store beside a file.
 //! - `read_small_file` and `replace_small_file` read and atomically replace
 //!   the small preference files (`zoom.rs`, `window_geometry.rs`). Replacing
 //!   syncs the parent folder like the transactions do.
@@ -156,27 +159,60 @@ pub(crate) fn remove_file_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(target_vendor = "apple")]
+/// Renames `source` to `target`, failing with `AlreadyExists` when anything is
+/// at `target`.
 pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    let source = CString::new(source.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "Source path contains NUL"))?;
-    let target = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
-        std::io::Error::new(
-            ErrorKind::InvalidInput,
-            "The destination path contains an invalid null character.",
-        )
-    })?;
-    if unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) } == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
+    match exclusive_rename(source, target) {
+        Err(error) if lacks_exclusive_rename(&error) => rename_through_placeholder(source, target),
+        result => result,
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
+/// Whether the filesystem, rather than the files, refused an exclusive rename.
+/// NTFS-3G and NFS answer `EINVAL`, and exFAT on macOS answers `ENOTSUP`.
+fn lacks_exclusive_rename(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    return error.raw_os_error().is_some_and(|code| {
+        [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code)
+    });
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// Claims `target` with an empty file, which fails if the name is taken, then
+/// renames `source` over that file. These filesystems may also lack hard links,
+/// so linking and removing the source is not an option.
+fn rename_through_placeholder(source: &Path, target: &Path) -> std::io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    fs::rename(source, target).inspect_err(|_| {
+        if is_empty_file(target) {
+            let _ = fs::remove_file(target);
+        }
+    })
+}
+
+fn is_empty_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
+}
+
+/// Removes the empty file that a crash inside `rename_through_placeholder` can
+/// leave at `target`. The rename consumes `source`, so a finished one leaves
+/// nothing to remove, and a target with any contents is never touched.
+pub(crate) fn remove_interrupted_placeholder(source: &Path, target: &Path) -> Result<(), String> {
+    if source.exists() && !is_empty_file(source) && is_empty_file(target) {
+        remove_file_if_exists(target)?;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+fn exclusive_rename(source: &Path, target: &Path) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
     let source = CString::new(source.as_os_str().as_bytes())
@@ -187,7 +223,10 @@ pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::R
             "The destination path contains an invalid null character.",
         )
     })?;
-    if unsafe {
+    #[cfg(target_vendor = "apple")]
+    let status = unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let status = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
             libc::AT_FDCWD,
@@ -196,16 +235,24 @@ pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::R
             target.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
-    } == 0
-    {
+    };
+    if status == 0 {
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
     }
 }
 
+#[cfg(all(
+    unix,
+    not(any(target_vendor = "apple", target_os = "linux", target_os = "android"))
+))]
+fn exclusive_rename(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::from_raw_os_error(libc::ENOTSUP))
+}
+
 #[cfg(target_os = "windows")]
-pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
+fn exclusive_rename(source: &Path, target: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileW;
 
@@ -226,19 +273,53 @@ pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::R
     }
 }
 
-#[cfg(not(any(
-    target_vendor = "apple",
-    target_os = "linux",
-    target_os = "android",
-    target_os = "windows"
-)))]
-pub(crate) fn rename_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    fs::hard_link(source, target)?;
-    if let Err(error) = fs::remove_file(source) {
-        let _ = fs::remove_file(target);
-        return Err(error);
+/// Copies what file managers keep beside a file's contents, such as Finder tags,
+/// Dolphin tags, and star ratings. A failure costs only these, so it does not stop
+/// a save. Linux keeps other attributes, such as security labels, out of reach.
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_extended_attributes(source: &fs::File, target: &fs::File) {
+    use std::{ffi::CStr, os::fd::AsRawFd};
+
+    /// Calls once for the size and once for the bytes.
+    fn read(call: impl Fn(*mut libc::c_void, usize) -> isize) -> Option<Vec<u8>> {
+        let size = usize::try_from(call(std::ptr::null_mut(), 0)).ok()?;
+        let mut bytes = vec![0; size];
+        let length = usize::try_from(call(bytes.as_mut_ptr().cast(), size)).ok()?;
+        bytes.truncate(length);
+        Some(bytes)
     }
-    Ok(())
+
+    let (from, to) = (source.as_raw_fd(), target.as_raw_fd());
+    // SAFETY: both files stay open, and each buffer is as large as the call says.
+    let names = read(|list, size| unsafe { libc::flistxattr(from, list.cast(), size) });
+    for name in names
+        .unwrap_or_default()
+        .split_inclusive(|byte| *byte == 0)
+        .filter(|name| name.starts_with(b"user."))
+        .filter_map(|name| CStr::from_bytes_with_nul(name).ok())
+    {
+        // SAFETY: as above, and the name ends with a zero byte.
+        let value =
+            read(|value, size| unsafe { libc::fgetxattr(from, name.as_ptr(), value, size) });
+        if let Some(value) = value {
+            // SAFETY: as above.
+            unsafe { libc::fsetxattr(to, name.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn copy_extended_attributes(source: &fs::File, target: &fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: both files stay open during the call, and no state is passed.
+    unsafe {
+        libc::fcopyfile(
+            source.as_raw_fd(),
+            target.as_raw_fd(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_XATTR,
+        )
+    };
 }
 
 #[cfg(test)]
@@ -259,6 +340,71 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&staged).unwrap(), "replacement");
         assert_eq!(fs::read_to_string(&target).unwrap(), "existing");
+    }
+
+    // The filesystems that need the placeholder are rarely the test folder's
+    // own, so these call it directly. The whole Rust suite also passes with
+    // TMPDIR on an NTFS-3G drive, which exercises the switch to it.
+    #[test]
+    fn placeholder_rename_moves_the_file_and_preserves_an_existing_destination() {
+        let root = TestDirectory::new();
+        let staged = root.0.join(".track.staged");
+        let target = root.0.join("Track.mp3");
+        fs::write(&staged, "replacement").unwrap();
+        rename_through_placeholder(&staged, &target).unwrap();
+        assert!(!staged.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "replacement");
+
+        fs::write(&staged, "second").unwrap();
+        let error = rename_through_placeholder(&staged, &target).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&staged).unwrap(), "second");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "replacement");
+
+        // A failed rename leaves no empty file behind.
+        let free = root.0.join("Free.mp3");
+        assert!(rename_through_placeholder(&root.0.join("missing"), &free).is_err());
+        assert!(!free.exists());
+    }
+
+    #[test]
+    fn only_an_empty_file_beside_its_source_counts_as_an_interrupted_placeholder() {
+        let root = TestDirectory::new();
+        let source = root.0.join("source");
+        let target = root.0.join("target");
+        fs::write(&source, "audio").unwrap();
+
+        remove_interrupted_placeholder(&source, &target).unwrap();
+        fs::write(&target, "").unwrap();
+        remove_interrupted_placeholder(&source, &target).unwrap();
+        assert!(!target.exists());
+
+        fs::write(&target, "other").unwrap();
+        remove_interrupted_placeholder(&source, &target).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "other");
+
+        fs::write(&target, "").unwrap();
+        fs::remove_file(&source).unwrap();
+        remove_interrupted_placeholder(&source, &target).unwrap();
+        assert!(
+            target.exists(),
+            "without its source, the target is the file itself"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_an_unsupported_exclusive_rename_uses_the_placeholder() {
+        for code in [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP] {
+            assert!(lacks_exclusive_rename(&std::io::Error::from_raw_os_error(
+                code
+            )));
+        }
+        for code in [libc::EEXIST, libc::ENOENT, libc::EACCES, libc::EROFS] {
+            assert!(!lacks_exclusive_rename(&std::io::Error::from_raw_os_error(
+                code
+            )));
+        }
     }
 
     #[test]

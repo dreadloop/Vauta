@@ -35,7 +35,8 @@ test("the sheet groups shortcuts and labels them for the platform", () => {
   assert.deepEqual(windows.clear, ["Backspace", "Delete"]);
   assert.deepEqual(windows.lineBreak, ["Shift+Enter"]);
   assert.deepEqual(windows.moveToEdge, ["Ctrl+←↑↓→"]);
-  assert.deepEqual(flat("Linux x86_64"), windows);
+  assert.deepEqual(windows.undo, ["Ctrl+Z", "Ctrl+Y"], "Windows apps redo with Ctrl+Y");
+  assert.deepEqual(flat("Linux x86_64"), { ...windows, undo: ["Ctrl+Z", "Ctrl+Shift+Z"] });
 
   const preview = mac.find(group => group.title === "Cover art").items[0];
   assert.equal(preview.context, "On an Art cell");

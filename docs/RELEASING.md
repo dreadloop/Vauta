@@ -117,6 +117,10 @@ Hosted desktop tests use a temporary display mode with room for the requested
 window sizes. The wrapper keeps that mode active for the full unfiltered suite;
 the runner restores it when the wrapper exits. Local display settings do not change.
 
+`Windows check` builds, tests, and installs Vauta on a hosted Windows machine when started
+manually (`gh workflow run "Windows check"`). It publishes nothing and has read-only
+repository access.
+
 `Draft macOS release` runs when a version tag is pushed or when started manually
 against a commit with its matching version tag. It checks the tag and the icon
 compiler, runs the quality gate and full desktop suite, builds the production

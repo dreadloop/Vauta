@@ -86,8 +86,13 @@ jobs:
           Start-Process $setup -ArgumentList '/S' -Wait
           $folder = Join-Path $env:LOCALAPPDATA 'Vauta'
           Get-ChildItem -Recurse $folder | Select-Object -ExpandProperty FullName
+          function Test-Offer($type) {
+            $null -ne (Get-ItemProperty "HKCU:\Software\Classes\.$type\OpenWithProgids" -ErrorAction SilentlyContinue).'Vauta.Audio'
+          }
           foreach ($type in 'mp3', 'm4a', 'flac') {
-            "$type opens with: $((Get-ItemProperty "HKCU:\Software\Classes\.$type" -ErrorAction SilentlyContinue).'(default)')"
+            if (-not (Test-Offer $type)) { throw "Open with does not list Vauta for $type files." }
+            $default = (Get-ItemProperty "HKCU:\Software\Classes\.$type" -ErrorAction SilentlyContinue).'(default)'
+            if ($default) { throw "The installer changed what opens $type files to $default." }
           }
           $app = Start-Process (Join-Path $folder 'vauta.exe') -PassThru
           Start-Sleep 15
@@ -99,6 +104,7 @@ jobs:
           Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path (Join-Path $folder 'vauta.exe')) { throw 'The uninstaller left Vauta behind.' }
+          if (Test-Offer 'mp3') { throw 'The uninstaller left Vauta under Open with.' }
       - name: Keep the desktop screenshots
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

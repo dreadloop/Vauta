@@ -28,7 +28,8 @@ const shortcutKeyLabels = {
   copy: platform => [shortcutLabel("C", platform)],
   paste: platform => [shortcutLabel("V", platform)],
   revert: platform => [shortcutLabel("R", platform)],
-  undo: platform => [shortcutLabel("Z", platform), shortcutLabel("Z", platform, { shift: true })],
+  // Ctrl+Shift+Z also works on Windows, and Ctrl+Y on Linux.
+  undo: platform => [shortcutLabel("Z", platform), /^Win/.test(platform) ? "Ctrl+Y" : shortcutLabel("Z", platform, { shift: true })],
   find: platform => [shortcutLabel("F", platform)],
   replace: platform => [shortcutLabel("F", platform, { shift: true })],
   nextMatch: platform => (isMacPlatform(platform) ? ["↩", "⇧↩"] : ["Enter", "Shift+Enter"]),

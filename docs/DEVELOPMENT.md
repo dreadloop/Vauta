@@ -108,9 +108,11 @@ to reduce line counts or move tightly coupled transaction steps apart.
 
 `src-tauri/tauri.conf.json` defines the packaged frontend, main window, CSP,
 temporary-cover asset scope, icons, and bundle behavior. Windows and Linux icon
-selection and file associations are in `tauri.windows.conf.json` and `tauri.linux.conf.json`, which
-Tauri merges automatically for the target platform. The Linux file also sets the
-application-menu category and points the deb and rpm bundles at
+selection is in `tauri.windows.conf.json` and `tauri.linux.conf.json`, which
+Tauri merges automatically for the target platform. The Windows file adds
+`src-tauri/windows/installer.nsh`, which offers Vauta under Open with; Tauri's own file
+associations would make it the default app for songs. The Linux file also sets the
+file associations and application-menu category, and points the deb and rpm bundles at
 `src-tauri/linux/vauta.desktop`, a launcher template whose `Exec` line passes opened
 files (`%F`), so the file manager's Open With hands Vauta the files. It replaces the
 bundled license notices with the ones for Linux dependencies. The macOS release command

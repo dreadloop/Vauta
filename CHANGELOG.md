@@ -5,6 +5,37 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Added
+
+- On Linux and Windows, copying one row with its Art cell also copies the cover, and an
+  image file copied in the file manager pastes into Art cells, as on macOS.
+- On Linux and Windows, the window title shows a dot while there are unsaved changes.
+- On Linux and Windows, the title bar follows the theme chosen in Settings.
+- **Ctrl+Y** also redoes on Linux and Windows.
+
+### Changed
+
+- The Windows installer adds Vauta to **Open with** and no longer makes it the app that
+  opens MP3, M4A, and FLAC files.
+
+### Fixed
+
+- Saving works on drives that cannot refuse to replace a file while renaming, such as an
+  NTFS drive on Linux, many network folders, and an exFAT drive on macOS. Saves there used
+  to fail, and a failed save could leave songs under a hidden backup name.
+- On Linux and Windows, signing out, restarting, or shutting down no longer discards
+  unsaved edits without a warning. On Linux this needs a desktop that supports it, such as
+  GNOME.
+- On Linux desktops that use Wayland, the window no longer grows each time Vauta opens.
+- On Linux, saving keeps the tags, ratings, and comments that a file manager stores with a
+  file. On macOS, saving a FLAC file keeps its Finder tags.
+- On Windows, **F5**, **Ctrl+P**, and other browser shortcuts no longer reload the window
+  or open browser features.
+- On Windows, messages show normal file paths without `\\?\` in front, and the file
+  dialogs stay in front of the Vauta window.
+- On Windows, Vauta notices when a file was swapped for another one of the same size and
+  date, as it does on macOS and Linux.
+
 ## 1.4.4
 
 See [Vauta 1.4.4](docs/releases/1.4.4.md) for download instructions.

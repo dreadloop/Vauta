@@ -17,7 +17,9 @@ use super::{
 use crate::filename_rules::{
     describe_filename_problem, filename_conflict_reasons, inspect_destination, portable_path_key,
 };
-use crate::fs_durable::{rename_without_replace, sync_directory, transaction_path};
+use crate::fs_durable::{
+    remove_interrupted_placeholder, rename_without_replace, sync_directory, transaction_path,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -832,6 +834,18 @@ fn rollback_rename_transaction(journal_path: &Path, journal: &RenameJournal) -> 
     let restoring = transaction_marker_path(journal_path, "restoring").exists();
     let modern = transaction_marker_path(journal_path, "rollback-v2").exists();
     let mut errors = Vec::new();
+    // On filesystems without an exclusive rename, a crash can leave an empty
+    // file where the interrupted rename was about to put this one.
+    for entry in &journal.entries {
+        if restoring {
+            remove_interrupted_placeholder(&entry.temporary, &entry.original)?;
+        } else if installing {
+            remove_interrupted_placeholder(&entry.temporary, &entry.target)?;
+            remove_interrupted_placeholder(&entry.target, &entry.temporary)?;
+        } else {
+            remove_interrupted_placeholder(&entry.original, &entry.temporary)?;
+        }
+    }
     if installing && !restoring {
         let targets = journal
             .entries
@@ -2079,6 +2093,52 @@ mod tests {
         assert_eq!(fs::read(&original).unwrap(), bytes);
         assert!(!target.exists());
         assert!(!journal_path.exists());
+    }
+
+    // Filesystems without an exclusive rename claim the destination with an
+    // empty file first, so a crash can leave that file at any rename's end.
+    #[test]
+    fn startup_recovery_clears_an_empty_placeholder_from_every_phase() {
+        for phase in ["moving", "installing", "returning", "restoring"] {
+            let root = TempDir::new();
+            let app_data = root.0.join("app-data");
+            fs::create_dir_all(&app_data).unwrap();
+            let original = root.0.join("Original.mp3");
+            let target = root.0.join("Target.mp3");
+            let temporary = root.0.join("temporary.rename");
+            let bytes = tagged_mp3(&original, "Artist", "Title", "Album");
+            let journal = RenameJournal {
+                entries: vec![RenameJournalEntry {
+                    original: original.clone(),
+                    target: target.clone(),
+                    temporary: temporary.clone(),
+                }],
+            };
+            let journal_path = create_rename_journal(&app_data, &journal).unwrap();
+            if phase == "moving" {
+                fs::write(&temporary, "").unwrap();
+            } else {
+                fs::rename(&original, &temporary).unwrap();
+                create_transaction_marker(&journal_path, "installing").unwrap();
+                match phase {
+                    "installing" => fs::write(&target, "").unwrap(),
+                    "returning" => {
+                        fs::rename(&temporary, &target).unwrap();
+                        fs::write(&temporary, "").unwrap();
+                    }
+                    _ => {
+                        create_transaction_marker(&journal_path, "restoring").unwrap();
+                        fs::write(&original, "").unwrap();
+                    }
+                }
+            }
+
+            recover_filename_rename_transactions(&app_data).unwrap();
+            assert_eq!(fs::read(&original).unwrap(), bytes, "{phase}");
+            assert!(!target.exists(), "{phase}");
+            assert!(!temporary.exists(), "{phase}");
+            assert!(!journal_path.exists(), "{phase}");
+        }
     }
 
     #[test]

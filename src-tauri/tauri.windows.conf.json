@@ -1,28 +1,10 @@
 {
   "bundle": {
+    "publisher": "dreadloop",
+    "homepage": "https://github.com/dreadloop/Vauta",
     "icon": ["icons/icon.ico"],
-    "fileAssociations": [
-      {
-        "ext": ["mp3"],
-        "name": "MP3 audio",
-        "description": "MP3 audio file",
-        "role": "Editor",
-        "mimeType": "audio/mpeg"
-      },
-      {
-        "ext": ["m4a"],
-        "name": "M4A audio",
-        "description": "M4A audio file",
-        "role": "Editor",
-        "mimeType": "audio/mp4"
-      },
-      {
-        "ext": ["flac"],
-        "name": "FLAC audio",
-        "description": "FLAC audio file",
-        "role": "Editor",
-        "mimeType": "audio/flac"
-      }
-    ]
+    "windows": {
+      "nsis": { "installerHooks": "windows/installer.nsh" }
+    }
   }
 }

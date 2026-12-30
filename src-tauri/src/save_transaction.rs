@@ -27,7 +27,10 @@ use crate::{
         describe_filename_problem, filename_conflict_reasons, inspect_destination,
         preserves_original_extension,
     },
-    fs_durable::{remove_file_if_exists, rename_without_replace, sync_directory, transaction_path},
+    fs_durable::{
+        remove_file_if_exists, remove_interrupted_placeholder, rename_without_replace,
+        sync_directory, transaction_path,
+    },
     journal::{
         create_durable_file, create_journal, create_transaction_marker,
         deserialize_recovery_entries, finish_journal, list_record_paths, read_record,
@@ -166,7 +169,7 @@ struct SaveProgress {
 pub(crate) struct SaveSourceFingerprint {
     pub(crate) length: u64,
     pub(crate) modified: SystemTime,
-    #[cfg(unix)]
+    /// The volume and the file on it, so a different file at the same path never matches.
     pub(crate) identity: (u64, u64),
 }
 impl SaveSourceFingerprint {
@@ -191,6 +194,9 @@ impl SaveSourceFingerprint {
                 use std::os::unix::fs::MetadataExt;
                 (metadata.dev(), metadata.ino())
             },
+            #[cfg(windows)]
+            identity: windows_file_identity(path)
+                .map_err(|error| format!("Could not inspect the source file: {error}"))?,
         })
     }
     pub(crate) fn verify(&self, path: &Path) -> Result<(), String> {
@@ -202,6 +208,23 @@ impl SaveSourceFingerprint {
         }
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn windows_file_identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // Asking for no access works even while a player has the file open.
+    let file = fs::OpenOptions::new().access_mode(0).open(path)?;
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle and the output both outlive the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let index = u64::from(information.nFileIndexHigh) << 32 | u64::from(information.nFileIndexLow);
+    Ok((u64::from(information.dwVolumeSerialNumber), index))
 }
 
 pub(crate) struct PreparedSave {
@@ -384,6 +407,16 @@ fn rollback_save_transaction(journal_path: &Path, journal: &SaveJournal) -> Resu
     let installing = transaction_marker_path(journal_path, "installing").exists();
     let restoring = transaction_marker_path(journal_path, "restoring").exists();
     let mut errors = Vec::new();
+
+    // On filesystems without an exclusive rename, a crash can leave an empty
+    // file where the interrupted rename was about to put this one.
+    for entry in &journal.entries {
+        if restoring {
+            remove_interrupted_placeholder(&entry.backup, &entry.original)?;
+        } else if installing {
+            remove_interrupted_placeholder(&entry.staged, &entry.target)?;
+        }
+    }
 
     // Before the restoration phase, every installed source must still have its
     // backup. Legacy records with missing backups are ambiguous: the target may
@@ -1487,7 +1520,6 @@ mod tests {
             fingerprint: super::SaveSourceFingerprint {
                 length: 0,
                 modified: std::time::SystemTime::UNIX_EPOCH,
-                #[cfg(unix)]
                 identity: (0, 0),
             },
             index,
@@ -3704,6 +3736,40 @@ mod tests {
         assert!(!journal_path.exists());
     }
 
+    // Filesystems without an exclusive rename claim the destination with an
+    // empty file first, so a crash can leave that file beside the staged save.
+    #[test]
+    fn recovers_a_crash_that_left_an_empty_placeholder() {
+        for restoring in [false, true] {
+            let root = TestDirectory::new();
+            let music = root.0.join("music");
+            let app_data = root.0.join("app-data");
+            fs::create_dir_all(&music).unwrap();
+            let path = music.join("track.mp3");
+            write_tagged_mp3(&path, Vec::new());
+            let original_bytes = fs::read(&path).unwrap();
+            let mut track = track_to_save(&music, "track.mp3");
+            track.tags[TagField::Title] = "New title".to_string();
+            let prepared = prepare_save(0, &track).unwrap();
+            let journal = SaveJournal::from_prepared(std::slice::from_ref(&prepared));
+            let journal_path = create_save_journal(&app_data, &journal).unwrap();
+
+            fs::rename(&prepared.original, &prepared.backup).unwrap();
+            create_transaction_marker(&journal_path, "installing").unwrap();
+            if restoring {
+                create_transaction_marker(&journal_path, "restoring").unwrap();
+            }
+            // The track keeps its name, so both renames end at the same path.
+            fs::write(&prepared.target, "").unwrap();
+            recover_save_transactions(&app_data).unwrap();
+
+            assert_eq!(fs::read(&path).unwrap(), original_bytes);
+            assert!(!prepared.backup.exists());
+            assert!(!prepared.staged.exists());
+            assert!(!journal_path.exists());
+        }
+    }
+
     #[test]
     fn finishes_a_committed_rename_only_save_crash() {
         let root = TestDirectory::new();
@@ -4571,6 +4637,13 @@ mod tests {
                 .set_field(TagField::Album, "External album changed again")
                 .unwrap();
             external.write_to_path(&source).unwrap();
+            // The edit keeps the length, and Windows can stamp both edits with the same time.
+            let source_file = fs::File::options().write(true).open(&source).unwrap();
+            let edited = source_file.metadata().unwrap().modified().unwrap();
+            source_file
+                .set_modified(edited + Duration::from_secs(1))
+                .unwrap();
+            drop(source_file);
             let bytes = fs::read(&source).unwrap();
             let error = super::prepare_save_at(0, &request, staged.clone(), backup.clone())
                 .err()
@@ -4728,6 +4801,71 @@ mod tests {
             assert_eq!(payload(&prepared.staged), before_audio, "{extension}");
             assert_eq!(fs::read(&source).unwrap(), before);
             fs::remove_file(prepared.staged).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_file_manager_tags_in_every_format() {
+        use std::os::unix::ffi::OsStrExt;
+        let name = if cfg!(target_os = "macos") {
+            c"com.vauta.test"
+        } else {
+            c"user.vauta.test"
+        };
+        let c_path = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let root = TestDirectory::new();
+        for extension in ["mp3", "m4a", "flac"] {
+            let filename = format!("tagged.{extension}");
+            let source = root.0.join(&filename);
+            match extension {
+                "mp3" => fs::write(&source, test_audio_payload()).unwrap(),
+                "m4a" => {
+                    write_m4a_fixture(&source, false);
+                }
+                _ => {
+                    write_flac_fixture(&source);
+                }
+            }
+            let path = c_path(&source);
+            // SAFETY: the path, name, and value are valid for the call.
+            let set = unsafe {
+                libc::setxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    b"five stars".as_ptr().cast(),
+                    10,
+                    #[cfg(target_os = "macos")]
+                    0,
+                    0,
+                )
+            };
+            if set != 0 {
+                let error = std::io::Error::last_os_error();
+                assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+                eprintln!("The temporary folder cannot hold file manager tags.");
+                return;
+            }
+            let mut request = track_to_save(&root.0, &filename);
+            request.tags[TagField::Title] = "Edited".to_string();
+            let prepared = prepare_save(0, &request).unwrap();
+            let path = c_path(&prepared.staged);
+            let mut value = [0_u8; 32];
+            // SAFETY: the path, name, and buffer are valid for the call.
+            let length = unsafe {
+                libc::getxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    value.as_mut_ptr().cast(),
+                    value.len(),
+                    #[cfg(target_os = "macos")]
+                    0,
+                    #[cfg(target_os = "macos")]
+                    0,
+                )
+            };
+            assert_eq!(length, 10, "{extension}");
+            assert_eq!(&value[..10], b"five stars", "{extension}");
         }
     }
 

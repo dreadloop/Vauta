@@ -37,7 +37,7 @@ test("hosted release packaging selects an installed modern Xcode", async () => {
     "The icon compiler check must precede the long test steps");
 });
 
-test("the release icon compiler wrapper reattaches standard input", async () => {
+test("the release icon compiler wrapper reattaches standard input", { skip: process.platform === "win32" && "Windows files have no executable bit" }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "vauta-release-wrapper-"));
   try {
     const wrapper = await writeIconCompilerWrapper(directory);

@@ -125,3 +125,33 @@ test("a window grays while another window is in front and starts active", async 
   harness.fire("focus");
   assert.equal(classes.has("window-inactive"), false);
 });
+
+test("off macOS a chosen theme reaches the title bar before the window appears", async () => {
+  const { themeInitHarness } = await import("./helpers/theme-init.js");
+  for (const platform of ["Win32", "Linux x86_64"]) {
+    const harness = themeInitHarness({ platform, storedTheme: "dark" });
+    await harness.load();
+    assert.deepEqual(harness.commandArguments, [["set_window_theme", { theme: "dark" }]]);
+    assert(harness.calls.indexOf("set_window_theme") < harness.calls.indexOf("reveal_window"));
+  }
+  for (const options of [{ platform: "MacIntel", storedTheme: "dark" }, { platform: "Win32", storedTheme: "auto" }, { platform: "Win32" }]) {
+    const harness = themeInitHarness(options);
+    await harness.load();
+    assert(!harness.calls.includes("set_window_theme"), JSON.stringify(options));
+    assert(harness.calls.includes("reveal_window"));
+  }
+});
+
+test("a title bar that cannot take the theme does not keep the window hidden", async () => {
+  const { themeInitHarness } = await import("./helpers/theme-init.js");
+  const harness = themeInitHarness({
+    platform: "Win32", storedTheme: "light",
+    invoke: async command => {
+      if (command === "set_window_theme") throw new Error("no title bar");
+      return { blocked: false, issues: [] };
+    },
+  });
+  await harness.load();
+  assert(harness.calls.includes("reveal_window"));
+  assert.equal(harness.errors.length, 1);
+});

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -123,7 +123,7 @@ export function mdatHash(filePath) {
 }
 
 export function createM4aFixture({ codec = "aac", withArtwork = false, withFilenameConflict = false, batchSize = 1 } = {}) {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-m4a-e2e-"));
+  const directory = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "vauta-m4a-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.m4a");
   const fixtureHex = readFileSync(new URL(`../src-tauri/test-fixtures/m4a/${codec}.m4a.hex`, import.meta.url), "utf8");
   const fixtureBytes = decodeHex(fixtureHex);

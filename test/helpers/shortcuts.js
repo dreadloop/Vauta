@@ -2,11 +2,11 @@ import { runMainSlices } from "./main-slices.js";
 
 // Runs main.js's real global Cmd or Ctrl keydown handler against fakes.
 // `calls` records every command the handler triggers, in order.
-export function shortcutHarness({ editing = null, savingChanges = false, revertingSelection = false, modalOpen = false, coverPreviewOpen = false, startupRecoveryBlocked = false, shortcutsOpen = false } = {}) {
+export function shortcutHarness({ editing = null, savingChanges = false, revertingSelection = false, modalOpen = false, coverPreviewOpen = false, startupRecoveryBlocked = false, shortcutsOpen = false, isMacOS = true } = {}) {
   const calls = [];
   let handler;
   const context = {
-    startupRecoveryBlocked, savingChanges, revertingSelection,
+    isMacOS, startupRecoveryBlocked, savingChanges, revertingSelection,
     state: { editing, tracks: [], selected: { selectAll() {} } },
     document: {
       addEventListener: (type, callback) => { if (type === "keydown") handler = callback; },

@@ -373,6 +373,14 @@ impl FileMutationCoordinator {
             .map_err(|_| "Vauta cannot check the current file operation.".to_string())
     }
 
+    /// Whether a save or rename is running. A poisoned lock counts as busy.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn is_busy(&self) -> bool {
+        self.lifecycle
+            .lock()
+            .map_or(true, |lifecycle| lifecycle.active.is_some())
+    }
+
     fn request_exit(&self) -> Result<bool, String> {
         let mut lifecycle = self
             .lifecycle

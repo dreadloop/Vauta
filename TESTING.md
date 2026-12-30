@@ -216,6 +216,10 @@ portable names, bounded error retention, and linear conflict propagation. Source
 discovery must return canonical pending file entries and failed scan rows within
 the existing traversal limits, without modifying files.
 
+The no-overwrite rename has a fallback for filesystems without an exclusive rename. To
+run the Rust tests against a real one, point `TMPDIR` at a mounted NTFS-3G image. Two
+permission checks fail there, because that mount does not keep Unix permissions.
+
 Native clipboard and drag-pasteboard tests require the macOS pasteboard service.
 A sandbox or headless session without that service cannot verify them. Report the
 environmental failure and rerun with service access; do not skip the tests.
@@ -293,6 +297,10 @@ Xvfb :99 -screen 0 1600x1000x24 & DISPLAY=:99 openbox &
 DISPLAY=:99 dbus-run-session npm run test:e2e
 ```
 
+The suite also starts on Wayland, for example in `mutter --nested --wayland` with
+`GDK_BACKEND=wayland`. Eight journeys that measure or place the window fail there, because
+a Wayland app cannot place its window and tao reports the size with its title bar.
+
 Linux applies the window's minimum size to WebDriver resizes, so the toolbar
 journey lifts it through the test-only `set_e2e_minimum_size` command to measure
 narrower viewports. Where its labels collapse depends on font metrics, so only
@@ -306,6 +314,10 @@ runner's display so native title bars and window sizes fit the desktop. The
 wrapper refuses to change a local or self-hosted runner's display and propagates
 the suite's exit status. The wrapper runs `npm run test:e2e:full`; local tests
 use `npm run test:e2e` or `npm run test:e2e:full` directly.
+
+The manual `Windows check` workflow builds Vauta on a hosted Windows machine, runs the
+frontend, Rust, and desktop tests, then builds the installer, installs it, opens and
+closes the app, and uninstalls it. Its `filter` input limits the desktop journeys.
 
 ### Audio format coverage
 
@@ -326,7 +338,7 @@ pins which journeys must keep all three formats.
 | Artwork replacement, revert, undo, save, and reopen | All three | All three |
 | Cover extraction from the context menu and the preview | All three | All three |
 | Cover preview: full-quality image, unsaved replacement, close paths | M4A | All three |
-| Finder artwork file paste (macOS) | FLAC | All three |
+| Paste of an image file copied in the file manager | FLAC | All three |
 | Undo/redo and toolbar/context-menu revert | MP3 | All three |
 | Filename conflict rejection and correction | M4A | All three |
 | Filename swaps | M4A | All three |
@@ -340,7 +352,7 @@ pins which journeys must keep all three formats.
 | External metadata changes | M4A | All three |
 | Batch editing, clipboard, and saved tags | FLAC | All three |
 | Find/replace and sorting | M4A | All three |
-| Row copy with its cover, pasted with text as one undo step, then saved (macOS) | MP3 | MP3 |
+| Row copy with its cover, pasted with text as one undo step, then saved | MP3 | MP3 |
 | Tag layouts, the Custom layout, extended fields, and track-total preservation | All three | All three |
 | Lyrics editor visibility at the grid's bottom and beside a pinned column, and the Custom layout dialog at 150% zoom | MP3 | MP3 |
 | Explicit authoritative retries, including the save dialog layout | MP3 | All three |
@@ -425,9 +437,12 @@ window through macOS `screencapture`; this requires screen-recording access.
 
 Desktop tests have been verified on the maintainer's macOS environment, and the
 unfiltered suite has passed on Ubuntu 24.04 (WebKitGTK 2.52) under Xvfb with Openbox.
+On GNOME's window manager under Wayland, every journey passed except the eight noted above.
 The installed `.deb` has opened, edited, saved, and reopened all three formats on Ubuntu
 22.04 and 24.04 under the same virtual display. Those Linux runs do not cover a real
-desktop session, Wayland, HiDPI scaling, or installing the `.rpm` on Fedora. The tests do not certify Windows, Intel Macs, or older
+desktop session, HiDPI scaling, or installing the `.rpm` on Fedora. Windows is tested only
+on GitHub's hosted Windows Server 2025, not on a Windows 10 or 11 computer, and signing out
+of Windows is not tested. The tests do not certify Intel Macs or older
 macOS versions. Synthetic browser
 drops verify routing and file results, but actual Finder drags still need a native
 check. Synthetic keyboard events do not prove physical key delivery, native
@@ -453,6 +468,12 @@ do not establish hosted runner behavior.
 
 [Release preparation](docs/RELEASING.md) records dependency advisories and notice
 scope. [Project assets](docs/ASSETS.md) records artwork and fixture provenance.
-There has not been an independent security review or a full accessibility audit.
+
+Vauta has been through security and accessibility reviews during development, but only
+by the project itself. They led to limits on what a malformed file can make it read,
+narrower system permissions for the interface, WCAG AA contrast for small text, and a
+track grid and menus that work from the keyboard. No outside reviewer has checked its
+security, and the whole app has not been tested with a screen reader.
+
 The architecture records the aggregate memory and parser budgets and their scope; a
 passing test suite does not remove those limits.

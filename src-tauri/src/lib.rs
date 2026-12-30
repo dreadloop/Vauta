@@ -5,12 +5,19 @@ use std::{
     time::Duration,
 };
 use tauri::{Emitter, Manager};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 mod artwork;
 mod audio_metadata;
+#[cfg(target_os = "windows")]
+mod browser_keys_windows;
 #[cfg(target_os = "macos")]
 mod clipboard_artwork_macos;
+#[cfg(target_os = "linux")]
+mod clipboard_linux;
+#[cfg(target_os = "windows")]
+mod clipboard_windows;
 #[cfg(target_os = "macos")]
 mod file_drop_macos;
 mod filename_formatter;
@@ -19,8 +26,12 @@ mod fs_durable;
 mod id3_limits;
 mod import;
 mod journal;
+#[cfg(target_os = "linux")]
+mod quit_linux;
 #[cfg(target_os = "macos")]
 mod quit_macos;
+#[cfg(target_os = "windows")]
+mod quit_windows;
 mod recovery;
 mod retained_bytes;
 #[cfg(test)]
@@ -176,41 +187,44 @@ fn validate_clipboard_text(text: &str) -> Result<(), String> {
 async fn write_text_to_clipboard(text: String, app: tauri::AppHandle) -> Result<(), String> {
     validate_clipboard_text(&text)?;
     tauri::async_runtime::spawn_blocking(move || {
-        app.clipboard()
-            .write_text(text)
-            .map_err(|error| format!("Could not write text to the clipboard: {error}"))
+        #[cfg(target_os = "linux")]
+        let written = clipboard_linux::write_text(&app, text);
+        #[cfg(not(target_os = "linux"))]
+        let written = app.clipboard().write_text(text);
+        written.map_err(|error| format!("Could not write text to the clipboard: {error}"))
     })
     .await
     .map_err(|error| format!("The text clipboard operation failed: {error}"))?
 }
 
-/// The system clipboard's change count, or `None` where Vauta cannot read one.
-/// The frontend uses it to tell whether the clipboard still holds what Vauta
-/// last wrote.
+/// A number that identifies the system clipboard's current contents, or `None`
+/// when it cannot be read. The frontend uses it to tell whether the clipboard
+/// still holds what Vauta last wrote.
 #[tauri::command]
-async fn clipboard_change_count() -> Result<Option<i64>, String> {
-    tauri::async_runtime::spawn_blocking(current_clipboard_change_count)
-        .await
-        .map_err(|error| format!("The clipboard operation failed: {error}"))
-}
-
-#[cfg(target_os = "macos")]
-fn current_clipboard_change_count() -> Option<i64> {
-    Some(clipboard_artwork_macos::change_count())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn current_clipboard_change_count() -> Option<i64> {
-    None
+async fn clipboard_change_count(app: tauri::AppHandle) -> Result<Option<i64>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(not(target_os = "linux"))]
+        let _ = app;
+        #[cfg(target_os = "macos")]
+        return Some(clipboard_artwork_macos::change_count());
+        #[cfg(target_os = "windows")]
+        return clipboard_windows::change_count();
+        #[cfg(target_os = "linux")]
+        return clipboard_linux::change_count(&app);
+    })
+    .await
+    .map_err(|error| format!("The clipboard operation failed: {error}"))
 }
 
 #[tauri::command]
 async fn read_text_from_clipboard(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let text = app
-            .clipboard()
-            .read_text()
-            .map_err(|error| format!("Could not read text from the clipboard: {error}"))?;
+        #[cfg(target_os = "linux")]
+        let read = clipboard_linux::read_text(&app);
+        #[cfg(not(target_os = "linux"))]
+        let read = app.clipboard().read_text();
+        let text =
+            read.map_err(|error| format!("Could not read text from the clipboard: {error}"))?;
         validate_clipboard_text(&text)?;
         Ok(text)
     })
@@ -275,17 +289,76 @@ fn set_document_edited(window: tauri::WebviewWindow, edited: bool) -> Result<(),
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = edited;
+    {
+        // Other title bars have no edited marker, so the title carries the dot.
+        let title = if edited { "\u{25cf} Vauta" } else { "Vauta" };
+        window.set_title(title).map_err(|error| error.to_string())?;
+        #[cfg(target_os = "windows")]
+        quit_windows::set_edited(&window, edited)?;
+        #[cfg(target_os = "linux")]
+        {
+            set_wayland_title(&window, title)?;
+            quit_linux::set_edited(&window, edited)?;
+        }
+    }
     Ok(())
 }
 
-#[cfg(all(feature = "e2e", target_os = "macos"))]
+/// On Wayland the app draws its own title bar, and tao leaves the title that it
+/// started with in place.
+#[cfg(target_os = "linux")]
+fn set_wayland_title(window: &tauri::WebviewWindow, title: &'static str) -> Result<(), String> {
+    use gtk::prelude::*;
+    let editor = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let title_bar = editor
+                .gtk_window()
+                .ok()
+                .and_then(|window| window.titlebar())
+                .and_downcast::<gtk::Bin>()
+                .and_then(|holder| holder.child())
+                .and_downcast::<gtk::HeaderBar>();
+            if let Some(title_bar) = title_bar {
+                title_bar.set_title(Some(title));
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Gives the title bars Vauta's own theme, or the system's for `auto`. macOS
+/// does not call this, because its title bar is part of the toolbar.
+#[tauri::command]
+fn set_window_theme(window: tauri::WebviewWindow, theme: String) -> Result<(), String> {
+    let app = window.app_handle();
+    let theme = match theme.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        "auto" => None,
+        _ => return Err("The theme must be auto, light, or dark.".to_string()),
+    };
+    app.set_theme(theme);
+    // Without a theme, GTK uses its light title bar even on a dark desktop.
+    #[cfg(target_os = "linux")]
+    if theme.is_none() {
+        app.set_theme(Some(window.theme().map_err(|error| error.to_string())?));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "e2e")]
 #[tauri::command]
 fn get_e2e_document_edited(window: tauri::WebviewWindow) -> Result<bool, String> {
     if window.label() != "main" {
         return Err("Only the editor window can show unsaved changes.".to_string());
     }
-    native_document_edited(&window, None)
+    #[cfg(target_os = "macos")]
+    return native_document_edited(&window, None);
+    #[cfg(not(target_os = "macos"))]
+    return window
+        .title()
+        .map(|title| title.starts_with('\u{25cf}'))
+        .map_err(|error| error.to_string());
 }
 
 fn schedule_window_reveal_watchdog(window: tauri::WebviewWindow) {
@@ -345,7 +418,7 @@ fn set_e2e_commit_failure() {
     E2E_COMMIT_FAILURE.store(1, Ordering::Release);
 }
 
-#[cfg(all(feature = "e2e", target_os = "macos"))]
+#[cfg(feature = "e2e")]
 #[tauri::command]
 async fn set_e2e_file_clipboard(paths: Vec<String>, app: tauri::AppHandle) -> Result<(), String> {
     if paths.is_empty() || paths.len() > 2 {
@@ -353,11 +426,17 @@ async fn set_e2e_file_clipboard(paths: Vec<String>, app: tauri::AppHandle) -> Re
     }
     validate_request_strings(paths.iter().map(String::as_str))?;
     tauri::async_runtime::spawn_blocking(move || {
-        // A competing TIFF icon must never win over Finder's actual file URL.
+        // A competing icon must never win over the file manager's actual file.
+        #[cfg(not(target_os = "linux"))]
         app.clipboard()
             .write_image(&tauri::image::Image::new_owned(vec![0, 255, 0, 255], 1, 1))
             .map_err(|error| error.to_string())?;
-        clipboard_artwork_macos::set_file_clipboard(&paths)
+        #[cfg(target_os = "macos")]
+        return clipboard_artwork_macos::set_file_clipboard(&paths);
+        #[cfg(target_os = "windows")]
+        return clipboard_windows::set_copied_files(&paths);
+        #[cfg(target_os = "linux")]
+        return clipboard_linux::set_copied_files(&app, &paths);
     })
     .await
     .map_err(|error| error.to_string())?
@@ -447,14 +526,14 @@ fn transaction_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// Commands that show a dialog are async so the picker never holds the main
 /// thread. On Linux, rfd waits for the desktop portal, and a dialog opened from
 /// a synchronous command, which Tauri runs on the main thread, froze the window
-/// until the picker closed. Linux also attaches the dialog to its window, so the
-/// portal centers it over Vauta and keeps it above. On macOS no parent is set,
-/// and rfd opens the dialog as a sheet on the main window.
+/// until the picker closed. Linux and Windows also attach the dialog to its
+/// window, which keeps it above Vauta. On macOS no parent is set, and rfd opens
+/// the dialog as a sheet on the main window.
 pub(crate) fn file_dialog(window: &tauri::WebviewWindow) -> rfd::AsyncFileDialog {
     let dialog = rfd::AsyncFileDialog::new();
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     let dialog = dialog.set_parent(window);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let _ = window;
     dialog
 }
@@ -516,6 +595,8 @@ async fn open_filename_formatter(
     let window = window
         .build()
         .map_err(|error| format!("Could not open Automatic Filename Formatter: {error}"))?;
+    #[cfg(target_os = "windows")]
+    browser_keys_windows::disable(&window)?;
     if let Err(error) = zoom::apply_to_window(&window).await {
         let _ = window.destroy();
         return Err(error);
@@ -636,6 +717,14 @@ pub fn run() {
             let launch = launch_open_paths(&args, &cwd);
             forward_open_paths(app.handle(), launch.paths, launch.rejected);
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                {
+                    // Fatal, because without it F5 discards unsaved edits.
+                    browser_keys_windows::disable(&window).map_err(std::io::Error::other)?;
+                    // Fatal like the macOS handler below: signing out would skip
+                    // the unsaved-changes prompt.
+                    quit_windows::install(&window).map_err(std::io::Error::other)?;
+                }
                 #[cfg(target_os = "macos")]
                 {
                     // Without the native reader, drops onto the window fail;
@@ -713,6 +802,7 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             window_geometry::set_e2e_window_geometry,
             set_document_edited,
+            set_window_theme,
             artwork::save_temp_image_from_path,
             #[cfg(target_os = "macos")]
             file_drop_macos::read_macos_drop_paths,
@@ -729,7 +819,7 @@ pub fn run() {
             session::decline_quit,
             #[cfg(feature = "e2e")]
             force_activate_window,
-            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            #[cfg(feature = "e2e")]
             get_e2e_document_edited,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             window_chrome_macos::get_e2e_window_controls,
@@ -743,7 +833,7 @@ pub fn run() {
             set_e2e_minimum_size,
             #[cfg(feature = "e2e")]
             artwork::set_e2e_cover_export_path,
-            #[cfg(all(feature = "e2e", target_os = "macos"))]
+            #[cfg(feature = "e2e")]
             set_e2e_file_clipboard,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
             file_drop_macos::set_e2e_artwork_zoom,
@@ -767,7 +857,11 @@ pub fn run() {
                     api.prevent_exit();
                     let _ = app.emit("exit-requested", ());
                 }
-                tauri::RunEvent::Exit => window_geometry::flush(app),
+                tauri::RunEvent::Exit => {
+                    window_geometry::flush(app);
+                    #[cfg(target_os = "linux")]
+                    clipboard_linux::store();
+                }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Opened { urls } => {
                     let paths: Vec<String> = urls

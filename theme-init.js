@@ -27,6 +27,17 @@ const darkModeEnabled = theme === "dark"
   || (theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
 document.documentElement.classList.toggle("dark", darkModeEnabled);
 
+// A chosen theme also applies to the title bar, which otherwise follows the
+// system. The macOS title bar is part of the toolbar, so it already matches.
+async function matchTitleBar() {
+  if (theme === "auto" || navigator.platform.startsWith("Mac")) return;
+  try {
+    await window.__TAURI__.core.invoke("set_window_theme", { theme });
+  } catch (error) {
+    console.error("Could not apply the theme to the title bar", error);
+  }
+}
+
 // The native page-load callback can precede the first styled compositor frame.
 // Move the reveal into the task after the document load so the browser has an
 // opportunity to present the saved theme. Animation frames are not used here
@@ -61,6 +72,7 @@ window.addEventListener("load", () => {
       window.dispatchEvent(new CustomEvent("vauta-startup-ready", { detail: recovery }));
       console.error("Could not determine Vauta startup recovery state", error);
     }
+    await matchTitleBar();
     await revealWithRetry();
   }, 0);
 }, { once: true });

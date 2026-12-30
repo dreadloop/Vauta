@@ -458,10 +458,31 @@ fn convert_clipboard_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32) -> Resul
     Ok(path.to_string_lossy().to_string())
 }
 
+/// A file copied in a file manager is authoritative, as it is on macOS, so a bad
+/// one is an error instead of a reason to try the clipboard's image.
+#[cfg(not(target_os = "macos"))]
+fn single_copied_file(mut files: Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
+    if files.len() > 1 {
+        return Err("Copy exactly one image file before pasting".to_string());
+    }
+    files
+        .pop()
+        .map(|path| validated_dropped_image_path(path.to_string_lossy().into_owned()))
+        .transpose()
+}
+
 fn paste_cover_from_system_clipboard(app: &tauri::AppHandle) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     if let Some(path) = crate::clipboard_artwork_macos::paste_file_artwork()? {
         return Ok(path);
+    }
+    #[cfg(target_os = "linux")]
+    let files = crate::clipboard_linux::copied_files(app)?;
+    #[cfg(target_os = "windows")]
+    let files = crate::clipboard_windows::copied_files()?;
+    #[cfg(not(target_os = "macos"))]
+    if let Some(path) = single_copied_file(files)? {
+        return convert_to_jpeg(&read_artwork_file(path)?);
     }
     let image = app
         .clipboard()

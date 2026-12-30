@@ -8,11 +8,10 @@ import { sourceSection } from "./helpers/source-section.js";
 const source = await readFile(new URL("../main.js", import.meta.url), "utf8");
 const syncSource = source.slice(source.indexOf("let desiredDocumentEdited"), source.indexOf("const undoAction"));
 
-function harness(platform = "MacIntel") {
+function harness() {
   const requests = [];
   const errors = [];
   const context = vm.createContext({
-    navigator: { platform },
     console: { error: (...args) => errors.push(args) },
     invoke: (command, args) => new Promise((resolve, reject) => {
       requests.push({ command, edited: args.edited, resolve, reject });
@@ -74,13 +73,13 @@ test("a newer state is synchronized even when the in-flight update fails", async
   await pending;
 });
 
-test("other platforms do not send native indicator updates", async () => {
-  for (const platform of ["Win32", "Linux x86_64"]) {
-    const { sync, requests } = harness(platform);
-    await sync(true);
-    await sync(false);
-    assert.equal(requests.length, 0);
-  }
+test("Windows and Linux mark unsaved changes in the title and hold off the end of the session", async () => {
+  const native = await readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  const command = sourceSection(native, "fn set_document_edited(", "fn set_window_theme(");
+  assert.match(command, /let title = if edited \{ "\\u\{25cf\} Vauta" \} else \{ "Vauta" \};[\s\S]*\.set_title\(title\)/);
+  assert.match(command, /set_wayland_title\(&window, title\)/);
+  assert.match(command, /quit_windows::set_edited\(&window, edited\)/);
+  assert.match(command, /quit_linux::set_edited\(&window, edited\)/);
 });
 
 test("the indicator and the Save controls read the same cached dirty count", () => {

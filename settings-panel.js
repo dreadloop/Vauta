@@ -56,7 +56,7 @@ export function saveRowSize(getStorage, size, warn = console.warn) {
 export function installSettingsPanel({
   document, window, getStorage, action, panel, themeGroup, tagLayoutControl, tagLayout,
   rowSizeGroup, rowSize, applyRowSize,
-  applyTagLayout, closeFindMenu, closeToolsMenu, warn = console.warn,
+  applyTagLayout, closeFindMenu, closeToolsMenu, setNativeTheme = async () => {}, warn = console.warn,
 }) {
   const systemDarkTheme = window.matchMedia("(prefers-color-scheme: dark)");
   function storedTheme() {
@@ -70,6 +70,10 @@ export function installSettingsPanel({
   }
   function applyTheme(theme) {
     document.documentElement.classList.toggle("dark", isDarkTheme(theme, systemDarkTheme.matches));
+  }
+  // theme-init.js sets the title bar at startup, before the window appears.
+  function applyNativeTheme(theme) {
+    void setNativeTheme(theme).catch(error => warn("Could not apply the theme to the title bar", error));
   }
   tagLayoutControl.addEventListener("change", event => applyTagLayout(event.target.value, { persist: true }));
   tagLayoutControl.value = tagLayout;
@@ -135,6 +139,7 @@ export function installSettingsPanel({
     if (event.target.name !== "theme") return;
     document.documentElement.classList.add("theme-changing");
     applyTheme(event.target.value);
+    applyNativeTheme(event.target.value);
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
       document.documentElement.classList.remove("theme-changing");
     }));
@@ -147,7 +152,10 @@ export function installSettingsPanel({
     }
   });
   systemDarkTheme.addEventListener("change", () => {
-    if (themeGroup.querySelector('input[value="auto"]:checked')) applyTheme("auto");
+    // GTK moves the title bar to a changed system theme even when the user chose one here.
+    const chosen = ["light", "dark"].find(theme => themeGroup.querySelector(`input[value="${theme}"]:checked`));
+    if (chosen) applyNativeTheme(chosen);
+    else applyTheme("auto");
   });
   return { open, close, toggle };
 }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -114,7 +114,7 @@ export function readFlacFixture(filePath) {
 }
 
 export function createFlacFixture({ withArtwork = false, withFilenameConflict = false, batchSize = 1 } = {}) {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-flac-e2e-"));
+  const directory = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "vauta-flac-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.flac");
   const fixtureHex = readFileSync(new URL("../src-tauri/test-fixtures/flac/tagged.flac.hex", import.meta.url), "utf8");
   const fixtureBytes = decodeHex(fixtureHex);

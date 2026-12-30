@@ -236,3 +236,28 @@ test("the cell context menu does not open while saving or reverting", () => {
     assert.deepEqual(opened, []);
   }
 });
+
+test("Ctrl+Y redoes on Windows and Linux and stays free on macOS", () => {
+  const h = shortcutHarness({ isMacOS: false });
+  assert.equal(h.press("y", { metaKey: false, ctrlKey: true }).prevented, true);
+  h.press("z", { metaKey: false, ctrlKey: true, shiftKey: true });
+  h.press("z", { metaKey: false, ctrlKey: true });
+  assert.deepEqual(h.calls, ["redo", "redo", "undo"]);
+
+  const field = shortcutHarness({ isMacOS: false });
+  const inField = field.press("y", { metaKey: false, ctrlKey: true, target: { closest: () => ({}) } });
+  assert.equal(inField.prevented, false, "a text field keeps its own redo");
+  assert.deepEqual(field.calls, []);
+
+  const preview = shortcutHarness({ isMacOS: false, coverPreviewOpen: true });
+  preview.press("y", { metaKey: false, ctrlKey: true });
+  assert.deepEqual(preview.calls, ["redo", "restore preview selection"]);
+
+  const saving = shortcutHarness({ isMacOS: false, savingChanges: true });
+  assert.equal(saving.press("y", { metaKey: false, ctrlKey: true }).prevented, true);
+  assert.deepEqual(saving.calls, []);
+
+  const mac = shortcutHarness({ isMacOS: true });
+  assert.equal(mac.press("y").prevented, false);
+  assert.deepEqual(mac.calls, []);
+});

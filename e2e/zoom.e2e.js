@@ -33,8 +33,10 @@ async function openFormatter(browser, mainHandle) {
   let handle;
   await browser.waitUntil(async () => {handle = (await browser.windowHandles()).find(item => item !== mainHandle); return !!handle;}, 5000, "Expected formatter window");
   await browser.switchToWindow(handle);
-  await browser.activateWindow();
+  // A new window first shows an empty page. A script still waiting there never
+  // answers once the formatter's own page replaces it.
   await browser.waitForElement("#filename-scheme");
+  await browser.activateWindow();
   assert.equal(await browser.executeSync('return document.querySelector("#warning-modal").classList.contains("hidden");'), true);
   return handle;
 }

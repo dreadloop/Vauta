@@ -197,8 +197,22 @@ fn chrome_from_pixels(outer: (u32, u32), inner: (u32, u32), scale: f64) -> Chrom
     }
 }
 
+/// The window's inner size in physical pixels.
+fn inner_size(window: &tauri::WebviewWindow) -> tauri::Result<tauri::PhysicalSize<u32>> {
+    // On Wayland, tao counts the title bar and shadow that GTK draws as part of
+    // the inner size, so a restored window would grow on every launch.
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::GtkWindowExt;
+        let size = window.gtk_window()?.size();
+        Ok(tauri::LogicalSize::<i32>::from(size).to_physical(window.scale_factor()?))
+    }
+    #[cfg(not(target_os = "linux"))]
+    window.inner_size()
+}
+
 fn window_chrome(window: &tauri::WebviewWindow) -> tauri::Result<Chrome> {
-    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    let (outer, inner) = (window.outer_size()?, inner_size(window)?);
     Ok(chrome_from_pixels(
         (outer.width, outer.height),
         (inner.width, inner.height),
@@ -424,7 +438,7 @@ fn read_frame(window: &tauri::WebviewWindow) -> tauri::Result<Option<(Option<Pla
         return Ok(Some((None, true)));
     }
     let position = window.outer_position()?;
-    let inner = window.inner_size()?;
+    let inner = inner_size(window)?;
     Ok(Some((
         Some(frame_from_pixels(
             (position.x, position.y),
@@ -578,7 +592,7 @@ pub(crate) fn get_e2e_window_geometry(
     let error = |error: tauri::Error| error.to_string();
     let scale = window.scale_factor().map_err(error)?;
     let position = window.outer_position().map_err(error)?;
-    let inner = window.inner_size().map_err(error)?;
+    let inner = inner_size(&window).map_err(error)?;
     let outer = window.outer_size().map_err(error)?;
     let points = cfg!(target_os = "macos");
     let frame = frame_from_pixels(

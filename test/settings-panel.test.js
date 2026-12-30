@@ -169,7 +169,7 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   const environment = {
     document: {}, window: {}, settingsStorage() {}, settingsAction: {}, settingsPanel: {}, darkMode: {}, tagLayoutControl: {},
     tagLayout: "appleMusic", applyTagLayout() {}, find: { closeMenu() {}, rebuildFieldOptions() {} }, closeToolsMenu() {},
-    rowSize: "comfortable", applyRowSize() {},
+    rowSize: "comfortable", applyRowSize() {}, isMacOS: true,
     $: selector => ({ selector }),
   };
   let options;
@@ -189,6 +189,7 @@ test("main.js hands the Settings panel its elements, storage, layout, and menu c
   assert.deepEqual(options.rowSizeGroup, { selector: "#row-size" });
   assert.equal(options.rowSize, "comfortable");
   assert.equal(options.applyRowSize, environment.applyRowSize);
+  assert.equal(options.setNativeTheme, undefined, "the macOS title bar is part of the toolbar");
 });
 
 test("Row size is a Compact and Comfortable choice in Settings, between Theme and Zoom", () => {
@@ -449,6 +450,28 @@ test("Auto follows the system appearance and a fixed theme ignores it", () => {
   h.dom.media.matches = true;
   h.systemChange();
   assert.equal(h.isDark(), false);
+});
+
+test("the title bar takes a chosen theme and keeps it when the system theme changes", async () => {
+  const h = settingsHarness();
+  assert.deepEqual(h.log.nativeThemes, [], "theme-init.js already set it at startup");
+  h.radios.dark.checked = true;
+  h.themeGroup.emit("change", { target: { name: "theme", value: "dark" } });
+  h.themeGroup.emit("change", { target: { name: "other", value: "light" } });
+  assert.deepEqual(h.log.nativeThemes, ["dark"]);
+  h.systemChange();
+  assert.deepEqual(h.log.nativeThemes, ["dark", "dark"]);
+  h.radios.dark.checked = false;
+  h.radios.auto.checked = true;
+  h.themeGroup.emit("change", { target: { name: "theme", value: "auto" } });
+  h.systemChange();
+  assert.deepEqual(h.log.nativeThemes, ["dark", "dark", "auto"], "Auto leaves the title bar to the system");
+
+  const failing = settingsHarness({ nativeThemeFails: true });
+  failing.themeGroup.emit("change", { target: { name: "theme", value: "dark" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failing.isDark(), true);
+  assert.deepEqual(failing.log.warnings, [["Could not apply the theme to the title bar", "no title bar"]]);
 });
 
 test("the settings stylesheet marks the chosen theme and suspends transitions while it changes", () => {

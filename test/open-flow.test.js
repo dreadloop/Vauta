@@ -26,7 +26,7 @@ function pickerHarness({ platform = "MacIntel", blocked = false, renameInProgres
     return elements.get(selector);
   };
   const context = {
-    navigator: { platform }, document: {}, $: element, startupRecoveryBlocked: blocked, filenameRenameInProgress: renameInProgress,
+    isMacOS: platform.startsWith("Mac"), document: {}, $: element, startupRecoveryBlocked: blocked, filenameRenameInProgress: renameInProgress,
     openDirectory: element("#open-directory"), openMusicEmpty: element("#open-music-empty"),
     pickFilesEmpty: element("#pick-files-empty"), pickFoldersEmpty: element("#pick-folders-empty"),
     invoke: async command => { events.push(["invoke", command]); return invoke(command); },

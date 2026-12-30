@@ -7,7 +7,7 @@ import path from "node:path";
 import { runResourceLimits } from "./resource-limits.e2e.js";
 import { runAuthoritativeRecovery, runRecoveryPresentation, runUncertainSaveRecovery } from "./recovery.e2e.js";
 import { runAuthoritativeRemove, runAuthoritativeSave, runExternalChange, runMissingPeer } from "./save-failures.e2e.js";
-import { runArtworkDropTarget, runMacosFileDropRouting, runFinderArtworkPaste, runBmpArtworkDrop, runArtworkClipboardPaste, runRowCopyWithCover, runArtworkReplacement, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement } from "./artwork.e2e.js";
+import { runArtworkDropTarget, runMacosFileDropRouting, runCopiedArtworkFilePaste, runBmpArtworkDrop, runArtworkClipboardPaste, runRowCopyWithCover, runArtworkReplacement, runAuthoritativeArtwork, runAuthoritativeArtworkReplacement } from "./artwork.e2e.js";
 import { runBatchEditing } from "./batch-editing.e2e.js";
 import { runCoverExtraction, runCoverPreview } from "./cover-preview.e2e.js";
 import { createFixture, removeFixtureDirectory } from "./mp3-fixture.js";
@@ -299,16 +299,12 @@ await runJourney(
   runArtworkClipboardPaste,
   { batchSize: 2 },
 );
-if (process.platform === "darwin") {
-  await runJourney(
-    "Vauta copied a row with its cover, pasted both onto another track's row or Art cell as one undo step, and saved them without changing audio.",
-    runRowCopyWithCover,
-    { batchSize: 2 },
-  );
-}
-if (process.platform === "darwin") {
-  await runInFormat("FLAC", "Vauta pasted the Finder artwork file instead of its icon and rejected invalid file copies.", runFinderArtworkPaste);
-}
+await runJourney(
+  "Vauta copied a row with its cover, pasted both onto another track's row or Art cell as one undo step, and saved them without changing audio.",
+  runRowCopyWithCover,
+  { batchSize: 2 },
+);
+await runInFormat("FLAC", "Vauta pasted a copied image file instead of its icon and rejected invalid file copies.", runCopiedArtworkFilePaste);
 await runJourney("Vauta dropped BMP artwork, saved a normalized cover, and reopened it without changing audio.", runBmpArtworkDrop);
 await runJourney("Vauta highlighted the exact artwork drop target across native resize, zoom, and row edges, then saved only the release row.", runArtworkDropTarget, { batchSize: 6 });
 if (process.platform === "darwin") await runJourney("Vauta routed macOS browser drops to artwork or audio imports, including folders, without importing image files.", runMacosFileDropRouting, {batchSize: 6});

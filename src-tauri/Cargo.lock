@@ -4671,8 +4671,10 @@ dependencies = [
 name = "vauta"
 version = "1.4.4"
 dependencies = [
+ "arboard",
  "dispatch2",
  "flate2",
+ "gtk",
  "id3",
  "image",
  "libc",
@@ -4693,6 +4695,8 @@ dependencies = [
  "unicode-casefold",
  "unicode-normalization",
  "walkdir",
+ "webview2-com",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

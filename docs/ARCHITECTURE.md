@@ -65,7 +65,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/tag_fields.rs` | The editable tag field registry (`TagField`, IPC keys, labels, kinds), `TagValues` and its flat serde form, and the shared value rules (`canonical_value`, `requested_number`, `is_valid_date`, `split_values`); a test holds `tagFieldDefinitions` in `track-state.js` to the same list |
 | `src-tauri/src/save_transaction.rs` | The save protocol: request and result types, `admit_save_tracks`, `SaveSourceFingerprint`, the preparation manifest, `prepare_save_at`, `save_tracks_blocking`, the journal record types, rollback, committed cleanup, the save half of startup recovery (`recover_save_transactions_with_decisions` and `recover_save_preparations`), the `save_tracks` command (registered in `lib.rs` as `save_transaction::save_tracks`), and the end-to-end save delay. Imports and the parsed-tag cache read `SaveSourceFingerprint` from it, and its tests cover preparation in every format, source revisions, journals, rollback, cleanup, and recovery |
 | `src-tauri/src/journal.rs` | Journal mechanics shared by the save and rename transactions: durable record files, phase markers, the recovery scan, and their ordering rules |
-| `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename, and idempotent file removal. It also reads and atomically replaces the small preference files for zoom and window geometry |
+| `src-tauri/src/fs_durable.rs` | Durable filesystem primitives used by saves, renames, and the audio writers: unique `.vauta-*` transaction names, directory sync, no-overwrite rename and its fallback, file manager attributes, and idempotent file removal. It also reads and atomically replaces the small preference files for zoom and window geometry |
 | `src-tauri/src/filename_rules.rs` | Filename rules shared by saves and the formatter: portable path identity keys, filename problem reasons, extension preservation, destination inspection, and the destination conflict queue |
 | `src-tauri/src/artwork.rs` | Artwork limits and decoding, JPEG normalization, the per-session temporary cover folder and its cleanup, grid thumbnails and their cache, clipboard images, cover export, and the artwork-only IPC commands (registered in `lib.rs` as `artwork::<name>`). Saves call its file reader and session-folder check; the save protocol itself is in `save_transaction.rs` |
 | `src-tauri/src/import.rs` | The FIFO import queue and its coordinator, folder and file scanning, the parallel tag-read workers (`track_info`), progress events, and the file and folder pickers (registered in `lib.rs` as `import::<name>`). Imports reach `is_ignored_discovered_entry` and `MAX_IMPORTED_TRACKS` in `lib.rs`, `SaveSourceFingerprint` in `save_transaction.rs`, and the session file registry in `session.rs`; `FileMutationCoordinator::enqueue_import` stays in `session.rs` so it can hold the mutation lifecycle lock while it enqueues |
@@ -77,18 +77,23 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters; also restores same-type pictures and timed lyrics the ID3 parser drops |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
 | `src-tauri/src/quit_macos.rs` | Quits that macOS delivers itself (Dock, Apple Events, logout, restart, shutdown): the added `applicationShouldTerminate:` and its one reply per request |
+| `src-tauri/src/quit_windows.rs` / `src-tauri/src/quit_linux.rs` | Holding the end of a Windows or Linux session while edits are unsaved |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback, and the pasteboard change count |
+| `src-tauri/src/clipboard_linux.rs` | Clipboard text through GTK, the copy ID that stands in for a change count, and copied files on Linux |
+| `src-tauri/src/clipboard_windows.rs` | The clipboard sequence number and copied files on Windows |
+| `src-tauri/src/browser_keys_windows.rs` | Turning off WebView2's own shortcuts, such as F5 and Ctrl+P |
 | `src-tauri/src/test_support.rs` | Test-only fixture builders that more than one module's tests share: a disposable directory, MP3 payloads with and without tags, and a JPEG encoder |
 | `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction (rollback and cleanup; journal mechanics are in `journal.rs`), and recovery tests |
 | `src-tauri/tauri.conf.json` | Window, packaged frontend assets, CSP, asset scope, icons, and bundle settings |
-| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and MP3, M4A, and FLAC file associations, and the Linux package details and license notices |
+| `src-tauri/tauri.{windows,linux}.conf.json` | Windows/Linux icon selection and package details, and the Linux file associations and license notices |
+| `src-tauri/windows/installer.nsh` | The Windows installer's Open with entries for MP3, M4A, and FLAC files |
 | `src-tauri/tauri.adhoc.conf.json` | Explicit ad hoc signing for the macOS release command |
 | `scripts/release-macos.mjs` | Apple Silicon production packaging, bundle checks, ZIP, and checksums |
 | `scripts/release-linux.mjs` | x86-64 `.deb` and `.rpm` packaging, package checks, and checksums |
 | `scripts/publication-privacy.mjs` | Release byte checks for private build paths and identifying PNG metadata |
 | `src-tauri/icons/signal-label.svg` / `scripts/generate-icons.mjs` | Editable app mark and regeneration of desktop/frontend icon files through the existing Tauri CLI |
 | `about.toml` / `scripts/licenses.hbs` | Dependency license selection and notice generation for the macOS and Linux downloads |
-| `.github/workflows/` | Standard quality checks, gated draft macOS releases, and Linux packages for published releases |
+| `.github/workflows/` | Standard quality checks, a manual Windows build and test, gated draft macOS releases, and Linux packages for published releases |
 | `.github/dependabot.yml` | Monthly dependency and Actions update proposals |
 | `src-tauri/capabilities/default.json` | Explicit narrow frontend permissions for both webviews |
 | `src-tauri/capabilities-e2e/e2e.json` | Test-only webview permissions, loaded only for `e2e` builds |
@@ -391,8 +396,8 @@ JavaScript invokes these Rust commands:
 | `read_macos_drop_paths` | Consume the actual native drag snapshot and verify its browser filenames |
 | `copy_cover_art_to_clipboard` | Decode artwork and use Tauri's native clipboard |
 | `write_text_to_clipboard` / `read_text_from_clipboard` | Provide explicit toolbar and context-menu text clipboard operations |
-| `clipboard_change_count` | Return the macOS pasteboard change count, or `null` on other platforms, so a paste can tell whether the clipboard still holds what Vauta last wrote |
-| `paste_cover_art_from_clipboard` | Read a macOS clipboard image-file reference or native bitmap, validate it, and persist temporary artwork |
+| `clipboard_change_count` | Return a number that changes with the clipboard's contents, or `null` when it cannot be read, so a paste can tell whether the clipboard still holds what Vauta last wrote |
+| `paste_cover_art_from_clipboard` | Read a copied image file or native bitmap, validate it, and persist temporary artwork |
 | `remove_temp_cover_images` | Delete only files owned by this process's cover directory |
 | `take_pending_open_paths` | Atomically mark the frontend ready and drain OS-opened paths |
 | `startup_recovery_status` | Return the bounded recovery state before the window is revealed |
@@ -400,7 +405,8 @@ JavaScript invokes these Rust commands:
 | `show_startup_recovery_files` | Reveal Vauta's recovery directory in the platform file manager |
 | `reveal_window` | Reveal the current Vauta window after its themed frame is ready |
 | `get_zoom` / `set_zoom` / `step_zoom` | Read/select/step application-wide zoom; only main and formatter callers, 80–150% in ten-point steps |
-| `set_document_edited` | Set the editor's native unsaved-change indicator on macOS; a no-op on other platforms |
+| `set_document_edited` | Set the editor's native unsaved-change indicator: the close button's dot on macOS, a dot in the title elsewhere. Off macOS it also starts or stops holding the session open |
+| `set_window_theme` | Give the Windows and Linux title bars the chosen theme, or the system's for `auto` |
 | `save_tracks` | Run the blocking transactional save worker |
 | `open_filename_formatter` | Focus or create the single Automatic Filename Formatter window |
 | `close_filename_formatter` | Destroy that window after confirming no filename rename transaction is active |
@@ -412,7 +418,7 @@ JavaScript invokes these Rust commands:
 | `decline_quit` | Tell macOS that the editor is staying open for now; a no-op when macOS is not waiting and on other platforms |
 
 The `e2e` feature additionally exposes bounded test-only commands, including
-`get_e2e_document_edited` for checking macOS `NSWindow.isDocumentEdited`. The
+`get_e2e_document_edited` for checking macOS `NSWindow.isDocumentEdited` or the title's dot. The
 release helper rejects every command listed in its tested `e2eCommands` list.
 
 Rust emits:
@@ -527,7 +533,7 @@ most 512 paths per request and recomputes reachability before each batch; native
 count and text validation happens before any deletion.
 
 Parsed format-specific metadata is cached for preview and full-quality extraction by path plus a
-length, modification-time, and (on Unix) device and inode fingerprint, so scrolling and repeated operations do not
+length, modification-time, volume, and file-number fingerprint (device and inode on Unix), so scrolling and repeated operations do not
 re-read and re-parse the full metadata (including all embedded-art bytes) on every request.
 The parsed-tag cache (`tag_cache.rs`) is bounded in both entries and retained bytes. Its retained
 weight includes every owned frame string, byte buffer, collection, nested frame,
@@ -538,9 +544,9 @@ path a save can rewrite on every exit path of the save transaction. Invalidation
 advances a cache generation, and a miss rechecks both that generation and the file
 fingerprint after parsing before insertion, so an in-flight older read cannot
 repopulate the cache after a save. A later preview or extraction therefore cannot
-read data older than the latest save. The inode keeps a rename that swaps two
+read data older than the latest save. The file number keeps a rename that swaps two
 same-size, same-mtime files, inside or outside Vauta, from serving the other
-file's artwork. Windows has no inode in the fingerprint.
+file's artwork.
 
 `cover-store.js` allows four concurrent cover loads and 128 pending requests. Visible
 preview work is disposable; full extraction, copy, edit, and preview operations
@@ -559,7 +565,8 @@ notice per session.
 
 Keyboard clipboard events and explicit toolbar/context-menu actions share the same
 frontend copy/paste commands. Explicit actions use the native clipboard plugin on
-a blocking worker. Text copy measures encoded UTF-8 bytes while serializing and
+a blocking worker. On Linux, text goes through GTK instead, because the plugin always
+uses X11 and so reaches a Wayland desktop's clipboard only through its X11 copy. Text copy measures encoded UTF-8 bytes while serializing and
 aborts without writing partial text above 4 MiB. Paste snapshots the selected track
 objects before reading the clipboard so sorting or incremental imports cannot
 redirect an asynchronous edit. Parsed input and the resulting update plan are both
@@ -576,8 +583,11 @@ the only clipboard snapshot. Copy fails and writes nothing if the cover cannot b
 extracted. `replaceClipboardRowCopy` releases the previous snapshot's reference
 through the active-path protocol, so the file survives source removal and history
 eviction until the next Vauta copy replaces it, a paste finds a different change
-count, or a lone cover copy replaces the clipboard. Off macOS the command returns
-`null`, no snapshot is kept, and paste is text only. Paste keeps the snapshot's cover
+count, or a lone cover copy replaces the clipboard. macOS and Windows count clipboard
+changes themselves. Linux does not, so `clipboard_linux.rs` adds a private format with
+the process ID and a copy number to each text it writes and reads that number back; any
+other copy reads as 0. When the count is `null`, no snapshot is kept and paste is text
+only. Paste keeps the snapshot's cover
 only when `rowCopyMatchesClipboard` finds the same change count and the same text,
 and `rowCopyCoverTracks` limits it to selected destination Art cells that the pasted
 Art column fills. `pasteTextWithRowCover` validates the text first, then runs
@@ -677,7 +687,8 @@ drops, directories, and filename mismatches without changing fixture audio bytes
 On macOS, clipboard file URLs take precedence over TIFF data because Finder's TIFF
 can represent the file icon. Exactly one local file is read through the same bounded
 validation/normalization pipeline as dropped artwork; invalid file copies fail
-without falling back to an icon. Bitmap-only clipboard data uses the native image
+without falling back to an icon. Linux (`text/uri-list` and the file managers' own
+formats, through GTK) and Windows (`CF_HDROP`) follow the same rule. Bitmap-only clipboard data uses the native image
 pipeline. User-supplied BMP, JPEG, PNG, or WebP can be decoded; safe compliant
 JPEG is preserved, otherwise the image is re-encoded at quality 88 and
 resized to fit within 3000×3000. GIF decoding is not compiled in; a safe embedded
@@ -706,9 +717,8 @@ keeps ownership of its artwork.
 The cover-art dialogs and the Windows and Linux Open file and folder pickers start
 from `file_dialog` in `lib.rs` inside an async command. Tauri runs synchronous
 commands on the main thread, and on Linux rfd waits for the desktop portal there, so
-a synchronous picker froze the window until it closed. On Linux the dialog is also
-attached to the window that opened it, so the portal centers it over that window and
-keeps it above. On macOS, `file_dialog` sets no parent and rfd opens its dialogs as
+a synchronous picker froze the window until it closed. On Linux and Windows the dialog
+is also attached to the window that opened it, so it stays above that window. On macOS, `file_dialog` sets no parent and rfd opens its dialogs as
 sheets on the main window. The macOS Open command does not use `file_dialog`:
 `select_music_paths` runs one `NSOpenPanel` modally, so a single panel can choose
 files and folders together.
@@ -921,7 +931,10 @@ into the exact `.staged` path already recorded in the preparation manifest; they
 do not create an additional unrecorded rewrite file,
 so every frame byte is retained without buffering the audio payload. The staged
 file starts with private Unix permissions and inherits the source's file permissions
-before installation, matching MP3/M4A copy-based staging. A front-cover
+before installation, matching MP3/M4A copy-based staging. Staging also copies what file
+managers keep beside the contents, such as tags and ratings: the `user.*` extended
+attributes on Linux, and every extended attribute for FLAC on macOS, where the system's
+file copy already keeps them for MP3 and M4A. A front-cover
 picture is preferred for display. A new cover replaces the shown picture and any
 other front cover, and clearing the cover removes every picture; see
 [Artwork](SAFETY_INVARIANTS.md#artwork) rule 2.
@@ -952,13 +965,17 @@ record, rollback, committed cleanup, and preparation manifest are in `save_trans
    manifest removed. Early exits clean exact recorded paths and retain the manifest
    if any cleanup fails.
 3. Every original is renamed to a unique sibling `.backup`. Source size and
-   modification time (plus device/inode on Unix) are checked after metadata reads,
+   modification time, volume, and file number are checked after metadata reads,
    after staging, immediately before the move, and against the resulting backup.
    Detected external changes abort the transaction. The imported/saved revision also
    detects changes made while the file sat in the editor. These checks do not lock out
    other applications or detect every same-size/timestamp-preserving write.
 4. Directories are flushed, then an `installing` marker is persisted.
-5. Every staged file is moved to its target with a no-overwrite primitive.
+5. Every staged file is moved to its target with a no-overwrite primitive. Some
+   filesystems have none: NTFS and NFS on Linux, and exFAT and FAT32 on macOS. There
+   `fs_durable.rs` creates an empty file at the target, which fails if anything is
+   there, and renames over that. A crash between the two leaves an empty file, so
+   rollback first deletes an empty target whose source still exists.
 6. Directories are flushed, then a `commit` marker is persisted.
 7. Backups, staging files, journal, and markers are removed.
 
@@ -1136,6 +1153,8 @@ title bar, and Windows' invisible resize borders) and keeps the whole outer fram
 the monitor work area it overlaps most, moved and shrunk just enough to fit. The
 960×480 minimum applies to the inner size, like `minWidth` and `minHeight`. It sets
 the position before the size, so a logical size uses the target monitor's scale.
+On Linux, sizes come from GTK, because on Wayland tao counts the title bar and shadow
+that GTK draws as content, and a restored window would grow on every launch.
 With no overlapping display, the window keeps its size within its current display
 and is centered there. A missing, oversized (over 1024 bytes), non-regular, invalid,
 or out-of-range file keeps the size from `tauri.conf.json` at the platform's
@@ -1228,7 +1247,9 @@ gives narrower CSS viewports, down to 640 CSS pixels at 960 points and 150%. On 
 window uses an overlay title bar with its visible title hidden. Standard native
 traffic lights sit at the left of the fixed 48-CSS-pixel toolbar. The main-window
 configuration override lives in the macOS branch of `run()`; Windows and Linux
-retain their native title bars. AppKit button sizes and spacing stay unchanged.
+retain their native title bars, which take the theme chosen in Settings: `theme-init.js`
+sets it before the window appears, and `settings-panel.js` after each change. Their title
+gets a dot while edits are unsaved. AppKit button sizes and spacing stay unchanged.
 Native startup, resize, zoom application, and unsaved-marker changes center the
 controls vertically against the zoomed toolbar. AppKit resets the controls when
 `setDocumentEdited` changes, so alignment first runs any pending title bar
@@ -1309,6 +1330,17 @@ declined logout, restart, or shutdown is cancelled, and the user starts it again
 after resolving the edits; with nothing unsaved it continues. If the frontend does
 not answer within 5 seconds, the quit is declined, because an unresponsive editor
 may hold unsaved edits.
+
+Windows asks each window with `WM_QUERYENDSESSION` before it signs out, restarts, or
+shuts down, and tao answers yes. `quit_windows.rs` answers no while the editor has
+unsaved edits or a file operation runs, gives Windows the reason to show
+(`ShutdownBlockReasonCreate`), and emits `exit-requested` so the prompt is ready.
+A Linux session ends without asking windows at all, so `quit_linux.rs` registers a
+logout inhibitor as soon as the first edit is unsaved and removes it once none is. It
+calls the GNOME session manager directly, because GNOME lists only apps it can match to
+a `.desktop` file and GTK has no application ID to send. Otherwise it uses
+GTK's own request, which reaches Xfce's session manager, or the desktop portal in a
+sandbox.
 
 The Content Security Policy permits only packaged content,
 Tauri IPC, local asset images, and data images. Asset-protocol access is scoped to

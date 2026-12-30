@@ -1,5 +1,5 @@
 import { installZoomControls } from "./zoom.js";
-import { countText, errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, isDarkTheme, resolveTheme } from "./track-state.js";
+import { countText, errorDetails, errorPresentation, filenameSchemeError, filenameSchemeFields, formatterCounts, formatterEntryMatchesFilter, formatterStatusLabel, formatSchemeExample, insertFilenameSchemeField, isDarkTheme, readablePath, resolveTheme } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 // Must match the refusal in begin_filename_rename (src-tauri/src/lib.rs).
@@ -151,7 +151,7 @@ function renderRows() {
     row.className = `result-row row-${entry.status}`;
     row.dataset.sourcePath = entry.sourcePath;
     row.setAttribute("role", "row");
-    row.title = entry.sourcePath;
+    row.title = readablePath(entry.sourcePath);
     const status = document.createElement("span");
     status.className = `result-status status-${entry.status}`;
     status.setAttribute("role", "cell");
@@ -159,7 +159,7 @@ function renderRows() {
     const current = document.createElement("span");
     current.className = "result-cell filename";
     current.setAttribute("role", "cell");
-    current.textContent = entry.currentFilename || entry.sourcePath;
+    current.textContent = entry.currentFilename || readablePath(entry.sourcePath);
     const proposal = document.createElement("span");
     proposal.className = "result-cell proposal";
     proposal.setAttribute("role", "cell");
@@ -188,7 +188,7 @@ function renderRows() {
       details.textContent = "Details";
       details.dataset.rowAction = "details";
       details.dataset.sourcePath = entry.sourcePath;
-      details.setAttribute("aria-label", `Details for ${entry.currentFilename || entry.sourcePath}`);
+      details.setAttribute("aria-label", `Details for ${entry.currentFilename || readablePath(entry.sourcePath)}`);
       details.onclick = () => showDetails(explanation.detail, details, "row", entry.sourcePath);
       proposal.append(details);
     }
@@ -206,7 +206,7 @@ function renderRows() {
     removeIcon.append(removePath);
     remove.append(removeIcon);
     remove.title = "Remove from preview";
-    remove.setAttribute("aria-label", `Remove ${entry.currentFilename || entry.sourcePath} from preview`);
+    remove.setAttribute("aria-label", `Remove ${entry.currentFilename || readablePath(entry.sourcePath)} from preview`);
     remove.dataset.rowAction = "remove";
     remove.dataset.sourcePath = entry.sourcePath;
     remove.disabled = locked();

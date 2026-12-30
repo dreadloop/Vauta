@@ -1,5 +1,5 @@
 #[cfg(not(target_os = "windows"))]
-use crate::fs_durable::sync_directory;
+use crate::fs_durable::{copy_extended_attributes, sync_directory};
 use crate::tag_fields::{
     canonical_value, is_valid_date, requested_number, TagField, VALUE_SEPARATOR,
 };
@@ -415,7 +415,13 @@ impl AudioMetadata {
             fs::copy(source, staged).map_err(|error| {
                 format!("Could not prepare a temporary copy of the file: {error}")
             })?;
-            self.write_to_path(staged)
+            self.write_to_path(staged)?;
+            // fs::copy already keeps them on macOS and Windows.
+            #[cfg(target_os = "linux")]
+            if let (Ok(source), Ok(staged)) = (File::open(source), File::open(staged)) {
+                copy_extended_attributes(&source, &staged);
+            }
+            Ok(())
         }
     }
 
@@ -1713,6 +1719,9 @@ fn write_flac_staged(tag: &FlacTag, path: &Path, staged: &Path) -> Result<(), St
         .map_err(|error| format!("Could not write FLAC metadata: {error}"))?;
     std::io::copy(&mut source, &mut output)
         .map_err(|error| format!("Could not preserve FLAC audio frames: {error}"))?;
+    // Before the permissions, because a read-only file takes no attributes.
+    #[cfg(unix)]
+    copy_extended_attributes(&source, &output);
     let permissions = source
         .metadata()
         .map_err(|error| format!("Could not read FLAC file permissions: {error}"))?

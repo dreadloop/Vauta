@@ -127,7 +127,8 @@ Use:
 - **Ctrl/Cmd+Shift+F** to find and replace track values;
 - **Ctrl/Cmd+A** to select all editable cells;
 - **Ctrl/Cmd+R** to revert selected cells to their latest saved values;
-- **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo;
+- **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo and redo, or **Ctrl+Y** to redo on
+  Windows and Linux;
 - **Cmd+,** on macOS to open or close Settings;
 - **Ctrl/Cmd+/** to open or close the keyboard shortcuts sheet; and
 - a column-heading button to cycle ascending, descending, and original import
@@ -399,11 +400,11 @@ rows. Quotes around plain text, as in `"Heroes"`, stay part of the value. Text w
 line breaks but no tabs, such as lyrics copied from a web page, pastes as one value
 when every selected cell is Comment or Lyrics.
 
-On macOS, copying one row with its Art cell and other cells selected also copies
+Copying one row with its Art cell and other cells selected also copies
 the cover. Pasting that copy onto selected Art cells in other rows sets their
 covers along with the text, as one undo step. Art cells you leave unselected keep
 their covers. The cover is pasted only while the clipboard still holds that copy;
-after another app or a later copy replaces it, and on other platforms, Paste fills
+after another app or a later copy replaces it, Paste fills
 text only. Pasting onto selected Art cells alone also sets the cover and fills the
 cells to their right from the copied text, as any paste fills from its first cell.
 
@@ -464,9 +465,9 @@ In the preview:
 Select
 exactly one Art cell and use Copy or **Ctrl/Cmd+C** to copy its image to the
 system clipboard. Select one or more Art cells and use Paste or **Ctrl/Cmd+V**
-to paste the clipboard image. On macOS, you can also copy one BMP, PNG, JPEG, or
-WebP file in Finder and paste it into the selected Art cells. Vauta reads the
-image file rather than Finder's file icon. Multiple-file copies are rejected.
+to paste the clipboard image. You can also copy one BMP, PNG, JPEG, or
+WebP file in Finder, File Explorer, or a Linux file manager and paste it into the
+selected Art cells. Vauta reads the image file rather than its icon. Multiple-file copies are rejected.
 If you never change a track's cover art, all existing embedded images are preserved.
 Changing the cover replaces the image shown in the Art cell and any other front
 cover. Other embedded images, such as a back cover or booklet pages, stay in the file.
@@ -478,7 +479,8 @@ The **Save all** button or **Ctrl/Cmd+S** writes only dirty tracks. Its label
 reads **Saving…** while a save runs and **Save all** otherwise. The button turns blue while any track has unsaved changes, and the
 status bar shows how many tracks those are. Changed cells also carry an amber
 corner earmark. On macOS, the red window close button also shows the native
-unsaved-change dot while any track is dirty. Saving, undoing, or reverting all
+unsaved-change dot while any track is dirty. On Windows and Linux, the window title
+shows a dot instead. Saving, undoing, or reverting all
 changes clears it; failed or partially saved edits keep it visible.
 Vauta ignores clicks and edits while a save runs. A save that is still running
 after half a second shows a progress dialog that counts tracks as Vauta prepares their new files, then as
@@ -512,6 +514,10 @@ On macOS, the same prompt appears when you choose Quit from the Dock menu or ano
 app asks Vauta to quit. If you log out, restart, or shut down with unsaved changes,
 Vauta cancels it and shows the prompt. Start it again once you have saved or discarded
 the changes.
+On Windows, signing out, restarting, or shutting down with unsaved changes stops on a
+screen that names Vauta. Choose **Cancel** there to go back to the prompt. On Linux,
+desktops such as GNOME list Vauta as having unsaved changes before they end the
+session. Other desktops may close it without a warning.
 A close request received during a save or automatic filename
 transaction waits for it to finish and surfaces any errors before asking again.
 
@@ -541,6 +547,7 @@ transaction waits for it to finish and surfaces any errors before asking again.
   **Vauta > Settings…** or **Cmd+,** on macOS, to choose the
   **Auto**, **Light**, or **Dark** theme, the **Compact** or **Comfortable** row
   size, **Zoom**, and the **Spotify**, **Apple Music**, or **Custom** tag layout. Auto follows the operating system's appearance as it changes.
+  The title bar uses the same theme.
   Compact rows are 32 pixels tall with 24-pixel cover art; Comfortable rows are
   44 pixels tall with 36-pixel cover art and keep the top visible row in place
   when you switch.

@@ -69,12 +69,18 @@ test("clipboard copying uses the cross-platform Tauri plugin", async () => {
 });
 
 test("packaged Windows and Linux builds register MP3, M4A, and FLAC file opening", async () => {
-  for (const platform of ["windows", "linux"]) {
-    const config = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", `tauri.${platform}.conf.json`), "utf8"));
-    assert(config.bundle.fileAssociations.some(association => association.ext.includes("mp3")), `${platform} MP3 association is missing`);
-    assert(config.bundle.fileAssociations.some(association => association.ext.includes("m4a") && association.mimeType === "audio/mp4"), `${platform} M4A association is missing`);
-    assert(config.bundle.fileAssociations.some(association => association.ext.includes("flac") && association.mimeType === "audio/flac"), `${platform} FLAC association is missing`);
+  const linux = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", "tauri.linux.conf.json"), "utf8"));
+  assert.deepEqual(linux.bundle.fileAssociations.map(({ ext, mimeType }) => [ext, mimeType]),
+    [[["mp3"], "audio/mpeg"], [["m4a"], "audio/mp4"], [["flac"], "audio/flac"]]);
+
+  // Tauri's own Windows associations would replace the default app for these files.
+  const windows = JSON.parse(await readFile(path.join(projectRoot, "src-tauri", "tauri.windows.conf.json"), "utf8"));
+  assert.equal(windows.bundle.fileAssociations, undefined);
+  const hooks = await readFile(path.join(projectRoot, "src-tauri", windows.bundle.windows.nsis.installerHooks), "utf8");
+  for (const macro of ["VAUTA_OFFER_FOR", "VAUTA_WITHDRAW_FOR"]) {
+    assert.deepEqual([...hooks.matchAll(new RegExp(`!insertmacro ${macro} "(\\w+)"`, "g"))].map(match => match[1]), ["mp3", "m4a", "flac"]);
   }
+  assert.match(hooks, /WriteRegStr SHCTX "Software\\Classes\\\.\$\{TYPE\}\\OpenWithProgids" "Vauta\.Audio" ""/);
 
   const rust = await readFile(path.join(projectRoot, "src-tauri", "src", "lib.rs"), "utf8");
   // Both launch paths forward the rejected count of non-Unicode arguments, and the

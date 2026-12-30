@@ -7,8 +7,9 @@ const source = await readFile(new URL("../../theme-init.js", import.meta.url), "
 // the window load event and step the timers it schedules. requestAnimationFrame
 // is deliberately missing: hidden native windows can throttle frames forever, so
 // the script must not use one.
-export function themeInitHarness({ invoke = async () => ({ blocked: false, issues: [] }) } = {}) {
+export function themeInitHarness({ invoke = async () => ({ blocked: false, issues: [] }), platform = "MacIntel", storedTheme = null } = {}) {
   const calls = [];
+  const commandArguments = [];
   const listeners = new Map();
   const timers = [];
   const dispatched = [];
@@ -22,10 +23,10 @@ export function themeInitHarness({ invoke = async () => ({ blocked: false, issue
     matchMedia: () => ({ matches: false }),
     addEventListener: (name, handler) => listeners.set(name, handler),
     dispatchEvent: event => { dispatched.push(event); return true; },
-    __TAURI__: { core: { invoke: async command => { calls.push(command); return invoke(command, calls.filter(name => name === command).length); } } },
+    __TAURI__: { core: { invoke: async (command, args) => { calls.push(command); if (args) commandArguments.push([command, { ...args }]); return invoke(command, calls.filter(name => name === command).length); } } },
   };
   const context = vm.createContext({
-    window, document: { documentElement }, localStorage: { getItem: () => null },
+    window, document: { documentElement }, navigator: { platform }, localStorage: { getItem: key => (key === "vauta-theme" ? storedTheme : null) },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     setTimeout: (callback, delay = 0) => { timers.push({ callback, delay }); return timers.length; },
     console: { error: (...args) => errors.push(args) },
@@ -35,7 +36,7 @@ export function themeInitHarness({ invoke = async () => ({ blocked: false, issue
 
   async function flush() { for (let round = 0; round < 5; round++) await new Promise(resolve => setImmediate(resolve)); }
   return {
-    calls, dispatched, errors, documentElement, timers,
+    calls, commandArguments, dispatched, errors, documentElement, timers,
     hasLoadListener: () => listeners.has("load"),
     fire: name => listeners.get(name)(),
     fireLoad: () => listeners.get("load")(),

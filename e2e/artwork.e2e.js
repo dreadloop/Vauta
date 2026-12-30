@@ -241,7 +241,7 @@ export async function runBmpArtworkDrop(browser, fixture) {
   assert.deepEqual(fixture.read(fixture.fixturePath).artwork, saved.artwork);
 }
 
-export async function runFinderArtworkPaste(browser, fixture) {
+export async function runCopiedArtworkFilePaste(browser, fixture) {
   await browser.waitForText("#track-count", "1 track");
   const before = fixture.read(fixture.fixturePath);
   const artwork = path.join(fixture.directory, "Café #%.PNG");

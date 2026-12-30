@@ -261,7 +261,6 @@ mod tests {
         SaveSourceFingerprint {
             length,
             modified,
-            #[cfg(unix)]
             identity: (0, 0),
         }
     }
@@ -518,7 +517,9 @@ mod tests {
         tag.remove_all_pictures();
         tag.add_frame(front_cover(replacement_cover.clone()));
         tag.write_to_path(&path, Version::Id3v24).unwrap();
-        fs::File::open(&path)
+        fs::File::options()
+            .write(true)
+            .open(&path)
             .unwrap()
             .set_modified(original_modified + Duration::from_secs(1))
             .unwrap();
@@ -529,7 +530,6 @@ mod tests {
         assert_eq!(audio_payload(&path), audio);
     }
 
-    #[cfg(unix)]
     #[test]
     fn parsed_tag_cache_misses_when_a_rename_swaps_same_size_files_with_equal_mtimes() {
         let root = TestDirectory::new();
@@ -542,7 +542,9 @@ mod tests {
         write_tagged_mp3(&first, vec![front_cover(first_cover.clone())]);
         write_tagged_mp3(&second, vec![front_cover(second_cover.clone())]);
         let modified = fs::metadata(&first).unwrap().modified().unwrap();
-        fs::File::open(&second)
+        fs::File::options()
+            .write(true)
+            .open(&second)
             .unwrap()
             .set_modified(modified)
             .unwrap();
@@ -557,8 +559,8 @@ mod tests {
             parsed_tag_from_cache_with(&first_string, &cache, read_parsed_tag).unwrap();
         assert_eq!(before.artwork().unwrap(), first_cover);
 
-        // rename(2) keeps each file's length and mtime, so only the inode
-        // distinguishes what the path names afterward.
+        // A rename keeps each file's length and mtime, so only the
+        // identity distinguishes what the path names afterward.
         let parked = root.0.join("parked.mp3");
         fs::rename(&first, &parked).unwrap();
         fs::rename(&second, &first).unwrap();

@@ -1,6 +1,5 @@
-// Read the actual NSWindow property, rather than a frontend mirror.
+// Read the actual NSWindow property or window title, rather than a frontend mirror.
 export async function waitForDocumentEdited(browser, edited) {
-  if (process.platform !== "darwin") return;
   await browser.waitUntil(async () => {
     const result = await browser.executeAsync(`
       const done = arguments[arguments.length - 1];

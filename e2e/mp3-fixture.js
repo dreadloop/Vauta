@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -45,7 +45,7 @@ function audioHash(audio) {
 }
 
 export function createFixture({ withArtwork = false, withFilenameConflict = false, withImportDetails = false, withAppleMetadata = false, batchSize = 1 } = {}) {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "vauta-e2e-"));
+  const directory = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "vauta-e2e-"));
   const fixturePath = path.join(directory, "Golden Path.mp3");
   const originalArtwork = withArtwork
     ? readFileSync(new URL("./original-artwork.png", import.meta.url))

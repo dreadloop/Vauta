@@ -14,7 +14,7 @@ test("native file dialogs start from the shared async dialog builder", async () 
   const builder = lib.match(/pub\(crate\) fn file_dialog\(window: &tauri::WebviewWindow\) -> rfd::AsyncFileDialog \{[\s\S]+?\n\}/)?.[0];
   assert(builder, "the shared file dialog builder was not found");
   assert.match(builder, /rfd::AsyncFileDialog::new\(\)/);
-  assert.match(builder, /#\[cfg\(target_os = "linux"\)\]\s*let dialog = dialog\.set_parent\(window\);/);
+  assert.match(builder, /#\[cfg\(not\(target_os = "macos"\)\)\]\s*let dialog = dialog\.set_parent\(window\);/);
 
   // A synchronous command runs on the main thread, and on Linux a dialog there
   // freezes the window until it closes.

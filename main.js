@@ -11,13 +11,15 @@ import { installCoverPreview } from "./cover-preview.js";
 import { installDialogDismissal } from "./dialogs.js";
 import { installCustomLayoutDialog } from "./custom-layout.js";
 import { installSettingsPanel, saveCustomLayoutFields, savePinnedColumn, saveTagLayout, storedCustomLayoutFields, storedPinnedColumn, storedRowSize, storedTagLayout } from "./settings-panel.js";
-import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, changedCellCount, columnLayout, columnWidthDefaults, columnWidthMinimums, countText, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, mergeTrackUpdates, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
+import { acknowledgeTrackSave, adjustableColumnNames, fittedColumnWidth, rowNumberWidth, applyFilenameRenameMappings, applyTrackChange, authoritativeRetryTargets, centeredRowScrollTop, changedCellCount, columnLayout, columnWidthDefaults, columnWidthMinimums, countText, coverPathsInAction, createCellSelection, createDirtyCounter, createFilenameContentWidthCache, createSessionTextBudget, createTrackChange, currentCoverKey, editedText, embeddedArtworkKey, errorDetails, errorPresentation, fieldMaskIncludes, fieldsForTagLayout, filenameForTrack, filenameStem, invalidateHistoryAction, invalidateTrackCells as markInvalidatedCells, isImeKey, mergeSaveFailures, mergeSortedTracks, mergeTrackUpdates, nextSortState, normalizeTrackValues, clipboardMatrix, parseClipboardText, pasteTrackUpdates, pasteValueError, pinCoversColumns, pinnableColumns, pinnedRevealScrollLeft, pinPlacement, planOriginalCoverPreservation, readablePath, rebuildTrackIndexes as rebuildIndexes, removalWarning, removeTracksForAction, renameRemovalHistory, rowSizes, restorableRemovalEntries, restoreTracksForAction, revertableSelectionCount, revertTrackUpdates, rowCopyCoverTracks, rowCopyMatchesClipboard, sanitizeAdjustableColumnWidths, sanitizeTagLayout, savedValues, searchableFieldsForTagLayout, selectionBounds, selectionControlState, selectionRectangleDelta, selectionRowAtPoint, serializeSelectedText, shouldRefreshVisibleRange, shouldReplaceCellContent, tagFieldDefinitions, togglePinnedColumn, trackFileIdentity, trackTarget, trimHistory, visibleRowRange } from "./track-state.js";
 
 const tauri = window.__TAURI__;
 if (!tauri) throw new Error("Vauta must run inside the Tauri desktop app.");
 const { invoke, convertFileSrc } = tauri.core;
 const getCurrentWindow = tauri.window.getCurrentWindow;
 const appWindow = getCurrentWindow();
+
+const isMacOS = navigator.platform.startsWith("Mac");
 
 const settingsStorage = () => localStorage;
 let tagLayout = storedTagLayout(settingsStorage);
@@ -83,7 +85,6 @@ let appliedDocumentEdited = null;
 let documentEditedSyncRunning = false;
 
 async function syncDocumentEdited(edited) {
-  if (!navigator.platform.startsWith("Mac")) return;
   desiredDocumentEdited = edited;
   if (documentEditedSyncRunning) return;
   documentEditedSyncRunning = true;
@@ -1207,6 +1208,8 @@ const { close: closeSettingsPanel, toggle: toggleSettingsPanel } = installSettin
   action: settingsAction, panel: settingsPanel, themeGroup: darkMode,
   tagLayoutControl, tagLayout, applyTagLayout, closeFindMenu: find.closeMenu, closeToolsMenu,
   rowSizeGroup: $("#row-size"), rowSize, applyRowSize,
+  // The macOS title bar is part of the toolbar, so it already matches.
+  setNativeTheme: isMacOS ? undefined : theme => invoke("set_window_theme", { theme }),
 });
 $("#confirm-cover-without-undo").onclick = () => settleCoverConfirmation(true);
 $("#cancel-cover-without-undo").onclick = () => settleCoverConfirmation(false);
@@ -1744,11 +1747,12 @@ function importIssueListItem(issue) {
     folder.className = "import-issue-folder";
     reason.className = "import-issue-reason";
     // The filename leads because it identifies the file; the folder follows for locating it.
-    const separator = Math.max(issue.path.lastIndexOf("/"), issue.path.lastIndexOf("\\"));
-    path.textContent = issue.path.slice(separator + 1) || issue.path;
+    const fullPath = readablePath(issue.path);
+    const separator = Math.max(fullPath.lastIndexOf("/"), fullPath.lastIndexOf("\\"));
+    path.textContent = fullPath.slice(separator + 1) || fullPath;
     // The left-to-right mark keeps the leading slash in place inside the right-to-left box that cuts the start.
-    folder.textContent = separator > 0 ? `\u200e${issue.path.slice(0, separator)}` : "";
-    path.title = issue.path;
+    folder.textContent = separator > 0 ? `\u200e${fullPath.slice(0, separator)}` : "";
+    path.title = fullPath;
     const presentation = errorPresentation(issue.reason, issue.category === "tagRead" ? "This file was loaded, but its metadata could not be read." : "This file could not be loaded.");
     reason.textContent = issue.diagnostic ? errorDetails(issue.reason) : presentation.message;
     item.append(path, reason);
@@ -1799,7 +1803,6 @@ $("#close-import-details").onclick = closeImportDetails;
 installDialogDismissal({ document, modal: importDetailsModal, dismiss: closeImportDetails });
 
 const openModal = $("#open-modal");
-const isMacOS = navigator.platform.startsWith("Mac");
 $("#macos-empty-actions").classList.toggle("hidden", !isMacOS);
 $("#other-platform-empty-actions").classList.toggle("hidden", isMacOS);
 let nativePickerOpen = false;
@@ -2875,7 +2878,7 @@ document.addEventListener("keydown", event => {
     find.open({ replace: event.shiftKey });
     return;
   }
-  if (event.target.closest?.("input, textarea") && ["a", "c", "v", "x", "z"].includes(key)) return;
+  if (event.target.closest?.("input, textarea") && ["a", "c", "v", "x", "y", "z"].includes(key)) return;
   if (key === "r") {
     event.preventDefault();
     if (!document.querySelector(".modal:not(.hidden)") && !state.editing && !savingChanges && !revertingSelection) $("#revert-selected").click();
@@ -2891,14 +2894,16 @@ document.addEventListener("keydown", event => {
     return;
   }
   // Undo and Redo also work in the cover preview, so a replaced cover can be taken back there.
-  const previewUndo = key === "z" && coverPreviewIsTopmost();
+  // Ctrl+Y is the usual Redo on Windows, and many Linux apps accept it too.
+  const redoKey = key === "y" && !isMacOS;
+  const previewUndo = (key === "z" || redoKey) && coverPreviewIsTopmost();
   if (document.querySelector(".modal:not(.hidden)") && !previewUndo) return;
-  if ((savingChanges || revertingSelection) && ["s", "z", "a"].includes(key)) { event.preventDefault(); return; }
+  if ((savingChanges || revertingSelection) && ["s", "y", "z", "a"].includes(key)) { event.preventDefault(); return; }
   if (key === "o") { event.preventDefault(); void openMusic(); }
   if (key === "s") { event.preventDefault(); saveButton.click(); }
-  if (key === "z" && !state.editing) {
+  if ((key === "z" || redoKey) && !state.editing) {
     event.preventDefault();
-    event.shiftKey ? redoAction.click() : undoAction.click();
+    event.shiftKey || redoKey ? redoAction.click() : undoAction.click();
     if (previewUndo) restoreCoverPreviewSelection();
   }
   if (key === "a" && !state.editing) {

@@ -220,11 +220,12 @@ without Tauri or a DOM.
    round-trip it through frontend binary IPC or introduce Base64 expansion.
    The exception is the cover of a row Vauta itself copied with its Art cell. That
    cover comes from a session temporary file, not from the system clipboard image,
-   and only while the macOS pasteboard change count and the clipboard text still
-   equal what Vauta recorded right after writing that copy. Any other case, and
-   every other platform, pastes text only (or, for an Art-only selection, the
-   clipboard image).
-   On macOS, a copied file URL is authoritative over Finder's image/icon data:
+   and only while the clipboard's change count and text still
+   equal what Vauta recorded right after writing that copy. Any other case pastes
+   text only (or, for an Art-only selection, the clipboard image). Linux has no
+   change count, so Vauta's text carries a private format that names the copy;
+   another app's copy must read as a different count.
+   A copied file is authoritative over the image/icon data that comes with it:
    read exactly one validated local image file or fail without pasting its icon.
    On macOS, actual drops use the browser drop event's cell and validated paths
    captured from that exact native drag session before WebKit releases it.
@@ -252,8 +253,8 @@ without Tauri or a DOM.
    belong to another active process.
 8. Thumbnail cache keys derive from content, duplicate work is coalesced, and cache
    growth is bounded.
-9. The parsed-tag cache (`tag_cache.rs`) keys by path plus a length, modification-time, and (on
-   Unix) device and inode fingerprint, so a rename that swaps same-size,
+9. The parsed-tag cache (`tag_cache.rs`) keys by path plus a length, modification-time, volume, and
+   file-number fingerprint, so a rename that swaps same-size,
    same-mtime files cannot serve another file's artwork. It serves only preview and full-quality extraction reads, is bounded in entries and
    comprehensive retained-frame bytes, never caches read errors, oversized entries,
    unmeasurable frame variants, or unfingerprintable paths, and is
@@ -338,6 +339,8 @@ without Tauri or a DOM.
 3. Every unapproved exit route passes through the frontend's unsaved-change flow,
    including quits that macOS delivers itself: the Dock menu, quit Apple Events,
    logout, restart, and shutdown. When the frontend does not answer, the app stays open.
+   Windows and Linux end a session without that flow, so Vauta must hold the session
+   open while the editor has unsaved changes, and on Windows also during a file operation.
 4. Frontend and native close requests during a save or filename rename wait until
    the result is known; claiming an operation and requesting exit are one serialized
    lifecycle transition.

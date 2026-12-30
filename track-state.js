@@ -70,9 +70,15 @@ export function fieldLengthLimit(key) {
   return tagFieldDefinitions[key]?.multiline ? maxMultilineFieldLength : maxTrackFieldLength;
 }
 
+// Windows resolves files to paths such as \\?\C:\Music, and \\?\UNC\server\share
+// for network folders. Vauta keeps those internally; people see the usual form.
+export function readablePath(text) {
+  return text.replaceAll("\\\\?\\UNC\\", "\\\\").replaceAll("\\\\?\\", "");
+}
+
 export function errorDetails(error) {
   const value = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : String(error ?? "");
-  return value.replace(/^Error:\s*/, "").trim().slice(0, 16_384);
+  return readablePath(value.replace(/^Error:\s*/, "").trim().slice(0, 16_384));
 }
 
 export function errorPresentation(error, fallback = "An unexpected error occurred.") {
