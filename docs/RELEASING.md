@@ -134,10 +134,10 @@ downloads it from Microsoft.
 
 ## GitHub automation
 
-`Check` runs `npm run check` on macOS only when started manually from the Actions
-tab (`gh workflow run Check`). Pushes and pull requests do not run it; run
-`npm run check` locally instead, including for Dependabot pull
-requests. Its token has read-only repository access.
+`Check` runs `npm run check` on macOS for each pull request, including Dependabot's, and
+when started manually from the Actions tab (`gh workflow run Check`). `Nightly` runs it for
+`main` once a night if the latest commit has not been tested. Pushes to `main` do not start
+it, so run `npm run check` locally too. Its token has read-only repository access.
 Select `desktop_tests` on a manual run to verify the full desktop suite on the
 hosted runner before tagging a release.
 It uses the same macOS version as the release workflow, so keep the two in step.

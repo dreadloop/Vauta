@@ -1,8 +1,10 @@
 name: Check
 
-# Manual only. The tag-triggered release workflow already runs this gate. Run
-# `npm run check` locally for everyday changes.
+# Runs for pull requests and on demand. nightly.yml also runs it for main. The
+# tag-triggered release workflow already runs this gate.
 on:
+  pull_request:
+  workflow_call:
   workflow_dispatch:
     inputs:
       desktop_tests:
