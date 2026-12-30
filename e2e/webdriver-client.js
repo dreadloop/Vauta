@@ -240,7 +240,13 @@ export class WebDriverClient {
       error.message += `: ${JSON.stringify(snapshot)}`;
       throw error;
     }
-    await this.executeAsync("const done = arguments[arguments.length - 1]; requestAnimationFrame(() => requestAnimationFrame(done));");
+    // A window behind another one can be hidden, and macOS draws no frames for it.
+    await this.executeAsync(`
+      const done = arguments[arguments.length - 1];
+      if (document.hidden) { done(); return; }
+      document.addEventListener("visibilitychange", () => { if (document.hidden) done(); }, { once: true });
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    `);
   }
 
   async waitForStartup(timeout = 15_000) {

@@ -162,3 +162,22 @@ test("native resize waits for exact content dimensions and diagnoses a resize th
     }
   }
 });
+
+test("waiting for zoom does not wait for frames that a hidden window never draws", async () => {
+  for (const hidden of [true, false]) {
+    let frames = 0;
+    const page = {
+      document: { hidden, documentElement: { dataset: { zoomPercent: "120" } }, addEventListener() {} },
+      innerWidth: 1000,
+      requestAnimationFrame: callback => { frames += 1; if (!hidden) queueMicrotask(callback); },
+      window: { __TAURI__: { window: { getCurrentWindow: () => ({ innerSize: async () => ({ width: 1200 }), scaleFactor: async () => 1 }) } } },
+    };
+    const client = Object.create(WebDriverClient.prototype);
+    client.executeAsync = script => Promise.race([
+      new Promise(resolve => vm.runInNewContext(`(function () { ${script} })`, page)(resolve)),
+      new Promise((_, reject) => setTimeout(reject, 1_000, new Error("Script execution timed out")).unref()),
+    ]);
+    await client.waitForZoom(120);
+    assert.equal(frames, hidden ? 0 : 2);
+  }
+});
