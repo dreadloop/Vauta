@@ -4669,7 +4669,7 @@ dependencies = [
 
 [[package]]
 name = "vauta"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "dispatch2",
  "flate2",
