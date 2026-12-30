@@ -76,6 +76,7 @@ controls do not depend on duplicated height calculations.
 | `src-tauri/src/audio_metadata.rs` | Format detection plus separate ID3, iTunes-style M4A, and Vorbis Comment/FLAC adapters |
 | `src-tauri/src/id3_limits.rs` | Bounded ID3 snapshot reads and cumulative decoded-frame validation, including nested chapters; also restores same-type pictures and timed lyrics the ID3 parser drops |
 | `src-tauri/src/file_drop_macos.rs` | Main-window native drag-session path capture and browser-drop admission |
+| `src-tauri/src/quit_macos.rs` | Quits that macOS delivers itself (Dock, Apple Events, logout, restart, shutdown): the added `applicationShouldTerminate:` and its one reply per request |
 | `src-tauri/src/clipboard_artwork_macos.rs` | Bounded macOS clipboard file references before bitmap fallback, and the pasteboard change count |
 | `src-tauri/src/test_support.rs` | Test-only fixture builders that more than one module's tests share: a disposable directory, MP3 payloads with and without tags, and a JPEG encoder |
 | `src-tauri/src/filename_formatter.rs` | Bounded source discovery, filename pattern parsing, metadata reads, filename planning, recoverable rename transaction (rollback and cleanup; journal mechanics are in `journal.rs`), and recovery tests |
@@ -407,6 +408,7 @@ JavaScript invokes these Rust commands:
 | `apply_filename_rename_plan` | Revalidate and apply the retained plan through a recoverable rename transaction |
 | `request_editor_paths` / `provide_editor_paths` | Hand the formatter a current snapshot of paths open in the editing grid |
 | `quit_application` | Authorize one native exit after frontend confirmation |
+| `decline_quit` | Tell macOS that the editor is staying open for now; a no-op when macOS is not waiting and on other platforms |
 
 The `e2e` feature additionally exposes bounded test-only commands, including
 `get_e2e_document_edited` for checking macOS `NSWindow.isDocumentEdited`. The
@@ -1178,13 +1180,14 @@ links them to Tauri submenus by their current titles, and retains the chosen han
 for later updates. If a candidate's native title differs from Tauri's title, it is
 ignored; when none can be linked, setup adds View with Full Screen and zoom actions.
 Menu installation errors are logged and leave `nativeShortcuts` false rather than
-aborting startup or recovery. Setup runs startup recovery before any cosmetic
-step. A failure restoring saved zoom, aligning the macOS window controls,
-installing the macOS native file-drop handler, or adding the macOS Settings… menu
-item is logged and startup continues. Replacing the macOS Quit menu
-remains fatal because Cmd+Q would otherwise skip the unsaved-changes prompt. With that flag false, macOS handles Cmd−/=/+/0 in
-the shared frontend handler; Settings and native zoom commands remain usable.
-The frontend reports that the native zoom menu is unavailable.
+aborting startup or recovery. Setup runs startup recovery before any cosmetic step.
+A failure restoring saved zoom, aligning the macOS window controls, installing the
+macOS native file-drop handler, or adding the macOS Settings… menu item is logged
+and startup continues. Replacing the macOS Quit menu and installing the handler for
+quits that macOS delivers itself remain fatal because those quits would otherwise
+skip the unsaved-changes prompt. With `nativeShortcuts` false, macOS handles
+Cmd−/=/+/0 in the shared frontend handler; Settings and native zoom commands remain
+usable. The frontend reports that the native zoom menu is unavailable.
 Windows/Linux use frontend Ctrl−/=/+/0 without adding native menus.
 Zoom events refresh virtualized geometry and cancel transient selection/column
 drags without committing active edits. The Settings dropdown follows native state
@@ -1294,7 +1297,19 @@ still passes through the existing bounded importer, which accepts MP3, M4A, and 
 folders while classifying unsupported files.
 
 All close routes, including macOS Quit, are intercepted until the frontend
-authorizes an exit. The Content Security Policy permits only packaged content,
+authorizes an exit. macOS delivers some quits itself: Quit in the Dock menu, a quit
+Apple Event such as the one Homebrew sends, and logout, restart, or shutdown. Tao's
+application delegate does not implement `applicationShouldTerminate:`, so
+`quit_macos.rs` adds it. The method emits `exit-requested` and tells AppKit to wait
+(`NSTerminateLater`). An approved exit answers yes. The frontend calls `decline_quit`
+as soon as it needs the prompt or has to finish an operation, which answers no and
+brings the editor forward. AppKit therefore never waits on the prompt itself. A
+declined logout, restart, or shutdown is cancelled, and the user starts it again
+after resolving the edits; with nothing unsaved it continues. If the frontend does
+not answer within 5 seconds, the quit is declined, because an unresponsive editor
+may hold unsaved edits.
+
+The Content Security Policy permits only packaged content,
 Tauri IPC, local asset images, and data images. Asset-protocol access is scoped to
 temporary Vauta cover files. The frontend capability lists its core permissions
 explicitly: event listen and unlisten, the fullscreen query, and toolbar-region

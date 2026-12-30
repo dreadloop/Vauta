@@ -335,7 +335,9 @@ without Tauri or a DOM.
    Count, path-length, and aggregate text limits apply before retaining native
    pending paths. Report rejected counts after readiness. The frontend installs
    path, path-rejection, and import-progress listeners before declaring readiness.
-3. Every unapproved exit route passes through the frontend's unsaved-change flow.
+3. Every unapproved exit route passes through the frontend's unsaved-change flow,
+   including quits that macOS delivers itself: the Dock menu, quit Apple Events,
+   logout, restart, and shutdown. When the frontend does not answer, the app stays open.
 4. Frontend and native close requests during a save or filename rename wait until
    the result is known; claiming an operation and requesting exit are one serialized
    lifecycle transition.
@@ -363,7 +365,8 @@ without Tauri or a DOM.
    Startup runs recovery before any cosmetic setup. Restoring saved zoom,
    restoring the saved window size and position, aligning the macOS window controls, and installing the macOS native
    file-drop handler log failures and continue. Replacing the macOS Quit menu
-   stays fatal, because without it Cmd+Q skips the unsaved-changes prompt.
+   and installing the handler for quits that macOS delivers itself stay fatal,
+   because without them those quits skip the unsaved-changes prompt.
 
 ## Change checklists
 

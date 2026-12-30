@@ -45,7 +45,7 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
     showModal: target => { events.push(["showModal", target.selector]); target.classes?.delete("hidden"); },
     hideModal: target => { events.push(["hideModal", target.selector]); target.classes?.add("hidden"); },
     invoke: async (command, args) => { events.push(["invoke", command, JSON.parse(JSON.stringify(args ?? null))]); },
-    listenWithRetry: (name, handler) => { handlers.set(name, handler); return listenError ? Promise.reject(listenError) : Promise.resolve(); },
+    listenWithRetry: (name, handler) => { handlers.set(name, handler); return listenError && name !== "exit-requested" ? Promise.reject(listenError) : Promise.resolve(); },
     enforceHistoryBudget() {}, invalidateCells() {}, applyColumnWidths() {}, render() { events.push(["render"]); },
     updateControls() { events.push(["updateControls"]); },
     find: { invalidateSearchText() {}, refreshResults() {} },
@@ -58,6 +58,7 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
   const run = code => vm.runInContext(code, context);
   run(sourceSection(main, "let closeRequestedAfterSave = false;", "const pendingSaveProgress"));
   run(sourceSection(main, "let closePromptOpen = false;", '$("#close-cancel").onclick'));
+  run(sourceSection(main, 'void listenWithRetry("exit-requested"', 'void listenWithRetry("settings-requested"'));
   run(sourceSection(main, 'void listenWithRetry("formatter-paths-request"', "const windowChrome"));
 
   return {
@@ -75,6 +76,7 @@ export function closeFlowHarness({ tracks = [], saveErrorsOpen = false, listenEr
     hasListener: name => handlers.has(name),
     statuses: () => events.filter(event => event[0] === "status").map(event => event[1]),
     quits: () => events.filter(event => event[0] === "invoke" && event[1] === "quit_application").length,
+    declines: () => events.filter(event => event[0] === "invoke" && event[1] === "decline_quit").length,
     promptShown: () => events.some(event => event[0] === "showModal" && event[1] === "#close-modal"),
   };
 }

@@ -85,6 +85,35 @@ test("close requests also wait for an external filename transaction", () => {
   assert.equal(h.quits(), 1);
 });
 
+test("a native quit is declined while the app must stay open, and only then", () => {
+  const clean = closeFlowHarness();
+  clean.fire("exit-requested");
+  assert.equal(clean.quits(), 1);
+  assert.equal(clean.declines(), 0);
+
+  const dirty = closeFlowHarness({ tracks: [{ dirty: true }] });
+  dirty.fire("exit-requested");
+  assert.equal(dirty.promptShown(), true);
+  assert.equal(dirty.declines(), 1);
+  dirty.fire("exit-requested");
+  assert.equal(dirty.declines(), 2, "a repeat behind the open prompt is answered too");
+  assert.equal(dirty.quits(), 0);
+
+  const invalid = closeFlowHarness();
+  invalid.context.finishActiveEdit = () => false;
+  invalid.fire("exit-requested");
+  assert.equal(invalid.declines(), 1, "input that cannot be committed keeps the app open");
+
+  for (const flag of ["saveWaiting", "savingChanges", "revertingSelection", "filenameRenameInProgress"]) {
+    const busy = closeFlowHarness();
+    busy.context[flag] = true;
+    busy.fire("exit-requested");
+    assert.equal(busy.declines(), 1, flag);
+    assert.equal(busy.closeQueued(), true, flag);
+    assert.equal(busy.quits(), 0, flag);
+  }
+});
+
 test("the Rust exit gate and the filename transaction guard stay in place", async () => {
   // FileMutationGuard::new needs a live AppHandle, so no Rust unit test can run
   // the formatter's rename claim. The deferred-exit rule itself is covered by

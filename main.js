@@ -2825,35 +2825,37 @@ async function quitApplication() {
     statusError("Could not close Vauta.", error);
   }
 }
+// Returns whether the app is quitting now, without a prompt or a wait.
 function requestAppClose() {
   if (pendingEditOperations.size || saveWaiting) {
     closeRequestedAfterSave = true;
     status("Finishing pending edits before closing…");
-    return;
+    return false;
   }
-  if (!finishActiveEdit()) return;
+  if (!finishActiveEdit()) return false;
   if (filenameRenameInProgress) {
     closeRequestedAfterSave = true;
     status("Finishing filename changes before closing…");
-    return;
+    return false;
   }
   if (revertingSelection) {
     closeRequestedAfterSave = true;
     status("Finishing the revert before closing…");
-    return;
+    return false;
   }
   if (savingChanges) {
     closeRequestedAfterSave = true;
     status("Finishing the save before closing…");
-    return;
+    return false;
   }
   if (!state.tracks.some(track => track.dirty)) {
     void quitApplication();
-    return;
+    return true;
   }
-  if (closePromptOpen) return;
+  if (closePromptOpen) return false;
   closePromptOpen = true;
   showModal(closeModal);
+  return false;
 }
 $("#close-cancel").onclick = () => { closePromptOpen = false; hideModal(closeModal); };
 $("#close-discard").onclick = () => { closePromptOpen = false; hideModal(closeModal); void quitApplication(); };
@@ -2957,8 +2959,11 @@ getCurrentWindow().onCloseRequested(async event => {
   event.preventDefault();
   requestAppClose();
 });
-void listenWithRetry("exit-requested", requestAppClose)
-  .catch(error => statusError("Could not handle Quit from the app menu.", error));
+void listenWithRetry("exit-requested", () => {
+  // macOS holds a Dock quit, logout, or restart until it hears back, so answer
+  // at once instead of leaving it waiting on the prompt.
+  if (!requestAppClose()) void invoke("decline_quit").catch(error => console.error("Could not answer the quit request:", error));
+}).catch(error => statusError("Could not handle Quit requests.", error));
 void listenWithRetry("settings-requested", () => {
   if (!startupRecoveryBlocked) toggleSettingsPanel();
 }).catch(error => statusError("Could not handle Settings from the app menu.", error));

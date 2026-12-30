@@ -508,6 +508,10 @@ Closing with unsaved changes offers **Save and close**, **Close without saving**
 and **Continue editing**. **Save and close** is the default button and receives
 initial keyboard focus, so pressing Enter saves and then closes. Escape or
 **Continue editing** dismisses the prompt and keeps the unsaved edits in the editor.
+On macOS, the same prompt appears when you choose Quit from the Dock menu or another
+app asks Vauta to quit. If you log out, restart, or shut down with unsaved changes,
+Vauta cancels it and shows the prompt. Start it again once you have saved or discarded
+the changes.
 A close request received during a save or automatic filename
 transaction waits for it to finish and surfaces any errors before asking again.
 

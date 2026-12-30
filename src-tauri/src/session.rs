@@ -453,11 +453,24 @@ pub(crate) fn quit_application(
     mutations: tauri::State<'_, FileMutationCoordinator>,
 ) -> Result<(), String> {
     if mutations.request_exit()? {
+        // The exit waits for the active save or rename, so macOS must not.
+        decline_quit(app);
         return Ok(());
     }
     exit_approval.approved.store(true, Ordering::Release);
     app.exit(0);
     Ok(())
+}
+
+/// The frontend is keeping the app open for now, to show the unsaved-change
+/// prompt or to finish an operation first. macOS may be waiting for that answer
+/// before it quits the app, logs out, or restarts.
+#[tauri::command]
+pub(crate) fn decline_quit(app: tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::quit_macos::decline(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 #[cfg(test)]

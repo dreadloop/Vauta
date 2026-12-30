@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { waitForDocumentEdited } from "./document-edited.js";
@@ -46,6 +47,18 @@ async function waitForAppExit(app) {
       )),
     ]);
   }
+}
+
+// Sends the quit Apple Event that the Dock menu and Homebrew send. The process
+// ID limits it to the test app, so a real Vauta session is never asked to quit.
+function requestMacosQuit(app) {
+  const sent = execFileSync("osascript", ["-l", "JavaScript", "-e", `
+    ObjC.import("AppKit");
+    function run([pid]) {
+      return $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(pid)).terminate;
+    }
+  `, String(app.pid)], { encoding: "utf8" });
+  assert.equal(sent.trim(), "true", "macOS must deliver the quit request");
 }
 
 // Discard exits the app, which can close the driver connection before the
@@ -119,6 +132,36 @@ export async function runCloseDuringSave(browser, fixture, { app }) {
   const saved = fixture.read(fixture.fixturePath);
   assert.equal(saved.tags.TIT2, "Saved before close");
   assert.equal(saved.audioHash, fixture.audioHash);
+}
+
+export async function runMacosQuit(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "1 track");
+  await editTitle(browser, "Kept through quit");
+
+  requestMacosQuit(app);
+  await waitForModalState(browser, true);
+  requestMacosQuit(app);
+  await browser.click("#close-cancel");
+  await waitForModalState(browser, false);
+  assert.equal(app.exitCode, null);
+  assert.equal(await browser.text(titleSelector), "Kept through quit");
+  assert.equal(fixture.read(fixture.fixturePath).tags.TIT2, "Original title");
+
+  requestMacosQuit(app);
+  await waitForModalState(browser, true);
+  await clickThatExits(browser, app, "#close-save");
+  await waitForAppExit(app);
+  assert.equal(app.exitCode, 0);
+  const saved = fixture.read(fixture.fixturePath);
+  assert.equal(saved.tags.TIT2, "Kept through quit");
+  assert.equal(saved.audioHash, fixture.audioHash);
+}
+
+export async function runMacosQuitWhenClean(browser, fixture, { app }) {
+  await browser.waitForText("#track-count", "1 track");
+  requestMacosQuit(app);
+  await waitForAppExit(app);
+  assert.equal(app.exitCode, 0);
 }
 
 export async function runPendingInput(browser, fixture, { app }) {

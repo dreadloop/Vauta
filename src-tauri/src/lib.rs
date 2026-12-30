@@ -19,6 +19,8 @@ mod fs_durable;
 mod id3_limits;
 mod import;
 mod journal;
+#[cfg(target_os = "macos")]
+mod quit_macos;
 mod recovery;
 mod retained_bytes;
 #[cfg(test)]
@@ -668,6 +670,9 @@ pub fn run() {
                 // Unlike the cosmetic steps above, this stays fatal. Without the
                 // replacement, Cmd+Q would skip the unsaved-changes prompt.
                 replace_quit_menu(app.handle())?;
+                // Fatal for the same reason: the Dock's Quit, quit Apple Events,
+                // logout, restart, and shutdown would skip the prompt.
+                quit_macos::install(app.handle()).map_err(std::io::Error::other)?;
                 // The toolbar button still opens Settings without the menu item.
                 if let Err(error) = install_settings_menu(app.handle()) {
                     eprintln!("Could not install Settings menu: {error}");
@@ -721,6 +726,7 @@ pub fn run() {
             request_editor_paths,
             provide_editor_paths,
             session::quit_application,
+            session::decline_quit,
             #[cfg(feature = "e2e")]
             force_activate_window,
             #[cfg(all(feature = "e2e", target_os = "macos"))]
@@ -752,6 +758,8 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { api, .. } => {
                     let exit_approval = app.state::<ExitApproval>();
                     if exit_approval.approved.swap(false, Ordering::AcqRel) {
+                        #[cfg(target_os = "macos")]
+                        quit_macos::approve();
                         return;
                     }
                     // Cmd+Q can bypass the webview's close-request event. Intercept all
@@ -801,7 +809,7 @@ mod tests {
     /// `setup` needs a running Tauri app, which unit tests cannot create, so
     /// this pins the startup ordering and fatality choices in the source.
     #[test]
-    fn startup_runs_recovery_before_cosmetic_setup_and_keeps_only_the_quit_menu_fatal() {
+    fn startup_runs_recovery_before_cosmetic_setup_and_keeps_only_the_quit_handlers_fatal() {
         let source = include_str!("lib.rs");
         let setup = &source[source.find(".setup(|app| {").unwrap()..];
         let setup = &setup[..setup.find(".invoke_handler(").unwrap()];
@@ -822,6 +830,9 @@ mod tests {
         assert!(!setup.contains("zoom::current_percent(app.handle())?"));
         assert!(setup.contains("let aligned = zoom::current_percent("));
         assert!(setup.contains("replace_quit_menu(app.handle())?;"));
+        assert!(
+            setup.contains("quit_macos::install(app.handle()).map_err(std::io::Error::other)?;")
+        );
         assert!(setup.contains("if let Err(error) = install_settings_menu("));
     }
 

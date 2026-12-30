@@ -9,6 +9,12 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 - Vauta can be installed with Homebrew: `brew install --cask dreadloop/tap/vauta`.
 
+### Fixed
+
+- On macOS, choosing Quit from the Dock menu, or logging out, restarting, or shutting
+  down, no longer discards unsaved edits without asking. Vauta shows its usual prompt,
+  and a logout, restart, or shutdown is cancelled so you can save first.
+
 ## 1.4.3
 
 See [Vauta 1.4.3](docs/releases/1.4.3.md) for download instructions. 1.4.2 was tagged but

@@ -32,7 +32,7 @@ import { runWindowChrome, runRecoveryChrome } from "./window-chrome.e2e.js";
 import { runWindowGeometry } from "./window-geometry.e2e.js";
 import { runSelectionDrag } from "./selection-drag.e2e.js";
 import { runReimportUndo, runUndoRedoSave } from "./undo-redo.e2e.js";
-import { runAuthoritativeClose, runAuthoritativeCloseDismiss, runCloseDuringSave, runInvalidInput, runPendingInput, runUnsavedClose } from "./unsaved-close.e2e.js";
+import { runAuthoritativeClose, runAuthoritativeCloseDismiss, runCloseDuringSave, runInvalidInput, runMacosQuit, runMacosQuitWhenClean, runPendingInput, runUnsavedClose } from "./unsaved-close.e2e.js";
 import { WebDriverClient } from "./webdriver-client.js";
 import { runCustomLayoutGeometry } from "./custom-layout.e2e.js";
 import { runWebviewFocus } from "./webview-focus.e2e.js";
@@ -333,6 +333,10 @@ await runJourney(
   "Vauta deferred a native close request until an in-flight save committed.",
   runCloseDuringSave,
 );
+if (process.platform === "darwin") {
+  await runJourney("[macOS quit] A quit from the Dock or another app prompted for unsaved edits, kept them on cancel, and saved them before quitting.", runMacosQuit);
+  await runJourney("[macOS quit] A quit from the Dock or another app closed an unchanged editor at once.", runMacosQuitWhenClean);
+}
 await runInFormat("FLAC",
   "Vauta batch-edited, copied, pasted, saved, and reopened three isolated audio files.",
   runBatchEditing,

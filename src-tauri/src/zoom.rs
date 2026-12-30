@@ -565,7 +565,7 @@ pub(crate) fn dispatch_e2e_menu_key(
     key: String,
 ) -> Result<bool, String> {
     validate_window(window.label())?;
-    if !matches!(key.as_str(), "=" | "-" | "0" | "+" | ",") {
+    if !matches!(key.as_str(), "=" | "-" | "0" | "+" | "," | "q") {
         return Err("Invalid test menu key".into());
     }
     dispatch2::run_on_main(|marker| {

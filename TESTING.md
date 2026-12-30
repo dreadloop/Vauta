@@ -335,6 +335,7 @@ pins which journeys must keep all three formats.
 | Formatter rename and open-editor path synchronization | FLAC | All three |
 | Unsaved close | M4A | All three |
 | Save and Quit with unfinished cell input | FLAC | All three |
+| Quit from the Dock or another app, with and without unsaved edits (macOS) | MP3 | MP3 |
 | Oversized paste and typed input | MP3 | All three |
 | External metadata changes | M4A | All three |
 | Batch editing, clipboard, and saved tags | FLAC | All three |
@@ -436,7 +437,8 @@ Before distributing on a supported target, manually verify:
 - installation, launch after download, upgrade, and uninstall;
 - OS opening of MP3, M4A, and FLAC files, including forwarding to an existing app;
 - real file/folder dialogs, Finder artwork drops, and clipboard operations;
-- native close/Quit, physical shortcuts, fullscreen, and the unsaved-change dot;
+- native close/Quit, logout or restart with and without unsaved edits, physical
+  shortcuts, fullscreen, and the unsaved-change dot;
 - VoiceOver, keyboard focus, and controls at minimum size and maximum zoom; and
 - application identity, icons, and file associations.
 
