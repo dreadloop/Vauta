@@ -165,6 +165,8 @@ recovery action diagnostics, copied details, and busy-state cleanup against
 `startup-open.js`.
 `static-copy.test.js` checks static status and warning accessibility contracts;
 `license-template.test.js` checks retained dependency and embedded icon license text.
+`linux-release.test.js` and `windows-release.test.js` check the notices, content checks, and
+hosted jobs for those downloads.
 
 The performance and save benchmarks are informational. Machine-dependent timing and
 heap measurements must not become correctness thresholds.
@@ -441,8 +443,8 @@ On GNOME's window manager under Wayland, every journey passed except the eight n
 The installed `.deb` has opened, edited, saved, and reopened all three formats on Ubuntu
 22.04 and 24.04 under the same virtual display. Those Linux runs do not cover a real
 desktop session, HiDPI scaling, or installing the `.rpm` on Fedora. Windows is tested only
-on GitHub's hosted Windows Server 2025, not on a Windows 10 or 11 computer, and signing out
-of Windows is not tested. The tests do not certify Intel Macs or older
+on GitHub's hosted machines: the full suite on Windows Server 2025, and the release installer
+there and on Windows 11 on ARM. Signing out of Windows is not tested. The tests do not certify Intel Macs or older
 macOS versions. Synthetic browser
 drops verify routing and file results, but actual Finder drags still need a native
 check. Synthetic keyboard events do not prove physical key delivery, native
@@ -462,6 +464,9 @@ The macOS release command verifies the ad hoc identity, architecture, version,
 licenses, private build paths, identifying PNG metadata, and absence of known
 test-only commands. It omits extended attributes from the ZIP. These checks do not
 establish notarization, Gatekeeper acceptance, or older-OS compatibility.
+The Windows release command unpacks the installer, applies the same path, metadata, and
+command checks, and rejects an app that needs the separate Visual C++ runtime. Hosted
+machines already have that runtime, so opening the app there does not show the problem.
 `test/version-sync.test.js` checks the versions in all three manifests and both
 lockfiles. Validate hosted workflow logs and artifacts separately; local passes
 do not establish hosted runner behavior.

@@ -7,16 +7,13 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ### Added
 
+- Vauta has a Windows installer for 64-bit Windows 10 and 11. It adds Vauta to **Open
+  with** and does not change which app opens your music.
 - On Linux and Windows, copying one row with its Art cell also copies the cover, and an
   image file copied in the file manager pastes into Art cells, as on macOS.
 - On Linux and Windows, the window title shows a dot while there are unsaved changes.
 - On Linux and Windows, the title bar follows the theme chosen in Settings.
 - **Ctrl+Y** also redoes on Linux and Windows.
-
-### Changed
-
-- The Windows installer adds Vauta to **Open with** and no longer makes it the app that
-  opens MP3, M4A, and FLAC files.
 
 ### Fixed
 

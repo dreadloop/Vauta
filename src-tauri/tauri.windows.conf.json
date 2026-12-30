@@ -2,6 +2,7 @@
   "bundle": {
     "publisher": "dreadloop",
     "homepage": "https://github.com/dreadloop/Vauta",
+    "resources": { "../docs/THIRD_PARTY_NOTICES.html": null, "../docs/THIRD_PARTY_NOTICES_WINDOWS.html": "THIRD_PARTY_NOTICES.html" },
     "icon": ["icons/icon.ico"],
     "windows": {
       "nsis": { "installerHooks": "windows/installer.nsh" }

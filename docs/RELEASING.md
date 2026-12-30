@@ -4,7 +4,8 @@
 
 Vauta 1.4.4 targets Apple Silicon Macs. It is ad hoc signed, not Apple
 Developer ID signed or notarized. Linux packages cover x86-64 systems with glibc
-2.34 and WebKitGTK 4.1 or newer. Windows, Intel Macs, and older macOS versions
+2.34 and WebKitGTK 4.1 or newer. Releases after 1.4.4 add an unsigned installer for 64-bit
+Windows 10 and 11. Intel Macs and older macOS versions
 still need release verification. The application identifier remains
 `com.vauta`, preserving its existing application-data and recovery location.
 
@@ -25,13 +26,17 @@ Install the notice generator outside the app's dependency graph:
 cargo install --locked --version 0.9.2 --features cli cargo-about
 cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target aarch64-apple-darwin --fail --output-file docs/THIRD_PARTY_NOTICES.html scripts/licenses.hbs
 cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target x86_64-unknown-linux-gnu --fail --output-file docs/THIRD_PARTY_NOTICES_LINUX.html scripts/licenses.hbs
+cargo about generate --locked --manifest-path src-tauri/Cargo.toml --config about.toml --target x86_64-pc-windows-msvc --fail --output-file docs/THIRD_PARTY_NOTICES_WINDOWS.html scripts/licenses.hbs
 ```
 
-Regenerate both checked-in notices whenever the Rust lockfile or notice template changes. Normalize
+Regenerate all three checked-in notices whenever the Rust lockfile or notice template changes. Normalize
 line endings to LF and remove trailing whitespace without changing license text. The selected
 licenses cover each platform's normal dependencies; build tools, test tools, and
 other platforms' dependencies are excluded. Review generator warnings and retain upstream
 copyright notices. Dependency links in the output point to their published source.
+The Windows notices also cover Microsoft's WebView2 loader and the NSIS installer program,
+which are not Rust packages. `scripts/licenses.hbs` holds their text and versions: update them
+when `webview2-com-sys` or the Tauri CLI changes the version it uses.
 The Tauri bundle includes the generated third-party notices and Vauta's MIT license under
 `Vauta.app/Contents/Resources`.
 
@@ -104,6 +109,29 @@ checks as the macOS release. `Vauta_<version>_amd64.deb`, `Vauta-<version>-1.x86
 and `SHA256SUMS-linux.txt` appear under
 `src-tauri/target/release-assets/<version>-linux/`. The packages are not signed.
 
+## Build the Windows installer
+
+On x86-64 Windows, with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+and [7-Zip](https://www.7-zip.org/) on `PATH`:
+
+```sh
+npm ci
+npm run release:windows
+```
+
+The command builds the installer, unpacks it, and applies the same private-path,
+image-metadata, and test-command checks as the macOS release. It also stops if the app needs
+the separate Visual C++ runtime, which a new Windows PC does not have.
+`Vauta_<version>_x64-setup.exe` and `SHA256SUMS-windows.txt` appear under
+`src-tauri/target/release-assets/<version>-windows/`.
+
+The installer is not signed. SmartScreen therefore shows "Windows protected your PC", and
+people choose **More info**, then **Run anyway**. An unsigned file
+[starts with no reputation in every version](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation),
+so expect the warning on each release. Smart App Control can block the app without that
+choice. Say both in the release notes. If a PC lacks the WebView2 runtime, the installer
+downloads it from Microsoft.
+
 ## GitHub automation
 
 `Check` runs `npm run check` on macOS only when started manually from the Actions
@@ -148,6 +176,15 @@ replaces a file that is already there. Starting it manually builds and checks th
 without uploading them. Naming a release tag also adds them to that release, as long as the
 version and app code match the tag.
 
+`Windows installer` also runs when a release is published. It builds the installer from the
+release's tag, runs the frontend and Rust tests, and installs, opens, and uninstalls Vauta on
+Windows Server 2025 and on Windows 11 on ARM. Only then does it add the files to the published
+release. A manual start works as it does for `Linux packages`.
+
+The Linux and Windows files appear some time after you publish, so check that both jobs
+succeeded. They start only for a release that a person publishes. GitHub does not start
+workflows for events that another workflow causes with its own token.
+
 macOS build and test jobs run on macOS; the draft-release job runs on Ubuntu. Validate
 the workflow logs and downloaded artifacts as part of each release.
 
@@ -160,15 +197,16 @@ Run a maintained secret scanner over the repository history and check
 the npm and Rust lockfiles before release. Keep one-off audit evidence local.
 
 As of 1.4.4, `cargo audit` reports advisories that affect only code outside the macOS
-app, most of it in the Linux packages: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
+and Windows apps, most of it in the Linux packages: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
 `wayland-scanner`, `zbus` 5.18.0 and `zvariant` 5.13.1 denial-of-service advisories
 and `event-listener` 5.4.1 and `glib` 0.18.5 unsoundness notices in the Linux stack, a
 `tao` 0.35.3 unsoundness notice in its Linux and BSD code, and unmaintained
 `zvariant`, `zvariant_derive`, `zbus_names`, and `chrono` (Linux) and
 `proc-macro-error` (build time). The macOS graph includes `quick-xml` 0.41.0, which
-has no advisory, and unmaintained `unic-*` dependencies. The lockfile also holds three
-withdrawn releases outside the macOS graph: `async-executor` 1.14.0, `clipboard-win`
-5.4.1, and `field-offset` 0.3.6. Review the current advisory database and the affected
+has no advisory, and unmaintained `unic-*` dependencies. The Windows graph has the same
+unmaintained dependencies and no others. The lockfile also holds two
+withdrawn releases outside the macOS and Windows graphs: `async-executor` 1.14.0 and
+`field-offset` 0.3.6. Review the current advisory database and the affected
 target's normal/build dependencies before each release. Do not describe the full Rust
 lockfile as free of advisories.
 

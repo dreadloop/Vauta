@@ -114,8 +114,9 @@ Tauri merges automatically for the target platform. The Windows file adds
 associations would make it the default app for songs. The Linux file also sets the
 file associations and application-menu category, and points the deb and rpm bundles at
 `src-tauri/linux/vauta.desktop`, a launcher template whose `Exec` line passes opened
-files (`%F`), so the file manager's Open With hands Vauta the files. It replaces the
-bundled license notices with the ones for Linux dependencies. The macOS release command
+files (`%F`), so the file manager's Open With hands Vauta the files. Both files replace the
+bundled license notices with the ones for their platform. On Windows, `npm run build` links
+the Visual C++ runtime into the app, because Windows does not include it. The macOS release command
 adds `tauri.adhoc.conf.json` explicitly for ad hoc signing. macOS native integration also uses
 `src-tauri/Info.plist` and conditional Rust code.
 

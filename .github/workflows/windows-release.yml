@@ -1,0 +1,110 @@
+name: Windows installer
+
+# Publishing a release builds the installer from its tag and adds it to it.
+# A manual run builds and checks the installer. It uploads it only when given
+# the tag of an existing release with the same version and app code.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to add the installer to, or empty to only build it
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      name: ${{ steps.installer.outputs.name }}
+    steps:
+      # The sources use LF, and the checks compare files exactly.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Match the requested release
+        if: inputs.release != ''
+        shell: bash
+        env:
+          TAG: ${{ inputs.release }}
+        run: |
+          test "v$(node -p 'require("./package.json").version')" = "$TAG"
+          git fetch --depth 1 origin tag "$TAG"
+          # Packaging may be newer than the release, but the app must be the same.
+          git diff --exit-code --stat "$TAG" HEAD -- src-tauri/src src-tauri/build.rs src-tauri/Cargo.toml \
+            src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/capabilities \
+            ':(glob)*.js' ':(glob)*.css' ':(glob)*.html' ':(glob)*.png'
+      - run: npm ci
+      - run: npm run test:all
+      - run: npm run release:windows
+      - name: Install Vauta, open it, and uninstall it
+        id: installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $name = "Vauta_${version}_x64-setup.exe"
+          ./scripts/test-windows-installer.ps1 "src-tauri/target/release-assets/$version-windows/$name"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Retain the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Vauta-Windows
+          # A wildcard here would keep the version folder inside the artifact.
+          path: src-tauri/target/release-assets/${{ env.RELEASE_VERSION }}-windows/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows on ARM runs the same installer and app through emulation.
+  arm:
+    needs: installer
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Vauta-Windows
+          path: installer
+      - name: Install Vauta, open it, and uninstall it
+        shell: pwsh
+        env:
+          NAME: ${{ needs.installer.outputs.name }}
+        run: ./scripts/test-windows-installer.ps1 "installer/$env:NAME"
+
+  upload:
+    if: github.event_name == 'release' || inputs.release != ''
+    needs: [installer, arm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Vauta-Windows
+          path: installer
+      - name: Verify the checksum
+        run: cd installer && sha256sum -c SHA256SUMS-windows.txt
+      - name: Add the installer to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.release }}
+        run: gh release upload "$TAG" installer/*
