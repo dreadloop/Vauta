@@ -5,6 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+### Added
+
+- Vauta can be installed with Homebrew: `brew install --cask dreadloop/tap/vauta`.
+
 ## 1.4.3
 
 See [Vauta 1.4.3](docs/releases/1.4.3.md) for download instructions. 1.4.2 was tagged but

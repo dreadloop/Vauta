@@ -63,6 +63,12 @@ for published downloads and the [release notes](docs/releases/1.4.3.md) for
 installation instructions and known limits. Windows, Linux, and Intel Mac
 downloads have not been verified.
 
+To install with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask dreadloop/tap/vauta
+```
+
 ## Quick start
 
 Prerequisites:
