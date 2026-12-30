@@ -60,9 +60,10 @@ jobs:
       - run: npm ci
       - run: npm run test:all
       - run: npm run release:linux
+      - run: echo "RELEASE_VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
       - name: Install the package and open Vauta
         run: |
-          apt-get install -y --no-install-recommends ./src-tauri/target/release-assets/*-linux/*.deb
+          apt-get install -y --no-install-recommends "./src-tauri/target/release-assets/$RELEASE_VERSION-linux/Vauta_${RELEASE_VERSION}_amd64.deb"
           xvfb-run -a dbus-run-session -- sh -c '
             openbox & vauta & sleep 10
             xdotool search --onlyvisible --name "^Vauta$" && kill -0 $!'
@@ -70,7 +71,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Vauta-Linux
-          path: src-tauri/target/release-assets/*-linux/
+          # A wildcard here would keep the version folder inside the artifact.
+          path: src-tauri/target/release-assets/${{ env.RELEASE_VERSION }}-linux/
           if-no-files-found: error
           retention-days: 7
 

@@ -38,4 +38,6 @@ test("the hosted Linux job builds on Ubuntu 22.04 and uploads only to a named re
   assert.match(workflow, /upload:\s+if: github\.event_name == 'release' \|\| inputs\.release != ''\s+needs: packages/);
   assert.equal(workflow.match(/contents: write/g).length, 1, "Only the upload job can write release contents");
   assert(workflow.indexOf("contents: write") > workflow.indexOf("  upload:"));
+  // The upload job reads the files from the artifact's top folder, which a wildcard path would change.
+  assert.match(workflow, /path: src-tauri\/target\/release-assets\/\$\{\{ env\.RELEASE_VERSION \}\}-linux\/\n/);
 });
