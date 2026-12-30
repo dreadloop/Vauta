@@ -130,8 +130,9 @@ release notes before publishing it.
 `Linux packages` runs when a release is published. It builds the packages from the
 release's tag in an Ubuntu 22.04 container, runs the frontend and Rust tests, installs the
 `.deb`, checks that Vauta opens, and adds the files to the published release. It never
-replaces a file that is already there. Starting it manually against a tag builds and checks
-the packages without uploading them.
+replaces a file that is already there. Starting it manually builds and checks the packages
+without uploading them. Naming a release tag also adds them to that release, as long as the
+version and app code match the tag.
 
 macOS build and test jobs run on macOS; the draft-release job runs on Ubuntu. Validate
 the workflow logs and downloaded artifacts as part of each release.

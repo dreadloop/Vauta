@@ -31,11 +31,11 @@ test("Linux packages carry the license notices for Linux dependencies", async ()
   assert(!notices.includes("crates/objc2/"), "macOS dependencies do not belong in the Linux notices");
 });
 
-test("the hosted Linux job builds on Ubuntu 22.04 and uploads only for a published release", async () => {
+test("the hosted Linux job builds on Ubuntu 22.04 and uploads only to a named release", async () => {
   const workflow = await read(".github/workflows/linux-release.yml");
   assert.match(workflow, /container: ubuntu:22\.04/);
   assert.match(workflow, /release:\s+types: \[published\]/);
-  assert.match(workflow, /upload:\s+if: github\.event_name == 'release'\s+needs: packages/);
+  assert.match(workflow, /upload:\s+if: github\.event_name == 'release' \|\| inputs\.release != ''\s+needs: packages/);
   assert.equal(workflow.match(/contents: write/g).length, 1, "Only the upload job can write release contents");
   assert(workflow.indexOf("contents: write") > workflow.indexOf("  upload:"));
 });

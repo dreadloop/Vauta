@@ -1,11 +1,16 @@
 name: Linux packages
 
 # Publishing a release builds the packages from its tag and adds them to it.
-# A manual run builds and checks the packages without uploading them.
+# A manual run builds and checks the packages. It uploads them only when given
+# the tag of an existing release with the same version and app code.
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to add the packages to, or empty to only build them
+        type: string
 
 permissions:
   contents: read
@@ -40,6 +45,18 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Match the requested release
+        if: inputs.release != ''
+        env:
+          TAG: ${{ inputs.release }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "v$(node -p 'require("./package.json").version')" = "$TAG"
+          git fetch --depth 1 origin tag "$TAG"
+          # Packaging may be newer than the release, but the app must be the same.
+          git diff --exit-code --stat "$TAG" HEAD -- src-tauri/src src-tauri/build.rs src-tauri/Cargo.toml \
+            src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/capabilities \
+            ':(glob)*.js' ':(glob)*.css' ':(glob)*.html' ':(glob)*.png'
       - run: npm ci
       - run: npm run test:all
       - run: npm run release:linux
@@ -58,7 +75,7 @@ jobs:
           retention-days: 7
 
   upload:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || inputs.release != ''
     needs: packages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -75,5 +92,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.release }}
         run: gh release upload "$TAG" packages/*
