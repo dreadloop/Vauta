@@ -57,9 +57,9 @@ Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
 
 ## Downloads
 
-Vauta 1.4.4 targets Apple Silicon Macs. The app is ad hoc signed and is not
+Vauta 1.4.5 targets Apple Silicon Macs. The app is ad hoc signed and is not
 notarized by Apple. See [GitHub Releases](https://github.com/dreadloop/Vauta/releases)
-for published downloads and the [release notes](docs/releases/1.4.4.md) for
+for published downloads and the [release notes](docs/releases/1.4.5.md) for
 installation instructions and known limits. Intel Mac downloads have not been verified.
 
 To install with [Homebrew](https://brew.sh):
@@ -77,9 +77,10 @@ sudo apt install ./Vauta_*_amd64.deb
 sudo dnf install ./Vauta-*.x86_64.rpm
 ```
 
-Releases after 1.4.4 include `Vauta_<version>_x64-setup.exe` for 64-bit Windows 10 and 11.
+On 64-bit Windows 10 or 11, download and open `Vauta_<version>_x64-setup.exe`.
 It also runs on Windows 11 on ARM, which translates it. The installer needs no administrator
-rights and adds Vauta to **Open with** without changing which app opens your music.
+rights and adds Vauta to **Open with** without changing which app opens your music. Testing
+covered Windows Server 2025 and Windows 11 on ARM.
 
 The Windows app is not signed, so Windows shows "Windows protected your PC" when you open
 the installer. Choose **More info**, then **Run anyway**. If Smart App Control is on, it can

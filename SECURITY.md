@@ -4,7 +4,7 @@
 
 Security fixes go into the latest release. Older releases don't get them.
 
-Released downloads are for Apple Silicon Macs. The
+Released downloads are for Apple Silicon Macs and for 64-bit Linux and Windows. The
 [release guide](docs/RELEASING.md#advisory-review) lists known dependency
 advisories.
 

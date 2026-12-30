@@ -2,10 +2,10 @@
 
 ## Current distribution
 
-Vauta 1.4.4 targets Apple Silicon Macs. It is ad hoc signed, not Apple
+Vauta 1.4.5 targets Apple Silicon Macs. It is ad hoc signed, not Apple
 Developer ID signed or notarized. Linux packages cover x86-64 systems with glibc
-2.34 and WebKitGTK 4.1 or newer. Releases after 1.4.4 add an unsigned installer for 64-bit
-Windows 10 and 11. Intel Macs and older macOS versions
+2.34 and WebKitGTK 4.1 or newer. An unsigned installer covers 64-bit Windows 10 and 11.
+Intel Macs and older macOS versions
 still need release verification. The application identifier remains
 `com.vauta`, preserving its existing application-data and recovery location.
 
@@ -196,7 +196,7 @@ pull requests; dependency updates are not merged automatically.
 Run a maintained secret scanner over the repository history and check
 the npm and Rust lockfiles before release. Keep one-off audit evidence local.
 
-As of 1.4.4, `cargo audit` reports advisories that affect only code outside the macOS
+As of 1.4.5, `cargo audit` reports advisories that affect only code outside the macOS
 and Windows apps, most of it in the Linux packages: `quick-xml` 0.39.4 denial-of-service advisories through Linux's
 `wayland-scanner`, `zbus` 5.18.0 and `zvariant` 5.13.1 denial-of-service advisories
 and `event-listener` 5.4.1 and `glib` 0.18.5 unsoundness notices in the Linux stack, a

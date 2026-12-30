@@ -5,6 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
+## 1.4.5
+
+See [Vauta 1.4.5](docs/releases/1.4.5.md) for download instructions.
+
 ### Added
 
 - Vauta has a Windows installer for 64-bit Windows 10 and 11. It adds Vauta to **Open
@@ -21,7 +25,8 @@ Notable user-visible changes to Vauta. Entries for a release move here from
   prompt asks again instead of doing nothing.
 - Saving works on drives that cannot refuse to replace a file while renaming, such as an
   NTFS drive on Linux, many network folders, and an exFAT drive on macOS. Saves there used
-  to fail, and a failed save could leave songs under a hidden backup name.
+  to fail, and a failed save could leave songs under a hidden backup name. The fix is
+  tested on NTFS, but not yet on a network folder or on an exFAT drive with a Mac.
 - On Linux and Windows, signing out, restarting, or shutting down no longer discards
   unsaved edits without a warning. On Linux this needs a desktop that supports it, such as
   GNOME.
