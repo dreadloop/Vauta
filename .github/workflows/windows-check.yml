@@ -1,0 +1,118 @@
+name: Windows check
+
+# Manual only. Builds Vauta on Windows and runs its checks, the desktop suite,
+# and an installer smoke test. It has read-only access and publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: Run only the desktop journeys whose names contain this text
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    # Later steps still run after a failure, so one run reports every problem.
+    steps:
+      # The sources use LF, and the tests compare text exactly.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install Rust tooling
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: windows-2025-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - name: Install npm packages
+        id: packages
+        run: npm ci
+      - name: Check formatting, syntax, and names
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: npm run format:rust && npm run check:frontend:syntax && npm run check:frontend:names
+      - name: Run the frontend tests
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: npm run test:frontend
+      - name: Run the Rust tests
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: cargo test --locked --no-fail-fast --manifest-path src-tauri/Cargo.toml
+      - name: Lint the Rust code
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: npm run lint:rust
+      - name: Build the desktop test app
+        id: desktop
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: npm run build:e2e
+      # The hosted display starts smaller than Vauta's default window.
+      - name: Enlarge the hosted display
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | Format-List DeviceName, Bounds, WorkingArea
+      - name: Run the desktop suite
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        timeout-minutes: 40
+        env:
+          VAUTA_E2E_FILTER: ${{ inputs.filter }}
+          VAUTA_E2E_SCREENSHOT_DIR: ${{ runner.temp }}\screenshots
+        run: node e2e/run.js
+      - name: Build the installer
+        id: installer
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && inputs.filter == '' }}
+        run: npm run build -- --bundles nsis
+      - name: Install Vauta, open it, and uninstall it
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        run: |
+          $setup = Get-ChildItem src-tauri\target\release\bundle\nsis\*.exe
+          "$($setup.Name): $([math]::Round($setup.Length / 1MB, 1)) MB"
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $folder = Join-Path $env:LOCALAPPDATA 'Vauta'
+          Get-ChildItem -Recurse $folder | Select-Object -ExpandProperty FullName
+          foreach ($type in 'mp3', 'm4a', 'flac') {
+            "$type opens with: $((Get-ItemProperty "HKCU:\Software\Classes\.$type" -ErrorAction SilentlyContinue).'(default)')"
+          }
+          $app = Start-Process (Join-Path $folder 'vauta.exe') -PassThru
+          Start-Sleep 15
+          $app.Refresh()
+          "Window title: $($app.MainWindowTitle)"
+          if ($app.HasExited -or $app.MainWindowTitle -ne 'Vauta') { throw 'Vauta did not open.' }
+          $app.CloseMainWindow() | Out-Null
+          if (-not $app.WaitForExit(10000)) { throw 'Vauta did not close.' }
+          Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path (Join-Path $folder 'vauta.exe')) { throw 'The uninstaller left Vauta behind.' }
+      - name: Keep the desktop screenshots
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-screenshots
+          path: ${{ runner.temp }}\screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: windows-2025-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
