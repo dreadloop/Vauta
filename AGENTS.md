@@ -71,8 +71,9 @@ filter matching no journeys exits with an error, and the unfiltered command must
 run before handoff. If a check cannot run, report exactly what was and was not
 verified.
 
-Fix or strengthen a failing test; never delete, skip, or weaken an assertion to
-make a check pass.
+Never delete, skip, or weaken an assertion just to make a check pass. When a
+change alters behavior on purpose, update the affected tests in the same change
+and say why.
 
 For audio write tests, use isolated temporary fixtures, assert resulting tags and the
 unchanged audio payload, and clean up the fixture. Never use a personal music file.

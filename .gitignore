@@ -33,7 +33,4 @@ src-tauri/bundle/
 *.app.zip
 
 # Local cross-agent audit reports (not repository docs)
-/AUDIT_REVIEW.md
-/LOFTY_EVALUATION_AUDIT.md
-/STARTUP-PIPELINE-AUDIT.md
-/docs/AUDIT_REVIEW.md
+*[Aa][Uu][Dd][Ii][Tt]*.md
