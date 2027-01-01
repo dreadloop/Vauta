@@ -9,6 +9,10 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    # 2.13 adds a media plug-in that Vauta does not use to every Linux package.
+    ignore:
+      - dependency-name: "@tauri-apps/cli"
+        versions: [">=2.13.0 <2.14.0"]
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:
