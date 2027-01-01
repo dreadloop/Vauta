@@ -1,15 +1,19 @@
-# Vauta
+<p align="center">
+  <img src="app-icon-large.png" width="144" alt="">
+</p>
 
-Vauta is a small, local-first desktop editor for MP3, M4A, and FLAC metadata. It is designed for
-quickly cleaning up personal music compilations in a spreadsheet-like grid without
-uploading files or guessing metadata.
+<h1 align="center">Vauta</h1>
+
+<p align="center">Edit your music's tags and cover art like a spreadsheet.</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
   <img src="docs/images/editor-light.png" width="900" alt="The Vauta editor listing twelve tracks with cover art, title, artist, album, and filename columns">
 </picture>
 
-Vauta edits:
+Vauta opens your MP3, M4A, and FLAC files in a grid with one row per track, so you can fix
+one cell or many at once. It runs on your computer, never uploads your files, and never
+guesses metadata. You can edit:
 
 - title, artist, album, album artist, genre, year, track and disc numbers, credits,
   comment, compilation, BPM, release details, and sort-order metadata;
