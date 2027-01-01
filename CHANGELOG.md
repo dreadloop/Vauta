@@ -19,6 +19,11 @@ See [Vauta 1.4.5](docs/releases/1.4.5.md) for download instructions.
 - On Linux and Windows, the title bar follows the theme chosen in Settings.
 - **Ctrl+Y** also redoes on Linux and Windows.
 
+### Changed
+
+- In Settings, the key for the shortcuts sheet is next to **Shortcuts** instead of inside
+  the **Show…** button.
+
 ### Fixed
 
 - On macOS, choosing Quit from the Dock again right after cancelling the unsaved-changes

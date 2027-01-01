@@ -2258,8 +2258,7 @@ body > footer #track-count {
   gap: var(--space-4);
 }
 
-.shortcut-row kbd,
-#show-shortcuts kbd {
+.shortcut-row kbd {
   min-width: 22px;
   height: 22px;
   padding: 0 var(--space-6);
@@ -2274,20 +2273,11 @@ body > footer #track-count {
   white-space: nowrap;
 }
 
-#show-shortcuts {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-8);
-}
-
-#show-shortcuts kbd {
-  min-width: 0;
-  height: 18px;
-  padding: 0 var(--space-4);
-  border-bottom-width: 1px;
+#show-shortcuts-key {
+  margin-left: var(--space-6);
   color: var(--muted);
-  font-size: var(--text-caption);
+  font: 400 var(--text-caption)/1 var(--font-ui);
+  white-space: nowrap;
 }
 
 .import-details-card {

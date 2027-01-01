@@ -207,7 +207,7 @@ test("Settings offers the sheet and the page holds its dialog", async () => {
     readFile(path.join(projectRoot, "index.html"), "utf8"),
     readFile(path.join(projectRoot, "styles.css"), "utf8"),
   ]);
-  assert.match(html, /id="custom-layout-row"[\s\S]+?<span class="settings-label">Shortcuts<\/span>[\s\S]+?<button id="show-shortcuts"[^>]*aria-haspopup="dialog" aria-label="Show keyboard shortcuts">Show<kbd id="show-shortcuts-key" aria-hidden="true"><\/kbd><\/button>/);
+  assert.match(html, /id="custom-layout-row"[\s\S]+?<span class="settings-label">Shortcuts<kbd id="show-shortcuts-key" aria-hidden="true"><\/kbd><\/span>[\s\S]+?<button id="show-shortcuts"[^>]*aria-haspopup="dialog" aria-label="Show keyboard shortcuts">Show…<\/button>/);
   assert.match(html, /id="shortcuts-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">\s*<div class="modal-card shortcuts-card" tabindex="-1" data-initial-focus>/);
   assert.match(html, /id="close-shortcuts"[^>]*aria-label="Close keyboard shortcuts"/);
   assert.match(styles, /\.shortcut-groups \{[^}]*columns:\s*2 280px;/);
