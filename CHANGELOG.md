@@ -5,9 +5,10 @@ Notable user-visible changes to Vauta. Entries for a release move here from
 
 ## Unreleased
 
-## 1.4.5
+## 1.4.6
 
-See [Vauta 1.4.5](docs/releases/1.4.5.md) for download instructions.
+See [Vauta 1.4.6](docs/releases/1.4.6.md) for download instructions. 1.4.5 was tagged but
+never published, so its changes are listed here.
 
 ### Added
 
