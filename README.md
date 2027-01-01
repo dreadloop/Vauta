@@ -57,16 +57,22 @@ Agents working in this repository must also follow [AGENTS.md](AGENTS.md).
 
 ## Downloads
 
-Vauta 1.4.6 targets Apple Silicon Macs. The app is ad hoc signed and is not
-notarized by Apple. See [GitHub Releases](https://github.com/dreadloop/Vauta/releases)
-for published downloads and the [release notes](docs/releases/1.4.6.md) for
-installation instructions and known limits. Intel Mac downloads have not been verified.
+Vauta 1.4.6 targets Apple Silicon Macs. The app is ad hoc signed. See
+[GitHub Releases](https://github.com/dreadloop/Vauta/releases) for published downloads and
+the [release notes](docs/releases/1.4.6.md) for installation instructions and known limits.
+Intel Mac downloads have not been verified.
 
 To install with [Homebrew](https://brew.sh):
 
 ```sh
 brew install --cask dreadloop/tap/vauta
 ```
+
+macOS may block the first launch because the app is not notarized by Apple. If you trust
+it, try to open Vauta once and dismiss the warning. Then open **System Settings → Privacy &
+Security**, scroll to **Security**, and choose **Open Anyway**. On macOS 11 and 12, use
+**System Preferences → Security & Privacy → General** instead. macOS may ask again after an
+update. See [Apple's instructions](https://support.apple.com/en-us/102445).
 
 On 64-bit Intel or AMD Linux, use the `.deb` on Ubuntu 22.04 or newer and Debian 12 or
 newer, or the `.rpm` on Fedora. Testing covered the `.deb` on Ubuntu 22.04 and 24.04.
