@@ -51,13 +51,16 @@ async function waitForAppExit(app) {
 
 // Sends the quit Apple Event that the Dock menu and Homebrew send. The process
 // ID limits it to the test app, so a real Vauta session is never asked to quit.
-function requestMacosQuit(app) {
+function requestMacosQuit(app, times = 1) {
   const sent = execFileSync("osascript", ["-l", "JavaScript", "-e", `
     ObjC.import("AppKit");
-    function run([pid]) {
-      return $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(pid)).terminate;
+    function run([pid, times]) {
+      const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(pid));
+      let sent = true;
+      for (let count = 0; count < Number(times); count += 1) sent = app.terminate && sent;
+      return sent;
     }
-  `, String(app.pid)], { encoding: "utf8" });
+  `, String(app.pid), String(times)], { encoding: "utf8" });
   assert.equal(sent.trim(), "true", "macOS must deliver the quit request");
 }
 
@@ -138,7 +141,24 @@ export async function runMacosQuit(browser, fixture, { app }) {
   await browser.waitForText("#track-count", "1 track");
   await editTitle(browser, "Kept through quit");
 
-  requestMacosQuit(app);
+  // AppKit drops a quit that arrives while it waits for an answer. Keep the editor
+  // too busy to answer, so this fails every time if the unsaved edit does not
+  // settle each quit natively.
+  assert.equal(await browser.executeAsync(`
+    const done = arguments[arguments.length - 1];
+    window.e2eQuitRequests = 0;
+    window.__TAURI__.event.listen("exit-requested", () => { window.e2eQuitRequests += 1; })
+      .then(() => {
+        done(null);
+        setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 50);
+      }, error => done(String(error)));
+  `), null);
+  requestMacosQuit(app, 2);
+  await browser.waitUntil(
+    async () => await browser.executeSync("return window.e2eQuitRequests;") === 2,
+    10_000,
+    "Every quit must reach the editor while edits are unsaved",
+  );
   await waitForModalState(browser, true);
   requestMacosQuit(app);
   await browser.click("#close-cancel");

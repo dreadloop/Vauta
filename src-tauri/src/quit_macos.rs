@@ -4,6 +4,11 @@
 //! AppKit asks the app delegate before those quits, but tao's delegate does not
 //! implement `applicationShouldTerminate:`, so AppKit would end the process
 //! without raising `RunEvent::ExitRequested`. This module adds the method.
+//!
+//! AppKit drops every quit that arrives while it waits for an answer, without
+//! asking the delegate. A quit that will need the prompt is therefore refused at
+//! once, and AppKit waits only when the editor may be able to close right away.
+use crate::session::FileMutationCoordinator;
 use objc2::ffi;
 use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{sel, Encode, MainThreadMarker};
@@ -98,20 +103,24 @@ extern "C-unwind" fn should_terminate(
     let Some(app) = APP.get() else {
         return NSApplicationTerminateReply::TerminateNow;
     };
-    let generation = pending().begin();
-    // Ask on a repeated request too. The prompt the earlier one opened may be
-    // closed by now, and dropping this one would leave Quit doing nothing.
-    if let Err(error) = app.emit("exit-requested", ()) {
-        eprintln!("Could not ask the editor to quit: {error}");
-        if generation.is_some() {
-            pending().settle();
+    if must_stay_open(app) {
+        if let Err(error) = app.emit("exit-requested", ()) {
+            eprintln!("Could not ask the editor to quit: {error}");
         }
+        let app = app.clone();
+        // Let AppKit finish refusing this quit before changing its windows.
+        dispatch2::DispatchQueue::main().exec_async(move || bring_forward(&app));
         return NSApplicationTerminateReply::TerminateCancel;
     }
-    let Some(generation) = generation else {
+    let Some(generation) = pending().begin() else {
         // AppKit gets one reply, for the earlier request.
         return NSApplicationTerminateReply::TerminateCancel;
     };
+    if let Err(error) = app.emit("exit-requested", ()) {
+        eprintln!("Could not ask the editor to quit: {error}");
+        pending().settle();
+        return NSApplicationTerminateReply::TerminateCancel;
+    }
     std::thread::spawn(move || {
         std::thread::sleep(ANSWER_TIMEOUT);
         if pending().expire(generation) {
@@ -119,6 +128,25 @@ extern "C-unwind" fn should_terminate(
         }
     });
     NSApplicationTerminateReply::TerminateLater
+}
+
+/// Whether the editor is already known to need the prompt or more time. Input
+/// that is still being typed is not counted, so the editor must be asked too.
+fn must_stay_open(app: &tauri::AppHandle) -> bool {
+    app.state::<FileMutationCoordinator>().is_busy()
+        || app
+            .get_webview_window("main")
+            .is_some_and(|window| crate::native_document_edited(&window, None).unwrap_or(false))
+}
+
+/// A quit from outside the app can arrive while it is hidden, so show why it is
+/// staying open.
+fn bring_forward(app: &tauri::AppHandle) {
+    let _ = app.show();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }
 
 fn reply(quit: bool) {
@@ -136,18 +164,13 @@ pub(crate) fn approve() {
     }
 }
 
-/// The editor has something to finish or ask first. A quit from outside the app
-/// can arrive while it is hidden, so bring the editor forward to show why.
+/// The editor has something to finish or ask first.
 pub(crate) fn decline(app: &tauri::AppHandle) {
     if !pending().settle() {
         return;
     }
     reply(false);
-    let _ = app.show();
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    bring_forward(app);
 }
 
 #[cfg(test)]

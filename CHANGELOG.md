@@ -22,7 +22,7 @@ See [Vauta 1.4.5](docs/releases/1.4.5.md) for download instructions.
 ### Fixed
 
 - On macOS, choosing Quit from the Dock again right after cancelling the unsaved-changes
-  prompt asks again instead of doing nothing.
+  prompt asks again. It sometimes did nothing.
 - Saving works on drives that cannot refuse to replace a file while renaming, such as an
   NTFS drive on Linux, many network folders, and an exFAT drive on macOS. Saves there used
   to fail, and a failed save could leave songs under a hidden backup name. The fix is

@@ -374,7 +374,7 @@ impl FileMutationCoordinator {
     }
 
     /// Whether a save or rename is running. A poisoned lock counts as busy.
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) fn is_busy(&self) -> bool {
         self.lifecycle
             .lock()

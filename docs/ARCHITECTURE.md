@@ -1323,15 +1323,17 @@ All close routes, including macOS Quit, are intercepted until the frontend
 authorizes an exit. macOS delivers some quits itself: Quit in the Dock menu, a quit
 Apple Event such as the one Homebrew sends, and logout, restart, or shutdown. Tao's
 application delegate does not implement `applicationShouldTerminate:`, so
-`quit_macos.rs` adds it. The method emits `exit-requested` and tells AppKit to wait
-(`NSTerminateLater`). An approved exit answers yes. The frontend calls `decline_quit`
-as soon as it needs the prompt or has to finish an operation, which answers no and
-brings the editor forward. AppKit therefore never waits on the prompt itself. A
-declined logout, restart, or shutdown is cancelled, and the user starts it again
-after resolving the edits; with nothing unsaved it continues. If the frontend does
-not answer within 5 seconds, the quit is declined, because an unresponsive editor
-may hold unsaved edits. A quit that arrives while AppKit still waits is refused, but it
-asks the frontend again, because the earlier prompt may already be closed.
+`quit_macos.rs` adds it. The method always emits `exit-requested`. AppKit drops, without
+asking the delegate, any quit that arrives while it waits for an answer. When the editor
+window is marked as edited or a file operation runs, the method therefore refuses the quit
+at once and brings the editor forward, so a later quit asks again. Otherwise it tells
+AppKit to wait (`NSTerminateLater`), because input that is still being typed may need the
+prompt. An approved exit answers yes. The frontend calls `decline_quit` as soon as it needs
+the prompt or has to finish an operation, which answers no and brings the editor forward.
+AppKit therefore never waits on the prompt itself. A declined logout, restart, or shutdown
+is cancelled, and the user starts it again after resolving the edits; with nothing unsaved
+it continues. If the frontend does not answer within 5 seconds, the quit is declined,
+because an unresponsive editor may hold unsaved edits.
 
 Windows asks each window with `WM_QUERYENDSESSION` before it signs out, restarts, or
 shuts down, and tao answers yes. `quit_windows.rs` answers no while the editor has
