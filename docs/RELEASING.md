@@ -188,8 +188,10 @@ workflows for events that another workflow causes with its own token.
 macOS build and test jobs run on macOS; the draft-release job runs on Ubuntu. Validate
 the workflow logs and downloaded artifacts as part of each release.
 
-Dependabot proposes monthly npm, Cargo, and Actions updates. Review and test those
-pull requests; dependency updates are not merged automatically.
+Dependabot opens one pull request a month each for npm, Cargo, and Actions updates.
+Review and test them; dependency updates are not merged automatically. The pull request
+check runs only on macOS, so also run `Windows check` for Cargo updates. Dependabot skips
+new versions of `windows` and `webview2-com`, which must match the ones Tauri uses.
 
 ## Advisory review
 
