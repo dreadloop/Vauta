@@ -22,6 +22,10 @@ Start-Sleep 15
 $app.Refresh()
 "Window title: $($app.MainWindowTitle)"
 if ($app.HasExited -or $app.MainWindowTitle -ne 'Vauta') { throw 'Vauta did not open.' }
+$second = Start-Process (Join-Path $folder 'vauta.exe') -PassThru
+if (-not $second.WaitForExit(15000)) { throw 'A second launch did not hand over to the open window.' }
+$app.Refresh()
+if ($app.HasExited) { throw 'A second launch closed Vauta.' }
 $app.CloseMainWindow() | Out-Null
 if (-not $app.WaitForExit(10000)) { throw 'Vauta did not close.' }
 Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait
