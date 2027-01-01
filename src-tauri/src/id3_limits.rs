@@ -526,18 +526,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn id3_deep_nesting_and_forged_extended_headers_are_rejected() {
+    fn nested_chapters(depth: usize) -> Vec<u8> {
         let mut frames = Vec::new();
-        for _ in 0..MAX_DEPTH + 2 {
+        for _ in 0..depth {
             let mut content = b"x\0".to_vec();
             content.extend([0; 16]);
             content.extend(frames);
             frames = container(b"CHAP", content);
         }
-        assert!(validate_snapshot(&snapshot(frames), 1_048_576)
-            .unwrap_err()
-            .contains("nesting"));
+        snapshot(frames)
+    }
+
+    #[test]
+    fn the_parser_reads_the_deepest_nesting_that_validation_allows() {
+        let tag = nested_chapters(MAX_DEPTH);
+        validate_snapshot(&tag, 1_048_576).unwrap();
+        Tag::read_from2(Cursor::new(&tag)).unwrap();
+    }
+
+    #[test]
+    fn id3_deep_nesting_and_forged_extended_headers_are_rejected() {
+        assert!(
+            validate_snapshot(&nested_chapters(MAX_DEPTH + 2), 1_048_576)
+                .unwrap_err()
+                .contains("nesting")
+        );
         let mut extended = snapshot(vec![0, 0, 0, 6, 1, 0]);
         extended[5] = 0x40;
         validate_snapshot(&extended, 4096).unwrap();
