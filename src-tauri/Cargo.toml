@@ -25,14 +25,14 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-id3 = "=1.17.2"
+id3 = "=1.17.6"
 flate2 = "1"
 mp4ameta = "0.13"
 metaflac = "0.2.8"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
 sha2 = "0.11"
 rfd = "0.18"
-walkdir = "2"
+walkdir = "3"
 unicode-casefold = "0.2"
 unicode-normalization = "0.1"
 
@@ -48,7 +48,7 @@ gtk = "0.18"
 arboard = { version = "3.6", default-features = false }
 webview2-com = "0.39"
 windows = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Shutdown", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Shutdown", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = "0.3"
