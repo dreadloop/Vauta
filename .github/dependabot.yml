@@ -17,12 +17,15 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
-    # These must match the versions Tauri uses, or the Windows build fails.
-    # Raise them in the same change as a Tauri update that needs it.
+    # Keep these at the versions Tauri uses, and raise them with Tauri. A newer
+    # windows or webview2-com breaks the Windows build, and a newer windows-sys
+    # adds another copy of it.
     ignore:
       - dependency-name: windows
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: webview2-com
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: windows-sys
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
