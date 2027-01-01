@@ -4,14 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { assertNoSeparateRuntime, verifyInstallerContents } from "../scripts/release-windows.mjs";
-import { runtimeEnvironment } from "../scripts/tauri-build.mjs";
 
 const read = name => readFile(new URL(`../${name}`, import.meta.url), "utf8");
 
-test("Windows builds include the Visual C++ runtime, and packaging rejects an app without it", () => {
-  assert.equal(runtimeEnvironment({ PATH: "bin" }, { platform: "win32" }).STATIC_VCRUNTIME, "true");
-  const other = { PATH: "bin" };
-  assert.equal(runtimeEnvironment(other, { platform: "darwin" }), other);
+test("Windows packaging rejects an app that needs the separate Visual C++ runtime", () => {
   for (const library of ["VCRUNTIME140.dll", "vcruntime140_1.dll", "MSVCP140.dll"]) {
     assert.throws(() => assertNoSeparateRuntime(Buffer.from(`KERNEL32.dll\0${library}\0`)), new RegExp(`needs ${library}`, "i"));
   }
@@ -53,8 +49,8 @@ test("the Windows installer carries the license notices for what it contains", a
     assert(notices.includes(`https://crates.io/crates/${name}/${version}"`), `${name} ${version} is missing; regenerate the Windows notices`);
   }
   // The WebView2 loader's version comes from this crate, so check the notice when it changes.
-  assert.match(lock, /name = "webview2-com-sys"\nversion = "0\.38\.2"/);
-  for (const part of ["Microsoft WebView2 SDK 1.0.3650.58", "NSIS 3.13", "nsis_tauri_utils 0.5.3"]) assert(notices.includes(part), part);
+  assert.match(lock, /name = "webview2-com-sys"\nversion = "0\.39\.1"/);
+  for (const part of ["Microsoft WebView2 SDK 1.0.3800.47", "NSIS 3.13", "nsis_tauri_utils 0.5.3"]) assert(notices.includes(part), part);
   assert(!notices.includes("crates/objc2/"), "macOS dependencies do not belong in the Windows notices");
   for (const other of ["docs/THIRD_PARTY_NOTICES.html", "docs/THIRD_PARTY_NOTICES_LINUX.html"]) {
     assert(!(await read(other)).includes("NSIS"), `${other} has no installer program to describe`);

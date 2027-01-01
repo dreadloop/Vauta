@@ -10,7 +10,7 @@ test("the embedded WebDriver server is restricted to explicit end-to-end builds"
   ]);
 
   assert.match(manifest, /e2e = \["dep:tauri-plugin-wdio-webdriver"\]/);
-  assert.match(manifest, /tauri-plugin-wdio-webdriver = \{ version = "=1\.3\.0", optional = true \}/);
+  assert.match(manifest, /tauri-plugin-wdio-webdriver = \{ version = "=1\.5\.1", optional = true \}/);
   assert.match(backend, /#\[cfg\(not\(feature = "e2e"\)\)\][\s\S]+?tauri_plugin_single_instance::init/);
   assert.match(backend, /#\[cfg\(feature = "e2e"\)\][\s\S]+?tauri_plugin_wdio_webdriver::init/);
   assert.match(scripts.scripts["build:e2e"], /--features e2e/);

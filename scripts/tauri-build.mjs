@@ -22,15 +22,8 @@ export async function iconCompilerEnvironment(environment, { platform = process.
   };
 }
 
-// tauri-build links the Visual C++ runtime into the app only when this is set, and
-// newer Tauri CLIs no longer set it. Without it, Vauta does not start on a Windows PC
-// that lacks Microsoft's separate runtime package.
-export function runtimeEnvironment(environment, { platform = process.platform } = {}) {
-  return platform === "win32" ? { ...environment, STATIC_VCRUNTIME: "true" } : environment;
-}
-
 async function build() {
-  const { environment, cleanup } = await iconCompilerEnvironment(runtimeEnvironment(process.env));
+  const { environment, cleanup } = await iconCompilerEnvironment(process.env);
   try {
     const cli = path.join(root, "node_modules", "@tauri-apps", "cli", "tauri.js");
     const result = spawnSync(process.execPath, [cli, "build", ...process.argv.slice(2)], {

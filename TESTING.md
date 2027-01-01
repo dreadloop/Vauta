@@ -248,7 +248,7 @@ and verify undo/redo and a subsequent save without changing audio bytes.
 
 `npm run test:e2e` enables the `e2e` Cargo feature. It replaces the production
 single-instance plugin with the embedded WebDriver plugin, exactly pinned to
-1.3.0 because 1.2.0 had incompatible macOS source, and
+1.5.1 because it must use the same Windows crates as Tauri, and
 adds bounded fault-injection commands. Normal development and release builds must
 never enable this feature or expose that server. The feature also adds
 `capabilities-e2e/e2e.json`, which grants the event emission and window reads the
